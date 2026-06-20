@@ -47,7 +47,7 @@ async function loadTramFeed(): Promise<Full> {
 
     // Pick the tram sub-feed: prefer the configured folder, but fall back to
     // scanning if it isn't actually a tram feed (guards against renumbering).
-    let feedBuffer = await extractNested(outer, TRAM_FEED);
+    const feedBuffer = await extractNested(outer, TRAM_FEED);
     let feed = feedBuffer ? await new JSZip().loadAsync(feedBuffer) : null;
     if (!feed || !(await isTramFeed(feed))) {
       const found = await findTramFeed(outer);

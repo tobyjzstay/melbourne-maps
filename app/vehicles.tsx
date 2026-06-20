@@ -111,13 +111,7 @@ function Marker({
   const { position, timestamp } = vehicle;
   const { latitude, longitude, bearing } = position || {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.trip_id ?? route_id;
-  const stale = Math.floor(Date.now() / 1000) - timestamp > STALE_DURATION;
-
   const { polylineColor } = getRouteColors(route);
-  const zIndex = getZIndex(
-    parseInt(vehicleId) || 0,
-    stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER,
-  );
 
   React.useEffect(() => {
     if (
@@ -127,6 +121,13 @@ function Marker({
       longitude === undefined
     )
       return;
+
+    // Computed here (not during render) — Date.now() is impure.
+    const stale = Math.floor(Date.now() / 1000) - timestamp > STALE_DURATION;
+    const zIndex = getZIndex(
+      parseInt(vehicleId) || 0,
+      stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER,
+    );
 
     const newPosition: google.maps.LatLngLiteral = {
       lat: latitude,
@@ -183,7 +184,7 @@ function Marker({
 
     markersMap.current.set(vehicleId, [markerRef.current]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bearing, latitude, longitude, map, markersMap, onClick, stale, visible, zIndex]);
+  }, [bearing, latitude, longitude, map, markersMap, onClick, timestamp, vehicleId, visible]);
 
   return null;
 }

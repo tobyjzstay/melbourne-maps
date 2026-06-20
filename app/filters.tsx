@@ -11,7 +11,7 @@ function byRouteNumber(a: Route, b: Route) {
 }
 
 export function Filters() {
-  const { map, routeMap, visibleIds, setVisibleIds } =
+  const { map, routeMap, hiddenIds, setHiddenIds } =
     React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -21,10 +21,11 @@ export function Filters() {
 
   if (!map || routes.length === 0) return null;
 
-  const allVisible = routes.every((route) => visibleIds.has(route.route_id));
+  const allVisible = routes.every((route) => !hiddenIds.has(route.route_id));
 
+  // hiddenIds holds the routes to hide; toggling membership flips visibility.
   const toggle = (routeId: string) =>
-    setVisibleIds((prev) => {
+    setHiddenIds((prev) => {
       const next = new Set(prev);
       if (next.has(routeId)) next.delete(routeId);
       else next.add(routeId);
@@ -32,8 +33,8 @@ export function Filters() {
     });
 
   const toggleAll = () =>
-    setVisibleIds(
-      allVisible ? new Set() : new Set(routes.map((route) => route.route_id)),
+    setHiddenIds(
+      allVisible ? new Set(routes.map((route) => route.route_id)) : new Set(),
     );
 
   return (
@@ -52,7 +53,7 @@ export function Filters() {
       </div>
       <ul className="flex-1 overflow-y-auto py-1">
         {routes.map((route) => {
-          const checked = visibleIds.has(route.route_id);
+          const checked = !hiddenIds.has(route.route_id);
           return (
             <li key={route.route_id}>
               <label
