@@ -6,7 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RouteIcon } from "./icon";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
 
 const MARKER_ANIMATION_DURATION = 1000;
 const STALE_DURATION = 90; // tram feed refreshes ~every 60s
@@ -20,6 +20,43 @@ function resolveRoute(
   const viaTrip = tripId ? tripMap.get(tripId)?.route_id : undefined;
   const routeId = viaTrip ?? vehicle.trip?.route_id;
   return routeId ? (routeMap.get(routeId) ?? null) : null;
+}
+
+// The realtime feed sometimes carries trams whose route isn't in our GTFS route
+// map (an id mismatch, or a route missing from the static feed — e.g. 30). We
+// still render those with a neutral fallback, and warn once per route so the
+// gaps are visible in the console.
+const warnedRoutes = new Set<string>();
+
+function routeNumberFromId(routeId?: string): string {
+  if (!routeId) return "?";
+  const segment = routeId.split(":").filter(Boolean).pop() ?? "";
+  return (segment.split("-").pop() || "?").toUpperCase();
+}
+
+function warnUnknownRoute(vehicle: VehiclePosition) {
+  const key = vehicle.trip?.route_id ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
+  if (warnedRoutes.has(key)) return;
+  warnedRoutes.add(key);
+  console.warn(
+    "[vehicles] live tram with no matching GTFS route — rendering with fallback.",
+    {
+      route_id: vehicle.trip?.route_id ?? null,
+      route_number: routeNumberFromId(vehicle.trip?.route_id),
+      trip_id: vehicle.trip?.trip_id ?? null,
+      vehicle: vehicle.vehicle?.id ?? null,
+    },
+  );
+}
+
+function fallbackRoute(vehicle: VehiclePosition): Route {
+  return {
+    route_id: vehicle.trip?.route_id ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
+    route_short_name: routeNumberFromId(vehicle.trip?.route_id),
+    route_type: RouteType.TRAM,
+    route_color: "9e9e9e", // neutral grey for unknown routes
+    route_text_color: "ffffff",
+  };
 }
 
 export function Vehicles({
@@ -43,8 +80,10 @@ export function Vehicles({
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
         if (!map || !routeMap || !shapesMap || !tripMap) return null;
-        const route = resolveRoute(vehicle, routeMap, tripMap);
-        if (!route) return null;
+        // Render every positioned vehicle, even with no matching route.
+        const matched = resolveRoute(vehicle, routeMap, tripMap);
+        if (!matched && vehicle.position) warnUnknownRoute(vehicle);
+        const route = matched ?? fallbackRoute(vehicle);
         const { polylineColor } = getRouteColors(route);
         return (
           <Marker
