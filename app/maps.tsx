@@ -27,13 +27,14 @@ import { Vehicles } from "./vehicles";
 
 const CENTER = { lat: -37.8136, lng: 144.9631 }; // Melbourne CBD
 const ZOOM = 13;
-const UPDATE_INTERVAL = 15000; // GTFS-R tram feed refreshes ~every 60s
+const UPDATE_INTERVAL = 5000; // GTFS-R tram feed refreshes ~every 60s
 const SIMPLIFY_TOLERANCE = 0.0001; // base simplify tolerance at ZOOM
 const ZOOM_DEBOUNCE = 350;
 
 export type Selected = {
   polylines: google.maps.Polyline[];
   trip: Trip | null;
+  vehicleId?: string | null; // fleet number, set when a live tram is selected
 };
 
 /** "routes" = GTFS route lines; "tracks" = the full physical OSM network. */

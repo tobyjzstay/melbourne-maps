@@ -1,3 +1,4 @@
+import { getKey, getTimestamp } from "@/app/util";
 import {
   Direction,
   Incrementality,
@@ -7,7 +8,6 @@ import {
 import { VehiclePositions } from "@/types/vehiclepositions";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import cache from "memory-cache";
-import { getKey, getTimestamp } from "@/app/util";
 
 // GTFS-Realtime "Yarra Trams - Vehicle Positions" feed (protobuf binary).
 // Endpoint URL, key header name, and key value come from the environment so
@@ -16,7 +16,7 @@ import { getKey, getTimestamp } from "@/app/util";
 const URL = process.env.PTV_GTFSR_VEHICLEPOSITIONS_URL;
 const KEY = process.env.PTV_GTFSR_KEY;
 const KEY_HEADER = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
-const CACHE_MS = 20000;
+const CACHE_MS = 5000;
 
 const EMPTY: VehiclePositions = {
   entity: [],

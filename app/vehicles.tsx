@@ -77,7 +77,7 @@ export function Vehicles({
               });
               setSelected((prev) => {
                 prev.polylines.forEach((polyline) => polyline.setMap(null));
-                return { polylines: [fill], trip };
+                return { polylines: [fill], trip, vehicleId: vehicle.vehicle?.id ?? null };
               });
               map.fitBounds(bounds);
             }}
@@ -106,6 +106,13 @@ function Marker({
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef =
     React.useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
+  // gmp-click is attached once when the marker is created; route through a ref
+  // so it always calls the latest handler (otherwise old markers keep a stale
+  // onClick — e.g. one captured before vehicleId was added to the selection).
+  const onClickRef = React.useRef(onClick);
+  React.useEffect(() => {
+    onClickRef.current = onClick;
+  }, [onClick]);
 
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
@@ -147,27 +154,27 @@ function Marker({
     markerContent.style.visibility = visible ? "visible" : "hidden";
     markerContent.style.opacity = stale ? "0.5" : "1";
 
-    if (bearing !== undefined) {
-      let bearingElement = markerContent.querySelector(
-        ".vehicle-bearing",
-      ) as HTMLDivElement | null;
-      if (!bearingElement) {
-        bearingElement = document.createElement("div");
-        bearingElement.className = "vehicle-bearing";
-        bearingElement.style.zIndex = `${zIndex + 2}`;
-        bearingElement.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-11 -9 22 15">
-          <path d="M 0 -2 L 0 -2 L -7 5 L -10 2 L 0 -8 L 10 2 L 7 5 Z" fill="${polylineColor}"/>
-        </svg>`;
+    // if (bearing !== undefined) {
+    //   let bearingElement = markerContent.querySelector(
+    //     ".vehicle-bearing",
+    //   ) as HTMLDivElement | null;
+    //   if (!bearingElement) {
+    //     bearingElement = document.createElement("div");
+    //     bearingElement.className = "vehicle-bearing";
+    //     bearingElement.style.zIndex = `${zIndex + 2}`;
+    //     bearingElement.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-11 -9 22 15">
+    //       <path d="M 0 -2 L 0 -2 L -7 5 L -10 2 L 0 -8 L 10 2 L 7 5 Z" fill="${polylineColor}"/>
+    //     </svg>`;
 
-        const bearingRad = (bearing * Math.PI) / 180;
-        const offsetX = 24 * Math.sin(bearingRad);
-        const offsetY = -24 * Math.cos(bearingRad);
-        bearingElement.style.transform = `translate(-50%, -50%) translate(${offsetX}px, ${offsetY}px)`;
-        const svg = bearingElement.querySelector("svg")!;
-        svg.style.transform = `rotate(${bearing}deg)`;
-        markerContent.appendChild(bearingElement);
-      }
-    }
+    //     const bearingRad = (bearing * Math.PI) / 180;
+    //     const offsetX = 24 * Math.sin(bearingRad);
+    //     const offsetY = -24 * Math.cos(bearingRad);
+    //     bearingElement.style.transform = `translate(-50%, -50%) translate(${offsetX}px, ${offsetY}px)`;
+    //     const svg = bearingElement.querySelector("svg")!;
+    //     svg.style.transform = `rotate(${bearing}deg)`;
+    //     markerContent.appendChild(bearingElement);
+    //   }
+    // }
 
     if (!markerRef.current) {
       markerRef.current = new google.maps.marker.AdvancedMarkerElement({
@@ -177,7 +184,7 @@ function Marker({
         title: route_long_name,
         zIndex,
       });
-      markerRef.current.addListener("gmp-click", onClick);
+      markerRef.current.addListener("gmp-click", () => onClickRef.current());
     } else {
       updateMarker(map, markerRef.current, visible, stale, zIndex, newPosition, bearing);
     }

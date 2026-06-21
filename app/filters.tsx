@@ -66,7 +66,7 @@ export function Filters() {
                   onChange={() => toggle(route.route_id)}
                   className="h-4 w-4 accent-emerald-500"
                 />
-                <RouteIcon route={route} size="sm" />
+                <RouteIcon route={route} />
                 <span className="truncate text-xs text-zinc-300">
                   {route.route_long_name}
                 </span>

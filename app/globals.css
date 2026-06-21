@@ -1,7 +1,26 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-montserrat);
+
+  --font-network-sans: "NetworkSans";
+  --font-yarra-trams: "YarraTrams";
+}
+
+@font-face {
+  font-family: "NetworkSans";
+  src: url("/fonts/NetworkSans.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "YarraTrams";
+  src: url("/fonts/YarraTrams.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+  font-display: block; /* icon fonts often work better with block */
 }
 
 html,
