@@ -1,5 +1,5 @@
 import React from "react";
-import { MapContext, View } from "./maps";
+import { MapContext } from "./maps";
 
 type Layout = {
   ways: {
@@ -10,11 +10,11 @@ type Layout = {
   switches: [number, number][];
 };
 
-const TWO_WAY = "#f59e0b"; // amber
-const ONE_WAY = "#38bdf8"; // sky
+const TWO_WAY = "#221f21"; // amber
+const ONE_WAY = "#221f21"; // sky
 
 export function TrackLayout() {
-  const { map, view, setView } = React.useContext(MapContext);
+  const { map, showTracks, setShowTracks } = React.useContext(MapContext);
   const [loading, setLoading] = React.useState(false);
 
   const linesRef = React.useRef<google.maps.Polyline[]>([]);
@@ -34,7 +34,7 @@ export function TrackLayout() {
   // Build the full-network overlay once, then just toggle its visibility.
   React.useEffect(() => {
     if (!map) return;
-    if (view !== "tracks") {
+    if (!showTracks) {
       setOverlayVisible(false);
       return;
     }
@@ -51,32 +51,31 @@ export function TrackLayout() {
                 map,
                 path: way.coords.map(([lat, lng]) => ({ lat, lng })),
                 strokeColor: way.oneway ? ONE_WAY : TWO_WAY,
-                strokeWeight: 2,
-                strokeOpacity: 0.9,
+                strokeWeight: 5,
                 clickable: false,
                 zIndex: 50,
               }),
             );
           }
-          for (const [lat, lng] of data.switches) {
-            const dot = document.createElement("div");
-            Object.assign(dot.style, {
-              width: "7px",
-              height: "7px",
-              borderRadius: "9999px",
-              background: "#ffffff",
-              border: "1.5px solid #0f172a",
-              boxShadow: "0 0 2px rgba(0,0,0,0.6)",
-            } satisfies Partial<CSSStyleDeclaration>);
-            switchesRef.current.push(
-              new google.maps.marker.AdvancedMarkerElement({
-                map,
-                position: { lat, lng },
-                content: dot,
-                zIndex: 60,
-              }),
-            );
-          }
+          // for (const [lat, lng] of data.switches) {
+          //   const dot = document.createElement("div");
+          //   Object.assign(dot.style, {
+          //     width: "7px",
+          //     height: "7px",
+          //     borderRadius: "9999px",
+          //     background: "#ffffff",
+          //     border: "1.5px solid #0f172a",
+          //     boxShadow: "0 0 2px rgba(0,0,0,0.6)",
+          //   } satisfies Partial<CSSStyleDeclaration>);
+          //   switchesRef.current.push(
+          //     new google.maps.marker.AdvancedMarkerElement({
+          //       map,
+          //       position: { lat, lng },
+          //       content: dot,
+          //       zIndex: 60,
+          //     }),
+          //   );
+          // }
           builtRef.current = true;
         } finally {
           if (!cancelled) setLoading(false);
@@ -87,29 +86,24 @@ export function TrackLayout() {
     return () => {
       cancelled = true;
     };
-  }, [map, view, setOverlayVisible]);
+  }, [map, showTracks, setOverlayVisible]);
 
   if (!map) return null;
 
   return (
     <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
-      <div className="flex rounded-lg bg-zinc-900/90 p-1 text-xs shadow-2xl ring-1 ring-white/10 backdrop-blur">
-        {(["routes", "tracks"] as View[]).map((v) => (
-          <button
-            key={v}
-            onClick={() => setView(v)}
-            className={`rounded-md px-3 py-1 font-medium ${
-              view === v
-                ? "bg-cyan-500 text-zinc-900"
-                : "text-zinc-300 hover:bg-white/10"
-            }`}
-          >
-            {v === "routes" ? "Routes" : "Track layout"}
-          </button>
-        ))}
-      </div>
+      <button
+        onClick={() => setShowTracks((s) => !s)}
+        className={`rounded-lg px-3 py-1.5 text-xs font-medium shadow-2xl ring-1 ring-white/10 backdrop-blur ${
+          showTracks
+            ? "bg-cyan-500 text-zinc-900"
+            : "bg-zinc-900/90 text-zinc-300 hover:bg-white/10"
+        }`}
+      >
+        Track layout {showTracks ? "on" : "off"}
+      </button>
 
-      {view === "tracks" && (
+      {showTracks && (
         <div className="flex items-center gap-3 rounded-lg bg-zinc-900/90 px-3 py-1.5 text-[11px] text-zinc-300 shadow-2xl ring-1 ring-white/10 backdrop-blur">
           {loading ? (
             <span>Loading network…</span>

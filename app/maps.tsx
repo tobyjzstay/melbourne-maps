@@ -37,9 +37,6 @@ export type Selected = {
   vehicleId?: string | null; // fleet number, set when a live tram is selected
 };
 
-/** "routes" = GTFS route lines; "tracks" = the full physical OSM network. */
-export type View = "routes" | "tracks";
-
 export const MapContext = React.createContext<{
   map: google.maps.Map | null;
   routeMap: Map<string, Route> | null;
@@ -50,8 +47,8 @@ export const MapContext = React.createContext<{
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   selected: Selected;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  view: View;
-  setView: React.Dispatch<React.SetStateAction<View>>;
+  showTracks: boolean; // OSM track-network overlay, drawn beneath the routes
+  setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -86,7 +83,7 @@ function Maps() {
     polylines: [],
     trip: null,
   });
-  const [view, setView] = React.useState<View>("routes");
+  const [showTracks, setShowTracks] = React.useState(true);
   const [zoom, setZoom] = React.useState(ZOOM);
   const zoomRef = React.useRef(ZOOM);
   const zoomTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -262,10 +259,10 @@ function Maps() {
   // sync polyline visibility with the route filter
   React.useEffect(() => {
     polylinesRef.current.forEach((polylines, routeId) => {
-      const visible = view === "routes" && !hiddenIds.has(routeId);
+      const visible = !hiddenIds.has(routeId);
       polylines.forEach((polyline) => polyline.setVisible(visible));
     });
-  }, [hiddenIds, view]);
+  }, [hiddenIds]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<
@@ -324,11 +321,11 @@ function Maps() {
           setHiddenIds,
           selected,
           setSelected,
-          view,
-          setView,
+          showTracks,
+          setShowTracks,
         }}
       >
-        {view === "routes" && <Filters />}
+        <Filters />
         <TrackLayout />
         <Navigation />
         <Information />
