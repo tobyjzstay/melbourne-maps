@@ -1,8 +1,13 @@
 import { LatLng, RouteResult } from "@/types/tramtracks";
 import React from "react";
+import { Panel } from "./components/Panel";
+import { PillButton } from "./components/PillButton";
+import { COLORS, STROKE } from "./constants";
+import { createCasedLine, createDomMarker } from "./lib/map";
 import { MapContext } from "./maps";
+import { getZIndex, ZIndexLayer } from "./util";
 
-const PIN_COLOR = ["#22c55e", "#ef4444"]; // A = green, B = red
+const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
 
 export function Navigation() {
   const { map } = React.useContext(MapContext);
@@ -55,22 +60,13 @@ export function Navigation() {
           return;
         }
         setResult(res);
-        const casing = new google.maps.Polyline({
-          map,
-          path: res.path,
-          strokeColor: "#ffffff",
-          strokeWeight: 9,
-          strokeOpacity: 0.9,
-          zIndex: 999_998,
+        pathRef.current = createCasedLine(map, res.path, {
+          color: COLORS.navRoute,
+          core: STROKE.navCore,
+          casing: STROKE.navCasing,
+          casingOpacity: STROKE.navCasingOpacity,
+          zIndex: getZIndex(0, ZIndexLayer.NAV_ROUTE),
         });
-        const core = new google.maps.Polyline({
-          map,
-          path: res.path,
-          strokeColor: "#22d3ee",
-          strokeWeight: 5,
-          zIndex: 999_999,
-        });
-        pathRef.current = [casing, core];
         const bounds = new google.maps.LatLngBounds();
         res.path.forEach((pt) => bounds.extend(pt));
         map.fitBounds(bounds, 80);
@@ -123,17 +119,17 @@ export function Navigation() {
         height: "24px",
         borderRadius: "9999px",
         background: PIN_COLOR[i] ?? PIN_COLOR[1],
-        border: "2px solid #ffffff",
-        color: "#ffffff",
+        border: `2px solid ${COLORS.white}`,
+        color: COLORS.white,
         font: "700 13px system-ui, sans-serif",
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
       } satisfies Partial<CSSStyleDeclaration>);
-      return new google.maps.marker.AdvancedMarkerElement({
+      return createDomMarker(
         map,
-        position: point,
-        content: pin,
-        zIndex: 1_000_000,
-      });
+        point,
+        pin,
+        getZIndex(0, ZIndexLayer.NAV_PIN),
+      );
     });
   }, [map, points]);
 
@@ -144,21 +140,19 @@ export function Navigation() {
   const fmtDur = (s: number) => `${Math.max(1, Math.round(s / 60))} min`;
 
   return (
-    <div className="absolute right-3 top-3 z-10 w-64 rounded-xl bg-zinc-900/90 text-zinc-100 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+    <Panel className="right-3 top-3 w-64">
       <div className="flex items-center justify-between gap-2 px-4 py-3">
         <h2 className="text-sm font-semibold">Tram navigation</h2>
-        <button
+        <PillButton
+          active={active}
           onClick={() => {
             const next = !active;
             setActive(next);
             if (!next) clearAll();
           }}
-          className={`rounded-md px-2 py-1 text-xs font-medium ${
-            active ? "bg-cyan-500 text-zinc-900" : "bg-white/10 hover:bg-white/20"
-          }`}
         >
           {active ? "On" : "Plan trip"}
-        </button>
+        </PillButton>
       </div>
 
       {active && (
@@ -192,15 +186,12 @@ export function Navigation() {
           )}
 
           {points.length > 0 && (
-            <button
-              onClick={clearAll}
-              className="mt-3 w-full rounded-md bg-white/10 px-2 py-1 text-xs hover:bg-white/20"
-            >
+            <PillButton onClick={clearAll} className="mt-3 w-full">
               Clear
-            </button>
+            </PillButton>
           )}
         </div>
       )}
-    </div>
+    </Panel>
   );
 }

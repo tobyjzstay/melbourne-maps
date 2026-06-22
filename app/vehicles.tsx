@@ -7,9 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { RouteIcon } from "./icon";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
-
-const MARKER_ANIMATION_DURATION = 1000;
-const STALE_DURATION = 90; // tram feed refreshes ~every 60s
+import { COLORS, STROKE, VEHICLES } from "./constants";
+import { routeNumber } from "./lib/routes";
 
 function resolveRoute(
   vehicle: VehiclePosition,
@@ -28,12 +27,6 @@ function resolveRoute(
 // gaps are visible in the console.
 const warnedRoutes = new Set<string>();
 
-function routeNumberFromId(routeId?: string): string {
-  if (!routeId) return "?";
-  const segment = routeId.split(":").filter(Boolean).pop() ?? "";
-  return (segment.split("-").pop() || "?").toUpperCase();
-}
-
 function warnUnknownRoute(vehicle: VehiclePosition) {
   const key = vehicle.trip?.route_id ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
   if (warnedRoutes.has(key)) return;
@@ -42,7 +35,7 @@ function warnUnknownRoute(vehicle: VehiclePosition) {
     "[vehicles] live tram with no matching GTFS route — rendering with fallback.",
     {
       route_id: vehicle.trip?.route_id ?? null,
-      route_number: routeNumberFromId(vehicle.trip?.route_id),
+      route_number: routeNumber(vehicle.trip?.route_id),
       trip_id: vehicle.trip?.trip_id ?? null,
       vehicle: vehicle.vehicle?.id ?? null,
     },
@@ -52,10 +45,10 @@ function warnUnknownRoute(vehicle: VehiclePosition) {
 function fallbackRoute(vehicle: VehiclePosition): Route {
   return {
     route_id: vehicle.trip?.route_id ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
-    route_short_name: routeNumberFromId(vehicle.trip?.route_id),
+    route_short_name: routeNumber(vehicle.trip?.route_id),
     route_type: RouteType.TRAM,
-    route_color: "9e9e9e", // neutral grey for unknown routes
-    route_text_color: "ffffff",
+    route_color: COLORS.unknownRoute, // neutral grey for unknown routes
+    route_text_color: COLORS.white,
   };
 }
 
@@ -111,7 +104,7 @@ export function Vehicles({
                 map,
                 path,
                 strokeColor: polylineColor,
-                strokeWeight: 6,
+                strokeWeight: STROKE.selected,
                 zIndex,
               });
               setSelected((prev) => {
@@ -169,7 +162,7 @@ function Marker({
       return;
 
     // Computed here (not during render) — Date.now() is impure.
-    const stale = Math.floor(Date.now() / 1000) - timestamp > STALE_DURATION;
+    const stale = Math.floor(Date.now() / 1000) - timestamp > VEHICLES.staleSeconds;
     const zIndex = getZIndex(
       parseInt(vehicleId) || 0,
       stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER,
@@ -297,7 +290,7 @@ function stepAnimationPosition(
   endBearing?: number,
 ) {
   const elapsed = timestamp - startTime;
-  const progress = Math.min(elapsed / MARKER_ANIMATION_DURATION, 1);
+  const progress = Math.min(elapsed / VEHICLES.animationMs, 1);
   const eased = easeInOutQuad(progress);
 
   const lat = startPosition.lat + (endPosition.lat - startPosition.lat) * eased;

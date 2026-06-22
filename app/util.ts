@@ -3,6 +3,7 @@ import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
 import tram from "./components/icons/tram";
+import { COLORS } from "./constants";
 
 const Z_INDEX_BUFFER = 10000;
 
@@ -10,26 +11,31 @@ export enum RouteType {
   TRAM = 0,
 }
 
+// Ordered low → high stacking; getZIndex turns a layer + id into a z-index, so
+// "tracks beneath routes beneath vehicles" is enforced here, not by magic numbers.
 export enum ZIndexLayer {
+  TRACK,
+  TRACK_SWITCH,
   POLYLINE,
   POLYLINE_SELECTED,
   STOP,
+  NAV_ROUTE,
   MARKER_STALE,
   MARKER,
+  NAV_PIN,
 }
 
-// Yarra Trams brand green, used when a route has no GTFS colour.
-const DEFAULT_TRAM_COLOR = "78BE20";
-
 export function getRouteColors(route: Route) {
-  const color = `#${route.route_color || DEFAULT_TRAM_COLOR}`;
-  const textColor = `#${route.route_text_color || "ffffff"}`;
+  const norm = (c?: string) =>
+    c ? (c.startsWith("#") ? c : `#${c}`) : undefined;
+  const color = norm(route.route_color) ?? COLORS.defaultTram;
+  const textColor = norm(route.route_text_color) ?? COLORS.white;
   return {
     backgroundColor: color,
     polylineColor: color,
-    strokeColor: "#ffffff",
+    strokeColor: COLORS.white,
     textColor,
-    typeColor: `#${DEFAULT_TRAM_COLOR}`,
+    typeColor: COLORS.defaultTram,
   };
 }
 

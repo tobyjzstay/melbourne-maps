@@ -1,5 +1,7 @@
 import React from "react";
+import { COLORS, STROKE } from "./constants";
 import { MapContext } from "./maps";
+import { getZIndex, ZIndexLayer } from "./util";
 
 type Layout = {
   ways: {
@@ -9,9 +11,6 @@ type Layout = {
   }[];
   switches: [number, number][];
 };
-
-const TWO_WAY = "#221f21"; // amber
-const ONE_WAY = "#221f21"; // sky
 
 export function TrackLayout() {
   const { map, showTracks, setShowTracks } = React.useContext(MapContext);
@@ -50,10 +49,10 @@ export function TrackLayout() {
               new google.maps.Polyline({
                 map,
                 path: way.coords.map(([lat, lng]) => ({ lat, lng })),
-                strokeColor: way.oneway ? ONE_WAY : TWO_WAY,
-                strokeWeight: 5,
+                strokeColor: COLORS.track,
+                strokeWeight: STROKE.track,
                 clickable: false,
-                zIndex: 50,
+                zIndex: getZIndex(0, ZIndexLayer.TRACK),
               }),
             );
           }
@@ -112,14 +111,14 @@ export function TrackLayout() {
               <span className="flex items-center gap-1">
                 <span
                   className="inline-block h-0.5 w-4 rounded"
-                  style={{ background: TWO_WAY }}
+                  style={{ background: COLORS.track }}
                 />
                 two-way
               </span>
               <span className="flex items-center gap-1">
                 <span
                   className="inline-block h-0.5 w-4 rounded"
-                  style={{ background: ONE_WAY }}
+                  style={{ background: COLORS.track }}
                 />
                 one-way
               </span>

@@ -1,21 +1,17 @@
-import { Route } from "@/types/routes";
 import React from "react";
+import { Panel } from "./components/Panel";
+import { PillButton } from "./components/PillButton";
 import { RouteIcon } from "./icon";
+import { compareRouteNumber } from "./lib/routes";
 import { MapContext } from "./maps";
-
-function byRouteNumber(a: Route, b: Route) {
-  const na = parseInt(a.route_short_name ?? "", 10);
-  const nb = parseInt(b.route_short_name ?? "", 10);
-  if (na !== nb) return (isNaN(na) ? Infinity : na) - (isNaN(nb) ? Infinity : nb);
-  return (a.route_short_name ?? "").localeCompare(b.route_short_name ?? "");
-}
 
 export function Filters() {
   const { map, routeMap, hiddenIds, setHiddenIds } =
     React.useContext(MapContext);
 
   const routes = React.useMemo(
-    () => (routeMap ? Array.from(routeMap.values()).sort(byRouteNumber) : []),
+    () =>
+      routeMap ? Array.from(routeMap.values()).sort(compareRouteNumber) : [],
     [routeMap],
   );
 
@@ -38,18 +34,15 @@ export function Filters() {
     );
 
   return (
-    <div className="absolute left-3 top-3 z-10 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden rounded-xl bg-zinc-900/90 text-zinc-100 shadow-2xl ring-1 ring-white/10 backdrop-blur">
+    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
       <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
         <div>
           <h1 className="text-sm font-semibold">Melbourne Trams</h1>
           <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
         </div>
-        <button
-          onClick={toggleAll}
-          className="rounded-md bg-white/10 px-2 py-1 text-xs font-medium hover:bg-white/20"
-        >
+        <PillButton onClick={toggleAll}>
           {allVisible ? "Hide all" : "Show all"}
-        </button>
+        </PillButton>
       </div>
       <ul className="flex-1 overflow-y-auto py-1">
         {routes.map((route) => {
@@ -75,6 +68,6 @@ export function Filters() {
           );
         })}
       </ul>
-    </div>
+    </Panel>
   );
 }

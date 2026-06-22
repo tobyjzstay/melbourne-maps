@@ -24,12 +24,14 @@ import {
   ZIndexLayer,
 } from "./util";
 import { Vehicles } from "./vehicles";
+import { MAP, STROKE, VEHICLES } from "./constants";
+import { createCasedLine } from "./lib/map";
 
-const CENTER = { lat: -37.8136, lng: 144.9631 }; // Melbourne CBD
-const ZOOM = 13;
-const UPDATE_INTERVAL = 5000; // GTFS-R tram feed refreshes ~every 60s
-const SIMPLIFY_TOLERANCE = 0.0001; // base simplify tolerance at ZOOM
-const ZOOM_DEBOUNCE = 350;
+const CENTER = MAP.center;
+const ZOOM: number = MAP.zoom;
+const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
+const SIMPLIFY_TOLERANCE = MAP.simplifyTolerance;
+const ZOOM_DEBOUNCE = MAP.zoomDebounceMs;
 
 export type Selected = {
   polylines: google.maps.Polyline[];
@@ -203,21 +205,12 @@ function Maps() {
       const bounds = new google.maps.LatLngBounds();
       path.forEach((point) => bounds.extend(point));
 
-      const stroke = new google.maps.Polyline({
-        map,
-        path: simplified,
-        strokeColor: "#ffffff",
-        strokeWeight: 5,
-        visible,
-        zIndex: zIndex - 1,
-      });
-      const fill = new google.maps.Polyline({
-        map,
-        path: simplified,
-        strokeColor: polylineColor,
-        strokeWeight: 3,
-        visible,
+      const [stroke, fill] = createCasedLine(map, simplified, {
+        color: polylineColor,
+        core: STROKE.routeCore,
+        casing: STROKE.routeCasing,
         zIndex,
+        visible,
       });
 
       const onClick = () => {
@@ -226,7 +219,7 @@ function Maps() {
           map,
           path,
           strokeColor: polylineColor,
-          strokeWeight: 6,
+          strokeWeight: STROKE.selected,
           zIndex: selectedZ,
         });
         setSelected((prev) => {
