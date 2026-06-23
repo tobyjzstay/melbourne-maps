@@ -20,9 +20,13 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
 
   const scale = SIZES[size];
 
+  const { route_short_name = "" } = route;
+
+  const nightRoute = ["19", "67", "75", "86", "96", "109"].includes(route_short_name);
+
   return (
     <div
-      className="font-normal inline-block relative shrink-0 text-center"
+      className="absolute relative inline-flex items-center font-normal mr-2 shrink-0"
       style={{
         backgroundColor,
         color: textColor,
@@ -30,12 +34,26 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
         fontSize: BASE.fontSize * scale,
         height: BASE.height * scale,
         width: BASE.width * scale,
+        justifyContent: nightRoute ? "left" : "center",
+        paddingLeft: nightRoute ? 15 - route_short_name.length * 4 + "px" : 0,
       }}
     >
-      {route.route_short_name}
-      {/* <span aria-hidden className="text-[22px]" style={{ fontFamily: "var(--font-yarra-trams)" }}>
-        {"\uE950"}
-      </span> */}
+      {route_short_name}
+      {nightRoute && (
+        <span
+          aria-hidden
+          className="absolute align-left top-0 align-left"
+          style={{
+            fontFamily: "var(--font-yarra-trams)",
+            fontSize: 22 * scale,
+            lineHeight: 18 * scale + "px",
+            right: (19 - route_short_name.length * 3) * scale,
+            width: 6 * scale,
+          }}
+        >
+          {"\uE950"}
+        </span>
+      )}
     </div>
   );
 }
