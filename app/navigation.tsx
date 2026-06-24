@@ -59,7 +59,7 @@ export function Navigation() {
           map,
           path: res.path,
           strokeColor: COLORS.navRoute,
-          strokeWeight: STROKE.navCore,
+          strokeWeight: STROKE.route,
           zIndex: getZIndex(0, ZIndexLayer.NAV_ROUTE),
         });
         const bounds = new google.maps.LatLngBounds();

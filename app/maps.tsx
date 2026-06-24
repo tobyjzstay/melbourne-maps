@@ -196,7 +196,6 @@ function Maps() {
       const shapes = shapesMap.get(shape_id)!;
 
       const path = toPath(shapes);
-      const simplified = simplifyPath(path, toleranceForZoom(zoomRef.current));
       const { polylineColor } = getRouteColors(route);
       const visible = getVisibility(route_id);
       const zIndex = getZIndex(index++, ZIndexLayer.POLYLINE);
@@ -206,9 +205,9 @@ function Maps() {
 
       const polyline = new google.maps.Polyline({
         map,
-        path: simplified,
+        path,
         strokeColor: polylineColor,
-        strokeWeight: STROKE.routeCore,
+        strokeWeight: STROKE.route,
         zIndex,
         visible,
       });
@@ -238,13 +237,13 @@ function Maps() {
   }, [map, routeMap, shapesMap, tripMap, getVisibility]);
 
   // re-simplify route lines whenever the (debounced) zoom level changes
-  React.useEffect(() => {
-    if (!map) return;
-    const tolerance = toleranceForZoom(zoom);
-    pathsRef.current.forEach((fullPath, polyline) => {
-      polyline.setPath(simplifyPath(fullPath, tolerance));
-    });
-  }, [map, zoom]);
+  // React.useEffect(() => {
+  //   if (!map) return;
+  //   const tolerance = toleranceForZoom(zoom);
+  //   pathsRef.current.forEach((fullPath, polyline) => {
+  //     polyline.setPath(simplifyPath(fullPath, tolerance));
+  //   });
+  // }, [map, zoom]);
 
   // sync polyline visibility with the route filter
   React.useEffect(() => {
