@@ -12,6 +12,7 @@
     "@react-google-maps/api": "^2.20.7",
     "gtfs-realtime-bindings": "^1.1.1",
     "jszip": "^3.10.1",
+    "lucide-react": "^1.21.0",
     "memory-cache": "^0.2.0",
     "next": "16.2.9",
     "react": "19.2.4",

@@ -1,4 +1,5 @@
 import { Direction } from "@/types/common";
+import { Accessibility, ThermometerSnowflake } from "lucide-react";
 import React from "react";
 import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
@@ -8,14 +9,18 @@ import { MapContext } from "./maps";
 
 export function Information() {
   const { map, routeMap, selected, setSelected } = React.useContext(MapContext);
-
-  if (!map || !selected.trip || !routeMap) return null;
-
   const { trip, vehicleId } = selected;
-  const route = routeMap.get(trip.route_id);
-  if (!route) return null;
 
-  const tram = vehicleId ? tramInfo(vehicleId) : null;
+  if (!map || !routeMap || !trip || !vehicleId) return null;
+
+  const { route_id, trip_headsign } = trip;
+
+  const route = routeMap.get(route_id);
+
+  if (!route) return null;
+  const { route_long_name } = route;
+
+  const { image, label, accessible, airConditioned } = tramInfo(vehicleId || "") || {};
 
   const clear = () =>
     setSelected((prev) => {
@@ -28,33 +33,24 @@ export function Information() {
       <div className="flex items-center gap-2">
         <RouteIcon route={route} size="lg" />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-md font-semibold">{trip.trip_headsign}</p>
-          {trip.trip_headsign && (
-            <p className="truncate text-xs">{route.route_long_name}</p>
-          )}
+          <p className="truncate text-md font-semibold">{trip_headsign}</p>
+          {trip_headsign && <p className="truncate text-xs">{route_long_name}</p>}
         </div>
         <IconButton onClick={clear} label="Clear selection">
           ✕
         </IconButton>
       </div>
-      <p className="text-xs">
-        {trip.direction_id === Direction.INBOUND ? "Inbound" : "Outbound"}
-      </p>
-      {vehicleId && (
-        <p className="text-xs">
-          Tram {vehicleId}
-          {tram && <span> · {tram.label}</span>}
-        </p>
-      )}
-
-      {tram && (
+      <p className="text-xs">{trip.direction_id === Direction.INBOUND ? "Inbound" : "Outbound"}</p>
+      <div className="flex gap-1">
+        {vehicleId && <p className="text-xs">Tram {vehicleId}</p>}
+        {label && <p className="text-xs">{label}</p>}
+        {accessible && <Accessibility className="size-4" />}
+        {airConditioned && <ThermometerSnowflake className="size-4" />}
+      </div>
+      {image && (
         <div className="flex w-fit items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={`/trams/${tram.image}.png`}
-            alt={`${tram.label} tram`}
-            className="block h-8"
-          />
+          <img src={`/trams/${image}.png`} alt={label} className="block h-8" />
         </div>
       )}
     </Panel>
