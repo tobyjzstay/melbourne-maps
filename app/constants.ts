@@ -11,7 +11,7 @@ export const MAP = {
 
 export const VEHICLES = {
   pollIntervalMs: 5000,
-  staleSeconds: 90, // tram feed refreshes ~every 60s
+  staleSeconds: 120, // tram feed refreshes ~every 60s
   animationMs: 1000,
 } as const;
 

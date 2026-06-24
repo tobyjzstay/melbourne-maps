@@ -48,10 +48,10 @@ export function Information() {
       )}
 
       {tram && (
-        <div className="flex w-fit items-center justify-center rounded-md bg-white p-2">
+        <div className="flex w-fit items-center justify-center">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={`/trams/${tram.image}.jpg`}
+            src={`/trams/${tram.image}.png`}
             alt={`${tram.label} tram`}
             className="block h-8"
           />

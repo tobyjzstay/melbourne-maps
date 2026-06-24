@@ -4,11 +4,11 @@ import { Trip } from "@/types/trips";
 import { VehiclePosition } from "@/types/vehiclepositions";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { COLORS, STROKE, VEHICLES } from "./constants";
 import { RouteIcon } from "./icon";
+import { routeNumber } from "./lib/routes";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
-import { COLORS, STROKE, VEHICLES } from "./constants";
-import { routeNumber } from "./lib/routes";
 
 function resolveRoute(
   vehicle: VehiclePosition,
@@ -184,7 +184,7 @@ function Marker({
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
-    markerContent.style.opacity = stale ? "0.5" : "1";
+    markerContent.style.filter = stale ? "grayscale(100%)" : "none";
 
     // if (bearing !== undefined) {
     //   let bearingElement = markerContent.querySelector(
@@ -240,7 +240,7 @@ const updateMarker = (
   const markerContent = marker.content as HTMLElement;
   marker.zIndex = zIndex;
   const prevVisible = markerContent.style.visibility === "visible";
-  markerContent.style.opacity = stale ? "0.5" : "1";
+  markerContent.style.filter = stale ? "grayscale(100%)" : "none";
   markerContent.style.visibility = visible ? "visible" : "hidden";
 
   if (!visible) return;
