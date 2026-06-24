@@ -4,7 +4,7 @@ import React from "react";
 import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
 import { RouteIcon } from "./icon";
-import { tramInfo } from "./lib/fleet";
+import { getVehicleFleet } from "./lib/fleet";
 import { MapContext } from "./maps";
 
 export function Information() {
@@ -20,7 +20,7 @@ export function Information() {
   if (!route) return null;
   const { route_long_name } = route;
 
-  const { image, label, accessible, airConditioned } = tramInfo(vehicleId || "") || {};
+  const { image, class: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
 
   const clear = () =>
     setSelected((prev) => {

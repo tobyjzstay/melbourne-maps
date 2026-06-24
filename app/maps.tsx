@@ -11,6 +11,7 @@ import {
 import { GoogleMap } from "@react-google-maps/api";
 import React from "react";
 import simplify from "simplify-js";
+import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { Navigation } from "./navigation";
@@ -24,8 +25,6 @@ import {
   ZIndexLayer,
 } from "./util";
 import { Vehicles } from "./vehicles";
-import { MAP, STROKE, VEHICLES } from "./constants";
-import { createCasedLine } from "./lib/map";
 
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom;
@@ -205,10 +204,11 @@ function Maps() {
       const bounds = new google.maps.LatLngBounds();
       path.forEach((point) => bounds.extend(point));
 
-      const [stroke, fill] = createCasedLine(map, simplified, {
-        color: polylineColor,
-        core: STROKE.routeCore,
-        casing: STROKE.routeCasing,
+      const polyline = new google.maps.Polyline({
+        map,
+        path: simplified,
+        strokeColor: polylineColor,
+        strokeWeight: STROKE.routeCore,
         zIndex,
         visible,
       });
@@ -223,19 +223,16 @@ function Maps() {
           zIndex: selectedZ,
         });
         setSelected((prev) => {
-          prev.polylines.forEach((polyline) => polyline.setMap(null));
+          prev.polylines.forEach((p) => p.setMap(null));
           return { polylines: [highlight], trip };
         });
         map.fitBounds(bounds);
       };
-      [fill, stroke].forEach((polyline) =>
-        polyline.addListener("click", onClick),
-      );
+      polyline.addListener("click", onClick);
 
-      pathsRef.current.set(fill, path);
-      pathsRef.current.set(stroke, path);
+      pathsRef.current.set(polyline, path);
       const list = polylinesRef.current.get(route_id) ?? [];
-      list.push(fill, stroke);
+      list.push(polyline);
       polylinesRef.current.set(route_id, list);
     });
   }, [map, routeMap, shapesMap, tripMap, getVisibility]);

@@ -31,11 +31,8 @@ export const COLORS = {
 /** Polyline stroke widths (px) + opacities. */
 export const STROKE = {
   routeCore: 3,
-  routeCasing: 5,
   selected: 6,
   track: 5,
   trackOpacity: 0.9,
   navCore: 5,
-  navCasing: 9,
-  navCasingOpacity: 0.9,
 } as const;

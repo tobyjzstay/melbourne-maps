@@ -3,7 +3,6 @@ import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { COLORS, STROKE } from "./constants";
-import { createCasedLine, createDomMarker } from "./lib/map";
 import { MapContext } from "./maps";
 import { getZIndex, ZIndexLayer } from "./util";
 
@@ -22,14 +21,12 @@ export function Navigation() {
     pointsRef.current = points;
   }, [points]);
 
-  const markersRef = React.useRef<google.maps.marker.AdvancedMarkerElement[]>(
-    [],
-  );
-  const pathRef = React.useRef<google.maps.Polyline[]>([]);
+  const markersRef = React.useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
+  const pathRef = React.useRef<google.maps.Polyline>(null);
 
   const clearPath = React.useCallback(() => {
-    pathRef.current.forEach((line) => line.setMap(null));
-    pathRef.current = [];
+    pathRef.current?.setMap(null);
+    pathRef.current = null;
   }, []);
 
   const clearAll = React.useCallback(() => {
@@ -49,9 +46,7 @@ export function Navigation() {
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(
-          `/api/tramroute?from=${a.lat},${a.lng}&to=${b.lat},${b.lng}`,
-        );
+        const response = await fetch(`/api/tramroute?from=${a.lat},${a.lng}&to=${b.lat},${b.lng}`);
         const res: RouteResult = await response.json();
         clearPath();
         if (!res.found || !res.path.length) {
@@ -60,11 +55,11 @@ export function Navigation() {
           return;
         }
         setResult(res);
-        pathRef.current = createCasedLine(map, res.path, {
-          color: COLORS.navRoute,
-          core: STROKE.navCore,
-          casing: STROKE.navCasing,
-          casingOpacity: STROKE.navCasingOpacity,
+        pathRef.current = new google.maps.Polyline({
+          map,
+          path: res.path,
+          strokeColor: COLORS.navRoute,
+          strokeWeight: STROKE.navCore,
           zIndex: getZIndex(0, ZIndexLayer.NAV_ROUTE),
         });
         const bounds = new google.maps.LatLngBounds();
@@ -82,25 +77,22 @@ export function Navigation() {
   // Map clicks set A, then B (which routes), then start over.
   React.useEffect(() => {
     if (!map || !active) return;
-    const listener = map.addListener(
-      "click",
-      (event: google.maps.MapMouseEvent) => {
-        if (!event.latLng) return;
-        const ll = { lat: event.latLng.lat(), lng: event.latLng.lng() };
-        const prev = pointsRef.current;
-        let next: LatLng[];
-        if (prev.length >= 2) {
-          clearPath();
-          setResult(null);
-          setError(null);
-          next = [ll];
-        } else {
-          next = [...prev, ll];
-        }
-        setPoints(next);
-        if (next.length === 2) runRoute(next[0], next[1]);
-      },
-    );
+    const listener = map.addListener("click", (event: google.maps.MapMouseEvent) => {
+      if (!event.latLng) return;
+      const ll = { lat: event.latLng.lat(), lng: event.latLng.lng() };
+      const prev = pointsRef.current;
+      let next: LatLng[];
+      if (prev.length >= 2) {
+        clearPath();
+        setResult(null);
+        setError(null);
+        next = [ll];
+      } else {
+        next = [...prev, ll];
+      }
+      setPoints(next);
+      if (next.length === 2) runRoute(next[0], next[1]);
+    });
     return () => listener.remove();
   }, [map, active, clearPath, runRoute]);
 
@@ -124,19 +116,18 @@ export function Navigation() {
         font: "700 13px system-ui, sans-serif",
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
       } satisfies Partial<CSSStyleDeclaration>);
-      return createDomMarker(
+      return new google.maps.marker.AdvancedMarkerElement({
         map,
-        point,
-        pin,
-        getZIndex(0, ZIndexLayer.NAV_PIN),
-      );
+        position: point,
+        content: pin,
+        zIndex: getZIndex(0, ZIndexLayer.NAV_PIN),
+      });
     });
   }, [map, points]);
 
   if (!map) return null;
 
-  const fmtDist = (m: number) =>
-    m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+  const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
   const fmtDur = (s: number) => `${Math.max(1, Math.round(s / 60))} min`;
 
   return (
@@ -171,15 +162,11 @@ export function Navigation() {
           {result && (
             <div className="mt-3 flex items-center gap-4 border-t border-white/10 pt-3">
               <div>
-                <div className="text-base font-semibold text-cyan-300">
-                  {fmtDist(result.distance_m)}
-                </div>
+                <div className="text-base font-semibold text-cyan-300">{fmtDist(result.distance_m)}</div>
                 <div className="text-zinc-500">on-track distance</div>
               </div>
               <div>
-                <div className="text-base font-semibold">
-                  ~{fmtDur(result.duration_s)}
-                </div>
+                <div className="text-base font-semibold">~{fmtDur(result.duration_s)}</div>
                 <div className="text-zinc-500">est. running time</div>
               </div>
             </div>
