@@ -24,7 +24,7 @@ const ZOOM_DEBOUNCE = MAP.zoomDebounceMs;
 
 // Debug: shift each route by routeIndex * this many degrees north so deduped
 // segment gaps are visible as breaks in the staggered lines. Set to 0 to disable.
-const DEBUG_SEG_OFFSET = 0;
+const DEBUG_SEG_OFFSET = 0.0000001;
 
 export type Selected = {
   polylines: google.maps.Polyline[];
@@ -86,19 +86,26 @@ function segmentKey(a: { lat: number; lng: number }, b: { lat: number; lng: numb
 // Split path into runs of consecutive unseen segments, marking each as seen.
 function novelRuns(path: { lat: number; lng: number }[], seen: Set<string>): { lat: number; lng: number }[][] {
   const runs: { lat: number; lng: number }[][] = [];
-  let current: { lat: number; lng: number }[] = [];
+
+  let runStart = -1;
+
   for (let i = 0; i < path.length - 1; i++) {
     const key = segmentKey(path[i], path[i + 1]);
     if (!seen.has(key)) {
-      if (!current.length) current.push(path[i]);
-      current.push(path[i + 1]);
+      if (runStart === -1) runStart = i;
       seen.add(key);
-    } else {
-      if (current.length > 1) runs.push(current);
-      current = [];
+    } else if (runStart !== -1) {
+      const start = Math.max(0, runStart - 1); // leading padding point
+      const end = Math.min(path.length - 1, i + 1); // trailing padding point
+      runs.push(path.slice(start, end + 1));
+      runStart = -1;
     }
   }
-  if (current.length > 1) runs.push(current);
+  if (runStart !== -1) {
+    const start = Math.max(0, runStart - 1);
+    runs.push(path.slice(start));
+  }
+
   return runs;
 }
 
@@ -178,27 +185,14 @@ function Maps() {
     if (!map || !routeMap || !shapesMap || !tripMap) return;
     if (polylinesRef.current.size > 0) return;
 
-    // Trams have ~1700 shape_ids (mostly schedule-version duplicates of the
-    // same line). Draw one representative — the longest — per route+direction.
-    const chosen = new Map<string, { shape_id: string; trip: Trip; route: Route; points: number }>();
-    tripMap.forEach((trip) => {
-      const { route_id, shape_id, direction_id } = trip;
+    const drawnByRoute = new Map<string, Set<string>>();
+    let index = 0;
+    tripMap.forEach((trip,) => {
+      const { route_id, shape_id } = trip;
       if (!shape_id) return;
       const route = routeMap.get(route_id);
-      const shapes = shapesMap.get(shape_id);
-      if (!route || !shapes) return;
-      const key = `${route_id}:${direction_id ?? 0}`;
-      const existing = chosen.get(key);
-      if (!existing || shapes.length > existing.points)
-        chosen.set(key, { shape_id, trip, route, points: shapes.length });
-    });
-
-    const drawnSegments = new Set<string>();
-    let index = 0;
-    chosen.forEach(({ shape_id, trip, route }) => {
-      const { route_id } = route;
       const shapes = shapesMap.get(shape_id)!;
-
+      if (!route || !shapes) return;
       const path = toPath(shapes);
       const { polylineColor } = getRouteColors(route);
       const visible = getVisibility(route_id);
@@ -226,10 +220,11 @@ function Maps() {
         map.fitBounds(bounds);
       };
 
-      // Draw only segments not already drawn by an earlier route. Segments
-      // shared with a higher-z-index route are invisible anyway, so skipping
-      // them saves draw calls without any visual change.
-      const runs = novelRuns(path, drawnSegments);
+      // Skip segments this same route already drew (e.g. a shape that doubles
+      // back on itself), but let different routes each draw their full path.
+      let routeSegs = drawnByRoute.get(route_id);
+      if (!routeSegs) drawnByRoute.set(route_id, routeSegs = new Set<string>());
+      const runs = novelRuns(path, routeSegs);
       const list = polylinesRef.current.get(route_id) ?? [];
       for (const run of runs) {
         const shiftedRun = latShift

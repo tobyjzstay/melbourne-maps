@@ -5,7 +5,7 @@ import { Trip } from "@/types/trips";
 import tram from "./components/icons/tram";
 import { COLORS } from "./constants";
 
-const Z_INDEX_BUFFER = 10000;
+const Z_INDEX_BUFFER = 50000;
 
 export enum RouteType {
   TRAM = 0,
