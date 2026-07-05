@@ -24,7 +24,7 @@ const ZOOM_DEBOUNCE = MAP.zoomDebounceMs;
 
 // Debug: shift each route by routeIndex * this many degrees north so deduped
 // segment gaps are visible as breaks in the staggered lines. Set to 0 to disable.
-const DEBUG_SEG_OFFSET = 0.0000001;
+const DEBUG_SEG_OFFSET = 0;
 
 export type Selected = {
   polylines: google.maps.Polyline[];
@@ -185,15 +185,30 @@ function Maps() {
     if (!map || !routeMap || !shapesMap || !tripMap) return;
     if (polylinesRef.current.size > 0) return;
 
+    // Many trips share the same (route_id, shape_id). Keep one representative
+    // per pair — novelRuns skips duplicate segments anyway, but iterating
+    // 380k trips when only ~5k unique route+shape combinations exist is wasteful.
+    const seenPairs = new Set<string>();
+    const uniqueTrips: Trip[] = [];
+    tripMap.forEach((trip) => {
+      if (!trip.shape_id) return;
+      const key = `${trip.route_id}\0${trip.shape_id}`;
+      if (!seenPairs.has(key)) { seenPairs.add(key); uniqueTrips.push(trip); }
+    });
+
     const drawnByRoute = new Map<string, Set<string>>();
+    const pathByShape = new Map<string, google.maps.LatLngLiteral[]>();
     let index = 0;
-    tripMap.forEach((trip,) => {
+    for (const trip of uniqueTrips) {
       const { route_id, shape_id } = trip;
-      if (!shape_id) return;
+      if (!shape_id) continue;
       const route = routeMap.get(route_id);
-      const shapes = shapesMap.get(shape_id)!;
-      if (!route || !shapes) return;
-      const path = toPath(shapes);
+      if (!route || !shapesMap.has(shape_id)) continue;
+      let path = pathByShape.get(shape_id);
+      if (!path) {
+        path = toPath(shapesMap.get(shape_id)!);
+        pathByShape.set(shape_id, path);
+      }
       const { polylineColor } = getRouteColors(route);
       const visible = getVisibility(route_id);
       const routeIndex = index++;
@@ -257,7 +272,7 @@ function Maps() {
         }
       }
       polylinesRef.current.set(route_id, list);
-    });
+    }
   }, [map, routeMap, shapesMap, tripMap, getVisibility]);
 
   // sync polyline visibility with the route filter

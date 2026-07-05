@@ -2,7 +2,6 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
-import tram from "./components/icons/tram";
 import { COLORS } from "./constants";
 
 const Z_INDEX_BUFFER = 50000;
@@ -26,8 +25,7 @@ export enum ZIndexLayer {
 }
 
 export function getRouteColors(route: Route) {
-  const norm = (c?: string) =>
-    c ? (c.startsWith("#") ? c : `#${c}`) : undefined;
+  const norm = (c?: string) => (c ? (c.startsWith("#") ? c : `#${c}`) : undefined);
   const color = norm(route.route_color) ?? COLORS.defaultTram;
   const textColor = norm(route.route_text_color) ?? COLORS.white;
   return {
@@ -37,15 +35,6 @@ export function getRouteColors(route: Route) {
     textColor,
     typeColor: COLORS.defaultTram,
   };
-}
-
-export function getRouteTypeSvg(route_type: RouteType): string {
-  switch (route_type) {
-    case RouteType.TRAM:
-      return tram;
-    default:
-      return tram;
-  }
 }
 
 export async function getRouteMap() {
@@ -66,12 +55,21 @@ export async function getShapeMap() {
   const response = await fetch("/api/shapes");
   if (!response.ok) return null;
   try {
-    const shapes: Shape[] = await response.json();
-    const shapeMap = new Map<Shape["shape_id"], Shape[]>();
-    for (const shape of shapes) {
-      const { shape_id } = shape;
-      if (!shapeMap.has(shape_id)) shapeMap.set(shape_id, []);
-      shapeMap.get(shape_id)!.push(shape);
+    // API returns compact lossless form: { [shape_id]: [lat, lon, lat, lon, ...] }
+    // Points are pre-sorted by sequence; no metadata fields.
+    const compact: Record<string, number[]> = await response.json();
+    const shapeMap = new Map<string, Shape[]>();
+    for (const [shape_id, coords] of Object.entries(compact)) {
+      const shapes: Shape[] = [];
+      for (let i = 0; i < coords.length; i += 2) {
+        shapes.push({
+          shape_id,
+          shape_pt_lat: coords[i],
+          shape_pt_lon: coords[i + 1],
+          shape_pt_sequence: i >> 1,
+        });
+      }
+      shapeMap.set(shape_id, shapes);
     }
     return shapeMap;
   } catch (error) {

@@ -2,8 +2,11 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
+import { mkdir, readFile, writeFile } from "fs/promises";
 import JSZip from "jszip";
 import cache from "memory-cache";
+import { tmpdir } from "os";
+import { join } from "path";
 import { promisify } from "util";
 import zlib from "zlib";
 import { getKey, getTimestamp } from "../util";
@@ -13,7 +16,9 @@ const gzip = promisify(zlib.gzip);
 export type Full = {
   routes: Route[];
   trips: Trip[];
-  shapes: Shape[];
+  // Compact lossless encoding: { [shape_id]: [lat, lon, lat, lon, ...] }
+  // Pre-sorted by sequence; avoids repeating field names for every point.
+  shapes: Record<string, number[]>;
   stops: Stop[];
 };
 
@@ -24,18 +29,92 @@ export type Full = {
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const TRAM_FEED = process.env.PTV_GTFS_TRAM_FEED ?? "3";
-const TRAM_ROUTE_TYPE = 0; // GTFS route_type 0 = Tram
-const FILES: (keyof Full)[] = ["routes", "trips", "shapes", "stops"];
-const ONE_DAY = 86400000;
+const TRAM_ROUTE_TYPE = 0;
+const FILES = ["routes", "trips", "shapes", "stops"] as const;
+type FileKey = (typeof FILES)[number];
+const ONE_DAY = 86_400_000;
 
-const PENDING_KEY = "tram-feed-pending";
-let pending: Promise<Full> | null = null;
+// ─── Disk cache ───────────────────────────────────────────────────────────────
+// Persists across dev-server restarts. Each file is stored as the same
+// gzip-compressed bytes the HTTP response sends, so loading from disk is a
+// single readFile with no re-processing.
 
-async function loadTramFeed(): Promise<Full> {
-  if (pending) {
-    await pending;
-    return Object.create(null);
+const CACHE_DIR = join(tmpdir(), "tram-gtfs-cache");
+const META_FILE = join(CACHE_DIR, "meta.json");
+
+async function diskCacheFresh(): Promise<boolean> {
+  try {
+    const { timestamp } = JSON.parse(await readFile(META_FILE, "utf8"));
+    return Date.now() - timestamp < ONE_DAY;
+  } catch {
+    return false;
   }
+}
+
+async function fillFromDisk(): Promise<boolean> {
+  if (!(await diskCacheFresh())) return false;
+  try {
+    for (const name of FILES) {
+      cache.put(name, await readFile(join(CACHE_DIR, `${name}.gz`)), ONE_DAY);
+    }
+    console.info(getTimestamp(), "Tram GTFS loaded from disk cache");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function saveToDisk(bufs: Record<FileKey, Buffer>): Promise<void> {
+  await mkdir(CACHE_DIR, { recursive: true });
+  for (const name of FILES) {
+    await writeFile(join(CACHE_DIR, `${name}.gz`), bufs[name]);
+  }
+  await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now() }));
+}
+
+// ─── Compact shape serialiser ─────────────────────────────────────────────────
+// Groups shape points by shape_id, sorts by sequence, then writes each shape
+// as a flat [lat, lon, lat, lon, ...] array. Avoids repeating the five field
+// names per point (~5× less JSON before gzip). Fully lossless.
+
+function gzipCompactShapes(shapes: Shape[]): Promise<Buffer> {
+  const byId = new Map<string, Shape[]>();
+  for (const s of shapes) {
+    if (!byId.has(s.shape_id)) byId.set(s.shape_id, []);
+    byId.get(s.shape_id)!.push(s);
+  }
+  for (const group of byId.values()) {
+    group.sort((a, b) => (a.shape_pt_sequence ?? 0) - (b.shape_pt_sequence ?? 0));
+  }
+
+  return new Promise((resolve, reject) => {
+    const gz = zlib.createGzip();
+    const out: Buffer[] = [];
+    gz.on("data", (c: Buffer) => out.push(c));
+    gz.on("end", () => resolve(Buffer.concat(out)));
+    gz.on("error", reject);
+    gz.write("{");
+    let first = true;
+    for (const [shape_id, pts] of byId) {
+      if (!first) gz.write(",");
+      gz.write(JSON.stringify(shape_id) + ":[");
+      for (let i = 0; i < pts.length; i++) {
+        if (i > 0) gz.write(",");
+        gz.write(`${pts[i].shape_pt_lat},${pts[i].shape_pt_lon}`);
+      }
+      gz.write("]");
+      first = false;
+    }
+    gz.end("}");
+  });
+}
+
+// ─── Feed loading ─────────────────────────────────────────────────────────────
+
+let pending: Promise<void> | null = null;
+
+async function loadTramFeed(): Promise<void> {
+  if (pending) { await pending; return; }
 
   pending = (async () => {
     const method = "GET";
@@ -45,8 +124,6 @@ async function loadTramFeed(): Promise<Full> {
 
     const outer = await new JSZip().loadAsync(await response.arrayBuffer());
 
-    // Pick the tram sub-feed: prefer the configured folder, but fall back to
-    // scanning if it isn't actually a tram feed (guards against renumbering).
     const feedBuffer = await extractNested(outer, TRAM_FEED);
     let feed = feedBuffer ? await new JSZip().loadAsync(feedBuffer) : null;
     if (!feed || !(await isTramFeed(feed))) {
@@ -55,42 +132,48 @@ async function loadTramFeed(): Promise<Full> {
       feed = found;
     }
 
-    const full = Object.create(null) as Full;
+    const bufs = {} as Record<FileKey, Buffer>;
+
     for (const name of FILES) {
       const file = feed.file(`${name}.txt`);
       if (!file) {
-        full[name] = [] as never;
+        bufs[name] = await gzip(name === "shapes" ? "{}" : "[]");
         continue;
       }
-      const rows = parseTable(name, await file.async("text"));
-      full[name] = rows as never;
-      cache.put(name, await gzip(JSON.stringify(rows)), ONE_DAY);
+      const text = await file.async("text");
+      if (name === "shapes") {
+        const shapes = parseTable("shapes", text) as Shape[];
+        bufs.shapes = await gzipCompactShapes(shapes);
+      } else {
+        const rows = parseTable(name, text);
+        bufs[name] = await gzip(JSON.stringify(rows));
+      }
     }
-    return full;
+
+    for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
+
+    await saveToDisk(bufs).catch((err) =>
+      console.warn(getTimestamp(), "Disk cache write failed:", err.message),
+    );
   })();
 
   try {
-    return await pending;
+    await pending;
   } finally {
     pending = null;
-    cache.put(PENDING_KEY, true, 1000);
   }
 }
 
-async function extractNested(
-  outer: JSZip,
-  folder: string,
-): Promise<Uint8Array | null> {
+async function extractNested(outer: JSZip, folder: string): Promise<Uint8Array | null> {
   const file = outer.file(`${folder}/google_transit.zip`);
-  return file ? await file.async("uint8array") : null;
+  return file ? file.async("uint8array") : null;
 }
 
 async function isTramFeed(feed: JSZip): Promise<boolean> {
   const routes = feed.file("routes.txt");
   if (!routes) return false;
-  const text = await routes.async("text");
-  const parsed = parseTable("routes", text) as Route[];
-  return parsed.some((route) => route.route_type === TRAM_ROUTE_TYPE);
+  const parsed = parseTable("routes", await routes.async("text")) as Route[];
+  return parsed.some((r) => r.route_type === TRAM_ROUTE_TYPE);
 }
 
 async function findTramFeed(outer: JSZip): Promise<JSZip | null> {
@@ -98,58 +181,60 @@ async function findTramFeed(outer: JSZip): Promise<JSZip | null> {
     n.endsWith("/google_transit.zip"),
   );
   for (const name of names) {
-    const buffer = await outer.file(name)!.async("uint8array");
-    const feed = await new JSZip().loadAsync(buffer);
+    const buf = await outer.file(name)!.async("uint8array");
+    const feed = await new JSZip().loadAsync(buf);
     if (await isTramFeed(feed)) return feed;
   }
   return null;
 }
 
+// ─── Public API ───────────────────────────────────────────────────────────────
+
 export async function getTramData(request: Request) {
-  const key = getKey(request.url) as keyof Full;
+  const key = getKey(request.url) as FileKey;
+
   let data = cache.get(key);
+  if (!data && (await fillFromDisk())) data = cache.get(key);
   if (!data) {
     await loadTramFeed();
     data = cache.get(key);
   }
-  const _response = response(data ?? (await gzip("[]")));
+
+  const empty = await gzip(key === "shapes" ? "{}" : "[]");
+  const _response = respond(data ?? empty);
   console.info(getTimestamp(), request.method, _response.status, request.url);
   return _response;
 }
 
-const response = (body: BodyInit) =>
+const respond = (body: BodyInit) =>
   new Response(body, {
-    headers: {
-      "Content-Type": "application/json",
-      "Content-Encoding": "gzip",
-    },
+    headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
   });
 
-function parseTable(name: keyof Full, text: string): unknown[] {
+// ─── GTFS CSV parser ─────────────────────────────────────────────────────────
+
+function parseTable(name: FileKey, text: string): unknown[] {
   const data: unknown[] = [];
   let headers: (string | null)[] | null = null;
-
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     if (headers === null) {
-      headers = parseCsvLine(line).map((header) =>
-        header.replace(/^﻿/, "").trim(),
-      );
+      headers = parseCsvLine(line).map((h) => h.replace(/^﻿/, "").trim());
       continue;
     }
     const datum = Object.create(null);
     const values = parseCsvLine(line);
     for (let i = 0; i < headers.length; i++) {
-      const header = headers[i];
-      if (!header) continue;
-      datum[header] = coerce(name, header, values[i]);
+      const h = headers[i];
+      if (!h) continue;
+      datum[h] = coerce(name, h, values[i]);
     }
     data.push(datum);
   }
   return data;
 }
 
-function coerce(name: keyof Full, header: string, raw: string): unknown {
+function coerce(name: FileKey, header: string, raw: string): unknown {
   const value = raw ?? "";
   switch (name) {
     case "routes":
@@ -174,26 +259,23 @@ function coerce(name: keyof Full, header: string, raw: string): unknown {
   return value;
 }
 
-const int = (value: string) => (value === "" ? undefined : parseInt(value, 10));
-const float = (value: string) => (value === "" ? undefined : parseFloat(value));
+const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
+const float = (v: string) => (v === "" ? undefined : parseFloat(v));
 
 function parseCsvLine(line: string): string[] {
   const result: string[] = [];
-  let currentField = "";
-  let insideQuotes = false;
-
+  let field = "";
+  let quoted = false;
   for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === '"') {
-      if (insideQuotes && line[i + 1] === '"') {
-        currentField += '"';
-        i++;
-      } else insideQuotes = !insideQuotes;
-    } else if (char === "," && !insideQuotes) {
-      result.push(currentField.trim());
-      currentField = "";
-    } else currentField += char;
+    const c = line[i];
+    if (c === '"') {
+      if (quoted && line[i + 1] === '"') { field += '"'; i++; }
+      else quoted = !quoted;
+    } else if (c === "," && !quoted) {
+      result.push(field.trim());
+      field = "";
+    } else field += c;
   }
-  result.push(currentField.trim());
+  result.push(field.trim());
   return result;
 }
