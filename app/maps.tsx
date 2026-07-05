@@ -3,6 +3,7 @@
 
 import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
+import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
 import { VehiclePosition, VehiclePositions } from "@/types/vehiclepositions";
 import { GoogleMap } from "@react-google-maps/api";
@@ -13,7 +14,7 @@ import { Filters } from "./filters";
 import { Information } from "./information";
 import { Navigation } from "./navigation";
 import { TrackLayout } from "./tracklayout";
-import { getRouteColors, getRouteMap, getShapeMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
+import { getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
 const CENTER = MAP.center;
@@ -37,6 +38,7 @@ export const MapContext = React.createContext<{
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
   tripMap: Map<string, Trip> | null;
+  stopMap: Map<string, Stop> | null;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -167,12 +169,14 @@ function Maps() {
   const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(null);
   const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(null);
   const [tripMap, setTripMap] = React.useState<Map<string, Trip> | null>(null);
+  const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
 
   React.useEffect(() => {
-    Promise.all([getRouteMap(), getShapeMap(), getTripMap()]).then(([routes, shapes, trips]) => {
+    Promise.all([getRouteMap(), getShapeMap(), getTripMap(), getStopMap()]).then(([routes, shapes, trips, stops]) => {
       setRouteMap(routes);
       setShapesMap(shapes);
       setTripMap(trips);
+      setStopMap(stops);
     });
   }, []);
 
@@ -331,6 +335,7 @@ function Maps() {
           routeMap,
           shapesMap,
           tripMap,
+          stopMap,
           hiddenIds,
           getVisibility,
           setHiddenIds,

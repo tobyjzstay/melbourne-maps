@@ -1,12 +1,98 @@
+import { Direction } from "@/types/common";
+import { Route } from "@/types/routes";
+import { Shape } from "@/types/shapes";
+import { Stop } from "@/types/stops";
+import { Trip } from "@/types/trips";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
+import { STROKE } from "./constants";
 import { RouteIcon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
 import { MapContext } from "./maps";
+import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
+
+type RouteVariant = {
+  direction: Direction;
+  headsign: string;
+  label: string;
+  trip: Trip;
+};
+
+// Fingerprint using start, mid, end coords + point count.
+// Catches PTV's habit of re-issuing identical shapes under new shape_ids
+// each service period (vpt-32 → vpt-45 etc.) while being robust to
+// genuinely different shapes that share the same start/end.
+function shapeFingerprint(coords: Shape[]): string {
+  const n = coords.length;
+  if (n === 0) return "";
+  const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+  const mid = sorted[Math.floor(n / 2)];
+  return [
+    sorted[0].shape_pt_lat, sorted[0].shape_pt_lon,
+    mid.shape_pt_lat, mid.shape_pt_lon,
+    sorted[n - 1].shape_pt_lat, sorted[n - 1].shape_pt_lon,
+    n,
+  ].join("|");
+}
+
+function nearestStopName(lat: number, lon: number, stopMap: Map<string, Stop>): string {
+  let best = Infinity;
+  let name = "";
+  for (const stop of stopMap.values()) {
+    if (stop.stop_lat == null || stop.stop_lon == null) continue;
+    const d = (stop.stop_lat - lat) ** 2 + (stop.stop_lon - lon) ** 2;
+    if (d < best) {
+      best = d;
+      name = stop.stop_name ?? stop.stop_id;
+    }
+  }
+  return name;
+}
+
+function buildVariants(
+  routeId: string,
+  tripMap: Map<string, Trip>,
+  shapesMap: Map<string, Shape[]>,
+  stopMap: Map<string, Stop> | null,
+): RouteVariant[] {
+  const seenContent = new Set<string>();
+  const variants: RouteVariant[] = [];
+
+  for (const trip of tripMap.values()) {
+    if (trip.route_id !== routeId || !trip.shape_id) continue;
+    const coords = shapesMap.get(trip.shape_id);
+    if (!coords) continue;
+    const fp = shapeFingerprint(coords);
+    if (seenContent.has(fp)) continue;
+    seenContent.add(fp);
+
+    const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+    const headsign = trip.trip_headsign ?? trip.shape_id;
+    let label = headsign;
+    if (stopMap && sorted.length > 0) {
+      const s = sorted[0];
+      const e = sorted[sorted.length - 1];
+      const startStop = nearestStopName(s.shape_pt_lat, s.shape_pt_lon, stopMap);
+      const endStop = nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap);
+      if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
+    }
+
+    variants.push({
+      direction: trip.direction_id ?? Direction.OUTBOUND,
+      headsign,
+      label,
+      trip,
+    });
+  }
+
+  variants.sort((a, b) => a.direction - b.direction || a.label.localeCompare(b.label));
+  return variants;
+}
 
 export function Filters() {
-  const { map, routeMap, hiddenIds, setHiddenIds } =
+  const { map, routeMap, tripMap, shapesMap, stopMap, hiddenIds, setHiddenIds, setSelected } =
     React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -15,11 +101,21 @@ export function Filters() {
     [routeMap],
   );
 
+  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
+
+  const variantsByRoute = React.useMemo(() => {
+    if (!tripMap || !shapesMap) return new Map<string, RouteVariant[]>();
+    const m = new Map<string, RouteVariant[]>();
+    for (const route of routes) {
+      m.set(route.route_id, buildVariants(route.route_id, tripMap, shapesMap, stopMap));
+    }
+    return m;
+  }, [routes, tripMap, shapesMap, stopMap]);
+
   if (!map || routes.length === 0) return null;
 
   const allVisible = routes.every((route) => !hiddenIds.has(route.route_id));
 
-  // hiddenIds holds the routes to hide; toggling membership flips visibility.
   const toggle = (routeId: string) =>
     setHiddenIds((prev) => {
       const next = new Set(prev);
@@ -32,6 +128,41 @@ export function Filters() {
     setHiddenIds(
       allVisible ? new Set(routes.map((route) => route.route_id)) : new Set(),
     );
+
+  const toggleExpanded = (routeId: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(routeId)) next.delete(routeId);
+      else next.add(routeId);
+      return next;
+    });
+
+  const selectVariant = (variant: RouteVariant, route: Route) => {
+    if (!map || !shapesMap) return;
+    const { shape_id } = variant.trip;
+    if (!shape_id) return;
+    const shapes = shapesMap.get(shape_id);
+    if (!shapes) return;
+    const path = shapes
+      .slice()
+      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
+      .map((s) => ({ lat: s.shape_pt_lat, lng: s.shape_pt_lon }));
+    const { polylineColor } = getRouteColors(route);
+    const highlight = new google.maps.Polyline({
+      map,
+      path,
+      strokeColor: polylineColor,
+      strokeWeight: STROKE.selected,
+      zIndex: getZIndex(0, ZIndexLayer.POLYLINE_SELECTED),
+    });
+    const bounds = new google.maps.LatLngBounds();
+    path.forEach((pt) => bounds.extend(pt));
+    setSelected((prev) => {
+      prev.polylines.forEach((p) => p.setMap(null));
+      return { polylines: [highlight], trip: variant.trip };
+    });
+    map.fitBounds(bounds);
+  };
 
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
@@ -47,23 +178,69 @@ export function Filters() {
       <ul className="flex-1 overflow-y-auto py-1">
         {routes.map((route) => {
           const checked = !hiddenIds.has(route.route_id);
+          const expanded = expandedIds.has(route.route_id);
+          const variants = variantsByRoute.get(route.route_id) ?? [];
+          const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND);
+          const inbound = variants.filter((v) => v.direction === Direction.INBOUND);
+
           return (
             <li key={route.route_id}>
-              <label
-                className="flex cursor-pointer items-center gap-3 px-4 py-1.5 hover:bg-white/5"
+              <div
+                className="flex items-center gap-2 px-4 py-1.5 hover:bg-white/5"
                 style={{ opacity: checked ? 1 : 0.45 }}
               >
                 <input
                   type="checkbox"
                   checked={checked}
                   onChange={() => toggle(route.route_id)}
-                  className="h-4 w-4 accent-emerald-500"
+                  className="h-4 w-4 shrink-0 accent-emerald-500"
+                  onClick={(e) => e.stopPropagation()}
                 />
-                <RouteIcon route={route} />
-                <span className="truncate text-xs text-zinc-300">
-                  {route.route_long_name}
-                </span>
-              </label>
+                <button
+                  type="button"
+                  onClick={() => toggleExpanded(route.route_id)}
+                  className="flex flex-1 cursor-pointer items-center gap-0 text-left"
+                >
+                  <RouteIcon route={route} />
+                  <span className="flex-1 truncate text-xs text-zinc-300">
+                    {route.route_long_name}
+                  </span>
+                  {variants.length > 0 && (
+                    expanded
+                      ? <ChevronDown className="ml-1 size-3 shrink-0 text-zinc-500" />
+                      : <ChevronRight className="ml-1 size-3 shrink-0 text-zinc-500" />
+                  )}
+                </button>
+              </div>
+              {expanded && (
+                <div className="pb-1">
+                  {(
+                    [
+                      { label: "Outbound", items: outbound },
+                      { label: "Inbound", items: inbound },
+                    ] as const
+                  ).map(({ label, items }) =>
+                    items.length === 0 ? null : (
+                      <div key={label} className="pl-10">
+                        <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+                          {label}
+                        </p>
+                        {items.map((variant) => (
+                          <button
+                            key={`${variant.direction}\0${variant.label}`}
+                            type="button"
+                            onClick={() => selectVariant(variant, route)}
+                            className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
+                          >
+                            <span className="shrink-0 text-zinc-500">→</span>
+                            <span className="truncate">{variant.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
             </li>
           );
         })}
