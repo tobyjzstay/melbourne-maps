@@ -14,7 +14,7 @@ import { Filters } from "./filters";
 import { Information } from "./information";
 import { Navigation } from "./navigation";
 import { TrackLayout } from "./tracklayout";
-import { getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
+import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
 const CENTER = MAP.center;
@@ -23,9 +23,6 @@ const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 const SIMPLIFY_TOLERANCE = MAP.simplifyTolerance;
 const ZOOM_DEBOUNCE = MAP.zoomDebounceMs;
 
-// Debug: shift each route by routeIndex * this many degrees north so deduped
-// segment gaps are visible as breaks in the staggered lines. Set to 0 to disable.
-const DEBUG_SEG_OFFSET = 0;
 
 export type Selected = {
   polylines: google.maps.Polyline[];
@@ -46,6 +43,9 @@ export const MapContext = React.createContext<{
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   showTracks: boolean; // OSM track-network overlay, drawn beneath the routes
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
+  // null = schedule not yet loaded → treat as "show all"
+  activeShapeIds: Set<string> | null;
+  liveShapeIds: Set<string>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -74,42 +74,6 @@ function simplifyPath(path: google.maps.LatLngLiteral[], tolerance: number) {
   return points.map((point) => ({ lat: point.y, lng: point.x }));
 }
 
-// Snap to ~5 m grid so floating-point noise doesn't prevent matching
-// segments that are geographically identical across different shapes.
-const SEG_SNAP = 0.00005;
-const snapV = (v: number) => Math.round(v / SEG_SNAP) * SEG_SNAP;
-
-function segmentKey(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
-  const p1 = `${snapV(a.lat)},${snapV(a.lng)}`;
-  const p2 = `${snapV(b.lat)},${snapV(b.lng)}`;
-  return p1 < p2 ? `${p1}|${p2}` : `${p2}|${p1}`;
-}
-
-// Split path into runs of consecutive unseen segments, marking each as seen.
-function novelRuns(path: { lat: number; lng: number }[], seen: Set<string>): { lat: number; lng: number }[][] {
-  const runs: { lat: number; lng: number }[][] = [];
-
-  let runStart = -1;
-
-  for (let i = 0; i < path.length - 1; i++) {
-    const key = segmentKey(path[i], path[i + 1]);
-    if (!seen.has(key)) {
-      if (runStart === -1) runStart = i;
-      seen.add(key);
-    } else if (runStart !== -1) {
-      const start = Math.max(0, runStart - 1); // leading padding point
-      const end = Math.min(path.length - 1, i + 1); // trailing padding point
-      runs.push(path.slice(start, end + 1));
-      runStart = -1;
-    }
-  }
-  if (runStart !== -1) {
-    const start = Math.max(0, runStart - 1);
-    runs.push(path.slice(start));
-  }
-
-  return runs;
-}
 
 function Maps() {
   const [map, setMap] = React.useState<google.maps.Map | null>(null);
@@ -170,28 +134,33 @@ function Maps() {
   const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(null);
   const [tripMap, setTripMap] = React.useState<Map<string, Trip> | null>(null);
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  // null = not yet loaded or endpoint failed → show all shapes (graceful degradation)
+  const [activeShapeIds, setActiveShapeIds] = React.useState<Set<string> | null>(null);
+  const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
 
   React.useEffect(() => {
-    Promise.all([getRouteMap(), getShapeMap(), getTripMap(), getStopMap()]).then(([routes, shapes, trips, stops]) => {
-      setRouteMap(routes);
-      setShapesMap(shapes);
-      setTripMap(trips);
-      setStopMap(stops);
-    });
+    Promise.all([getRouteMap(), getShapeMap(), getTripMap(), getStopMap(), getActiveShapeIds()]).then(
+      ([routes, shapes, trips, stops, activeIds]) => {
+        setRouteMap(routes);
+        setShapesMap(shapes);
+        setTripMap(trips);
+        setStopMap(stops);
+        setActiveShapeIds(activeIds ? new Set(activeIds) : null);
+      },
+    );
   }, []);
 
   // Track hidden routes (empty = all visible) so initial state needs no effect.
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
-  const polylinesRef = React.useRef<Map<string, google.maps.Polyline[]>>(new Map());
+  const polylinesRef = React.useRef<Map<string, google.maps.Polyline>>(new Map());
+  const shapeRouteRef = React.useRef<Map<string, string>>(new Map()); // shape_id → route_id
   React.useEffect(() => {
     if (!map || !routeMap || !shapesMap || !tripMap) return;
     if (polylinesRef.current.size > 0) return;
 
-    // Many trips share the same (route_id, shape_id). Keep one representative
-    // per pair — novelRuns skips duplicate segments anyway, but iterating
-    // 380k trips when only ~5k unique route+shape combinations exist is wasteful.
+    // One representative trip per (route_id, shape_id) pair.
     const seenPairs = new Set<string>();
     const uniqueTrips: Trip[] = [];
     tripMap.forEach((trip) => {
@@ -200,29 +169,22 @@ function Maps() {
       if (!seenPairs.has(key)) { seenPairs.add(key); uniqueTrips.push(trip); }
     });
 
-    const drawnByRoute = new Map<string, Set<string>>();
-    const pathByShape = new Map<string, google.maps.LatLngLiteral[]>();
     let index = 0;
     for (const trip of uniqueTrips) {
       const { route_id, shape_id } = trip;
       if (!shape_id) continue;
       const route = routeMap.get(route_id);
       if (!route || !shapesMap.has(shape_id)) continue;
-      let path = pathByShape.get(shape_id);
-      if (!path) {
-        path = toPath(shapesMap.get(shape_id)!);
-        pathByShape.set(shape_id, path);
-      }
+      const path = toPath(shapesMap.get(shape_id)!);
       const { polylineColor } = getRouteColors(route);
-      const visible = getVisibility(route_id);
+      // null activeShapeIds = schedule not loaded → show everything (graceful degradation).
+      const visible = !hiddenIds.has(route_id) && (activeShapeIds === null || activeShapeIds.has(shape_id));
       const routeIndex = index++;
       const zIndex = getZIndex(routeIndex, ZIndexLayer.POLYLINE);
-      const latShift = DEBUG_SEG_OFFSET * routeIndex;
 
       const bounds = new google.maps.LatLngBounds();
       path.forEach((point) => bounds.extend(point));
 
-      // onClick highlights the full route path regardless of which run was clicked.
       const onClick = () => {
         const selectedZ = getZIndex(index, ZIndexLayer.POLYLINE_SELECTED);
         const highlight = new google.maps.Polyline({
@@ -239,53 +201,30 @@ function Maps() {
         map.fitBounds(bounds);
       };
 
-      // Skip segments this same route already drew (e.g. a shape that doubles
-      // back on itself), but let different routes each draw their full path.
-      let routeSegs = drawnByRoute.get(route_id);
-      if (!routeSegs) drawnByRoute.set(route_id, routeSegs = new Set<string>());
-      const runs = novelRuns(path, routeSegs);
-      const list = polylinesRef.current.get(route_id) ?? [];
-      for (const run of runs) {
-        const shiftedRun = latShift
-          ? run.map(({ lat, lng }) => ({ lat: lat + latShift, lng }))
-          : run;
-        const polyline = new google.maps.Polyline({
-          map,
-          path: shiftedRun,
-          strokeColor: polylineColor,
-          strokeWeight: STROKE.route,
-          zIndex,
-          visible,
-        });
-        polyline.addListener("click", onClick);
-        list.push(polyline);
-
-        if (DEBUG_SEG_OFFSET) {
-          for (const pt of shiftedRun) {
-            new google.maps.Circle({
-              map,
-              center: pt,
-              radius: 15,
-              strokeWeight: 0,
-              fillColor: polylineColor,
-              fillOpacity: 0.8,
-              zIndex: zIndex + 1,
-              clickable: false,
-            });
-          }
-        }
-      }
-      polylinesRef.current.set(route_id, list);
+      const polyline = new google.maps.Polyline({
+        map,
+        path,
+        strokeColor: polylineColor,
+        strokeWeight: STROKE.route,
+        zIndex,
+        visible,
+      });
+      polyline.addListener("click", onClick);
+      shapeRouteRef.current.set(shape_id, route_id);
+      polylinesRef.current.set(shape_id, polyline);
     }
-  }, [map, routeMap, shapesMap, tripMap, getVisibility]);
+  }, [map, routeMap, shapesMap, tripMap, activeShapeIds, hiddenIds]);
 
-  // sync polyline visibility with the route filter
+  // Sync polyline visibility whenever schedule, live vehicles, or user toggles change.
   React.useEffect(() => {
-    polylinesRef.current.forEach((polylines, routeId) => {
-      const visible = !hiddenIds.has(routeId);
-      polylines.forEach((polyline) => polyline.setVisible(visible));
+    polylinesRef.current.forEach((polyline, shapeId) => {
+      const routeId = shapeRouteRef.current.get(shapeId) ?? "";
+      const visible =
+        !hiddenIds.has(routeId) &&
+        (activeShapeIds === null || activeShapeIds.has(shapeId) || liveShapeIds.has(shapeId));
+      polyline.setVisible(visible);
     });
-  }, [hiddenIds]);
+  }, [hiddenIds, activeShapeIds, liveShapeIds]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());
@@ -298,6 +237,24 @@ function Maps() {
       try {
         const response = await fetch("/api/vehiclepositions");
         const feed: VehiclePositions = await response.json();
+
+        // Collect shape_ids from live vehicles; reveal unscheduled shapes they use.
+        const newShapeIds: string[] = [];
+        feed.entity?.forEach(({ vehicle }) => {
+          const tripId = vehicle.trip?.trip_id;
+          if (tripId) {
+            const shapeId = tripMap.get(tripId)?.shape_id;
+            if (shapeId) newShapeIds.push(shapeId);
+          }
+        });
+        if (newShapeIds.length > 0) {
+          setLiveShapeIds((prev) => {
+            const toAdd = newShapeIds.filter((id) => !prev.has(id));
+            if (toAdd.length === 0) return prev;
+            return new Set([...prev, ...toAdd]);
+          });
+        }
+
         setVehicleMap((prev) => {
           const next = new Map(prev);
           const seen = new Set<string>();
@@ -343,6 +300,8 @@ function Maps() {
           setSelected,
           showTracks,
           setShowTracks,
+          activeShapeIds,
+          liveShapeIds,
         }}
       >
         <Filters />

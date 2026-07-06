@@ -92,6 +92,16 @@ export async function getTripMap() {
   }
 }
 
+export async function getActiveShapeIds(): Promise<string[] | null> {
+  const response = await fetch("/api/active-shapes");
+  if (!response.ok) return null;
+  try {
+    return (await response.json()) as string[];
+  } catch {
+    return null;
+  }
+}
+
 export async function getStopMap() {
   const response = await fetch("/api/stops");
   if (!response.ok) return null;

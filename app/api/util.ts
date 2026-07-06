@@ -30,9 +30,32 @@ const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const TRAM_FEED = process.env.PTV_GTFS_TRAM_FEED ?? "3";
 const TRAM_ROUTE_TYPE = 0;
-const FILES = ["routes", "trips", "shapes", "stops"] as const;
+const FILES = ["routes", "trips", "shapes", "stops", "calendar", "calendar_dates"] as const;
 type FileKey = (typeof FILES)[number];
 const ONE_DAY = 86_400_000;
+
+// ─── Calendar types (server-only) ────────────────────────────────────────────
+
+type DayKey = "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";
+const DAY_KEYS: DayKey[] = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+
+type CalendarEntry = {
+  service_id: string;
+  monday: number; tuesday: number; wednesday: number; thursday: number;
+  friday: number; saturday: number; sunday: number;
+  start_date: string; // YYYYMMDD
+  end_date: string;
+};
+
+type CalendarDate = {
+  service_id: string;
+  date: string; // YYYYMMDD
+  exception_type: number; // 1=added, 2=removed
+};
+
+// In-memory calendar state — restored from disk cache on startup.
+let calendarEntries: CalendarEntry[] = [];
+let calendarDateEntries: CalendarDate[] = [];
 
 // ─── Disk cache ───────────────────────────────────────────────────────────────
 // Persists across dev-server restarts. Each file is stored as the same
@@ -57,6 +80,9 @@ async function fillFromDisk(): Promise<boolean> {
     for (const name of FILES) {
       cache.put(name, await readFile(join(CACHE_DIR, `${name}.gz`)), ONE_DAY);
     }
+    // Restore calendar module vars from the cached buffers
+    calendarEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar") as Buffer).toString()) as CalendarEntry[];
+    calendarDateEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar_dates") as Buffer).toString()) as CalendarDate[];
     console.info(getTimestamp(), "Tram GTFS loaded from disk cache");
     return true;
   } catch {
@@ -109,6 +135,46 @@ function gzipCompactShapes(shapes: Shape[]): Promise<Buffer> {
   });
 }
 
+// ─── Active shape computation ─────────────────────────────────────────────────
+// Determines which shape_ids have at least one scheduled trip for today
+// (Melbourne time), based on calendar.txt + calendar_dates.txt exceptions.
+// If no calendar data is available, all shapes are treated as active.
+
+function computeActiveShapeIds(trips: Trip[]): string[] {
+  if (calendarEntries.length === 0 && calendarDateEntries.length === 0) {
+    return trips.filter((t) => t.shape_id).map((t) => t.shape_id!);
+  }
+
+  const melbNow = new Date(new Date().toLocaleString("en-US", { timeZone: "Australia/Melbourne" }));
+  const dateStr = [
+    melbNow.getFullYear(),
+    String(melbNow.getMonth() + 1).padStart(2, "0"),
+    String(melbNow.getDate()).padStart(2, "0"),
+  ].join("");
+  const todayKey = DAY_KEYS[melbNow.getDay()];
+
+  const activeServiceIds = new Set<string>();
+  for (const entry of calendarEntries) {
+    if (entry.start_date <= dateStr && dateStr <= entry.end_date && entry[todayKey]) {
+      activeServiceIds.add(entry.service_id);
+    }
+  }
+  for (const ex of calendarDateEntries) {
+    if (ex.date === dateStr) {
+      if (ex.exception_type === 1) activeServiceIds.add(ex.service_id);
+      else if (ex.exception_type === 2) activeServiceIds.delete(ex.service_id);
+    }
+  }
+
+  const activeShapeIds = new Set<string>();
+  for (const trip of trips) {
+    if (trip.shape_id && activeServiceIds.has(trip.service_id)) {
+      activeShapeIds.add(trip.shape_id);
+    }
+  }
+  return [...activeShapeIds];
+}
+
 // ─── Feed loading ─────────────────────────────────────────────────────────────
 
 let pending: Promise<void> | null = null;
@@ -147,6 +213,9 @@ async function loadTramFeed(): Promise<void> {
       } else {
         const rows = parseTable(name, text);
         bufs[name] = await gzip(JSON.stringify(rows));
+        // Populate module-level calendar vars for active-route computation
+        if (name === "calendar") calendarEntries = rows as CalendarEntry[];
+        if (name === "calendar_dates") calendarDateEntries = rows as CalendarDate[];
       }
     }
 
@@ -190,6 +259,12 @@ async function findTramFeed(outer: JSZip): Promise<JSZip | null> {
 
 // ─── Public API ───────────────────────────────────────────────────────────────
 
+async function ensureLoaded(): Promise<void> {
+  if (!cache.get("trips")) {
+    if (!(await fillFromDisk())) await loadTramFeed();
+  }
+}
+
 export async function getTramData(request: Request) {
   const key = getKey(request.url) as FileKey;
 
@@ -204,6 +279,20 @@ export async function getTramData(request: Request) {
   const _response = respond(data ?? empty);
   console.info(getTimestamp(), request.method, _response.status, request.url);
   return _response;
+}
+
+export async function getActiveShapeData(request: Request) {
+  await ensureLoaded();
+
+  const tripsData = cache.get("trips") as Buffer | null;
+  const trips = tripsData
+    ? (JSON.parse(zlib.gunzipSync(tripsData).toString()) as Trip[])
+    : [];
+
+  const activeShapeIds = computeActiveShapeIds(trips);
+  const body = await gzip(JSON.stringify(activeShapeIds));
+  console.info(getTimestamp(), request.method, 200, request.url, `(${activeShapeIds.length} active shapes)`);
+  return respond(body);
 }
 
 const respond = (body: BodyInit) =>
@@ -254,6 +343,13 @@ function coerce(name: FileKey, header: string, raw: string): unknown {
       if (header === "stop_lat" || header === "stop_lon") return float(value);
       if (header === "location_type" || header === "wheelchair_boarding")
         return int(value);
+      break;
+    case "calendar":
+      if (["monday","tuesday","wednesday","thursday","friday","saturday","sunday"].includes(header))
+        return int(value);
+      break;
+    case "calendar_dates":
+      if (header === "exception_type") return int(value);
       break;
   }
   return value;

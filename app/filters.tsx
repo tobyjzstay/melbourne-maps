@@ -18,6 +18,7 @@ type RouteVariant = {
   headsign: string;
   label: string;
   trip: Trip;
+  shapeIds: string[]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
 
 // Fingerprint using start, mid, end coords + point count.
@@ -30,9 +31,12 @@ function shapeFingerprint(coords: Shape[]): string {
   const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
   const mid = sorted[Math.floor(n / 2)];
   return [
-    sorted[0].shape_pt_lat, sorted[0].shape_pt_lon,
-    mid.shape_pt_lat, mid.shape_pt_lon,
-    sorted[n - 1].shape_pt_lat, sorted[n - 1].shape_pt_lon,
+    sorted[0].shape_pt_lat,
+    sorted[0].shape_pt_lon,
+    mid.shape_pt_lat,
+    mid.shape_pt_lon,
+    sorted[n - 1].shape_pt_lat,
+    sorted[n - 1].shape_pt_lon,
     n,
   ].join("|");
 }
@@ -57,19 +61,26 @@ function buildVariants(
   shapesMap: Map<string, Shape[]>,
   stopMap: Map<string, Stop> | null,
 ): RouteVariant[] {
-  const seenContent = new Set<string>();
-  const variants: RouteVariant[] = [];
+  // Group trips by geometry fingerprint; collect all shape_ids per group.
+  const byFp = new Map<string, { trip: Trip; shapeIds: string[] }>();
 
   for (const trip of tripMap.values()) {
     if (trip.route_id !== routeId || !trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
     if (!coords) continue;
     const fp = shapeFingerprint(coords);
-    if (seenContent.has(fp)) continue;
-    seenContent.add(fp);
+    if (!byFp.has(fp)) {
+      byFp.set(fp, { trip, shapeIds: [trip.shape_id!] });
+    } else {
+      byFp.get(fp)!.shapeIds.push(trip.shape_id!);
+    }
+  }
 
+  const variants: RouteVariant[] = [];
+  for (const [, { trip, shapeIds }] of byFp) {
+    const coords = shapesMap.get(trip.shape_id!)!;
     const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
-    const headsign = trip.trip_headsign ?? trip.shape_id;
+    const headsign = trip.trip_headsign ?? trip.shape_id ?? routeId;
     let label = headsign;
     if (stopMap && sorted.length > 0) {
       const s = sorted[0];
@@ -78,12 +89,12 @@ function buildVariants(
       const endStop = nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap);
       if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
     }
-
     variants.push({
       direction: trip.direction_id ?? Direction.OUTBOUND,
       headsign,
       label,
       trip,
+      shapeIds,
     });
   }
 
@@ -91,13 +102,45 @@ function buildVariants(
   return variants;
 }
 
+function StatusDot({
+  shapeIds,
+  activeShapeIds,
+  liveShapeIds,
+}: {
+  shapeIds: string[];
+  activeShapeIds: Set<string> | null;
+  liveShapeIds: Set<string>;
+}) {
+  if (activeShapeIds === null) return null; // schedule not loaded yet
+  const scheduled = shapeIds.some((id) => activeShapeIds.has(id));
+  const live = shapeIds.some((id) => liveShapeIds.has(id));
+  if (scheduled || live) {
+    return (
+      <span
+        title={scheduled ? "Running today" : "Live vehicle active"}
+        className={`shrink-0 h-1.5 w-1.5 rounded-full ${scheduled ? "bg-emerald-400" : "bg-amber-400"}`}
+      />
+    );
+  }
+  return <span className="shrink-0 h-1.5 w-1.5 rounded-full bg-zinc-600" title="Not scheduled today" />;
+}
+
 export function Filters() {
-  const { map, routeMap, tripMap, shapesMap, stopMap, hiddenIds, setHiddenIds, setSelected } =
-    React.useContext(MapContext);
+  const {
+    map,
+    routeMap,
+    tripMap,
+    shapesMap,
+    stopMap,
+    hiddenIds,
+    setHiddenIds,
+    setSelected,
+    activeShapeIds,
+    liveShapeIds,
+  } = React.useContext(MapContext);
 
   const routes = React.useMemo(
-    () =>
-      routeMap ? Array.from(routeMap.values()).sort(compareRouteNumber) : [],
+    () => (routeMap ? Array.from(routeMap.values()).sort(compareRouteNumber) : []),
     [routeMap],
   );
 
@@ -124,10 +167,7 @@ export function Filters() {
       return next;
     });
 
-  const toggleAll = () =>
-    setHiddenIds(
-      allVisible ? new Set(routes.map((route) => route.route_id)) : new Set(),
-    );
+  const toggleAll = () => setHiddenIds(allVisible ? new Set(routes.map((route) => route.route_id)) : new Set());
 
   const toggleExpanded = (routeId: string) =>
     setExpandedIds((prev) => {
@@ -171,9 +211,7 @@ export function Filters() {
           <h1 className="text-sm font-semibold">Melbourne Trams</h1>
           <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
         </div>
-        <PillButton onClick={toggleAll}>
-          {allVisible ? "Hide all" : "Show all"}
-        </PillButton>
+        <PillButton onClick={toggleAll}>{allVisible ? "Hide all" : "Show all"}</PillButton>
       </div>
       <ul className="flex-1 overflow-y-auto py-1">
         {routes.map((route) => {
@@ -182,6 +220,8 @@ export function Filters() {
           const variants = variantsByRoute.get(route.route_id) ?? [];
           const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND);
           const inbound = variants.filter((v) => v.direction === Direction.INBOUND);
+
+          const allShapeIds = variants.flatMap((v) => v.shapeIds);
 
           return (
             <li key={route.route_id}>
@@ -202,14 +242,14 @@ export function Filters() {
                   className="flex flex-1 cursor-pointer items-center gap-0 text-left"
                 >
                   <RouteIcon route={route} />
-                  <span className="flex-1 truncate text-xs text-zinc-300">
-                    {route.route_long_name}
-                  </span>
-                  {variants.length > 0 && (
-                    expanded
-                      ? <ChevronDown className="ml-1 size-3 shrink-0 text-zinc-500" />
-                      : <ChevronRight className="ml-1 size-3 shrink-0 text-zinc-500" />
-                  )}
+                  <span className="flex-1 w-0 truncate text-xs text-zinc-300">{route.route_long_name}</span>
+                  <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+                  {variants.length > 0 &&
+                    (expanded ? (
+                      <ChevronDown className="ml-1 size-3 shrink-0 text-zinc-500" />
+                    ) : (
+                      <ChevronRight className="ml-1 size-3 shrink-0 text-zinc-500" />
+                    ))}
                 </button>
               </div>
               {expanded && (
@@ -225,14 +265,18 @@ export function Filters() {
                         <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
                           {label}
                         </p>
-                        {items.map((variant) => (
+                        {items.map((variant, i) => (
                           <button
-                            key={`${variant.direction}\0${variant.label}`}
+                            key={i}
                             type="button"
                             onClick={() => selectVariant(variant, route)}
                             className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
                           >
-                            <span className="shrink-0 text-zinc-500">→</span>
+                            <StatusDot
+                              shapeIds={variant.shapeIds}
+                              activeShapeIds={activeShapeIds}
+                              liveShapeIds={liveShapeIds}
+                            />
                             <span className="truncate">{variant.label}</span>
                           </button>
                         ))}
