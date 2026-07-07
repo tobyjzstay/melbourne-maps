@@ -11,6 +11,16 @@ const SIZES = {
   lg: 1.4,
 } as const;
 
+// Base icon-box dimensions (px) at scale 1. Single source of truth so overlays
+// like the bearing arrow can position themselves relative to the real box.
+const BOX = { width: 35, height: 19 } as const;
+
+/** Rendered icon-box dimensions (px) for a given size. */
+export function iconBox(size: IconSize) {
+  const scale = SIZES[size];
+  return { width: BOX.width * scale, height: BOX.height * scale };
+}
+
 export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSize }) {
   const { backgroundColor, textColor } = getRouteColors(route);
 
@@ -28,10 +38,10 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
         color: textColor,
         fontFamily: "var(--font-network-sans)",
         fontSize: 13 * scale,
-        height: 19 * scale,
+        height: BOX.height * scale,
         justifyContent: nightRoute ? "left" : "center",
         paddingLeft: nightRoute ? 15 - route_short_name.length * 4 + "px" : 0,
-        width: 35 * scale,
+        width: BOX.width * scale,
       }}
     >
       {route_short_name}

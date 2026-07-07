@@ -42,8 +42,7 @@ body {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 22px;
-  height: 15px;
+  /* Sized in JS to the icon height (square); centred via translate(-50%). */
   pointer-events: none;
 }
 

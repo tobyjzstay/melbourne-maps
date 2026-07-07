@@ -1,0 +1,48 @@
+import { createHmac } from "crypto";
+import { getTimestamp } from "../util";
+
+// ─── PTV Timetable API v3 client (server-only) ─────────────────────────────
+//
+// Distinct from the GTFS-Realtime vehicle-positions feed: this is the
+// HMAC-signed REST API at timetableapi.ptv.vic.gov.au. It gives real-time
+// departure predictions (`estimated_departure_utc`) — the same data
+// TramTracker shows — but no vehicle GPS. Credentials are a numeric devid
+// plus a GUID key, kept in .env.local and never sent to the client.
+//
+// @see https://timetableapi.ptv.vic.gov.au/swagger/ui/index
+
+const BASE = process.env.PTV_API_URL ?? "https://timetableapi.ptv.vic.gov.au";
+const DEV_ID = process.env.PTV_DEV_ID;
+const KEY = process.env.PTV_API_KEY;
+
+/** Timetable API route_type for trams (NB: differs from GTFS, where tram = 0). */
+export const PTV_TRAM_ROUTE_TYPE = 1;
+
+export function ptvConfigured(): boolean {
+  return Boolean(DEV_ID && KEY);
+}
+
+/**
+ * Build a signed absolute URL. The signature is HMAC-SHA1 of the request path
+ * *including* the devid query param, keyed by the API key, hex-uppercased.
+ */
+function signPtvUrl(pathWithQuery: string): string {
+  const sep = pathWithQuery.includes("?") ? "&" : "?";
+  const request = `${pathWithQuery}${sep}devid=${DEV_ID}`;
+  const signature = createHmac("sha1", KEY!).update(request).digest("hex").toUpperCase();
+  return `${BASE}${request}&signature=${signature}`;
+}
+
+/** GET a Timetable API endpoint and parse JSON. Throws on transport/HTTP error. */
+export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
+  if (!ptvConfigured()) {
+    throw new Error("PTV Timetable API not configured (set PTV_DEV_ID and PTV_API_KEY).");
+  }
+  const res = await fetch(signPtvUrl(pathWithQuery), { cache: "no-store" });
+  // Log the unsigned path only — never the signature or key.
+  console.info(getTimestamp(), "GET", res.status, `${BASE}${pathWithQuery}`);
+  if (!res.ok) {
+    throw new Error(`PTV Timetable API ${res.status} for ${pathWithQuery}`);
+  }
+  return (await res.json()) as T;
+}
