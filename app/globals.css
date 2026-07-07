@@ -52,3 +52,31 @@ body {
   width: 100%;
   height: 100%;
 }
+
+@keyframes marquee {
+  from { transform: translateX(var(--marquee-from, 0px)); }
+  to   { transform: translateX(var(--marquee-to,   0px)); }
+}
+
+/* display:inline so the parent's text-overflow:ellipsis can clip it.
+   Transforms require inline-block, applied only when animating. */
+.marquee {
+  white-space: nowrap;
+}
+
+/* Negative delay fast-forwards to position 0 so text is immediately
+   readable on first hover. display:inline-block enables translateX. */
+.group:hover .marquee.animate {
+  display: inline-block;
+  will-change: transform;
+  animation: marquee var(--marquee-duration, 4s) linear infinite;
+  animation-delay: var(--marquee-delay, 0s);
+}
+
+/* Always-on variant — same animation, no hover needed. */
+.marquee.animate-auto {
+  display: inline-block;
+  will-change: transform;
+  animation: marquee var(--marquee-duration, 4s) linear infinite;
+  animation-delay: var(--marquee-delay, 0s);
+}

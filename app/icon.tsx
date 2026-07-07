@@ -3,16 +3,12 @@ import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";
 
+const NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
+
 const SIZES = {
   sm: 0.8,
   md: 1,
   lg: 1.4,
-} as const;
-
-const BASE = {
-  width: 35,
-  height: 19,
-  fontSize: 13,
 } as const;
 
 export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSize }) {
@@ -22,7 +18,7 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
 
   const { route_short_name = "" } = route;
 
-  const nightRoute = ["19", "67", "75", "86", "96", "109"].includes(route_short_name);
+  const nightRoute = NIGHT_ROUTES.includes(route_short_name);
 
   return (
     <div
@@ -31,11 +27,11 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
         backgroundColor,
         color: textColor,
         fontFamily: "var(--font-network-sans)",
-        fontSize: BASE.fontSize * scale,
-        height: BASE.height * scale,
-        width: BASE.width * scale,
+        fontSize: 13 * scale,
+        height: 19 * scale,
         justifyContent: nightRoute ? "left" : "center",
         paddingLeft: nightRoute ? 15 - route_short_name.length * 4 + "px" : 0,
+        width: 35 * scale,
       }}
     >
       {route_short_name}

@@ -7,6 +7,7 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
+import { useIsOverflowing } from "./components/util";
 import { STROKE } from "./constants";
 import { RouteIcon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
@@ -125,6 +126,107 @@ function StatusDot({
   return <span className="shrink-0 h-1.5 w-1.5 rounded-full bg-zinc-600" title="Not scheduled today" />;
 }
 
+type RouteRowProps = {
+  route: Route;
+  checked: boolean;
+  expanded: boolean;
+  variants: RouteVariant[];
+  activeShapeIds: Set<string> | null;
+  liveShapeIds: Set<string>;
+  onToggle: () => void;
+  onToggleExpanded: () => void;
+  onSelectVariant: (variant: RouteVariant) => void;
+};
+
+function RouteRow({
+  route,
+  checked,
+  expanded,
+  variants,
+  activeShapeIds,
+  liveShapeIds,
+  onToggle,
+  onToggleExpanded,
+  onSelectVariant,
+}: RouteRowProps) {
+  // Must be called here (not in a parent loop) so each row gets its own ref/state.
+  const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
+
+  const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND);
+  const inbound = variants.filter((v) => v.direction === Direction.INBOUND);
+  const allShapeIds = variants.flatMap((v) => v.shapeIds);
+
+  return (
+    <li>
+      <div
+        className="flex items-center gap-2 px-4 py-1.5 hover:bg-white/5"
+        style={{ opacity: checked ? 1 : 0.45 }}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          className="h-4 w-4 shrink-0 accent-emerald-500"
+          onClick={(e) => e.stopPropagation()}
+        />
+        {/* group here so hovering anywhere on the button triggers the marquee */}
+        <button
+          type="button"
+          onClick={onToggleExpanded}
+          className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
+        >
+          <RouteIcon route={route} />
+          <span ref={ref} className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300">
+            <span className={`marquee${overflowing ? " animate" : ""}`}>
+              {route.route_long_name}
+            </span>
+          </span>
+          <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+          {variants.length > 0 &&
+            (expanded ? (
+              <ChevronDown className="size-3 shrink-0 text-zinc-500" />
+            ) : (
+              <ChevronRight className="size-3 shrink-0 text-zinc-500" />
+            ))}
+        </button>
+      </div>
+      {expanded && (
+        <div className="pb-1">
+          {(
+            [
+              { label: "Outbound", items: outbound },
+              { label: "Inbound", items: inbound },
+            ] as const
+          ).map(({ label, items }) =>
+            items.length === 0 ? null : (
+              <div key={label} className="pl-10">
+                <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+                  {label}
+                </p>
+                {items.map((variant, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => onSelectVariant(variant)}
+                    className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
+                  >
+                    <StatusDot
+                      shapeIds={variant.shapeIds}
+                      activeShapeIds={activeShapeIds}
+                      liveShapeIds={liveShapeIds}
+                    />
+                    <span className="truncate">{variant.label}</span>
+                  </button>
+                ))}
+              </div>
+            ),
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 export function Filters() {
   const {
     map,
@@ -214,80 +316,20 @@ export function Filters() {
         <PillButton onClick={toggleAll}>{allVisible ? "Hide all" : "Show all"}</PillButton>
       </div>
       <ul className="flex-1 overflow-y-auto py-1">
-        {routes.map((route) => {
-          const checked = !hiddenIds.has(route.route_id);
-          const expanded = expandedIds.has(route.route_id);
-          const variants = variantsByRoute.get(route.route_id) ?? [];
-          const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND);
-          const inbound = variants.filter((v) => v.direction === Direction.INBOUND);
-
-          const allShapeIds = variants.flatMap((v) => v.shapeIds);
-
-          return (
-            <li key={route.route_id}>
-              <div
-                className="flex items-center gap-2 px-4 py-1.5 hover:bg-white/5"
-                style={{ opacity: checked ? 1 : 0.45 }}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={() => toggle(route.route_id)}
-                  className="h-4 w-4 shrink-0 accent-emerald-500"
-                  onClick={(e) => e.stopPropagation()}
-                />
-                <button
-                  type="button"
-                  onClick={() => toggleExpanded(route.route_id)}
-                  className="flex flex-1 cursor-pointer items-center gap-0 text-left"
-                >
-                  <RouteIcon route={route} />
-                  <span className="flex-1 w-0 truncate text-xs text-zinc-300">{route.route_long_name}</span>
-                  <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
-                  {variants.length > 0 &&
-                    (expanded ? (
-                      <ChevronDown className="ml-1 size-3 shrink-0 text-zinc-500" />
-                    ) : (
-                      <ChevronRight className="ml-1 size-3 shrink-0 text-zinc-500" />
-                    ))}
-                </button>
-              </div>
-              {expanded && (
-                <div className="pb-1">
-                  {(
-                    [
-                      { label: "Outbound", items: outbound },
-                      { label: "Inbound", items: inbound },
-                    ] as const
-                  ).map(({ label, items }) =>
-                    items.length === 0 ? null : (
-                      <div key={label} className="pl-10">
-                        <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
-                          {label}
-                        </p>
-                        {items.map((variant, i) => (
-                          <button
-                            key={i}
-                            type="button"
-                            onClick={() => selectVariant(variant, route)}
-                            className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
-                          >
-                            <StatusDot
-                              shapeIds={variant.shapeIds}
-                              activeShapeIds={activeShapeIds}
-                              liveShapeIds={liveShapeIds}
-                            />
-                            <span className="truncate">{variant.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ),
-                  )}
-                </div>
-              )}
-            </li>
-          );
-        })}
+        {routes.map((route) => (
+          <RouteRow
+            key={route.route_id}
+            route={route}
+            checked={!hiddenIds.has(route.route_id)}
+            expanded={expandedIds.has(route.route_id)}
+            variants={variantsByRoute.get(route.route_id) ?? []}
+            activeShapeIds={activeShapeIds}
+            liveShapeIds={liveShapeIds}
+            onToggle={() => toggle(route.route_id)}
+            onToggleExpanded={() => toggleExpanded(route.route_id)}
+            onSelectVariant={(variant) => selectVariant(variant, route)}
+          />
+        ))}
       </ul>
     </Panel>
   );

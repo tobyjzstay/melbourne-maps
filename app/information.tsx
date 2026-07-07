@@ -3,6 +3,7 @@ import { Accessibility, ThermometerSnowflake } from "lucide-react";
 import React from "react";
 import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
+import { useIsOverflowing } from "./components/util";
 import { RouteIcon } from "./icon";
 import { getVehicleFleet } from "./lib/fleet";
 import { MapContext } from "./maps";
@@ -10,6 +11,7 @@ import { MapContext } from "./maps";
 export function Information() {
   const { map, routeMap, selected, setSelected } = React.useContext(MapContext);
   const { trip, vehicleId } = selected;
+  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([trip?.route_id]);
 
   if (!map || !routeMap || !trip || !vehicleId) return null;
 
@@ -34,7 +36,11 @@ export function Information() {
         <RouteIcon route={route} size="lg" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-md font-semibold">{trip_headsign}</p>
-          {trip_headsign && <p className="truncate text-xs">{route_long_name}</p>}
+          <span ref={ref} className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-zinc-300">
+            <span key={animationKey} className={`marquee${overflowing ? " animate-auto" : ""}`}>
+              {route_long_name}
+            </span>
+          </span>
         </div>
         <IconButton onClick={clear} label="Clear selection">
           ✕
