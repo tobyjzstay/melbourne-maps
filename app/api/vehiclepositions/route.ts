@@ -5,7 +5,7 @@ import {
   OccupancyStatus,
   ScheduleRelationship,
 } from "@/types/common";
-import { VehiclePositions } from "@/types/vehiclepositions";
+import { FeedEntity, VehiclePositions } from "@/types/vehiclepositions";
 import GtfsRealtimeBindings from "gtfs-realtime-bindings";
 import cache from "memory-cache";
 
@@ -23,6 +23,51 @@ const EMPTY: VehiclePositions = {
   header: { gtfs_realtime_version: "2.0", timestamp: 0 },
 };
 
+// ─── Recently-seen memory ──────────────────────────────────────────────────
+// Trams occasionally drop out of the feed mid-route (a missed AVM report, a
+// dead spot) and reappear moments later. To keep them on the map instead of
+// flickering out, we remember the last position of every vehicle and merge the
+// still-recent ones back into the response. A fresh sighting always overrides
+// the remembered copy (same key), so live positions win.
+const INCLUDE_MS = 10 * 60_000; // keep surfacing a vanished tram for 10 minutes
+const FORGET_MS = 15 * 60_000; // then drop it from memory entirely
+
+type Remembered = { entity: FeedEntity; storedAt: number };
+const seen = new Map<string, Remembered>();
+
+// Identify a physical tram: fleet id first, then trip, then the feed entity id.
+function vehicleKey(e: FeedEntity): string {
+  return e.vehicle?.vehicle?.id ?? e.vehicle?.trip?.trip_id ?? e.id;
+}
+
+// Fold a fresh feed (or null, when the upstream fetch failed) into the memory
+// and return the merged list: fresh vehicles plus any remembered within the
+// include window, minus anything past the forget window.
+function mergeWithRemembered(fresh: VehiclePositions | null): VehiclePositions {
+  const now = Date.now();
+
+  if (fresh) {
+    for (const entity of fresh.entity) {
+      seen.set(vehicleKey(entity), { entity, storedAt: now });
+    }
+  }
+  for (const [key, remembered] of seen) {
+    if (now - remembered.storedAt > FORGET_MS) seen.delete(key);
+  }
+
+  const freshIds = new Set((fresh?.entity ?? []).map(vehicleKey));
+  const entity: FeedEntity[] = fresh ? [...fresh.entity] : [];
+  for (const [key, remembered] of seen) {
+    if (freshIds.has(key)) continue; // a live sighting already covers this tram
+    if (now - remembered.storedAt <= INCLUDE_MS) entity.push(remembered.entity);
+  }
+
+  return {
+    header: fresh?.header ?? { ...EMPTY.header, timestamp: Math.floor(now / 1000) },
+    entity,
+  };
+}
+
 let pending: Promise<Response> | null = null;
 
 export async function GET(request: Request) {
@@ -35,7 +80,7 @@ export async function GET(request: Request) {
       getTimestamp(),
       "GTFS-R not configured (set PTV_GTFSR_VEHICLEPOSITIONS_URL and PTV_GTFSR_KEY).",
     );
-    return json(JSON.stringify(EMPTY));
+    return json(JSON.stringify(mergeWithRemembered(null)));
   }
 
   if (pending) return pending;
@@ -47,17 +92,19 @@ export async function GET(request: Request) {
         headers: { [KEY_HEADER]: KEY },
       });
       console.info(getTimestamp(), "GET", response.status, URL);
-      if (!response.ok) return json(JSON.stringify(EMPTY));
+      // On a failed fetch, still serve the remembered vehicles (don't age them
+      // off a bad response) rather than blanking the map.
+      if (!response.ok) return json(JSON.stringify(mergeWithRemembered(null)));
 
       const buffer = new Uint8Array(await response.arrayBuffer());
       const feed =
         GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(buffer);
-      const body = JSON.stringify(normalize(feed));
+      const body = JSON.stringify(mergeWithRemembered(normalize(feed)));
       cache.put(key, body, CACHE_MS);
       return json(body);
     } catch (error) {
       console.error(getTimestamp(), "Failed to read GTFS-R feed.", error);
-      return json(JSON.stringify(EMPTY));
+      return json(JSON.stringify(mergeWithRemembered(null)));
     } finally {
       pending = null;
     }
