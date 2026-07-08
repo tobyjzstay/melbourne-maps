@@ -21,18 +21,32 @@ export function iconBox(size: IconSize) {
   return { width: BOX.width * scale, height: BOX.height * scale };
 }
 
-export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSize }) {
+export function RouteIcon({
+  route,
+  size = "md",
+  showNightRoute,
+  suffix = "",
+}: {
+  route: Route;
+  size?: IconSize;
+  showNightRoute?: boolean;
+  // Appended to the route number when rendering a variant sub-route: "" for the
+  // main route, "d" for a depot variant, "a" for any other. Classified by the
+  // caller (filters), not here, since it depends on all trips on the geometry.
+  suffix?: string;
+}) {
   const { backgroundColor, textColor } = getRouteColors(route);
 
   const scale = SIZES[size];
 
   const { route_short_name = "" } = route;
+  const displayName = route_short_name + suffix;
 
-  const nightRoute = NIGHT_ROUTES.includes(route_short_name);
+  const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
 
   return (
     <div
-      className="absolute relative inline-flex items-center font-normal mr-2 shrink-0"
+      className="absolute relative inline-flex items-center font-normal mr-1 shrink-0"
       style={{
         backgroundColor,
         color: textColor,
@@ -40,11 +54,11 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
         fontSize: 13 * scale,
         height: BOX.height * scale,
         justifyContent: nightRoute ? "left" : "center",
-        paddingLeft: nightRoute ? 15 - route_short_name.length * 4 + "px" : 0,
+        paddingLeft: nightRoute ? 15 - displayName.length * 4 + "px" : 0,
         width: BOX.width * scale,
       }}
     >
-      {route_short_name}
+      {displayName}
       {nightRoute && (
         <span
           aria-hidden
@@ -53,7 +67,7 @@ export function RouteIcon({ route, size = "md" }: { route: Route; size?: IconSiz
             fontFamily: "var(--font-yarra-trams)",
             fontSize: 22 * scale,
             lineHeight: 18 * scale + "px",
-            right: (19 - route_short_name.length * 3) * scale,
+            right: (19 - displayName.length * 3) * scale,
             width: 6 * scale,
           }}
         >

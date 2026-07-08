@@ -11,6 +11,7 @@ import { useIsOverflowing } from "./components/util";
 import { STROKE } from "./constants";
 import { RouteIcon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
+import { shapeFingerprint, variantSuffix, VariantKind } from "./lib/variants";
 import { MapContext } from "./maps";
 import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
 
@@ -21,26 +22,6 @@ type RouteVariant = {
   trip: Trip;
   shapeIds: string[]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
-
-// Fingerprint using start, mid, end coords + point count.
-// Catches PTV's habit of re-issuing identical shapes under new shape_ids
-// each service period (vpt-32 → vpt-45 etc.) while being robust to
-// genuinely different shapes that share the same start/end.
-function shapeFingerprint(coords: Shape[]): string {
-  const n = coords.length;
-  if (n === 0) return "";
-  const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
-  const mid = sorted[Math.floor(n / 2)];
-  return [
-    sorted[0].shape_pt_lat,
-    sorted[0].shape_pt_lon,
-    mid.shape_pt_lat,
-    mid.shape_pt_lon,
-    sorted[n - 1].shape_pt_lat,
-    sorted[n - 1].shape_pt_lon,
-    n,
-  ].join("|");
-}
 
 function nearestStopName(lat: number, lon: number, stopMap: Map<string, Stop>): string {
   let best = Infinity;
@@ -133,6 +114,7 @@ type RouteRowProps = {
   variants: RouteVariant[];
   activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
+  variantKinds: Map<string, VariantKind>;
   onToggle: () => void;
   onToggleExpanded: () => void;
   onSelectVariant: (variant: RouteVariant) => void;
@@ -145,6 +127,7 @@ function RouteRow({
   variants,
   activeShapeIds,
   liveShapeIds,
+  variantKinds,
   onToggle,
   onToggleExpanded,
   onSelectVariant,
@@ -158,10 +141,7 @@ function RouteRow({
 
   return (
     <li>
-      <div
-        className="flex items-center gap-2 px-4 py-1.5 hover:bg-white/5"
-        style={{ opacity: checked ? 1 : 0.45 }}
-      >
+      <div className="flex items-center gap-2 px-2 py-1.5 hover:bg-white/5" style={{ opacity: checked ? 1 : 0.45 }}>
         <input
           type="checkbox"
           checked={checked}
@@ -175,11 +155,12 @@ function RouteRow({
           onClick={onToggleExpanded}
           className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
         >
-          <RouteIcon route={route} />
-          <span ref={ref} className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300">
-            <span className={`marquee${overflowing ? " animate" : ""}`}>
-              {route.route_long_name}
-            </span>
+          <RouteIcon route={route} showNightRoute />
+          <span
+            ref={ref}
+            className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300"
+          >
+            <span className={`marquee${overflowing ? " animate" : ""}`}>{route.route_long_name}</span>
           </span>
           <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
           {variants.length > 0 &&
@@ -199,23 +180,26 @@ function RouteRow({
             ] as const
           ).map(({ label, items }) =>
             items.length === 0 ? null : (
-              <div key={label} className="pl-10">
-                <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
-                  {label}
-                </p>
+              <div key={label} className="pl-8">
+                <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
                 {items.map((variant, i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => onSelectVariant(variant)}
-                    className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
+                    className="flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
                   >
+                    <RouteIcon
+                      route={route}
+                      size="sm"
+                      suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined)}
+                    />
+                    <span className="truncate">{variant.label}</span>
                     <StatusDot
                       shapeIds={variant.shapeIds}
                       activeShapeIds={activeShapeIds}
                       liveShapeIds={liveShapeIds}
                     />
-                    <span className="truncate">{variant.label}</span>
                   </button>
                 ))}
               </div>
@@ -239,6 +223,7 @@ export function Filters() {
     setSelected,
     activeShapeIds,
     liveShapeIds,
+    variantKinds,
   } = React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -325,6 +310,7 @@ export function Filters() {
             variants={variantsByRoute.get(route.route_id) ?? []}
             activeShapeIds={activeShapeIds}
             liveShapeIds={liveShapeIds}
+            variantKinds={variantKinds}
             onToggle={() => toggle(route.route_id)}
             onToggleExpanded={() => toggleExpanded(route.route_id)}
             onSelectVariant={(variant) => selectVariant(variant, route)}

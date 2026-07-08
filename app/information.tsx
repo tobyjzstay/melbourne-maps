@@ -7,6 +7,7 @@ import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { RouteIcon } from "./icon";
 import { getVehicleFleet } from "./lib/fleet";
+import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
 
 const MELB = "Australia/Melbourne";
@@ -174,7 +175,7 @@ function StopTimeline({ pattern, loading }: { pattern: RunPattern | null; loadin
 }
 
 export function Information() {
-  const { map, routeMap, selected, setSelected } = React.useContext(MapContext);
+  const { map, routeMap, selected, setSelected, variantKinds } = React.useContext(MapContext);
   const { trip, vehicleId, startTime, startDate } = selected;
 
   const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
@@ -191,6 +192,7 @@ export function Information() {
 
   const { trip_headsign } = trip;
   const { route_long_name } = route;
+  const iconSuffix = variantSuffix(trip.shape_id ? variantKinds.get(trip.shape_id) : undefined);
   const { image, class: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
 
   const clear = () =>
@@ -202,7 +204,7 @@ export function Information() {
   return (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-4">
       <div className="flex items-center gap-2">
-        <RouteIcon route={route} size="lg" />
+        <RouteIcon route={route} size="lg" suffix={iconSuffix} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-md font-semibold">{trip_headsign}</p>
           <span

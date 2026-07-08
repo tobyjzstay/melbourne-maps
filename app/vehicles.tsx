@@ -8,6 +8,7 @@ import { COLORS, STROKE, VEHICLES } from "./constants";
 import { iconBox, RouteIcon } from "./icon";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { routeNumber } from "./lib/routes";
+import { variantSuffix, VariantKind } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
 
@@ -78,6 +79,7 @@ export function Vehicles({
   vehicleMap,
   getVisibility,
   setSelected,
+  variantKinds,
 }: {
   map: google.maps.Map | null;
   routeMap: Map<string, Route> | null;
@@ -86,6 +88,7 @@ export function Vehicles({
   vehicleMap: Map<string, VehiclePosition>;
   getVisibility: (id: string) => boolean;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+  variantKinds: Map<string, VariantKind>;
 }) {
   return (
     <>
@@ -97,10 +100,13 @@ export function Vehicles({
         const route = matched ?? fallbackRoute(vehicle);
         const { polylineColor } = getRouteColors(route);
         const heading = resolveHeading(vehicle, tripMap, shapesMap);
+        const shapeId = vehicle.trip?.trip_id ? tripMap.get(vehicle.trip.trip_id)?.shape_id : undefined;
+        const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined);
         return (
           <Marker
             key={vehicleId}
             heading={heading}
+            suffix={suffix}
             onClick={() => {
               const tripId = vehicle.trip?.trip_id;
               if (!tripId) return;
@@ -155,12 +161,14 @@ function Marker({
   vehicle,
   visible,
   heading,
+  suffix,
 }: {
   onClick: () => void;
   route: Route;
   vehicle: VehiclePosition;
   visible: boolean;
   heading: number | null;
+  suffix: string;
 }) {
   const { map } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
@@ -196,7 +204,7 @@ function Marker({
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
-      markerContent.innerHTML = renderToStaticMarkup(<RouteIcon route={route} size="md" />);
+      markerContent.innerHTML = renderToStaticMarkup(<RouteIcon route={route} size="md" suffix={suffix} />);
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";

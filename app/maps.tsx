@@ -15,6 +15,7 @@ import { Information } from "./information";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
+import { buildVariantKinds, VariantKind } from "./lib/variants";
 import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
@@ -51,6 +52,8 @@ export const MapContext = React.createContext<{
   // null = schedule not yet loaded → treat as "show all"
   activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
+  // shape_id → variant role (main/depot/other), for suffixing route icons
+  variantKinds: Map<string, VariantKind>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -289,6 +292,11 @@ function Maps() {
     return () => clearInterval(interval);
   }, [routeMap, shapesMap, tripMap]);
 
+  const variantKinds = React.useMemo(
+    () => (tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap) : new Map<string, VariantKind>()),
+    [tripMap, shapesMap],
+  );
+
   return (
     <div className="relative h-screen w-screen overflow-hidden">
       <MapContext.Provider
@@ -307,6 +315,7 @@ function Maps() {
           setShowTracks,
           activeShapeIds,
           liveShapeIds,
+          variantKinds,
         }}
       >
         <Filters />
@@ -324,6 +333,7 @@ function Maps() {
               vehicleMap={vehicleMap}
               getVisibility={getVisibility}
               setSelected={setSelected}
+              variantKinds={variantKinds}
             />
           </GoogleMap>
         </MarkersMapContext.Provider>
