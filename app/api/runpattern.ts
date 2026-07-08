@@ -71,7 +71,7 @@ function melbLocalToUtc(dateStr: string, timeStr: string): { utc: Date; hm: stri
 // a couple of live calls (departures + pattern) per request.
 const DAY = 86_400_000;
 
-async function getTramRoutes(): Promise<PtvRoute[]> {
+export async function getTramRoutes(): Promise<PtvRoute[]> {
   const hit = cache.get("ptv:routes") as PtvRoute[] | null;
   if (hit) return hit;
   const data = await ptvGet<{ routes: PtvRoute[] }>(
@@ -81,7 +81,7 @@ async function getTramRoutes(): Promise<PtvRoute[]> {
   return data.routes;
 }
 
-async function getDirections(routeId: number): Promise<PtvDirection[]> {
+export async function getDirections(routeId: number): Promise<PtvDirection[]> {
   const key = `ptv:dirs:${routeId}`;
   const hit = cache.get(key) as PtvDirection[] | null;
   if (hit) return hit;

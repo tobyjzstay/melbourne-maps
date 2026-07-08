@@ -80,6 +80,48 @@ export function bearingAlongShape(
   return (bearing(path[bestIdx], path[bestIdx + 1]) + 360) % 360;
 }
 
+/**
+ * Metres from a point to the nearest segment of a path. Uses a local
+ * equirectangular projection (metres per degree at the point's latitude) —
+ * accurate at city scale and cheap per segment. Used to associate stops with a
+ * route's shape when GTFS stop_times isn't loaded.
+ */
+export function distanceToPathMeters(
+  point: { lat: number; lon: number },
+  path: { lat: number; lon: number }[],
+): number {
+  if (path.length === 0) return Infinity;
+  const R = 6371000;
+  const mPerLat = (Math.PI / 180) * R;
+  const mPerLon = mPerLat * Math.cos(toRad(point.lat));
+  const px = point.lon * mPerLon;
+  const py = point.lat * mPerLat;
+
+  if (path.length === 1) {
+    const ax = path[0].lon * mPerLon;
+    const ay = path[0].lat * mPerLat;
+    return Math.hypot(px - ax, py - ay);
+  }
+
+  let best = Infinity;
+  for (let i = 0; i < path.length - 1; i++) {
+    const ax = path[i].lon * mPerLon;
+    const ay = path[i].lat * mPerLat;
+    const bx = path[i + 1].lon * mPerLon;
+    const by = path[i + 1].lat * mPerLat;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const d = (px - cx) ** 2 + (py - cy) ** 2;
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+
 export type Cardinal = "N" | "E" | "S" | "W";
 
 /** Snap a 0–360 heading to the nearest cardinal direction. */

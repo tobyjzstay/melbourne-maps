@@ -295,6 +295,14 @@ export async function getActiveShapeData(request: Request) {
   return respond(body);
 }
 
+// Parsed GTFS stops from cache (loading the feed first if needed) — used by the
+// route-stops bridge to map Timetable stop ids back to GTFS stops.
+export async function getStopsData(): Promise<Stop[]> {
+  await ensureLoaded();
+  const buf = cache.get("stops") as Buffer | null;
+  return buf ? (JSON.parse(zlib.gunzipSync(buf).toString()) as Stop[]) : [];
+}
+
 const respond = (body: BodyInit) =>
   new Response(body, {
     headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },

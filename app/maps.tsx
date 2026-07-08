@@ -13,6 +13,7 @@ import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { Navigation } from "./navigation";
+import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
@@ -312,6 +313,7 @@ function Maps() {
         <TrackLayout />
         <Navigation />
         <Information />
+        <Stops />
         <MarkersMapContext.Provider value={markersMapRef}>
           <GoogleMap onLoad={onMapLoad} mapContainerStyle={{ width: "100%", height: "100%" }}>
             <Vehicles
