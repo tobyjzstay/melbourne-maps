@@ -129,7 +129,13 @@ export function Vehicles({
               });
               setSelected((prev) => {
                 prev.polylines.forEach((polyline) => polyline.setMap(null));
-                return { polylines: [fill], trip, vehicleId: vehicle.vehicle?.id ?? null };
+                return {
+                  polylines: [fill],
+                  trip,
+                  vehicleId: vehicle.vehicle?.id ?? null,
+                  startTime: vehicle.trip?.start_time ?? null,
+                  startDate: vehicle.trip?.start_date ?? null,
+                };
               });
               map.fitBounds(bounds);
             }}

@@ -1,0 +1,178 @@
+import {
+  PtvDirection,
+  PtvPatternResponse,
+  PtvRoute,
+  PtvStop,
+  RunPattern,
+  RunStop,
+} from "@/types/runpattern";
+import cache from "memory-cache";
+import { PTV_TRAM_ROUTE_TYPE, ptvGet } from "./ptv";
+
+// ─── Timezone helpers ──────────────────────────────────────────────────────
+// GTFS-R run times are Melbourne wall-clock (and may exceed 24h for
+// after-midnight runs). PTV returns UTC. We convert in both directions with
+// Intl so DST is handled without a date library.
+
+const MELB = "Australia/Melbourne";
+
+/** Minutes Melbourne is ahead of UTC at the given instant. */
+function melbOffsetMinutes(date: Date): number {
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: MELB,
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const p = Object.fromEntries(dtf.formatToParts(date).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(
+    +p.year,
+    +p.month - 1,
+    +p.day,
+    p.hour === "24" ? 0 : +p.hour,
+    +p.minute,
+    +p.second,
+  );
+  return (asUtc - date.getTime()) / 60000;
+}
+
+/** "HH:MM" in Melbourne local time for a UTC ISO string. */
+function melbHM(utcIso: string): string {
+  const hm = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MELB,
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(utcIso));
+  return hm === "24:00" ? "00:00" : hm;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Melbourne wall-clock (YYYYMMDD + HH:MM[:SS], >24h ok) → UTC instant + normalised HH:MM. */
+function melbLocalToUtc(dateStr: string, timeStr: string): { utc: Date; hm: string } {
+  const y = +dateStr.slice(0, 4);
+  const mo = +dateStr.slice(4, 6);
+  const d = +dateStr.slice(6, 8);
+  const [hh, mm, ss] = timeStr.split(":").map(Number);
+  const extraDays = Math.floor(hh / 24);
+  const h = hh % 24;
+  const guess = Date.UTC(y, mo - 1, d + extraDays, h, mm, ss || 0);
+  const off = melbOffsetMinutes(new Date(guess));
+  return { utc: new Date(guess - off * 60000), hm: `${pad(h)}:${pad(mm)}` };
+}
+
+// ─── Cached static lookups ─────────────────────────────────────────────────
+// Routes/directions/stops change rarely; cache for a day to keep the bridge to
+// a couple of live calls (departures + pattern) per request.
+const DAY = 86_400_000;
+
+async function getTramRoutes(): Promise<PtvRoute[]> {
+  const hit = cache.get("ptv:routes") as PtvRoute[] | null;
+  if (hit) return hit;
+  const data = await ptvGet<{ routes: PtvRoute[] }>(
+    `/v3/routes?route_types=${PTV_TRAM_ROUTE_TYPE}`,
+  );
+  cache.put("ptv:routes", data.routes, DAY);
+  return data.routes;
+}
+
+async function getDirections(routeId: number): Promise<PtvDirection[]> {
+  const key = `ptv:dirs:${routeId}`;
+  const hit = cache.get(key) as PtvDirection[] | null;
+  if (hit) return hit;
+  const data = await ptvGet<{ directions: PtvDirection[] }>(`/v3/directions/route/${routeId}`);
+  cache.put(key, data.directions, DAY);
+  return data.directions;
+}
+
+async function getOriginStop(routeId: number, directionId: number): Promise<PtvStop | null> {
+  const key = `ptv:origin:${routeId}:${directionId}`;
+  const hit = cache.get(key) as PtvStop | null;
+  if (hit) return hit;
+  const data = await ptvGet<{ stops: PtvStop[] }>(
+    `/v3/stops/route/${routeId}/route_type/${PTV_TRAM_ROUTE_TYPE}?direction_id=${directionId}`,
+  );
+  const ordered = (data.stops ?? []).slice().sort((a, b) => a.stop_sequence - b.stop_sequence);
+  const origin = ordered.find((s) => s.stop_sequence > 0) ?? ordered[0] ?? null;
+  if (origin) cache.put(key, origin, DAY);
+  return origin;
+}
+
+// ─── Bridge ────────────────────────────────────────────────────────────────
+
+/**
+ * Resolve a live tram (GTFS-R route number + headsign + run start) to its PTV
+ * Timetable run stopping pattern with scheduled + real-time departures.
+ *
+ * The GTFS-R trip_id doesn't map to a Timetable run_ref, so we bridge on:
+ * route number → direction (by headsign) → origin stop → the departure at the
+ * run's start time (queried with date_utc so past starts are still returned) →
+ * run_ref → pattern. The start time is a strong key, so the match is unique.
+ */
+export async function resolveRunPattern(params: {
+  routeNumber: string;
+  headsign: string;
+  startDate: string;
+  startTime: string;
+}): Promise<RunPattern | null> {
+  const { routeNumber, headsign, startDate, startTime } = params;
+
+  const route = (await getTramRoutes()).find((r) => r.route_number === routeNumber);
+  if (!route) return null;
+
+  const directions = await getDirections(route.route_id);
+  // Prefer the direction whose name matches the headsign; fall back to scanning
+  // all directions (headsigns and direction names don't always match exactly).
+  const preferred = directions.filter((d) => d.direction_name.trim() === headsign.trim());
+  const candidates = preferred.length > 0 ? preferred : directions;
+
+  const { utc, hm } = melbLocalToUtc(startDate, startTime);
+  // Query a few minutes before the start so the origin departure is included.
+  const dateUtc = new Date(utc.getTime() - 10 * 60_000).toISOString();
+
+  let runRef: string | null = null;
+  for (const dir of candidates) {
+    const origin = await getOriginStop(route.route_id, dir.direction_id);
+    if (!origin) continue;
+    const deps = await ptvGet<{ departures: PtvPatternResponse["departures"] }>(
+      `/v3/departures/route_type/${PTV_TRAM_ROUTE_TYPE}/stop/${origin.stop_id}` +
+        `/route/${route.route_id}?direction_id=${dir.direction_id}` +
+        `&date_utc=${encodeURIComponent(dateUtc)}&max_results=10&expand=Run`,
+    );
+    const hit = (deps.departures ?? []).find(
+      (x) => x.scheduled_departure_utc && melbHM(x.scheduled_departure_utc) === hm,
+    );
+    if (hit) {
+      runRef = hit.run_ref;
+      break;
+    }
+  }
+  if (!runRef) return null;
+
+  const pattern = await ptvGet<PtvPatternResponse>(
+    `/v3/pattern/run/${encodeURIComponent(runRef)}/route_type/${PTV_TRAM_ROUTE_TYPE}` +
+      `?expand=Stop&expand=Departure`,
+  );
+
+  const stops: RunStop[] = (pattern.departures ?? [])
+    .slice()
+    .sort((a, b) => a.departure_sequence - b.departure_sequence)
+    .map((d) => ({
+      sequence: d.departure_sequence,
+      stopId: d.stop_id,
+      stopName: pattern.stops?.[d.stop_id]?.stop_name ?? String(d.stop_id),
+      scheduled: d.scheduled_departure_utc,
+      estimated: d.estimated_departure_utc,
+    }));
+
+  return {
+    runRef,
+    destination: pattern.runs?.[runRef]?.destination_name?.trim() || headsign,
+    stops,
+  };
+}

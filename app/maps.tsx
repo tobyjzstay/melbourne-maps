@@ -28,6 +28,10 @@ export type Selected = {
   polylines: google.maps.Polyline[];
   trip: Trip | null;
   vehicleId?: string | null; // fleet number, set when a live tram is selected
+  // Realtime run start (GTFS-R TripDescriptor) — needed to bridge to the PTV
+  // Timetable run and fetch its stopping pattern. Set only for live trams.
+  startTime?: string | null; // "HH:MM:SS" (may exceed 24h for after-midnight runs)
+  startDate?: string | null; // "YYYYMMDD"
 };
 
 export const MapContext = React.createContext<{

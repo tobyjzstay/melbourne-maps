@@ -131,7 +131,7 @@ export function Navigation() {
   const fmtDur = (s: number) => `${Math.max(1, Math.round(s / 60))} min`;
 
   return (
-    <Panel className="right-3 top-3 w-64">
+    <Panel className="bottom-3 left-3 w-64">
       <div className="flex items-center justify-between gap-2 px-4 py-3">
         <h2 className="text-sm font-semibold">Tram navigation</h2>
         <PillButton
