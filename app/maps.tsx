@@ -15,7 +15,7 @@ import { Information } from "./information";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
-import { buildVariantKinds, VariantKind } from "./lib/variants";
+import { buildVariantKinds, variantSuffix, VariantKind } from "./lib/variants";
 import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getShapeStopsMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
@@ -172,6 +172,17 @@ function Maps() {
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
+  const variantKinds = React.useMemo(
+    () => (tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap) : new Map<string, VariantKind>()),
+    [tripMap, shapesMap],
+  );
+  // Only the main geometry of each route (no d/a suffix) is drawn on the map by
+  // default; other variants are reachable only by selecting them in the filters.
+  const isMainShape = React.useCallback(
+    (shapeId: string) => variantSuffix(variantKinds.get(shapeId)) === "",
+    [variantKinds],
+  );
+
   const polylinesRef = React.useRef<Map<string, google.maps.Polyline>>(new Map());
   const shapeRouteRef = React.useRef<Map<string, string>>(new Map()); // shape_id → route_id
   React.useEffect(() => {
@@ -195,9 +206,10 @@ function Maps() {
       if (!route || !shapesMap.has(shape_id)) continue;
       const path = toPath(shapesMap.get(shape_id)!);
       const { polylineColor } = getRouteColors(route);
-      // Every shape draws; the schedule (active/live) is conveyed by the filter
-      // status dot, not by hiding the line. Only the user's hide toggle hides it.
-      const visible = !hiddenIds.has(route_id);
+      // Only the route's main geometry is drawn; variants (depot/other) stay
+      // hidden until the user selects them in the filters. The schedule
+      // (active/live) is conveyed by the filter status dot, not by hiding lines.
+      const visible = !hiddenIds.has(route_id) && isMainShape(shape_id);
       const routeIndex = index++;
       const zIndex = getZIndex(routeIndex, ZIndexLayer.POLYLINE);
 
@@ -232,16 +244,16 @@ function Maps() {
       shapeRouteRef.current.set(shape_id, route_id);
       polylinesRef.current.set(shape_id, polyline);
     }
-  }, [map, routeMap, shapesMap, tripMap, hiddenIds]);
+  }, [map, routeMap, shapesMap, tripMap, hiddenIds, isMainShape]);
 
-  // Sync polyline visibility whenever the user's hide toggle changes. Schedule
-  // status is shown via the filter status dot, not by hiding shapes.
+  // Sync polyline visibility whenever the user's hide toggle changes. Only main
+  // geometry is drawn; schedule status is shown via the filter status dot.
   React.useEffect(() => {
     polylinesRef.current.forEach((polyline, shapeId) => {
       const routeId = shapeRouteRef.current.get(shapeId) ?? "";
-      polyline.setVisible(!hiddenIds.has(routeId));
+      polyline.setVisible(!hiddenIds.has(routeId) && isMainShape(shapeId));
     });
-  }, [hiddenIds]);
+  }, [hiddenIds, isMainShape]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());
@@ -300,11 +312,6 @@ function Maps() {
     const interval = setInterval(update, UPDATE_INTERVAL);
     return () => clearInterval(interval);
   }, [routeMap, shapesMap, tripMap]);
-
-  const variantKinds = React.useMemo(
-    () => (tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap) : new Map<string, VariantKind>()),
-    [tripMap, shapesMap],
-  );
 
   return (
     <div className="relative h-screen w-screen overflow-hidden">
