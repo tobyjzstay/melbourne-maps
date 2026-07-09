@@ -195,8 +195,9 @@ function Maps() {
       if (!route || !shapesMap.has(shape_id)) continue;
       const path = toPath(shapesMap.get(shape_id)!);
       const { polylineColor } = getRouteColors(route);
-      // null activeShapeIds = schedule not loaded → show everything (graceful degradation).
-      const visible = !hiddenIds.has(route_id) && (activeShapeIds === null || activeShapeIds.has(shape_id));
+      // Every shape draws; the schedule (active/live) is conveyed by the filter
+      // status dot, not by hiding the line. Only the user's hide toggle hides it.
+      const visible = !hiddenIds.has(route_id);
       const routeIndex = index++;
       const zIndex = getZIndex(routeIndex, ZIndexLayer.POLYLINE);
 
@@ -231,18 +232,16 @@ function Maps() {
       shapeRouteRef.current.set(shape_id, route_id);
       polylinesRef.current.set(shape_id, polyline);
     }
-  }, [map, routeMap, shapesMap, tripMap, activeShapeIds, hiddenIds]);
+  }, [map, routeMap, shapesMap, tripMap, hiddenIds]);
 
-  // Sync polyline visibility whenever schedule, live vehicles, or user toggles change.
+  // Sync polyline visibility whenever the user's hide toggle changes. Schedule
+  // status is shown via the filter status dot, not by hiding shapes.
   React.useEffect(() => {
     polylinesRef.current.forEach((polyline, shapeId) => {
       const routeId = shapeRouteRef.current.get(shapeId) ?? "";
-      const visible =
-        !hiddenIds.has(routeId) &&
-        (activeShapeIds === null || activeShapeIds.has(shapeId) || liveShapeIds.has(shapeId));
-      polyline.setVisible(visible);
+      polyline.setVisible(!hiddenIds.has(routeId));
     });
-  }, [hiddenIds, activeShapeIds, liveShapeIds]);
+  }, [hiddenIds]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());

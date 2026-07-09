@@ -107,6 +107,42 @@ function StatusDot({
   return <span className="shrink-0 h-1.5 w-1.5 rounded-full bg-zinc-600" title="Not scheduled today" />;
 }
 
+// A variant sub-route button. Its own component so each gets its own
+// overflow ref (hooks can't run in a loop) and hover-triggered marquee label.
+function VariantButton({
+  route,
+  variant,
+  suffix,
+  activeShapeIds,
+  liveShapeIds,
+  onSelect,
+}: {
+  route: Route;
+  variant: RouteVariant;
+  suffix: string;
+  activeShapeIds: Set<string> | null;
+  liveShapeIds: Set<string>;
+  onSelect: () => void;
+}) {
+  const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="group flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
+    >
+      <RouteIcon route={route} size="sm" suffix={suffix} />
+      <span
+        ref={ref}
+        className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip"
+      >
+        <span className={`marquee${overflowing ? " animate" : ""}`}>{variant.label}</span>
+      </span>
+      <StatusDot shapeIds={variant.shapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+    </button>
+  );
+}
+
 type RouteRowProps = {
   route: Route;
   checked: boolean;
@@ -135,8 +171,15 @@ function RouteRow({
   // Must be called here (not in a parent loop) so each row gets its own ref/state.
   const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
 
-  const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND);
-  const inbound = variants.filter((v) => v.direction === Direction.INBOUND);
+  // Order variants by the icon text (route number + d/a suffix), then by the
+  // long name when those match.
+  const iconText = (v: RouteVariant) =>
+    `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined)}`;
+  const byIcon = (a: RouteVariant, b: RouteVariant) =>
+    iconText(a).localeCompare(iconText(b), undefined, { numeric: true }) || a.label.localeCompare(b.label);
+
+  const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND).sort(byIcon);
+  const inbound = variants.filter((v) => v.direction === Direction.INBOUND).sort(byIcon);
   const allShapeIds = variants.flatMap((v) => v.shapeIds);
 
   return (
@@ -183,24 +226,15 @@ function RouteRow({
               <div key={label} className="pl-8">
                 <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
                 {items.map((variant, i) => (
-                  <button
+                  <VariantButton
                     key={i}
-                    type="button"
-                    onClick={() => onSelectVariant(variant)}
-                    className="flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
-                  >
-                    <RouteIcon
-                      route={route}
-                      size="sm"
-                      suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined)}
-                    />
-                    <span className="truncate">{variant.label}</span>
-                    <StatusDot
-                      shapeIds={variant.shapeIds}
-                      activeShapeIds={activeShapeIds}
-                      liveShapeIds={liveShapeIds}
-                    />
-                  </button>
+                    route={route}
+                    variant={variant}
+                    suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined)}
+                    activeShapeIds={activeShapeIds}
+                    liveShapeIds={liveShapeIds}
+                    onSelect={() => onSelectVariant(variant)}
+                  />
                 ))}
               </div>
             ),
