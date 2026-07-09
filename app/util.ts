@@ -92,6 +92,19 @@ export async function getTripMap() {
   }
 }
 
+// { shape_id → ordered GTFS stop_ids } — each variant's stops from stop_times.
+export async function getShapeStopsMap(): Promise<Map<string, string[]> | null> {
+  const response = await fetch("/api/shape-stops");
+  if (!response.ok) return null;
+  try {
+    const obj = (await response.json()) as Record<string, string[]>;
+    return new Map(Object.entries(obj));
+  } catch (error) {
+    console.error("Unable to parse shape stops.", error);
+    return null;
+  }
+}
+
 export async function getActiveShapeIds(): Promise<string[] | null> {
   const response = await fetch("/api/active-shapes");
   if (!response.ok) return null;

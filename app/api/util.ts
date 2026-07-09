@@ -7,6 +7,7 @@ import JSZip from "jszip";
 import cache from "memory-cache";
 import { tmpdir } from "os";
 import { join } from "path";
+import readline from "readline";
 import { promisify } from "util";
 import zlib from "zlib";
 import { getKey, getTimestamp } from "../util";
@@ -24,8 +25,9 @@ export type Full = {
 
 // Victoria publishes a single GTFS archive structured as a zip-of-zips, one
 // nested `google_transit.zip` per transport mode. Metropolitan trams live in
-// folder "3" (configurable). We only parse the tables we render and skip the
-// enormous stop_times.txt (~320 MB) entirely.
+// folder "3" (configurable). We parse the tables we render, plus a streamed
+// pass over the enormous stop_times.txt (~340 MB) to derive each shape's
+// ordered stops (one representative trip per shape — see buildShapeStops).
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const TRAM_FEED = process.env.PTV_GTFS_TRAM_FEED ?? "3";
@@ -80,6 +82,9 @@ async function fillFromDisk(): Promise<boolean> {
     for (const name of FILES) {
       cache.put(name, await readFile(join(CACHE_DIR, `${name}.gz`)), ONE_DAY);
     }
+    // shape_stops is derived; a cache predating it throws here → treated as
+    // stale, forcing a re-download that recomputes it.
+    cache.put("shape_stops", await readFile(join(CACHE_DIR, "shape_stops.gz")), ONE_DAY);
     // Restore calendar module vars from the cached buffers
     calendarEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar") as Buffer).toString()) as CalendarEntry[];
     calendarDateEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar_dates") as Buffer).toString()) as CalendarDate[];
@@ -90,11 +95,12 @@ async function fillFromDisk(): Promise<boolean> {
   }
 }
 
-async function saveToDisk(bufs: Record<FileKey, Buffer>): Promise<void> {
+async function saveToDisk(bufs: Record<FileKey, Buffer>, shapeStops: Buffer): Promise<void> {
   await mkdir(CACHE_DIR, { recursive: true });
   for (const name of FILES) {
     await writeFile(join(CACHE_DIR, `${name}.gz`), bufs[name]);
   }
+  await writeFile(join(CACHE_DIR, "shape_stops.gz"), shapeStops);
   await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now() }));
 }
 
@@ -175,6 +181,60 @@ function computeActiveShapeIds(trips: Trip[]): string[] {
   return [...activeShapeIds];
 }
 
+// ─── Shape → ordered stops ──────────────────────────────────────────────────
+// stop_times.txt links trip_id → ordered stop_ids. All trips on a shape share
+// the same stops, so we keep just the first trip encountered per shape and
+// stream the file (it's ~340 MB) rather than materialising it. The result is a
+// pure trips+stop_ids mapping: { [shape_id]: [stop_id, …] } in stop order.
+async function buildShapeStops(feed: JSZip, trips: Trip[]): Promise<Record<string, string[]>> {
+  const file = feed.file("stop_times.txt");
+  if (!file) return {};
+
+  const tripToShape = new Map<string, string>();
+  for (const t of trips) if (t.trip_id && t.shape_id) tripToShape.set(t.trip_id, t.shape_id);
+
+  const chosen = new Map<string, string>(); // shape_id → representative trip_id
+  const acc = new Map<string, Array<[number, string]>>(); // shape_id → [seq, stop_id]
+
+  const rl = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
+  let iTrip = -1;
+  let iStop = -1;
+  let iSeq = -1;
+  for await (const line of rl) {
+    if (!line) continue;
+    const cols = parseCsvLine(line);
+    if (iTrip === -1) {
+      const h = cols.map((c) => c.replace(/^﻿/, "").trim());
+      iTrip = h.indexOf("trip_id");
+      iStop = h.indexOf("stop_id");
+      iSeq = h.indexOf("stop_sequence");
+      continue;
+    }
+    const tripId = cols[iTrip];
+    const shapeId = tripToShape.get(tripId);
+    if (!shapeId) continue;
+    let rep = chosen.get(shapeId);
+    if (rep === undefined) {
+      rep = tripId;
+      chosen.set(shapeId, tripId);
+    }
+    if (tripId !== rep) continue;
+    let arr = acc.get(shapeId);
+    if (!arr) {
+      arr = [];
+      acc.set(shapeId, arr);
+    }
+    arr.push([parseInt(cols[iSeq] || "0", 10), cols[iStop]]);
+  }
+
+  const out: Record<string, string[]> = {};
+  for (const [shapeId, arr] of acc) {
+    arr.sort((a, b) => a[0] - b[0]);
+    out[shapeId] = arr.map(([, stopId]) => stopId);
+  }
+  return out;
+}
+
 // ─── Feed loading ─────────────────────────────────────────────────────────────
 
 let pending: Promise<void> | null = null;
@@ -199,6 +259,7 @@ async function loadTramFeed(): Promise<void> {
     }
 
     const bufs = {} as Record<FileKey, Buffer>;
+    let tripsRows: Trip[] = [];
 
     for (const name of FILES) {
       const file = feed.file(`${name}.txt`);
@@ -214,6 +275,7 @@ async function loadTramFeed(): Promise<void> {
         const rows = parseTable(name, text);
         bufs[name] = await gzip(JSON.stringify(rows));
         // Populate module-level calendar vars for active-route computation
+        if (name === "trips") tripsRows = rows as Trip[];
         if (name === "calendar") calendarEntries = rows as CalendarEntry[];
         if (name === "calendar_dates") calendarDateEntries = rows as CalendarDate[];
       }
@@ -221,7 +283,11 @@ async function loadTramFeed(): Promise<void> {
 
     for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
 
-    await saveToDisk(bufs).catch((err) =>
+    // Derive shape → ordered stops from stop_times (streamed).
+    const shapeStopsBuf = await gzip(JSON.stringify(await buildShapeStops(feed, tripsRows)));
+    cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
+
+    await saveToDisk(bufs, shapeStopsBuf).catch((err) =>
       console.warn(getTimestamp(), "Disk cache write failed:", err.message),
     );
   })();
@@ -295,12 +361,14 @@ export async function getActiveShapeData(request: Request) {
   return respond(body);
 }
 
-// Parsed GTFS stops from cache (loading the feed first if needed) — used by the
-// route-stops bridge to map Timetable stop ids back to GTFS stops.
-export async function getStopsData(): Promise<Stop[]> {
+// { [shape_id]: [stop_id, …] } in stop order — each variant's stops, purely
+// from trips + stop_times. Served gzipped like the other tables.
+export async function getShapeStopsData(request: Request) {
   await ensureLoaded();
-  const buf = cache.get("stops") as Buffer | null;
-  return buf ? (JSON.parse(zlib.gunzipSync(buf).toString()) as Stop[]) : [];
+  const data = cache.get("shape_stops");
+  const empty = await gzip("{}");
+  console.info(getTimestamp(), request.method, 200, request.url);
+  return respond(data ?? empty);
 }
 
 const respond = (body: BodyInit) =>

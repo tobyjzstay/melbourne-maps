@@ -55,7 +55,7 @@ function buildStopContent(color: string, label: string | null): HTMLDivElement {
 // stop_id — from the live run's pattern when a vehicle is selected, else the
 // route's stops. Names are only ever rendered, never used to choose stops.
 export function Stops() {
-  const { map, stopMap, routeMap, selected } = React.useContext(MapContext);
+  const { map, stopMap, stopIdsByShape, routeMap, selected } = React.useContext(MapContext);
   const markersRef = React.useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
 
   const trip = selected.trip;
@@ -87,7 +87,7 @@ export function Stops() {
   // Fetch the authoritative GTFS stop_ids for the current selection.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
-    if (!token || !routeNumber) return;
+    if (!token || !routeNumber || !trip) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -111,14 +111,10 @@ export function Stops() {
             return;
           }
         }
-        // Otherwise → the route's stop_ids.
-        const { directions } = await fetch(
-          `/api/route-stops?route=${encodeURIComponent(routeNumber)}`,
-        ).then((r) => r.json());
-        if (cancelled) return;
-        const ids = new Set<string>();
-        for (const d of directions ?? []) for (const id of d.stopIds) ids.add(id);
-        setStored({ token, ids });
+        // Otherwise → the selected variant's stops (by shape_id, from
+        // stop_times), so a variant shows only its own stops like a live run.
+        const ordered = trip.shape_id ? (stopIdsByShape?.get(trip.shape_id) ?? []) : [];
+        setStored({ token, ids: new Set(ordered) });
       } catch {
         // leave prior state; token mismatch makes render fall back to dot mode
       }
@@ -127,7 +123,7 @@ export function Stops() {
     return () => {
       cancelled = true;
     };
-  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs]);
+  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, stopIdsByShape]);
 
   // Only use the fetched ids if they belong to the current selection.
   const renderIds = stored && stored.token === token ? stored.ids : null;

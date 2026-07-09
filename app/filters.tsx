@@ -11,7 +11,7 @@ import { useIsOverflowing } from "./components/util";
 import { STROKE } from "./constants";
 import { RouteIcon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
-import { shapeFingerprint, variantSuffix, VariantKind } from "./lib/variants";
+import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
 import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
 

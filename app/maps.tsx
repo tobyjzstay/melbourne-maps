@@ -16,7 +16,7 @@ import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import { buildVariantKinds, VariantKind } from "./lib/variants";
-import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
+import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getShapeStopsMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
 const CENTER = MAP.center;
@@ -54,6 +54,8 @@ export const MapContext = React.createContext<{
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
+  // shape_id → ordered GTFS stop_ids (a variant's stops, from stop_times)
+  stopIdsByShape: Map<string, string[]> | null;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -142,20 +144,28 @@ function Maps() {
   const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(null);
   const [tripMap, setTripMap] = React.useState<Map<string, Trip> | null>(null);
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  // shape_id → ordered GTFS stop_ids (from stop_times); a variant's stops.
+  const [stopIdsByShape, setStopIdsByShape] = React.useState<Map<string, string[]> | null>(null);
   // null = not yet loaded or endpoint failed → show all shapes (graceful degradation)
   const [activeShapeIds, setActiveShapeIds] = React.useState<Set<string> | null>(null);
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
 
   React.useEffect(() => {
-    Promise.all([getRouteMap(), getShapeMap(), getTripMap(), getStopMap(), getActiveShapeIds()]).then(
-      ([routes, shapes, trips, stops, activeIds]) => {
-        setRouteMap(routes);
-        setShapesMap(shapes);
-        setTripMap(trips);
-        setStopMap(stops);
-        setActiveShapeIds(activeIds ? new Set(activeIds) : null);
-      },
-    );
+    Promise.all([
+      getRouteMap(),
+      getShapeMap(),
+      getTripMap(),
+      getStopMap(),
+      getActiveShapeIds(),
+      getShapeStopsMap(),
+    ]).then(([routes, shapes, trips, stops, activeIds, shapeStops]) => {
+      setRouteMap(routes);
+      setShapesMap(shapes);
+      setTripMap(trips);
+      setStopMap(stops);
+      setActiveShapeIds(activeIds ? new Set(activeIds) : null);
+      setStopIdsByShape(shapeStops);
+    });
   }, []);
 
   // Track hidden routes (empty = all visible) so initial state needs no effect.
@@ -316,6 +326,7 @@ function Maps() {
           activeShapeIds,
           liveShapeIds,
           variantKinds,
+          stopIdsByShape,
         }}
       >
         <Filters />
