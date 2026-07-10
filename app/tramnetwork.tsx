@@ -1,80 +1,92 @@
+import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP, STROKE } from "./constants";
-import { shapeFingerprint } from "./lib/variants";
+import { Route } from "@/types/routes";
+import { Shape } from "@/types/shapes";
+import { Trip } from "@/types/trips";
+import { COLORS, STROKE } from "./constants";
 import { MapContext, TRAM_FEED } from "./maps";
-import { getZIndex, simplifyPath, toPath, toleranceForZoom, ZIndexLayer } from "./util";
 
 // Draws the whole tram network as one green overlay. Every route shape is drawn
-// once per unique geometry — deduped by fingerprint so PTV's re-issued and
-// variant shapes don't stack — in the tram network colour. Strokes are opaque
-// so the many remaining overlaps render seamlessly as a single line. Built once
-// on first activation, then just toggled (mirrors TrackLayout).
+// once per unique geometry — deduped by array-reference identity (the server
+// sends a compact dedup format where shared geometries are the same JS object).
+// Strokes are opaque so the many remaining overlaps render seamlessly.
+// Built once on first activation via a MapLibre GeoJSON source + layer.
+function buildTramNetworkGeoJSON(
+  shapesMap: Map<string, Shape[]>,
+  tripMap: Map<string, Trip>,
+  routeMap: Map<string, Route>,
+): { type: "FeatureCollection"; features: object[] } {
+  const tripForShape = new Map<string, Trip>();
+  tripMap.forEach((trip) => {
+    if (!trip.shape_id || tripForShape.has(trip.shape_id)) return;
+    tripForShape.set(trip.shape_id, trip);
+  });
+
+  const seenGeom = new Set<Shape[]>();
+  const features: object[] = [];
+
+  for (const [shapeId, shapes] of shapesMap) {
+    if (shapes.length < 2 || seenGeom.has(shapes)) continue;
+
+    const trip = tripForShape.get(shapeId);
+    if (!trip) continue;
+    const route = routeMap.get(trip.route_id);
+    if (!route || (route.feed ?? TRAM_FEED) !== TRAM_FEED) continue;
+
+    seenGeom.add(shapes);
+    const coords = shapes
+      .slice()
+      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
+      .map((s) => [s.shape_pt_lon, s.shape_pt_lat]);
+
+    features.push({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates: coords },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+const SOURCE = "tram-network";
+const LAYER = "tram-network-line";
+
 export function TramNetwork() {
-  const { map, shapesMap, networkModes } = React.useContext(MapContext);
-  const linesRef = React.useRef<{
-    polyline: google.maps.Polyline;
-    rawPath: google.maps.LatLngLiteral[];
-    bounds: google.maps.LatLngBounds;
-  }[]>([]);
-  const builtRef = React.useRef(false);
+  const { map, shapesMap, tripMap, routeMap, networkModes } = React.useContext(MapContext);
   const active = networkModes.has(TRAM_FEED);
+  const builtRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!map || !shapesMap) return;
-    if (!active) {
-      linesRef.current.forEach(({ polyline }) => polyline.setVisible(false));
+    if (!map || !shapesMap || !tripMap || !routeMap) return;
+
+    if (builtRef.current) {
+      map.setLayoutProperty(LAYER, "visibility", active ? "visible" : "none");
       return;
     }
 
-    if (!builtRef.current) {
-      const zoom = map.getZoom() ?? MAP.zoom;
-      const tolerance = toleranceForZoom(zoom);
-      const seen = new Set<string>();
-      shapesMap.forEach((coords) => {
-        if (coords.length === 0) return;
-        const fp = shapeFingerprint(coords);
-        if (seen.has(fp)) return;
-        seen.add(fp);
-        const rawPath = toPath(coords);
-        const path = simplifyPath(rawPath, tolerance);
-        const bounds = new google.maps.LatLngBounds();
-        rawPath.forEach((p) => bounds.extend(p));
-        linesRef.current.push({
-          rawPath,
-          bounds,
-          polyline: new google.maps.Polyline({
-            map,
-            path,
-            strokeColor: COLORS.defaultTram,
-            strokeOpacity: 1,
-            strokeWeight: STROKE.route,
-            clickable: false,
-            zIndex: getZIndex(0, ZIndexLayer.POLYLINE),
-          }),
-        });
-      });
-      builtRef.current = true;
-    }
-
-    linesRef.current.forEach(({ polyline }) => polyline.setVisible(true));
-  }, [map, shapesMap, active]);
-
-  // Re-path in-viewport network lines each time the map settles.
-  React.useEffect(() => {
-    if (!map || !active) return;
-    const repath = () => {
-      if (linesRef.current.length === 0) return;
-      const viewport = map.getBounds();
-      const tolerance = toleranceForZoom(map.getZoom() ?? MAP.zoom);
-      linesRef.current.forEach(({ polyline, rawPath, bounds }) => {
-        if (viewport && !viewport.intersects(bounds)) return;
-        polyline.setPath(simplifyPath(rawPath, tolerance));
-      });
-    };
-    repath(); // apply immediately when overlay becomes active
-    const listener = map.addListener("idle", repath);
-    return () => listener.remove();
-  }, [map, active]);
+    const data = buildTramNetworkGeoJSON(shapesMap, tripMap, routeMap);
+    map.addSource(SOURCE, { type: "geojson", data: data as Parameters<maplibregl.GeoJSONSource["setData"]>[0] });
+    // Insert below routes-line so individual routes render on top.
+    map.addLayer(
+      {
+        id: LAYER,
+        type: "line",
+        source: SOURCE,
+        layout: {
+          "line-join": "round",
+          "line-cap": "round",
+          visibility: active ? "visible" : "none",
+        },
+        paint: {
+          "line-color": COLORS.defaultTram,
+          "line-opacity": 1,
+          "line-width": STROKE.route,
+        },
+      },
+      "routes-line",
+    );
+    builtRef.current = true;
+  }, [map, shapesMap, tripMap, routeMap, active]);
 
   return null;
 }

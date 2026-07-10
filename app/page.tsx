@@ -1,17 +1,10 @@
 "use client";
 
-import { Libraries, LoadScript } from "@react-google-maps/api";
-import Maps from "./maps";
+import dynamic from "next/dynamic";
 
-const libraries: Libraries = ["marker"];
+// MapLibre GL uses browser APIs; disable SSR to avoid server-side failures.
+const Maps = dynamic(() => import("./maps"), { ssr: false });
 
 export default function App() {
-  return (
-    <LoadScript
-      googleMapsApiKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY!}
-      libraries={libraries}
-    >
-      <Maps />
-    </LoadScript>
-  );
+  return <Maps />;
 }

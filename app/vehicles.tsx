@@ -2,15 +2,16 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Trip } from "@/types/trips";
 import { VehiclePosition } from "@/types/vehiclepositions";
+import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { COLORS, STROKE, VEHICLES } from "./constants";
-import { Icon, iconBox } from "./icon";
+import { COLORS, VEHICLES } from "./constants";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { routeNumber } from "./lib/routes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { getRouteColors, getZIndex, RouteType, simplifyPath, toPath, toleranceForZoom, ZIndexLayer } from "./util";
+import { Icon, iconBox } from "./route-icon";
+import { getRouteColors, getZIndex, RouteType, shapeBounds, ZIndexLayer } from "./util";
 
 // The GTFS-R feed carries no bearing, so infer heading from route geometry:
 // project the live position onto the trip's shape and read off the tangent.
@@ -43,10 +44,6 @@ function resolveRoute(
   return routeId ? (routeMap.get(routeId) ?? null) : null;
 }
 
-// The realtime feed sometimes carries trams whose route isn't in our GTFS route
-// map (an id mismatch, or a route missing from the static feed — e.g. 30). We
-// still render those with a neutral fallback, and warn once per route so the
-// gaps are visible in the console.
 const warnedRoutes = new Set<string>();
 
 function warnUnknownRoute(vehicle: VehiclePosition) {
@@ -66,7 +63,7 @@ function fallbackRoute(vehicle: VehiclePosition): Route {
     route_id: vehicle.trip?.route_id ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
     route_short_name: routeNumber(vehicle.trip?.route_id),
     route_type: RouteType.TRAM,
-    route_color: COLORS.unknownRoute, // neutral grey for unknown routes
+    route_color: COLORS.unknownRoute,
     route_text_color: COLORS.white,
   };
 }
@@ -81,7 +78,7 @@ export function Vehicles({
   setSelected,
   variantKinds,
 }: {
-  map: google.maps.Map | null;
+  map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
   tripMap: Map<string, Trip> | null;
@@ -94,7 +91,6 @@ export function Vehicles({
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
         if (!map || !routeMap || !shapesMap || !tripMap) return null;
-        // Render every positioned vehicle, even with no matching route.
         const matched = resolveRoute(vehicle, routeMap, tripMap);
         if (!matched && vehicle.position) warnUnknownRoute(vehicle);
         const route = matched ?? fallbackRoute(vehicle);
@@ -111,34 +107,18 @@ export function Vehicles({
               const tripId = vehicle.trip?.trip_id;
               if (!tripId) return;
               const trip = tripMap.get(tripId);
-              const shapeId = trip?.shape_id;
-              const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
+              const sid = trip?.shape_id;
+              const shapes = sid ? shapesMap.get(sid) : undefined;
               if (!trip || !shapes) return;
 
-              const rawPath = toPath(shapes);
-              const path = simplifyPath(rawPath, toleranceForZoom(map.getZoom() ?? 13));
-              const bounds = new google.maps.LatLngBounds();
-              rawPath.forEach((point) => bounds.extend(point));
-
-              const zIndex = getZIndex(0, ZIndexLayer.POLYLINE_SELECTED);
-              const fill = new google.maps.Polyline({
-                map,
-                path,
-                strokeColor: polylineColor,
-                strokeWeight: STROKE.selected,
-                zIndex,
+              const bounds = shapeBounds(shapes);
+              setSelected({
+                trip,
+                vehicleId: vehicle.vehicle?.id ?? null,
+                startTime: vehicle.trip?.start_time ?? null,
+                startDate: vehicle.trip?.start_date ?? null,
               });
-              setSelected((prev) => {
-                prev.polylines.forEach((polyline) => polyline.setMap(null));
-                return {
-                  polylines: [fill],
-                  trip,
-                  vehicleId: vehicle.vehicle?.id ?? null,
-                  startTime: vehicle.trip?.start_time ?? null,
-                  startDate: vehicle.trip?.start_date ?? null,
-                };
-              });
-              map.fitBounds(bounds);
+              if (bounds) map.fitBounds(bounds, { padding: 80 });
             }}
             route={route}
             vehicle={vehicle}
@@ -167,14 +147,9 @@ function Marker({
 }) {
   const { map } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
-  const markerRef = React.useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
-  // gmp-click is attached once when the marker is created; route through a ref
-  // so it always calls the latest handler (otherwise old markers keep a stale
-  // onClick — e.g. one captured before vehicleId was added to the selection).
+  const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const onClickRef = React.useRef(onClick);
-  React.useEffect(() => {
-    onClickRef.current = onClick;
-  }, [onClick]);
+  React.useEffect(() => { onClickRef.current = onClick; }, [onClick]);
 
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
@@ -185,41 +160,33 @@ function Marker({
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
 
-    // Computed here (not during render) — Date.now() is impure.
     const stale = Math.floor(Date.now() / 1000) - timestamp > VEHICLES.staleSeconds;
     const zIndex = getZIndex(parseInt(vehicleId) || 0, stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
 
-    const newPosition: google.maps.LatLngLiteral = {
-      lat: latitude,
-      lng: longitude,
-    };
-    if (newPosition.lat === 0 && newPosition.lng === 0) return; // null island
+    if (latitude === 0 && longitude === 0) return; // null island
 
-    let markerContent = markerRef.current?.content as HTMLDivElement | null;
+    let markerContent = markerRef.current?.getElement() as HTMLDivElement | null;
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
       markerContent.innerHTML = renderToStaticMarkup(<Icon route={route} size="md" suffix={suffix} />);
+      markerContent.style.cursor = "pointer";
+      if (route_long_name) markerContent.title = route_long_name;
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
     markerContent.style.filter = stale ? "grayscale(100%)" : "none";
+    markerContent.style.zIndex = String(zIndex);
 
-    // Heading is inferred from route geometry (feed has none) and shown as a
-    // cardinal arrow. Discrete, so we set it instantly rather than animating.
     renderBearingArrow(markerContent, heading, polylineColor);
 
     if (!markerRef.current) {
-      markerRef.current = new google.maps.marker.AdvancedMarkerElement({
-        content: markerContent,
-        map,
-        position: newPosition,
-        title: route_long_name,
-        zIndex,
-      });
-      markerRef.current.addListener("gmp-click", () => onClickRef.current());
+      markerRef.current = new maplibregl.Marker({ element: markerContent })
+        .setLngLat([longitude, latitude])
+        .addTo(map);
+      markerContent.addEventListener("click", () => onClickRef.current());
     } else {
-      updateMarker(map, markerRef.current, visible, stale, zIndex, newPosition);
+      updateMarker(markerRef.current, markerContent, visible, stale, zIndex, latitude, longitude);
     }
 
     markersMap.current.set(vehicleId, [markerRef.current]);
@@ -230,52 +197,58 @@ function Marker({
 }
 
 const updateMarker = (
-  map: google.maps.Map,
-  marker: google.maps.marker.AdvancedMarkerElement,
+  marker: maplibregl.Marker,
+  markerContent: HTMLElement,
   visible: boolean,
   stale: boolean,
   zIndex: number,
-  endPosition: google.maps.LatLngLiteral,
+  endLat: number,
+  endLng: number,
 ) => {
-  const markerContent = marker.content as HTMLElement;
-  marker.zIndex = zIndex;
+  markerContent.style.zIndex = String(zIndex);
   const prevVisible = markerContent.style.visibility === "visible";
   markerContent.style.filter = stale ? "grayscale(100%)" : "none";
   markerContent.style.visibility = visible ? "visible" : "hidden";
 
   if (!visible) return;
   if (!prevVisible) {
-    marker.position = endPosition;
+    marker.setLngLat([endLng, endLat]);
     return;
   }
-  if (endPosition.lat === 0 && endPosition.lng === 0) return; // null island
+  if (endLat === 0 && endLng === 0) return; // null island
 
-  const startPosition = marker.position as google.maps.LatLngLiteral;
-  if (startPosition.lat === endPosition.lat && startPosition.lng === endPosition.lng) return; // no movement
+  const startLL = marker.getLngLat();
+  if (startLL.lat === endLat && startLL.lng === endLng) return; // no movement
 
   const startTime = performance.now();
+  const startLat = startLL.lat;
+  const startLng = startLL.lng;
   requestAnimationFrame((timestamp) => {
-    stepAnimationPosition(marker, startTime, timestamp, startPosition, endPosition);
+    stepAnimationPosition(marker, startTime, timestamp, startLat, startLng, endLat, endLng);
   });
 };
 
 function stepAnimationPosition(
-  marker: google.maps.marker.AdvancedMarkerElement,
+  marker: maplibregl.Marker,
   startTime: number,
   timestamp: number,
-  startPosition: google.maps.LatLngLiteral,
-  endPosition: google.maps.LatLngLiteral,
+  startLat: number,
+  startLng: number,
+  endLat: number,
+  endLng: number,
 ) {
   const elapsed = timestamp - startTime;
   const progress = Math.min(elapsed / VEHICLES.animationMs, 1);
   const eased = easeInOutQuad(progress);
 
-  const lat = startPosition.lat + (endPosition.lat - startPosition.lat) * eased;
-  const lng = startPosition.lng + (endPosition.lng - startPosition.lng) * eased;
-  marker.position = { lat, lng };
+  const lat = startLat + (endLat - startLat) * eased;
+  const lng = startLng + (endLng - startLng) * eased;
+  marker.setLngLat([lng, lat]);
 
   if (progress < 1)
-    requestAnimationFrame((next) => stepAnimationPosition(marker, startTime, next, startPosition, endPosition));
+    requestAnimationFrame((next) =>
+      stepAnimationPosition(marker, startTime, next, startLat, startLng, endLat, endLng),
+    );
 }
 
 function easeInOutQuad(t: number) {
@@ -283,25 +256,11 @@ function easeInOutQuad(t: number) {
 }
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────
-// A right-isosceles (45-45-90) triangle whose right-angle vertex points in the
-// tram's cardinal heading, sitting just outside the icon box on the matching
-// edge, filled with the route's colour.
 
-// Uniform gap (px) between the box edge and the arrow's back, all directions.
 const ARROW_PAD = -0.1;
-
-// Default triangle points up (N); rotate about the hypotenuse midpoint.
 const ARROW_ROTATION: Record<Cardinal, number> = { N: 0, E: 90, S: 180, W: 270 };
-
-// Icon box the marker actually renders (RouteIcon size="md").
 const MARKER_BOX = iconBox();
 
-// Right-isosceles (45-45-90) triangle sized to the icon: the hypotenuse spans
-// the icon height `h`, the right-angle vertex is the point at depth h/2, and
-// the hypotenuse midpoint sits at the SVG origin. That midpoint is the rotation
-// pivot, so the flat back stays flush to the icon edge in every direction. All
-// three vertices lie on a radius-h/2 circle, so an h×h viewBox contains every
-// rotation.
 const arrowSvg = (color: string, h: number) => {
   const r = h / 2;
   return (
@@ -313,14 +272,10 @@ const arrowSvg = (color: string, h: number) => {
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   const { width, height } = MARKER_BOX;
   switch (cardinal) {
-    case "N":
-      return { x: 0, y: -(height / 2 + ARROW_PAD) };
-    case "S":
-      return { x: 0, y: height / 2 + ARROW_PAD };
-    case "E":
-      return { x: width / 2 + ARROW_PAD, y: 0 };
-    case "W":
-      return { x: -(width / 2 + ARROW_PAD), y: 0 };
+    case "N": return { x: 0, y: -(height / 2 + ARROW_PAD) };
+    case "S": return { x: 0, y: height / 2 + ARROW_PAD };
+    case "E": return { x: width / 2 + ARROW_PAD, y: 0 };
+    case "W": return { x: -(width / 2 + ARROW_PAD), y: 0 };
   }
 }
 
@@ -337,11 +292,6 @@ function renderBearingArrow(markerContent: HTMLElement, heading: number | null, 
     el.style.width = `${h}px`;
     el.style.height = `${h}px`;
     el.innerHTML = arrowSvg(color, h);
-    // Anchor to the icon element itself, not .vehicle-marker: the icon carries
-    // an mr-2 margin, so the marker's 50% centre is offset from the coloured
-    // box. top/left:50% relative to the icon's (padding) box is its true centre
-    // — and since the background fills that box, this holds for night routes
-    // (which add left padding) too.
     const iconEl = (markerContent.firstElementChild as HTMLElement | null) ?? markerContent;
     iconEl.appendChild(el);
   }

@@ -7,12 +7,12 @@ import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-
 import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
-import { COLORS, STROKE } from "./constants";
-import { Icon } from "./icon";
+import { COLORS } from "./constants";
+import { Icon } from "./route-icon";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, TRAM_FEED } from "./maps";
-import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
+import { shapeBounds } from "./util";
 
 type RouteVariant = {
   direction: Direction;
@@ -455,31 +455,15 @@ export function Filters() {
       return next;
     });
 
-  const selectVariant = (variant: RouteVariant, route: Route) => {
+  const selectVariant = (variant: RouteVariant, _route: Route) => {
     if (!map || !shapesMap) return;
     const { shape_id } = variant.trip;
     if (!shape_id) return;
     const shapes = shapesMap.get(shape_id);
     if (!shapes) return;
-    const path = shapes
-      .slice()
-      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-      .map((s) => ({ lat: s.shape_pt_lat, lng: s.shape_pt_lon }));
-    const { polylineColor } = getRouteColors(route);
-    const highlight = new google.maps.Polyline({
-      map,
-      path,
-      strokeColor: polylineColor,
-      strokeWeight: STROKE.selected,
-      zIndex: getZIndex(0, ZIndexLayer.POLYLINE_SELECTED),
-    });
-    const bounds = new google.maps.LatLngBounds();
-    path.forEach((pt) => bounds.extend(pt));
-    setSelected((prev) => {
-      prev.polylines.forEach((p) => p.setMap(null));
-      return { polylines: [highlight], trip: variant.trip };
-    });
-    map.fitBounds(bounds);
+    const bounds = shapeBounds(shapes);
+    setSelected({ trip: variant.trip });
+    if (bounds) map.fitBounds(bounds, { padding: 80 });
   };
 
   // Same rich rows for every mode: route icon, variants, per-route toggle, click.

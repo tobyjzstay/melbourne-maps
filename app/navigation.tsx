@@ -1,12 +1,14 @@
 import { LatLng, RouteResult } from "@/types/tramtracks";
+import maplibregl from "maplibre-gl";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { COLORS, STROKE } from "./constants";
 import { MapContext } from "./maps";
-import { getZIndex, ZIndexLayer } from "./util";
 
 const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
+const SOURCE = "nav-route";
+const LAYER = "nav-route-line";
 
 export function Navigation() {
   const { map } = React.useContext(MapContext);
@@ -17,29 +19,44 @@ export function Navigation() {
   const [error, setError] = React.useState<string | null>(null);
 
   const pointsRef = React.useRef<LatLng[]>([]);
-  React.useEffect(() => {
-    pointsRef.current = points;
-  }, [points]);
+  React.useEffect(() => { pointsRef.current = points; }, [points]);
 
-  const markersRef = React.useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
-  const pathRef = React.useRef<google.maps.Polyline>(null);
+  const markersRef = React.useRef<maplibregl.Marker[]>([]);
+  const navSourceRef = React.useRef<maplibregl.GeoJSONSource | null>(null);
+  const navBuiltRef = React.useRef(false);
+
+  // Set up the nav-route GeoJSON source + layer once the map is ready.
+  React.useEffect(() => {
+    if (!map || navBuiltRef.current) return;
+    map.addSource(SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    // Add nav route between route lines and the selection highlight.
+    map.addLayer(
+      {
+        id: LAYER,
+        type: "line",
+        source: SOURCE,
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": COLORS.navRoute, "line-width": STROKE.route },
+      },
+      "selected-route",
+    );
+    navSourceRef.current = map.getSource(SOURCE) as maplibregl.GeoJSONSource;
+    navBuiltRef.current = true;
+  }, [map]);
 
   const clearPath = React.useCallback(() => {
-    pathRef.current?.setMap(null);
-    pathRef.current = null;
+    navSourceRef.current?.setData({ type: "FeatureCollection", features: [] });
   }, []);
 
   const clearAll = React.useCallback(() => {
     setPoints([]);
     setResult(null);
     setError(null);
-    markersRef.current.forEach((marker) => (marker.map = null));
+    markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
     clearPath();
   }, [clearPath]);
 
-  // Fetch the on-track route and draw it. Called from the click handler (an
-  // event callback) so no setState happens synchronously inside an effect.
   const runRoute = React.useCallback(
     async (a: LatLng, b: LatLng) => {
       if (!map) return;
@@ -55,16 +72,24 @@ export function Navigation() {
           return;
         }
         setResult(res);
-        pathRef.current = new google.maps.Polyline({
-          map,
-          path: res.path,
-          strokeColor: COLORS.navRoute,
-          strokeWeight: STROKE.route,
-          zIndex: getZIndex(0, ZIndexLayer.NAV_ROUTE),
+        // Update GeoJSON source with the route path.
+        navSourceRef.current?.setData({
+          type: "FeatureCollection",
+          features: [{
+            type: "Feature",
+            properties: {},
+            geometry: {
+              type: "LineString",
+              coordinates: res.path.map((pt) => [pt.lng, pt.lat]),
+            },
+          }],
         });
-        const bounds = new google.maps.LatLngBounds();
-        res.path.forEach((pt) => bounds.extend(pt));
-        map.fitBounds(bounds, 80);
+        const lngs = res.path.map((pt) => pt.lng);
+        const lats = res.path.map((pt) => pt.lat);
+        map.fitBounds(
+          [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+          { padding: 80 },
+        );
       } catch {
         setError("Routing request failed.");
       } finally {
@@ -77,9 +102,8 @@ export function Navigation() {
   // Map clicks set A, then B (which routes), then start over.
   React.useEffect(() => {
     if (!map || !active) return;
-    const listener = map.addListener("click", (event: google.maps.MapMouseEvent) => {
-      if (!event.latLng) return;
-      const ll = { lat: event.latLng.lat(), lng: event.latLng.lng() };
+    const handler = (e: maplibregl.MapMouseEvent) => {
+      const ll: LatLng = { lat: e.lngLat.lat, lng: e.lngLat.lng };
       const prev = pointsRef.current;
       let next: LatLng[];
       if (prev.length >= 2) {
@@ -92,14 +116,15 @@ export function Navigation() {
       }
       setPoints(next);
       if (next.length === 2) runRoute(next[0], next[1]);
-    });
-    return () => listener.remove();
+    };
+    map.on("click", handler);
+    return () => { map.off("click", handler); };
   }, [map, active, clearPath, runRoute]);
 
-  // A/B pin markers (imperative — no React state).
+  // A/B pin markers.
   React.useEffect(() => {
     if (!map) return;
-    markersRef.current.forEach((marker) => (marker.map = null));
+    markersRef.current.forEach((m) => m.remove());
     markersRef.current = points.map((point, i) => {
       const pin = document.createElement("div");
       pin.textContent = i === 0 ? "A" : "B";
@@ -115,13 +140,11 @@ export function Navigation() {
         color: COLORS.white,
         font: "700 13px system-ui, sans-serif",
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
+        cursor: "default",
       } satisfies Partial<CSSStyleDeclaration>);
-      return new google.maps.marker.AdvancedMarkerElement({
-        map,
-        position: point,
-        content: pin,
-        zIndex: getZIndex(0, ZIndexLayer.NAV_PIN),
-      });
+      return new maplibregl.Marker({ element: pin })
+        .setLngLat([point.lng, point.lat])
+        .addTo(map);
     });
   }, [map, points]);
 

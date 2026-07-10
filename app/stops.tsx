@@ -1,3 +1,4 @@
+import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS } from "./constants";
@@ -8,8 +9,6 @@ import { buildTimetableToGtfs, getRouteColors, getZIndex, ZIndexLayer } from "./
 
 // Below this zoom the network is too dense to show stops legibly.
 const MIN_ZOOM = 15;
-const DIAMETER = 1.2; // em
-const BORDER = 0.25; // em outline
 
 // feed folder → marker fill colour, matching the mode palette.
 const FEED_COLORS = new Map<string, string>([
@@ -21,30 +20,21 @@ function stopFill(stop: { feed?: string }): string {
   return FEED_COLORS.get(stop.feed ?? "") ?? COLORS.defaultTram;
 }
 
-// A white dot outlined in `color`. When `label` is given the stop name floats to
-// the right. The name is display-only — stop selection is by id, never by name.
-// Anchored so the dot's centre sits on the coordinate, matching .vehicle-marker.
 function buildStopContent(color: string, label: string | null): HTMLDivElement {
   const el = document.createElement("div");
   el.innerHTML = renderToStaticMarkup(<Stop color={color} label={label ?? undefined} />);
   return el;
 }
 
-// Renders tram stops. With no selection: plain dots for the on-screen stops
-// (zoom-gated). With a selection: exactly the stops for that selection, by
-// stop_id — from the live run's pattern when a vehicle is selected, else the
-// route's stops. Names are only ever rendered, never used to choose stops.
 export function Stops() {
   const { map, stopMap, stopIdsByShape, routeMap, selected } = React.useContext(MapContext);
-  const markersRef = React.useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
+  const markersRef = React.useRef<Map<string, maplibregl.Marker>>(new Map());
 
   const trip = selected.trip;
   const { vehicleId, startTime, startDate } = selected;
   const routeNumber = trip && routeMap ? routeMap.get(trip.route_id)?.route_short_name : undefined;
   const headsign = trip?.trip_headsign;
 
-  // Identifies the current selection; when it changes, previously-fetched ids
-  // no longer apply (so we don't show a stale selection's stops).
   const token = trip ? `${trip.trip_id}:${vehicleId ?? ""}:${startTime ?? ""}:${startDate ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
@@ -52,17 +42,14 @@ export function Stops() {
     return route ? getRouteColors(route).polylineColor : null;
   }, [trip, routeMap]);
 
-  // Resolve the run pattern's (Timetable) stop_ids onto the GTFS stops rendered.
   const ttToGtfs = React.useMemo(() => buildTimetableToGtfs(stopMap), [stopMap]);
 
-  // Fetch the authoritative GTFS stop_ids for the current selection.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
     if (!token || !routeNumber || !trip) return;
     let cancelled = false;
     const load = async () => {
       try {
-        // Live vehicle → the run's pattern stops (exact stop_ids, one direction).
         if (startTime && startDate) {
           const q = new URLSearchParams({
             route: routeNumber,
@@ -82,8 +69,6 @@ export function Stops() {
             return;
           }
         }
-        // Otherwise → the selected variant's stops (by shape_id, from
-        // stop_times), so a variant shows only its own stops like a live run.
         const ordered = trip.shape_id ? (stopIdsByShape?.get(trip.shape_id) ?? []) : [];
         setStored({ token, ids: new Set(ordered) });
       } catch {
@@ -91,12 +76,9 @@ export function Stops() {
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, stopIdsByShape]);
 
-  // Only use the fetched ids if they belong to the current selection.
   const renderIds = stored && stored.token === token ? stored.ids : null;
 
   React.useEffect(() => {
@@ -104,29 +86,30 @@ export function Stops() {
     const markers = markersRef.current;
 
     const clearAll = () => {
-      markers.forEach((m) => (m.map = null));
+      markers.forEach((m) => m.remove());
       markers.clear();
     };
     const reconcile = (visible: Set<string>) => {
       markers.forEach((marker, id) => {
         if (!visible.has(id)) {
-          marker.map = null;
+          marker.remove();
           markers.delete(id);
         }
       });
     };
-    const addMarker = (id: string, position: google.maps.LatLngLiteral, content: HTMLElement, title?: string) => {
+    const addMarker = (
+      id: string,
+      position: { lat: number; lng: number },
+      content: HTMLElement,
+      title?: string,
+    ) => {
       if (markers.has(id)) return;
-      markers.set(
-        id,
-        new google.maps.marker.AdvancedMarkerElement({
-          map,
-          position,
-          content,
-          zIndex: getZIndex(0, ZIndexLayer.STOP),
-          title,
-        }),
-      );
+      content.style.zIndex = String(getZIndex(0, ZIndexLayer.STOP));
+      if (title) content.title = title;
+      const marker = new maplibregl.Marker({ element: content })
+        .setLngLat([position.lng, position.lat])
+        .addTo(map);
+      markers.set(id, marker);
     };
 
     const render = () => {
@@ -137,7 +120,6 @@ export function Stops() {
         return;
       }
 
-      // Selection → exactly its stops (by id), named, in the route colour.
       if (renderIds) {
         const visible = new Set<string>();
         renderIds.forEach((id) => {
@@ -155,13 +137,12 @@ export function Stops() {
         return;
       }
 
-      // No selection → plain dots for the on-screen stops, zoom-gated.
       const visible = new Set<string>();
       stopMap.forEach((stop, id) => {
         if (stop.stop_lat == null || stop.stop_lon == null) return;
         if (stop.location_type === 1) return; // skip parent stations
         const position = { lat: stop.stop_lat, lng: stop.stop_lon };
-        if (!bounds.contains(position)) return;
+        if (!bounds.contains({ lng: position.lng, lat: position.lat })) return;
         visible.add(id);
         addMarker(id, position, buildStopContent(stopFill(stop), null), stop.stop_name);
       });
@@ -169,9 +150,9 @@ export function Stops() {
     };
 
     render();
-    const listener = map.addListener("idle", render);
+    map.on("idle", render);
     return () => {
-      listener.remove();
+      map.off("idle", render);
       clearAll();
     };
   }, [map, stopMap, renderIds, routeColor]);

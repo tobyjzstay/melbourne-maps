@@ -7,7 +7,7 @@ import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { Icon } from "./icon";
+import { Icon } from "./route-icon";
 import { getVehicleFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
@@ -28,6 +28,8 @@ const fmtTime = (iso: string | null) =>
       })
     : "";
 
+type LatLng = { lat: number; lng: number };
+
 // One row of the timeline. Times are optional: a live run carries scheduled/
 // estimated departures, a plain route selection has none (just the stops).
 // `position` is the resolved GTFS lat/lon to centre the map on when clicked.
@@ -36,10 +38,10 @@ type TimelineStop = {
   name: string;
   scheduled: string | null;
   estimated: string | null;
-  position: google.maps.LatLngLiteral | null;
+  position: LatLng | null;
 };
 
-const stopPosition = (stop: Stop | undefined): google.maps.LatLngLiteral | null =>
+const stopPosition = (stop: Stop | undefined): LatLng | null =>
   stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
@@ -201,7 +203,7 @@ function StopTimeline({
   emptyMessage: string;
   focusKey: string; // changes when the selection changes → re-scroll to current
   color: string;
-  onFocus: (position: google.maps.LatLngLiteral) => void;
+  onFocus: (position: LatLng) => void;
 }) {
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const currentRef = React.useRef<HTMLLIElement | null>(null);
@@ -292,10 +294,10 @@ export function Information() {
 
   // Centre the map on a stop, zooming in enough that its marker renders.
   const focusPosition = React.useCallback(
-    (position: google.maps.LatLngLiteral) => {
+    (position: LatLng) => {
       if (!map) return;
       if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
-      map.panTo(position);
+      map.panTo([position.lng, position.lat]);
     },
     [map],
   );
@@ -353,11 +355,7 @@ export function Information() {
   const iconSuffix = variantSuffix(trip.shape_id ? variantKinds.get(trip.shape_id) : undefined);
   const { image, class: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
 
-  const clear = () =>
-    setSelected((prev) => {
-      prev.polylines.forEach((polyline) => polyline.setMap(null));
-      return { polylines: [], trip: null };
-    });
+  const clear = () => setSelected({ trip: null });
 
   return (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-4">

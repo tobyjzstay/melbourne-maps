@@ -2,8 +2,7 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
-import simplify from "simplify-js";
-import { COLORS, MAP } from "./constants";
+import { COLORS } from "./constants";
 
 const Z_INDEX_BUFFER = 50000;
 
@@ -178,28 +177,18 @@ export function getTimestamp() {
   )} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}]`;
 }
 
-// ─── Shared path helpers (used by maps, tramnetwork, vehicles) ────────────────
-
-export function toPath(shapes: Shape[]): google.maps.LatLngLiteral[] {
-  return shapes
-    .slice()
-    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-    .map((s) => ({ lat: s.shape_pt_lat, lng: s.shape_pt_lon }));
-}
-
-// RDP tolerance scaled to zoom: finer as you zoom in, coarser as you zoom out.
-export function toleranceForZoom(zoom: number): number {
-  return MAP.simplifyTolerance * Math.pow(2, MAP.zoom - zoom);
-}
-
-export function simplifyPath(
-  path: google.maps.LatLngLiteral[],
-  tolerance: number,
-): google.maps.LatLngLiteral[] {
-  const pts = simplify(
-    path.map((p) => ({ x: p.lng, y: p.lat })),
-    tolerance,
-    true,
-  );
-  return pts.map((p) => ({ lat: p.y, lng: p.x }));
+// Compute [minLng, minLat] / [maxLng, maxLat] bounds for a shape, for use with
+// map.fitBounds(). Returns null if the shape has no points.
+export function shapeBounds(
+  shapes: Shape[],
+): [[number, number], [number, number]] | null {
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+  for (const s of shapes) {
+    if (s.shape_pt_lon < minLng) minLng = s.shape_pt_lon;
+    if (s.shape_pt_lon > maxLng) maxLng = s.shape_pt_lon;
+    if (s.shape_pt_lat < minLat) minLat = s.shape_pt_lat;
+    if (s.shape_pt_lat > maxLat) maxLat = s.shape_pt_lat;
+  }
+  if (!isFinite(minLng)) return null;
+  return [[minLng, minLat], [maxLng, maxLat]];
 }
