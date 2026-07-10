@@ -10,7 +10,7 @@ import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { routeNumber } from "./lib/routes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, RouteType, simplifyPath, toPath, toleranceForZoom, ZIndexLayer } from "./util";
 
 // The GTFS-R feed carries no bearing, so infer heading from route geometry:
 // project the live position onto the trip's shape and read off the tangent.
@@ -115,15 +115,10 @@ export function Vehicles({
               const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
               if (!trip || !shapes) return;
 
-              const path = shapes
-                .slice()
-                .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-                .map((shape) => ({
-                  lat: shape.shape_pt_lat,
-                  lng: shape.shape_pt_lon,
-                }));
+              const rawPath = toPath(shapes);
+              const path = simplifyPath(rawPath, toleranceForZoom(map.getZoom() ?? 13));
               const bounds = new google.maps.LatLngBounds();
-              path.forEach((point) => bounds.extend(point));
+              rawPath.forEach((point) => bounds.extend(point));
 
               const zIndex = getZIndex(0, ZIndexLayer.POLYLINE_SELECTED);
               const fill = new google.maps.Polyline({

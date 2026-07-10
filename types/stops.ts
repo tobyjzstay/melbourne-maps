@@ -14,4 +14,7 @@ export type Stop = {
   location_type?: LocationType;
   parent_station?: Stop["stop_id"];
   wheelchair_boarding?: number;
+  // PTV GTFS folder number — server-set, mirrors route.feed. Used client-side
+  // to colour stop markers by mode.
+  feed?: string;
 };

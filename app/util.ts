@@ -2,7 +2,8 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
-import { COLORS } from "./constants";
+import simplify from "simplify-js";
+import { COLORS, MAP } from "./constants";
 
 const Z_INDEX_BUFFER = 50000;
 
@@ -51,27 +52,45 @@ export async function getRouteMap() {
   }
 }
 
+// Turn a flat [lat, lon, ...] array (sequence-ordered) into Shape points.
+function coordsToShapes(coords: number[]): Shape[] {
+  const shapes: Shape[] = [];
+  for (let i = 0; i < coords.length; i += 2) {
+    shapes.push({
+      shape_id: "",
+      shape_pt_lat: coords[i],
+      shape_pt_lon: coords[i + 1],
+      shape_pt_sequence: i >> 1,
+    });
+  }
+  return shapes;
+}
+
+// Accepts either the deduped form { g: [geometries], s: { shape_id: index } }
+// or the legacy { [shape_id]: [lat, lon, ...] }. In the deduped form every
+// duplicate shape_id shares one geometry array (smaller payload + less memory).
+function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
+  const shapeMap = new Map<string, Shape[]>();
+  const p = payload as { g?: number[][]; s?: Record<string, number> } & Record<string, number[]>;
+  if (Array.isArray(p.g) && p.s) {
+    const geometries = p.g.map(coordsToShapes);
+    for (const [shape_id, index] of Object.entries(p.s)) {
+      const geom = geometries[index];
+      if (geom) shapeMap.set(shape_id, geom);
+    }
+    return shapeMap;
+  }
+  for (const [shape_id, coords] of Object.entries(p as Record<string, number[]>)) {
+    shapeMap.set(shape_id, coordsToShapes(coords));
+  }
+  return shapeMap;
+}
+
 export async function getShapeMap() {
   const response = await fetch("/api/shapes");
   if (!response.ok) return null;
   try {
-    // API returns compact lossless form: { [shape_id]: [lat, lon, lat, lon, ...] }
-    // Points are pre-sorted by sequence; no metadata fields.
-    const compact: Record<string, number[]> = await response.json();
-    const shapeMap = new Map<string, Shape[]>();
-    for (const [shape_id, coords] of Object.entries(compact)) {
-      const shapes: Shape[] = [];
-      for (let i = 0; i < coords.length; i += 2) {
-        shapes.push({
-          shape_id,
-          shape_pt_lat: coords[i],
-          shape_pt_lon: coords[i + 1],
-          shape_pt_sequence: i >> 1,
-        });
-      }
-      shapeMap.set(shape_id, shapes);
-    }
-    return shapeMap;
+    return decodeCompactShapes(await response.json());
   } catch (error) {
     console.error("Unable to parse shapes.", error);
     return null;
@@ -157,4 +176,30 @@ export function getTimestamp() {
   return `[${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(
     now.getDate(),
   )} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}]`;
+}
+
+// ─── Shared path helpers (used by maps, tramnetwork, vehicles) ────────────────
+
+export function toPath(shapes: Shape[]): google.maps.LatLngLiteral[] {
+  return shapes
+    .slice()
+    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
+    .map((s) => ({ lat: s.shape_pt_lat, lng: s.shape_pt_lon }));
+}
+
+// RDP tolerance scaled to zoom: finer as you zoom in, coarser as you zoom out.
+export function toleranceForZoom(zoom: number): number {
+  return MAP.simplifyTolerance * Math.pow(2, MAP.zoom - zoom);
+}
+
+export function simplifyPath(
+  path: google.maps.LatLngLiteral[],
+  tolerance: number,
+): google.maps.LatLngLiteral[] {
+  const pts = simplify(
+    path.map((p) => ({ x: p.lng, y: p.lat })),
+    tolerance,
+    true,
+  );
+  return pts.map((p) => ({ lat: p.y, lng: p.x }));
 }

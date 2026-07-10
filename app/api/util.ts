@@ -24,13 +24,14 @@ export type Full = {
 };
 
 // Victoria publishes a single GTFS archive structured as a zip-of-zips, one
-// nested `google_transit.zip` per transport mode. Metropolitan trams live in
-// folder "3" (configurable). We parse the tables we render, plus a streamed
-// pass over the enormous stop_times.txt (~340 MB) to derive each shape's
-// ordered stops (one representative trip per shape — see buildShapeStops).
+// nested `google_transit.zip` per transport mode (folder "3" = tram). We load
+// EVERY mode and combine them into single bulk tables — routes/trips/shapes/
+// stops each contain every mode — so the client fetches everything once and
+// treats all modes identically. Each route is tagged with its feed folder.
+// shape_stops + calendar are derived from the tram feed only (schedule/stop
+// features are tram-only for now).
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
-const TRAM_FEED = process.env.PTV_GTFS_TRAM_FEED ?? "3";
 const TRAM_ROUTE_TYPE = 0;
 const FILES = ["routes", "trips", "shapes", "stops", "calendar", "calendar_dates"] as const;
 type FileKey = (typeof FILES)[number];
@@ -64,7 +65,7 @@ let calendarDateEntries: CalendarDate[] = [];
 // gzip-compressed bytes the HTTP response sends, so loading from disk is a
 // single readFile with no re-processing.
 
-const CACHE_DIR = join(tmpdir(), "tram-gtfs-cache");
+const CACHE_DIR = join(tmpdir(), "ptv-gtfs-all");
 const META_FILE = join(CACHE_DIR, "meta.json");
 
 async function diskCacheFresh(): Promise<boolean> {
@@ -104,41 +105,44 @@ async function saveToDisk(bufs: Record<FileKey, Buffer>, shapeStops: Buffer): Pr
   await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now() }));
 }
 
-// ─── Compact shape serialiser ─────────────────────────────────────────────────
-// Groups shape points by shape_id, sorts by sequence, then writes each shape
-// as a flat [lat, lon, lat, lon, ...] array. Avoids repeating the five field
-// names per point (~5× less JSON before gzip). Fully lossless.
+// ─── Compact + deduped shape serialiser ───────────────────────────────────────
+// PTV re-issues identical geometry under many shape_ids each service period, so
+// most shapes are exact duplicates (Regional Train is ~97% dupes). We send each
+// unique geometry once and map every shape_id to its index — fully lossless, and
+// far smaller than gzip alone can achieve (duplicates sit beyond gzip's window):
+//   { g: [ [lat, lon, ...], ... ],  s: { [shape_id]: geometryIndex } }
+// Takes shape_id → flat [lat, lon, ...] coords (already sequence-ordered).
+export async function gzipDedupedShapes(flat: Map<string, number[]>): Promise<Buffer> {
+  const g: number[][] = [];
+  const s: Record<string, number> = {};
+  const byKey = new Map<string, number>();
+  for (const [shapeId, coords] of flat) {
+    const key = coords.join(",");
+    let idx = byKey.get(key);
+    if (idx === undefined) {
+      idx = g.length;
+      g.push(coords);
+      byKey.set(key, idx);
+    }
+    s[shapeId] = idx;
+  }
+  return gzip(JSON.stringify({ g, s }));
+}
 
-function gzipCompactShapes(shapes: Shape[]): Promise<Buffer> {
+export function gzipCompactShapes(shapes: Shape[]): Promise<Buffer> {
   const byId = new Map<string, Shape[]>();
   for (const s of shapes) {
     if (!byId.has(s.shape_id)) byId.set(s.shape_id, []);
     byId.get(s.shape_id)!.push(s);
   }
-  for (const group of byId.values()) {
-    group.sort((a, b) => (a.shape_pt_sequence ?? 0) - (b.shape_pt_sequence ?? 0));
+  const flat = new Map<string, number[]>();
+  for (const [id, pts] of byId) {
+    pts.sort((a, b) => (a.shape_pt_sequence ?? 0) - (b.shape_pt_sequence ?? 0));
+    const coords: number[] = [];
+    for (const p of pts) coords.push(p.shape_pt_lat, p.shape_pt_lon);
+    flat.set(id, coords);
   }
-
-  return new Promise((resolve, reject) => {
-    const gz = zlib.createGzip();
-    const out: Buffer[] = [];
-    gz.on("data", (c: Buffer) => out.push(c));
-    gz.on("end", () => resolve(Buffer.concat(out)));
-    gz.on("error", reject);
-    gz.write("{");
-    let first = true;
-    for (const [shape_id, pts] of byId) {
-      if (!first) gz.write(",");
-      gz.write(JSON.stringify(shape_id) + ":[");
-      for (let i = 0; i < pts.length; i++) {
-        if (i > 0) gz.write(",");
-        gz.write(`${pts[i].shape_pt_lat},${pts[i].shape_pt_lon}`);
-      }
-      gz.write("]");
-      first = false;
-    }
-    gz.end("}");
-  });
+  return gzipDedupedShapes(flat);
 }
 
 // ─── Active shape computation ─────────────────────────────────────────────────
@@ -239,56 +243,142 @@ async function buildShapeStops(feed: JSZip, trips: Trip[]): Promise<Record<strin
 
 let pending: Promise<void> | null = null;
 
-async function loadTramFeed(): Promise<void> {
+// Stream one feed's shapes.txt into a shared deduped accumulator: unique
+// geometries go in `g`, and each shape_id maps to its index in `s`. shapes.txt
+// is grouped by shape_id, so each shape is finalised as soon as the id changes —
+// only one shape's points are held at a time (keeps memory tiny across feeds).
+// No simplification here — full precision is sent to the client, which applies
+// zoom-adaptive RDP at render time.
+async function accumulateShapes(
+  zip: JSZip,
+  g: number[][],
+  s: Record<string, number>,
+  byKey: Map<string, number>,
+): Promise<void> {
+  const file = zip.file("shapes.txt");
+  if (!file) return;
+  const rl = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
+  let iId = -1, iLat = -1, iLon = -1, iSeq = -1;
+  let curId: string | null = null;
+  let pts: Array<[number, number, number]> = []; // [seq, lat, lon] for the current shape
+
+  const flush = () => {
+    if (curId === null || pts.length === 0) return;
+    pts.sort((a, b) => a[0] - b[0]);
+    const coords: number[] = new Array(pts.length * 2);
+    for (let i = 0; i < pts.length; i++) {
+      coords[i * 2] = pts[i][1];
+      coords[i * 2 + 1] = pts[i][2];
+    }
+    const key = coords.join(",");
+    let idx = byKey.get(key);
+    if (idx === undefined) {
+      idx = g.length;
+      g.push(coords);
+      byKey.set(key, idx);
+    }
+    s[curId] = idx;
+    pts = [];
+  };
+
+  for await (const line of rl) {
+    if (!line) continue;
+    const cols = parseCsvLine(line);
+    if (iId === -1) {
+      const h = cols.map((c) => c.replace(/^﻿/, "").trim());
+      iId = h.indexOf("shape_id");
+      iLat = h.indexOf("shape_pt_lat");
+      iLon = h.indexOf("shape_pt_lon");
+      iSeq = h.indexOf("shape_pt_sequence");
+      continue;
+    }
+    const id = cols[iId];
+    if (!id) continue;
+    if (id !== curId) {
+      flush();
+      curId = id;
+    }
+    pts.push([parseInt(cols[iSeq] || "0", 10), parseFloat(cols[iLat]), parseFloat(cols[iLon])]);
+  }
+  flush();
+}
+
+// Download the archive once and combine EVERY mode into single bulk tables.
+async function loadAll(): Promise<void> {
   if (pending) { await pending; return; }
 
   pending = (async () => {
-    const method = "GET";
-    const response = await fetch(GTFS_URL, { cache: "no-store", method });
-    console.info(getTimestamp(), method, response.status, GTFS_URL);
+    const response = await fetch(GTFS_URL, { cache: "no-store", method: "GET" });
+    console.info(getTimestamp(), "GET", response.status, GTFS_URL);
     if (!response.ok) throw new Error(`GTFS download failed: ${response.status}`);
 
     const outer = await new JSZip().loadAsync(await response.arrayBuffer());
+    const folders = Object.keys(outer.files)
+      .map((n) => /^([^/]+)\/google_transit\.zip$/.exec(n)?.[1])
+      .filter((f): f is string => !!f)
+      .sort((a, b) => Number(a) - Number(b));
 
-    const feedBuffer = await extractNested(outer, TRAM_FEED);
-    let feed = feedBuffer ? await new JSZip().loadAsync(feedBuffer) : null;
-    if (!feed || !(await isTramFeed(feed))) {
-      const found = await findTramFeed(outer);
-      if (!found) throw new Error("Could not locate the tram GTFS sub-feed.");
-      feed = found;
+    const allRoutes: Route[] = [];
+    const allTrips: Trip[] = [];
+    const stopsById = new Map<string, Stop>();
+    const g: number[][] = [];
+    const s: Record<string, number> = {};
+    const byKey = new Map<string, number>();
+    let tramZip: JSZip | null = null;
+
+    for (const folder of folders) {
+      const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
+      const routesFile = zip.file("routes.txt");
+      if (!routesFile) continue;
+      const routes = parseTable("routes", await routesFile.async("text")) as Route[];
+      for (const r of routes) {
+        r.feed = folder; // tag each route with its mode
+        allRoutes.push(r);
+      }
+      if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
+
+      const tripsFile = zip.file("trips.txt");
+      if (tripsFile) for (const t of parseTable("trips", await tripsFile.async("text")) as Trip[]) allTrips.push(t);
+      const stopsFile = zip.file("stops.txt");
+      if (stopsFile) for (const st of parseTable("stops", await stopsFile.async("text")) as Stop[]) {
+        st.feed = folder;
+        stopsById.set(st.stop_id, st);
+      }
+
+      await accumulateShapes(zip, g, s, byKey);
+    }
+
+    // Calendar + shape_stops come from the tram feed (schedule/stop features are
+    // tram-only for now).
+    calendarEntries = [];
+    calendarDateEntries = [];
+    if (tramZip) {
+      const cal = tramZip.file("calendar.txt");
+      if (cal) calendarEntries = parseTable("calendar", await cal.async("text")) as CalendarEntry[];
+      const cald = tramZip.file("calendar_dates.txt");
+      if (cald) calendarDateEntries = parseTable("calendar_dates", await cald.async("text")) as CalendarDate[];
     }
 
     const bufs = {} as Record<FileKey, Buffer>;
-    let tripsRows: Trip[] = [];
-
-    for (const name of FILES) {
-      const file = feed.file(`${name}.txt`);
-      if (!file) {
-        bufs[name] = await gzip(name === "shapes" ? "{}" : "[]");
-        continue;
-      }
-      const text = await file.async("text");
-      if (name === "shapes") {
-        const shapes = parseTable("shapes", text) as Shape[];
-        bufs.shapes = await gzipCompactShapes(shapes);
-      } else {
-        const rows = parseTable(name, text);
-        bufs[name] = await gzip(JSON.stringify(rows));
-        // Populate module-level calendar vars for active-route computation
-        if (name === "trips") tripsRows = rows as Trip[];
-        if (name === "calendar") calendarEntries = rows as CalendarEntry[];
-        if (name === "calendar_dates") calendarDateEntries = rows as CalendarDate[];
-      }
-    }
-
+    bufs.routes = await gzip(JSON.stringify(allRoutes));
+    bufs.trips = await gzip(JSON.stringify(allTrips));
+    bufs.stops = await gzip(JSON.stringify([...stopsById.values()]));
+    bufs.shapes = await gzip(JSON.stringify({ g, s }));
+    bufs.calendar = await gzip(JSON.stringify(calendarEntries));
+    bufs.calendar_dates = await gzip(JSON.stringify(calendarDateEntries));
     for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
 
-    // Derive shape → ordered stops from stop_times (streamed).
-    const shapeStopsBuf = await gzip(JSON.stringify(await buildShapeStops(feed, tripsRows)));
+    // Derive shape → ordered stops from the tram feed's stop_times (streamed).
+    const shapeStops = tramZip ? await buildShapeStops(tramZip, allTrips) : {};
+    const shapeStopsBuf = await gzip(JSON.stringify(shapeStops));
     cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
 
     await saveToDisk(bufs, shapeStopsBuf).catch((err) =>
       console.warn(getTimestamp(), "Disk cache write failed:", err.message),
+    );
+    console.info(
+      getTimestamp(),
+      `Loaded ${folders.length} GTFS feeds — ${allRoutes.length} routes, ${allTrips.length} trips, ${g.length} unique shapes`,
     );
   })();
 
@@ -299,35 +389,11 @@ async function loadTramFeed(): Promise<void> {
   }
 }
 
-async function extractNested(outer: JSZip, folder: string): Promise<Uint8Array | null> {
-  const file = outer.file(`${folder}/google_transit.zip`);
-  return file ? file.async("uint8array") : null;
-}
-
-async function isTramFeed(feed: JSZip): Promise<boolean> {
-  const routes = feed.file("routes.txt");
-  if (!routes) return false;
-  const parsed = parseTable("routes", await routes.async("text")) as Route[];
-  return parsed.some((r) => r.route_type === TRAM_ROUTE_TYPE);
-}
-
-async function findTramFeed(outer: JSZip): Promise<JSZip | null> {
-  const names = Object.keys(outer.files).filter((n) =>
-    n.endsWith("/google_transit.zip"),
-  );
-  for (const name of names) {
-    const buf = await outer.file(name)!.async("uint8array");
-    const feed = await new JSZip().loadAsync(buf);
-    if (await isTramFeed(feed)) return feed;
-  }
-  return null;
-}
-
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 async function ensureLoaded(): Promise<void> {
   if (!cache.get("trips")) {
-    if (!(await fillFromDisk())) await loadTramFeed();
+    if (!(await fillFromDisk())) await loadAll();
   }
 }
 
@@ -337,7 +403,7 @@ export async function getTramData(request: Request) {
   let data = cache.get(key);
   if (!data && (await fillFromDisk())) data = cache.get(key);
   if (!data) {
-    await loadTramFeed();
+    await loadAll();
     data = cache.get(key);
   }
 
@@ -378,7 +444,7 @@ const respond = (body: BodyInit) =>
 
 // ─── GTFS CSV parser ─────────────────────────────────────────────────────────
 
-function parseTable(name: FileKey, text: string): unknown[] {
+export function parseTable(name: FileKey, text: string): unknown[] {
   const data: unknown[] = [];
   let headers: (string | null)[] | null = null;
   for (const line of text.split("\n")) {
@@ -434,7 +500,7 @@ function coerce(name: FileKey, header: string, raw: string): unknown {
 const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
 const float = (v: string) => (v === "" ? undefined : parseFloat(v));
 
-function parseCsvLine(line: string): string[] {
+export function parseCsvLine(line: string): string[] {
   const result: string[] = [];
   let field = "";
   let quoted = false;

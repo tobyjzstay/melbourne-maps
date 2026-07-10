@@ -1,6 +1,7 @@
 // @refresh reset
 "use client";
 
+import { ModeInfo } from "@/types/modes";
 import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
@@ -8,7 +9,6 @@ import { Trip } from "@/types/trips";
 import { VehiclePosition, VehiclePositions } from "@/types/vehiclepositions";
 import { GoogleMap } from "@react-google-maps/api";
 import React from "react";
-import simplify from "simplify-js";
 import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
@@ -17,14 +17,19 @@ import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import { TramNetwork } from "./tramnetwork";
 import { buildVariantKinds, variantSuffix, VariantKind } from "./lib/variants";
-import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getShapeStopsMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
+import { MODES, TRAM_FEED } from "./lib/modes";
+export { TRAM_FEED };
+import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getShapeStopsMap, getStopMap, getTripMap, getZIndex, simplifyPath, toPath, toleranceForZoom, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
 
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom;
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
-const SIMPLIFY_TOLERANCE = MAP.simplifyTolerance;
 const ZOOM_DEBOUNCE = MAP.zoomDebounceMs;
+
+// Modes with at most this many routes auto-render on load; larger ones (the bus
+// feeds) stay opt-in so the client isn't overwhelmed at startup.
+const AUTO_ENABLE_MAX_ROUTES = 150;
 
 
 export type Selected = {
@@ -60,33 +65,22 @@ export const MapContext = React.createContext<{
   // Modes whose whole network is drawn as a single-colour overlay (e.g. "tram").
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
+  // Other transport modes (train/bus/coach) from the PTV GTFS, and which of
+  // them are currently rendered (by feed folder number).
+  modes: ModeInfo[];
+  enabledModes: Set<string>;
+  setEnabledModes: React.Dispatch<React.SetStateAction<Set<string>>>;
+  // route_id → feed folder ("3" for tram). Groups routes by mode in the filters
+  // and drives per-mode polyline visibility.
+  routeFeed: Map<string, string>;
+  // Debounced current map zoom — consumers use this to re-simplify paths.
+  zoom: number;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, google.maps.marker.AdvancedMarkerElement[]>
 > | null>(null);
 
-function toPath(shapes: Shape[]) {
-  return shapes
-    .slice()
-    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-    .map((shape) => ({ lat: shape.shape_pt_lat, lng: shape.shape_pt_lon }));
-}
-
-// Simplify harder when zoomed out and finer when zoomed in, so route lines stay
-// smooth at every zoom level instead of being frozen at the initial detail.
-function toleranceForZoom(zoom: number) {
-  return SIMPLIFY_TOLERANCE * Math.pow(2, ZOOM - zoom);
-}
-
-function simplifyPath(path: google.maps.LatLngLiteral[], tolerance: number) {
-  const points = simplify(
-    path.map((point) => ({ x: point.lng, y: point.lat })),
-    tolerance,
-    true,
-  );
-  return points.map((point) => ({ lat: point.y, lng: point.x }));
-}
 
 
 function Maps() {
@@ -98,6 +92,13 @@ function Maps() {
   const [showTracks, setShowTracks] = React.useState(true);
   // Modes shown as a single-colour whole-network overlay (empty = none).
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
+  // Other transport modes (train/bus/coach) + which have their shapes rendered.
+  // The lighter modes auto-enable so they render on load like trams; the huge
+  // bus feeds stay opt-in to keep startup snappy.
+  const [modes] = React.useState<ModeInfo[]>(MODES);
+  const [enabledModes, setEnabledModes] = React.useState<Set<string>>(
+    () => new Set(MODES.filter((m) => m.routeCount <= AUTO_ENABLE_MAX_ROUTES).map((m) => m.feed)),
+  );
   const [zoom, setZoom] = React.useState(ZOOM);
   const zoomRef = React.useRef(ZOOM);
   const zoomTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -156,6 +157,9 @@ function Maps() {
   const [activeShapeIds, setActiveShapeIds] = React.useState<Set<string> | null>(null);
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
 
+  // Everything is loaded once, in bulk: routes/shapes/trips/stops each contain
+  // every mode combined. No per-mode fetching — a route's mode is read off its
+  // `feed` tag.
   React.useEffect(() => {
     Promise.all([
       getRouteMap(),
@@ -173,6 +177,13 @@ function Maps() {
       setStopIdsByShape(shapeStops);
     });
   }, []);
+
+  // route_id → feed folder ("3" = tram), read off each route's server-set tag.
+  const routeFeed = React.useMemo(() => {
+    const m = new Map<string, string>();
+    routeMap?.forEach((route, id) => m.set(id, route.feed ?? TRAM_FEED));
+    return m;
+  }, [routeMap]);
 
   // Track hidden routes (empty = all visible) so initial state needs no effect.
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
@@ -192,47 +203,67 @@ function Maps() {
     [variantKinds],
   );
 
+  // Whether a shape's line should currently be drawn: its mode must be active
+  // (tram always, unless its network overlay is on; other modes only when
+  // enabled), the route not individually hidden, and it must be the main
+  // geometry (variants appear only when selected in the filters).
+  const shapeVisible = React.useCallback(
+    (shapeId: string, routeId: string) => {
+      const feed = routeFeed.get(routeId) ?? TRAM_FEED;
+      const feedActive = feed === TRAM_FEED ? !networkModes.has(TRAM_FEED) : enabledModes.has(feed);
+      return feedActive && !hiddenIds.has(routeId) && isMainShape(shapeId);
+    },
+    [routeFeed, networkModes, enabledModes, hiddenIds, isMainShape],
+  );
+
+  // Data is loaded in bulk, but polylines are only *built* for tram + enabled
+  // modes — so the ~945 bus routes don't spawn thousands of polylines until you
+  // turn buses on. Enabling a mode re-runs the builder to add its lines.
+  const buildable = React.useCallback(
+    (feed: string) => feed === TRAM_FEED || enabledModes.has(feed),
+    [enabledModes],
+  );
+
   const polylinesRef = React.useRef<Map<string, google.maps.Polyline>>(new Map());
+  const shapeBoundsRef = React.useRef<Map<string, google.maps.LatLngBounds>>(new Map());
   const shapeRouteRef = React.useRef<Map<string, string>>(new Map()); // shape_id → route_id
+  const polyIndexRef = React.useRef(0);
+  // Build polylines for buildable shapes not drawn yet. Re-runs when a mode is
+  // enabled, adding only its new lines. Visibility is reconciled below, so lines
+  // start hidden here.
   React.useEffect(() => {
     if (!map || !routeMap || !shapesMap || !tripMap) return;
-    if (polylinesRef.current.size > 0) return;
 
-    // One representative trip per (route_id, shape_id) pair.
     const seenPairs = new Set<string>();
     const uniqueTrips: Trip[] = [];
     tripMap.forEach((trip) => {
-      if (!trip.shape_id) return;
+      if (!trip.shape_id || polylinesRef.current.has(trip.shape_id)) return;
+      if (!buildable(routeFeed.get(trip.route_id) ?? TRAM_FEED)) return;
       const key = `${trip.route_id}\0${trip.shape_id}`;
       if (!seenPairs.has(key)) { seenPairs.add(key); uniqueTrips.push(trip); }
     });
 
-    let index = 0;
     for (const trip of uniqueTrips) {
       const { route_id, shape_id } = trip;
-      if (!shape_id) continue;
+      if (!shape_id || polylinesRef.current.has(shape_id)) continue;
       const route = routeMap.get(route_id);
       if (!route || !shapesMap.has(shape_id)) continue;
-      const path = toPath(shapesMap.get(shape_id)!);
+      const rawPath = toPath(shapesMap.get(shape_id)!);
+      const path = simplifyPath(rawPath, toleranceForZoom(zoomRef.current));
       const { polylineColor } = getRouteColors(route);
-      // Only the route's main geometry is drawn; variants (depot/other) stay
-      // hidden until the user selects them in the filters. The schedule
-      // (active/live) is conveyed by the filter status dot, not by hiding lines.
-      const visible = !hiddenIds.has(route_id) && isMainShape(shape_id);
-      const routeIndex = index++;
-      const zIndex = getZIndex(routeIndex, ZIndexLayer.POLYLINE);
+      const index = polyIndexRef.current++;
+      const zIndex = getZIndex(index, ZIndexLayer.POLYLINE);
 
       const bounds = new google.maps.LatLngBounds();
-      path.forEach((point) => bounds.extend(point));
+      rawPath.forEach((point) => bounds.extend(point));
 
       const onClick = () => {
-        const selectedZ = getZIndex(index, ZIndexLayer.POLYLINE_SELECTED);
         const highlight = new google.maps.Polyline({
           map,
-          path,
+          path: simplifyPath(rawPath, toleranceForZoom(zoomRef.current)),
           strokeColor: polylineColor,
           strokeWeight: STROKE.selected,
-          zIndex: selectedZ,
+          zIndex: getZIndex(index, ZIndexLayer.POLYLINE_SELECTED),
         });
         setSelected((prev) => {
           prev.polylines.forEach((p) => p.setMap(null));
@@ -247,24 +278,41 @@ function Maps() {
         strokeColor: polylineColor,
         strokeWeight: STROKE.route,
         zIndex,
-        visible,
+        visible: false, // reconciled by the visibility effect below
       });
       polyline.addListener("click", onClick);
       shapeRouteRef.current.set(shape_id, route_id);
       polylinesRef.current.set(shape_id, polyline);
+      shapeBoundsRef.current.set(shape_id, bounds);
     }
-  }, [map, routeMap, shapesMap, tripMap, hiddenIds, isMainShape]);
+  }, [map, routeMap, shapesMap, tripMap, buildable, routeFeed]);
 
-  // Sync polyline visibility whenever the user's hide toggle changes. Only main
-  // geometry is drawn; schedule status is shown via the filter status dot. When
-  // the tram network overlay is on, the per-route lines give way to it.
+  // Re-path only the in-viewport polylines each time the map settles (idle fires
+  // after both zoom and pan). Off-screen polylines are skipped — their stored
+  // path is stale but invisible, and will be updated when they scroll into view.
   React.useEffect(() => {
-    const networkOn = networkModes.has("tram");
+    if (!map || !shapesMap) return;
+    const repath = () => {
+      const viewport = map.getBounds();
+      const tolerance = toleranceForZoom(map.getZoom() ?? ZOOM);
+      polylinesRef.current.forEach((polyline, shapeId) => {
+        const b = shapeBoundsRef.current.get(shapeId);
+        if (viewport && b && !viewport.intersects(b)) return;
+        const shapes = shapesMap.get(shapeId);
+        if (shapes) polyline.setPath(simplifyPath(toPath(shapes), tolerance));
+      });
+    };
+    const listener = map.addListener("idle", repath);
+    return () => listener.remove();
+  }, [map, shapesMap]);
+
+  // Reconcile every line's visibility from the current mode/hide/network state.
+  React.useEffect(() => {
     polylinesRef.current.forEach((polyline, shapeId) => {
       const routeId = shapeRouteRef.current.get(shapeId) ?? "";
-      polyline.setVisible(!networkOn && !hiddenIds.has(routeId) && isMainShape(shapeId));
+      polyline.setVisible(shapeVisible(shapeId, routeId));
     });
-  }, [hiddenIds, isMainShape, networkModes]);
+  }, [shapeVisible]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());
@@ -346,6 +394,11 @@ function Maps() {
           stopIdsByShape,
           networkModes,
           setNetworkModes,
+          modes,
+          enabledModes,
+          setEnabledModes,
+          routeFeed,
+          zoom,
         }}
       >
         <Filters />

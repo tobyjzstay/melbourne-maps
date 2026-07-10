@@ -13,4 +13,6 @@ export type Route = {
   route_type: RouteType;
   route_color: string;
   route_text_color: string;
+  /** PTV GTFS feed/mode folder the route came from ("3" = tram). Server-set. */
+  feed?: string;
 };

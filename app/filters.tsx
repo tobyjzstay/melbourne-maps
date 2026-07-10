@@ -11,7 +11,7 @@ import { COLORS, STROKE } from "./constants";
 import { Icon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
-import { MapContext } from "./maps";
+import { MapContext, TRAM_FEED } from "./maps";
 import { getRouteColors, getZIndex, ZIndexLayer } from "./util";
 
 type RouteVariant = {
@@ -39,18 +39,23 @@ function nearestStopName(lat: number, lon: number, stopMap: Map<string, Stop>): 
 
 function buildVariants(
   routeId: string,
-  tripMap: Map<string, Trip>,
+  routeTrips: Trip[],
   shapesMap: Map<string, Shape[]>,
   stopMap: Map<string, Stop> | null,
 ): RouteVariant[] {
   // Group trips by geometry fingerprint; collect all shape_ids per group.
   const byFp = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number }>();
+  const fpCache = new Map<string, string>(); // fingerprint per shape_id (buses reuse shapes heavily)
 
-  for (const trip of tripMap.values()) {
-    if (trip.route_id !== routeId || !trip.shape_id) continue;
+  for (const trip of routeTrips) {
+    if (!trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
     if (!coords) continue;
-    const fp = shapeFingerprint(coords);
+    let fp = fpCache.get(trip.shape_id);
+    if (fp === undefined) {
+      fp = shapeFingerprint(coords);
+      fpCache.set(trip.shape_id, fp);
+    }
     const group = byFp.get(fp);
     if (!group) {
       byFp.set(fp, { trip, shapeIds: [trip.shape_id!], tripCount: 1 });
@@ -285,8 +290,8 @@ function ModeSection({
   checked: boolean;
   indeterminate: boolean;
   onToggleAll: () => void;
-  networkActive: boolean;
-  onToggleNetwork: () => void;
+  networkActive?: boolean;
+  onToggleNetwork?: () => void;
   expanded: boolean;
   onToggle: () => void;
   children: React.ReactNode;
@@ -316,18 +321,20 @@ function ModeSection({
           <span className="text-xs tabular-nums opacity-80">{count}</span>
         </button>
         {/* whole-network overlay toggle (ring in the header's own text colour when on) */}
-        <button
-          type="button"
-          onClick={onToggleNetwork}
-          aria-label={`${networkActive ? "Hide" : "Show"} service network`}
-          aria-pressed={networkActive}
-          title={`${networkActive ? "Hide" : "Show"} service network`}
-          className={`shrink-0 rounded p-1 transition ${
-            networkActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"
-          }`}
-        >
-          {networkActive ? <RouteOff className="size-4" /> : <RouteIcon className="size-4" />}
-        </button>
+        {onToggleNetwork && (
+          <button
+            type="button"
+            onClick={onToggleNetwork}
+            aria-label={`${networkActive ? "Hide" : "Show"} service network`}
+            aria-pressed={networkActive}
+            title={`${networkActive ? "Hide" : "Show"} service network`}
+            className={`shrink-0 rounded p-1 transition ${
+              networkActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"
+            }`}
+          >
+            {networkActive ? <RouteOff className="size-4" /> : <RouteIcon className="size-4" />}
+          </button>
+        )}
         <button type="button" onClick={onToggle} aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
           {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
         </button>
@@ -352,6 +359,10 @@ export function Filters() {
     variantKinds,
     networkModes,
     setNetworkModes,
+    modes,
+    enabledModes,
+    setEnabledModes,
+    routeFeed,
   } = React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -359,9 +370,22 @@ export function Filters() {
     [routeMap],
   );
 
+  // Group routes by their mode/feed so each gets its own section.
+  const routesByFeed = React.useMemo(() => {
+    const m = new Map<string, Route[]>();
+    for (const route of routes) {
+      const feed = routeFeed.get(route.route_id) ?? TRAM_FEED;
+      let list = m.get(feed);
+      if (!list) m.set(feed, (list = []));
+      list.push(route);
+    }
+    return m;
+  }, [routes, routeFeed]);
+  const tramRoutes = routesByFeed.get(TRAM_FEED) ?? [];
+
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
-  // Which mode sections are open. Trams starts expanded (the only mode today).
-  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(new Set(["tram"]));
+  // Which mode sections are open. Trams starts expanded.
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(new Set([TRAM_FEED]));
   const toggleMode = (id: string) =>
     setExpandedModes((prev) => {
       const next = new Set(prev);
@@ -376,20 +400,35 @@ export function Filters() {
       else next.add(id);
       return next;
     });
+  const toggleEnabledMode = (feed: string) =>
+    setEnabledModes((prev) => {
+      const next = new Set(prev);
+      if (next.has(feed)) next.delete(feed);
+      else next.add(feed);
+      return next;
+    });
 
   const variantsByRoute = React.useMemo(() => {
-    if (!tripMap || !shapesMap) return new Map<string, RouteVariant[]>();
     const m = new Map<string, RouteVariant[]>();
+    if (!tripMap || !shapesMap) return m;
+    // Group trips by route in one pass, then build each route's variants from
+    // its own trips (buses have far too many trips for a per-route filter scan).
+    const tripsByRoute = new Map<string, Trip[]>();
+    tripMap.forEach((trip) => {
+      let list = tripsByRoute.get(trip.route_id);
+      if (!list) tripsByRoute.set(trip.route_id, (list = []));
+      list.push(trip);
+    });
     for (const route of routes) {
-      m.set(route.route_id, buildVariants(route.route_id, tripMap, shapesMap, stopMap));
+      m.set(route.route_id, buildVariants(route.route_id, tripsByRoute.get(route.route_id) ?? [], shapesMap, stopMap));
     }
     return m;
   }, [routes, tripMap, shapesMap, stopMap]);
 
   if (!map || routes.length === 0) return null;
 
-  const allVisible = routes.every((route) => !hiddenIds.has(route.route_id));
-  const someVisible = routes.some((route) => !hiddenIds.has(route.route_id));
+  const allVisible = tramRoutes.every((route) => !hiddenIds.has(route.route_id));
+  const someVisible = tramRoutes.some((route) => !hiddenIds.has(route.route_id));
 
   const toggle = (routeId: string) =>
     setHiddenIds((prev) => {
@@ -399,7 +438,14 @@ export function Filters() {
       return next;
     });
 
-  const toggleAll = () => setHiddenIds(allVisible ? new Set(routes.map((route) => route.route_id)) : new Set());
+  const toggleAll = () =>
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      // Only affect tram routes; other modes have their own sections.
+      if (allVisible) tramRoutes.forEach((r) => next.add(r.route_id));
+      else tramRoutes.forEach((r) => next.delete(r.route_id));
+      return next;
+    });
 
   const toggleExpanded = (routeId: string) =>
     setExpandedIds((prev) => {
@@ -436,44 +482,77 @@ export function Filters() {
     map.fitBounds(bounds);
   };
 
+  // Same rich rows for every mode: route icon, variants, per-route toggle, click.
+  const routeRows = (list: Route[]) => (
+    <ul className="py-1">
+      {list.map((route) => (
+        <RouteRow
+          key={route.route_id}
+          route={route}
+          checked={!hiddenIds.has(route.route_id)}
+          expanded={expandedIds.has(route.route_id)}
+          variants={variantsByRoute.get(route.route_id) ?? []}
+          activeShapeIds={activeShapeIds}
+          liveShapeIds={liveShapeIds}
+          variantKinds={variantKinds}
+          onToggle={() => toggle(route.route_id)}
+          onToggleExpanded={() => toggleExpanded(route.route_id)}
+          onSelectVariant={(variant) => selectVariant(variant, route)}
+        />
+      ))}
+    </ul>
+  );
+
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
       <div className="border-b border-white/10 px-4 py-3">
         <h1 className="text-sm font-semibold">Melbourne Network</h1>
         <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
       </div>
-      {/* One section per mode. Trams for now; Train, Bus, etc. become siblings. */}
+      {/* One section per mode, all rendered identically. */}
       <div className="flex-1 overflow-y-auto">
         <ModeSection
           name="Trams"
           color={COLORS.defaultTram}
-          count={routes.length}
+          count={tramRoutes.length}
           checked={allVisible}
           indeterminate={someVisible && !allVisible}
           onToggleAll={toggleAll}
-          networkActive={networkModes.has("tram")}
-          onToggleNetwork={() => toggleNetwork("tram")}
-          expanded={expandedModes.has("tram")}
-          onToggle={() => toggleMode("tram")}
+          networkActive={networkModes.has(TRAM_FEED)}
+          onToggleNetwork={() => toggleNetwork(TRAM_FEED)}
+          expanded={expandedModes.has(TRAM_FEED)}
+          onToggle={() => toggleMode(TRAM_FEED)}
         >
-          <ul className="py-1">
-            {routes.map((route) => (
-              <RouteRow
-                key={route.route_id}
-                route={route}
-                checked={!hiddenIds.has(route.route_id)}
-                expanded={expandedIds.has(route.route_id)}
-                variants={variantsByRoute.get(route.route_id) ?? []}
-                activeShapeIds={activeShapeIds}
-                liveShapeIds={liveShapeIds}
-                variantKinds={variantKinds}
-                onToggle={() => toggle(route.route_id)}
-                onToggleExpanded={() => toggleExpanded(route.route_id)}
-                onSelectVariant={(variant) => selectVariant(variant, route)}
-              />
-            ))}
-          </ul>
+          {routeRows(tramRoutes)}
         </ModeSection>
+
+        {/* Other GTFS modes (train/bus/coach). The checkbox loads + renders the
+            mode; once loaded its routes list exactly like trams. */}
+        {modes.map((mode) => {
+          const feedRoutes = routesByFeed.get(mode.feed) ?? [];
+          const enabled = enabledModes.has(mode.feed);
+          return (
+            <ModeSection
+              key={mode.feed}
+              name={mode.label}
+              color={mode.color}
+              count={feedRoutes.length || mode.routeCount}
+              checked={enabled}
+              indeterminate={false}
+              onToggleAll={() => toggleEnabledMode(mode.feed)}
+              expanded={expandedModes.has(mode.feed)}
+              onToggle={() => toggleMode(mode.feed)}
+            >
+              {feedRoutes.length > 0 ? (
+                routeRows(feedRoutes)
+              ) : (
+                <p className="px-4 py-2 text-xs text-zinc-500">
+                  {enabled ? "Loading…" : "Turn on to load its routes."}
+                </p>
+              )}
+            </ModeSection>
+          );
+        })}
       </div>
     </Panel>
   );

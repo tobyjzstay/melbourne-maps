@@ -95,12 +95,19 @@ export function buildVariantKinds(
   };
   // route_id → fingerprint → group
   const byRoute = new Map<string, Map<string, Group>>();
+  // Cache fingerprints by shape_id — buses have many trips per shape, so this
+  // turns an O(trips) fingerprint pass into O(shapes).
+  const fpCache = new Map<string, string>();
 
   for (const trip of tripMap.values()) {
     if (!trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
     if (!coords) continue;
-    const fp = shapeFingerprint(coords);
+    let fp = fpCache.get(trip.shape_id);
+    if (fp === undefined) {
+      fp = shapeFingerprint(coords);
+      fpCache.set(trip.shape_id, fp);
+    }
     let groups = byRoute.get(trip.route_id);
     if (!groups) {
       groups = new Map();

@@ -1,22 +1,24 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS } from "./constants";
+import { MODES, TRAM_FEED } from "./lib/modes";
 import { MapContext } from "./maps";
 import { Stop } from "./stop";
-import { buildTimetableToGtfs, getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
+import { buildTimetableToGtfs, getRouteColors, getZIndex, ZIndexLayer } from "./util";
 
 // Below this zoom the network is too dense to show stops legibly.
 const MIN_ZOOM = 15;
 const DIAMETER = 1.2; // em
 const BORDER = 0.25; // em outline
 
-// Fill colour per stop mode — the extension point for other stop types.
-const STOP_FILL: Partial<Record<RouteType, string>> = {
-  [RouteType.TRAM]: COLORS.defaultTram,
-};
+// feed folder → marker fill colour, matching the mode palette.
+const FEED_COLORS = new Map<string, string>([
+  [TRAM_FEED, COLORS.defaultTram],
+  ...MODES.map((m): [string, string] => [m.feed, m.color]),
+]);
 
-function stopFill(): string {
-  return STOP_FILL[RouteType.TRAM] ?? COLORS.defaultTram;
+function stopFill(stop: { feed?: string }): string {
+  return FEED_COLORS.get(stop.feed ?? "") ?? COLORS.defaultTram;
 }
 
 // A white dot outlined in `color`. When `label` is given the stop name floats to
@@ -47,7 +49,7 @@ export function Stops() {
 
   const routeColor = React.useMemo(() => {
     const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
-    return route ? getRouteColors(route).polylineColor : stopFill();
+    return route ? getRouteColors(route).polylineColor : null;
   }, [trip, routeMap]);
 
   // Resolve the run pattern's (Timetable) stop_ids onto the GTFS stops rendered.
@@ -145,7 +147,7 @@ export function Stops() {
           addMarker(
             id,
             { lat: stop.stop_lat, lng: stop.stop_lon },
-            buildStopContent(routeColor, stop.stop_name || ""),
+            buildStopContent(routeColor ?? stopFill(stop), stop.stop_name || ""),
             stop.stop_name,
           );
         });
@@ -161,7 +163,7 @@ export function Stops() {
         const position = { lat: stop.stop_lat, lng: stop.stop_lon };
         if (!bounds.contains(position)) return;
         visible.add(id);
-        addMarker(id, position, buildStopContent(stopFill(), null), stop.stop_name);
+        addMarker(id, position, buildStopContent(stopFill(stop), null), stop.stop_name);
       });
       reconcile(visible);
     };
