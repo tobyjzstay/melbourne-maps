@@ -19,6 +19,7 @@ type RouteVariant = {
   headsign: string;
   label: string;
   trip: Trip;
+  tripCount: number; // how many trips run this geometry — the standard route runs the most
   shapeIds: string[]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
 
@@ -43,22 +44,24 @@ function buildVariants(
   stopMap: Map<string, Stop> | null,
 ): RouteVariant[] {
   // Group trips by geometry fingerprint; collect all shape_ids per group.
-  const byFp = new Map<string, { trip: Trip; shapeIds: string[] }>();
+  const byFp = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number }>();
 
   for (const trip of tripMap.values()) {
     if (trip.route_id !== routeId || !trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
     if (!coords) continue;
     const fp = shapeFingerprint(coords);
-    if (!byFp.has(fp)) {
-      byFp.set(fp, { trip, shapeIds: [trip.shape_id!] });
+    const group = byFp.get(fp);
+    if (!group) {
+      byFp.set(fp, { trip, shapeIds: [trip.shape_id!], tripCount: 1 });
     } else {
-      byFp.get(fp)!.shapeIds.push(trip.shape_id!);
+      group.shapeIds.push(trip.shape_id!);
+      group.tripCount++;
     }
   }
 
   const variants: RouteVariant[] = [];
-  for (const [, { trip, shapeIds }] of byFp) {
+  for (const [, { trip, shapeIds, tripCount }] of byFp) {
     const coords = shapesMap.get(trip.shape_id!)!;
     const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
     const headsign = trip.trip_headsign ?? trip.shape_id ?? routeId;
@@ -75,6 +78,7 @@ function buildVariants(
       headsign,
       label,
       trip,
+      tripCount,
       shapeIds,
     });
   }
@@ -174,8 +178,12 @@ function RouteRow({
   // long name when those match.
   const iconText = (v: RouteVariant) =>
     `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined)}`;
+  // Within a suffix tier, the most-served geometry (the standard full route)
+  // sorts first, so a short-working tail never leads its direction.
   const byIcon = (a: RouteVariant, b: RouteVariant) =>
-    iconText(a).localeCompare(iconText(b), undefined, { numeric: true }) || a.label.localeCompare(b.label);
+    iconText(a).localeCompare(iconText(b), undefined, { numeric: true }) ||
+    b.tripCount - a.tripCount ||
+    a.label.localeCompare(b.label);
 
   const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND).sort(byIcon);
   const inbound = variants.filter((v) => v.direction === Direction.INBOUND).sort(byIcon);

@@ -57,23 +57,30 @@ export const DEPOT_STOP_IDS = new Set<string>([
   "4204", "6103",   // Miller St/High St & Dundas St/Plenty Rd — Preston depot, 86d
 ]);
 
-// A trip runs to a depot when its terminating stop (last stop of its shape's
-// ordered stop list) is a known depot stop.
-const isDepotTrip = (trip: Trip, stopIdsByShape: Map<string, string[]> | null) => {
-  if (!trip.shape_id || !stopIdsByShape) return false;
-  const stops = stopIdsByShape.get(trip.shape_id);
-  if (!stops || stops.length === 0) return false;
-  return DEPOT_STOP_IDS.has(stops[stops.length - 1]);
-};
+// True when `sub` is exactly the tail of `full` — i.e. the same stops, aligned
+// at the end. A short-working that just starts later (but keeps every remaining
+// stop through to the same terminus) is a tail of the main route.
+function isTail(sub: string[], full: string[]): boolean {
+  if (sub.length === 0 || sub.length > full.length) return false;
+  for (let i = 1; i <= sub.length; i++) {
+    if (sub[sub.length - i] !== full[full.length - i]) return false;
+  }
+  return true;
+}
 
 /**
  * Classify every shape_id by its geometry's role within its route, so any
  * RouteIcon (filters, information, live vehicles) can suffix consistently.
  *
- * Trips are grouped per route by geometry fingerprint (many shape_ids share
- * one geometry). Within each direction the most-served geometry is "main"; a
- * geometry is "depot" when the majority of its trips terminate at a depot
- * stop; everything else is "other".
+ * Trips are grouped per route by geometry fingerprint (many shape_ids share one
+ * geometry). Within each direction the most-served geometry is the "main" route.
+ * A geometry then gets no suffix when it runs to the normal terminus along the
+ * normal stops (even if it starts later — a tail of the main), mirroring how a
+ * real tram's destination sign is unchanged by a later start. It's:
+ *   depot ("d") — when it terminates at a known depot stop;
+ *   other ("a") — when it deviates from the main route's stops, or ends at a
+ *                 different (non-depot) terminus;
+ *   main ("")   — the main geometry itself, or a tail of it.
  */
 export function buildVariantKinds(
   tripMap: Map<string, Trip>,
@@ -83,8 +90,8 @@ export function buildVariantKinds(
   type Group = {
     direction: Direction;
     tripCount: number;
-    depotCount: number;
     shapeIds: Set<string>;
+    stops: string[]; // ordered GTFS stop_ids of this geometry
   };
   // route_id → fingerprint → group
   const byRoute = new Map<string, Map<string, Group>>();
@@ -101,29 +108,41 @@ export function buildVariantKinds(
     }
     let g = groups.get(fp);
     if (!g) {
-      g = { direction: trip.direction_id ?? Direction.OUTBOUND, tripCount: 0, depotCount: 0, shapeIds: new Set() };
+      g = {
+        direction: trip.direction_id ?? Direction.OUTBOUND,
+        tripCount: 0,
+        shapeIds: new Set(),
+        stops: stopIdsByShape?.get(trip.shape_id) ?? [],
+      };
       groups.set(fp, g);
     }
     g.tripCount++;
-    if (isDepotTrip(trip, stopIdsByShape)) g.depotCount++;
     g.shapeIds.add(trip.shape_id);
   }
 
+  const terminus = (g: Group) => (g.stops.length ? g.stops[g.stops.length - 1] : null);
+
   const kinds = new Map<string, VariantKind>();
   for (const groups of byRoute.values()) {
-    // Most-served geometry per direction = main.
+    // Most-served geometry per direction = the main route for that direction.
     const mainByDirection = new Map<Direction, Group>();
     for (const g of groups.values()) {
       const cur = mainByDirection.get(g.direction);
       if (!cur || g.tripCount > cur.tripCount) mainByDirection.set(g.direction, g);
     }
-    const mains = new Set(mainByDirection.values());
     for (const g of groups.values()) {
-      const kind: VariantKind = mains.has(g)
-        ? "main"
-        : g.depotCount * 2 > g.tripCount
-          ? "depot"
-          : "other";
+      const main = mainByDirection.get(g.direction);
+      const end = terminus(g);
+      let kind: VariantKind;
+      if (main && g === main) {
+        kind = "main"; // the dominant geometry is always the unsuffixed route
+      } else if (end && DEPOT_STOP_IDS.has(end)) {
+        kind = "depot"; // ends at a depot
+      } else if (main && isTail(g.stops, main.stops)) {
+        kind = "main"; // same stops to the same terminus, just a later start
+      } else {
+        kind = "other"; // deviates in stops, or ends somewhere else
+      }
       for (const shapeId of g.shapeIds) kinds.set(shapeId, kind);
     }
   }
