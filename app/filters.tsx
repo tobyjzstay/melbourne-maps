@@ -205,13 +205,15 @@ function RouteRow({
           >
             <span className={`marquee${overflowing ? " animate" : ""}`}>{route.route_long_name}</span>
           </span>
-          <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
-          {variants.length > 0 &&
-            (expanded ? (
-              <ChevronDown className="size-3 shrink-0 text-zinc-500" />
-            ) : (
-              <ChevronRight className="size-3 shrink-0 text-zinc-500" />
-            ))}
+          <div className="flex items-center gap-1">
+            {variants.length > 0 &&
+              (expanded ? (
+                <ChevronDown className="size-3 shrink-0 text-zinc-500" />
+              ) : (
+                <ChevronRight className="size-3 shrink-0 text-zinc-500" />
+              ))}
+            <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+          </div>
         </button>
       </div>
       {expanded && (

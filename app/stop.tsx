@@ -17,7 +17,7 @@ export function Stop({ color, label, size = DEFAULT_SIZE }: { color: string; lab
 
   return (
     <div
-      className="relative rounded-full -translate-y-1/2 bg-white"
+      className="relative translate-y-1/2 rounded-full bg-white"
       style={{
         width: `${STOP.diameter * scale}em`,
         height: `${STOP.diameter * scale}em`,

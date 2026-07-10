@@ -275,6 +275,13 @@ export function Information() {
 
   const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
   const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([trip?.route_id]);
+  // Its own overflow state (reset when the headsign changes) so the destination
+  // marquee-scrolls independently of the route long name below it.
+  const {
+    ref: headsignRef,
+    overflowing: headsignOverflowing,
+    animationKey: headsignKey,
+  } = useIsOverflowing<HTMLSpanElement>([trip?.trip_headsign]);
   const { pattern, loading } = useRunPattern(
     route?.route_short_name,
     trip?.trip_headsign,
@@ -357,7 +364,14 @@ export function Information() {
       <div className="flex items-center gap-2">
         <Icon route={route} size="lg" suffix={iconSuffix} />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-md font-semibold">{trip_headsign}</p>
+          <span
+            ref={headsignRef}
+            className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-md font-semibold"
+          >
+            <span key={headsignKey} className={`marquee${headsignOverflowing ? " animate-auto" : ""}`}>
+              {trip_headsign}
+            </span>
+          </span>
           <span
             ref={ref}
             className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-zinc-300"

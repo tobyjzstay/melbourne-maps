@@ -17,9 +17,7 @@ export function TrackLayout() {
   const [loading, setLoading] = React.useState(false);
 
   const linesRef = React.useRef<google.maps.Polyline[]>([]);
-  const switchesRef = React.useRef<google.maps.marker.AdvancedMarkerElement[]>(
-    [],
-  );
+  const switchesRef = React.useRef<google.maps.marker.AdvancedMarkerElement[]>([]);
   const builtRef = React.useRef(false);
 
   const setOverlayVisible = React.useCallback(
@@ -89,47 +87,5 @@ export function TrackLayout() {
 
   if (!map) return null;
 
-  return (
-    <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 flex-col items-center gap-2">
-      <button
-        onClick={() => setShowTracks((s) => !s)}
-        className={`rounded-lg px-3 py-1.5 text-xs font-medium shadow-2xl ring-1 ring-white/10 backdrop-blur ${
-          showTracks
-            ? "bg-cyan-500 text-zinc-900"
-            : "bg-zinc-900/90 text-zinc-300 hover:bg-white/10"
-        }`}
-      >
-        Track layout {showTracks ? "on" : "off"}
-      </button>
-
-      {showTracks && (
-        <div className="flex items-center gap-3 rounded-lg bg-zinc-900/90 px-3 py-1.5 text-[11px] text-zinc-300 shadow-2xl ring-1 ring-white/10 backdrop-blur">
-          {loading ? (
-            <span>Loading network…</span>
-          ) : (
-            <>
-              <span className="flex items-center gap-1">
-                <span
-                  className="inline-block h-0.5 w-4 rounded"
-                  style={{ background: COLORS.track }}
-                />
-                two-way
-              </span>
-              <span className="flex items-center gap-1">
-                <span
-                  className="inline-block h-0.5 w-4 rounded"
-                  style={{ background: COLORS.track }}
-                />
-                one-way
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-2 w-2 rounded-full border border-slate-900 bg-white" />
-                switch
-              </span>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
+  return null;
 }
