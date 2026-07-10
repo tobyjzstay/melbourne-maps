@@ -15,6 +15,7 @@ import { Information } from "./information";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
+import { TramNetwork } from "./tramnetwork";
 import { buildVariantKinds, variantSuffix, VariantKind } from "./lib/variants";
 import { getActiveShapeIds, getRouteColors, getRouteMap, getShapeMap, getShapeStopsMap, getStopMap, getTripMap, getZIndex, ZIndexLayer } from "./util";
 import { Vehicles } from "./vehicles";
@@ -56,6 +57,9 @@ export const MapContext = React.createContext<{
   variantKinds: Map<string, VariantKind>;
   // shape_id → ordered GTFS stop_ids (a variant's stops, from stop_times)
   stopIdsByShape: Map<string, string[]> | null;
+  // Modes whose whole network is drawn as a single-colour overlay (e.g. "tram").
+  networkModes: Set<string>;
+  setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -92,6 +96,8 @@ function Maps() {
     trip: null,
   });
   const [showTracks, setShowTracks] = React.useState(true);
+  // Modes shown as a single-colour whole-network overlay (empty = none).
+  const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
   const [zoom, setZoom] = React.useState(ZOOM);
   const zoomRef = React.useRef(ZOOM);
   const zoomTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -250,13 +256,15 @@ function Maps() {
   }, [map, routeMap, shapesMap, tripMap, hiddenIds, isMainShape]);
 
   // Sync polyline visibility whenever the user's hide toggle changes. Only main
-  // geometry is drawn; schedule status is shown via the filter status dot.
+  // geometry is drawn; schedule status is shown via the filter status dot. When
+  // the tram network overlay is on, the per-route lines give way to it.
   React.useEffect(() => {
+    const networkOn = networkModes.has("tram");
     polylinesRef.current.forEach((polyline, shapeId) => {
       const routeId = shapeRouteRef.current.get(shapeId) ?? "";
-      polyline.setVisible(!hiddenIds.has(routeId) && isMainShape(shapeId));
+      polyline.setVisible(!networkOn && !hiddenIds.has(routeId) && isMainShape(shapeId));
     });
-  }, [hiddenIds, isMainShape]);
+  }, [hiddenIds, isMainShape, networkModes]);
 
   // poll realtime vehicle positions
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());
@@ -336,10 +344,13 @@ function Maps() {
           liveShapeIds,
           variantKinds,
           stopIdsByShape,
+          networkModes,
+          setNetworkModes,
         }}
       >
         <Filters />
         <TrackLayout />
+        <TramNetwork />
         <Navigation />
         <Information />
         <Stops />

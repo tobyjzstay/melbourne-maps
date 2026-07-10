@@ -3,12 +3,11 @@ import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Stop } from "@/types/stops";
 import { Trip } from "@/types/trips";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
-import { PillButton } from "./components/PillButton";
 import { useIsOverflowing } from "./components/util";
-import { STROKE } from "./constants";
+import { COLORS, STROKE } from "./constants";
 import { Icon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
@@ -247,6 +246,89 @@ function RouteRow({
   );
 }
 
+// Black/white text for legibility on a solid mode colour (relative luminance).
+function readableTextColor(hex: string): string {
+  const c = hex.replace("#", "");
+  const r = parseInt(c.slice(0, 2), 16) / 255;
+  const g = parseInt(c.slice(2, 4), 16) / 255;
+  const b = parseInt(c.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 ? "#000000" : "#ffffff";
+}
+
+// A collapsible section for one transport mode (Trams today; Train/Bus later).
+// The header is filled with the mode's network colour and carries a checkbox
+// that shows/hides every route in the mode (indeterminate = only some shown).
+function ModeSection({
+  name,
+  color,
+  count,
+  checked,
+  indeterminate,
+  onToggleAll,
+  networkActive,
+  onToggleNetwork,
+  expanded,
+  onToggle,
+  children,
+}: {
+  name: string;
+  color: string;
+  count: number;
+  checked: boolean;
+  indeterminate: boolean;
+  onToggleAll: () => void;
+  networkActive: boolean;
+  onToggleNetwork: () => void;
+  expanded: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  const checkboxRef = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => {
+    if (checkboxRef.current) checkboxRef.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+
+  return (
+    <div>
+      <div
+        className="flex w-full items-center gap-2 px-4 py-2.5"
+        style={{ backgroundColor: color, color: readableTextColor(color) }}
+      >
+        <input
+          ref={checkboxRef}
+          type="checkbox"
+          checked={checked}
+          onChange={onToggleAll}
+          aria-label={`Show or hide all ${name}`}
+          className="h-4 w-4 shrink-0 accent-emerald-600"
+        />
+        {/* label + chevron toggle the accordion */}
+        <button type="button" onClick={onToggle} className="flex flex-1 items-center gap-2 text-left">
+          <span className="flex-1 text-sm font-semibold">{name}</span>
+          <span className="text-xs tabular-nums opacity-80">{count}</span>
+        </button>
+        {/* whole-network overlay toggle (ring in the header's own text colour when on) */}
+        <button
+          type="button"
+          onClick={onToggleNetwork}
+          aria-label={`${networkActive ? "Hide" : "Show"} service network`}
+          aria-pressed={networkActive}
+          title={`${networkActive ? "Hide" : "Show"} service network`}
+          className={`shrink-0 rounded p-1 transition ${
+            networkActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"
+          }`}
+        >
+          {networkActive ? <RouteOff className="size-4" /> : <RouteIcon className="size-4" />}
+        </button>
+        <button type="button" onClick={onToggle} aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
+          {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+        </button>
+      </div>
+      {expanded && children}
+    </div>
+  );
+}
+
 export function Filters() {
   const {
     map,
@@ -260,6 +342,8 @@ export function Filters() {
     activeShapeIds,
     liveShapeIds,
     variantKinds,
+    networkModes,
+    setNetworkModes,
   } = React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -268,6 +352,22 @@ export function Filters() {
   );
 
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
+  // Which mode sections are open. Trams starts expanded (the only mode today).
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(new Set(["tram"]));
+  const toggleMode = (id: string) =>
+    setExpandedModes((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleNetwork = (id: string) =>
+    setNetworkModes((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   const variantsByRoute = React.useMemo(() => {
     if (!tripMap || !shapesMap) return new Map<string, RouteVariant[]>();
@@ -281,6 +381,7 @@ export function Filters() {
   if (!map || routes.length === 0) return null;
 
   const allVisible = routes.every((route) => !hiddenIds.has(route.route_id));
+  const someVisible = routes.some((route) => !hiddenIds.has(route.route_id));
 
   const toggle = (routeId: string) =>
     setHiddenIds((prev) => {
@@ -329,30 +430,43 @@ export function Filters() {
 
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-        <div>
-          <h1 className="text-sm font-semibold">Melbourne Trams</h1>
-          <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
-        </div>
-        <PillButton onClick={toggleAll}>{allVisible ? "Hide all" : "Show all"}</PillButton>
+      <div className="border-b border-white/10 px-4 py-3">
+        <h1 className="text-sm font-semibold">Melbourne Network</h1>
+        <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
       </div>
-      <ul className="flex-1 overflow-y-auto py-1">
-        {routes.map((route) => (
-          <RouteRow
-            key={route.route_id}
-            route={route}
-            checked={!hiddenIds.has(route.route_id)}
-            expanded={expandedIds.has(route.route_id)}
-            variants={variantsByRoute.get(route.route_id) ?? []}
-            activeShapeIds={activeShapeIds}
-            liveShapeIds={liveShapeIds}
-            variantKinds={variantKinds}
-            onToggle={() => toggle(route.route_id)}
-            onToggleExpanded={() => toggleExpanded(route.route_id)}
-            onSelectVariant={(variant) => selectVariant(variant, route)}
-          />
-        ))}
-      </ul>
+      {/* One section per mode. Trams for now; Train, Bus, etc. become siblings. */}
+      <div className="flex-1 overflow-y-auto">
+        <ModeSection
+          name="Trams"
+          color={COLORS.defaultTram}
+          count={routes.length}
+          checked={allVisible}
+          indeterminate={someVisible && !allVisible}
+          onToggleAll={toggleAll}
+          networkActive={networkModes.has("tram")}
+          onToggleNetwork={() => toggleNetwork("tram")}
+          expanded={expandedModes.has("tram")}
+          onToggle={() => toggleMode("tram")}
+        >
+          <ul className="py-1">
+            {routes.map((route) => (
+              <RouteRow
+                key={route.route_id}
+                route={route}
+                checked={!hiddenIds.has(route.route_id)}
+                expanded={expandedIds.has(route.route_id)}
+                variants={variantsByRoute.get(route.route_id) ?? []}
+                activeShapeIds={activeShapeIds}
+                liveShapeIds={liveShapeIds}
+                variantKinds={variantKinds}
+                onToggle={() => toggle(route.route_id)}
+                onToggleExpanded={() => toggleExpanded(route.route_id)}
+                onSelectVariant={(variant) => selectVariant(variant, route)}
+              />
+            ))}
+          </ul>
+        </ModeSection>
+      </div>
     </Panel>
   );
 }
