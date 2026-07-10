@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS } from "./constants";
 import { MapContext } from "./maps";
 import { Stop } from "./stop";
-import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
+import { buildTimetableToGtfs, getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
 
 // Below this zoom the network is too dense to show stops legibly.
 const MIN_ZOOM = 15;
@@ -50,17 +50,8 @@ export function Stops() {
     return route ? getRouteColors(route).polylineColor : stopFill();
   }, [trip, routeMap]);
 
-  // Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Used to
-  // resolve the run pattern's (Timetable) stop_ids onto the GTFS stops the map
-  // renders. Purely an id-to-id bridge.
-  const ttToGtfs = React.useMemo(() => {
-    const m = new Map<number, string>();
-    stopMap?.forEach((s) => {
-      const mm = /\/stop\/(\d+)\//.exec(String(s.stop_url ?? ""));
-      if (mm) m.set(Number(mm[1]), s.stop_id);
-    });
-    return m;
-  }, [stopMap]);
+  // Resolve the run pattern's (Timetable) stop_ids onto the GTFS stops rendered.
+  const ttToGtfs = React.useMemo(() => buildTimetableToGtfs(stopMap), [stopMap]);
 
   // Fetch the authoritative GTFS stop_ids for the current selection.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);

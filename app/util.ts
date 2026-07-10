@@ -115,6 +115,18 @@ export async function getActiveShapeIds(): Promise<string[] | null> {
   }
 }
 
+// Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Bridges
+// the PTV Timetable run pattern's (Timetable) stop_ids onto the GTFS stops the
+// map renders. Purely an id-to-id bridge.
+export function buildTimetableToGtfs(stopMap: Map<string, Stop> | null): Map<number, string> {
+  const m = new Map<number, string>();
+  stopMap?.forEach((s) => {
+    const mm = /\/stop\/(\d+)\//.exec(String(s.stop_url ?? ""));
+    if (mm) m.set(Number(mm[1]), s.stop_id);
+  });
+  return m;
+}
+
 export async function getStopMap() {
   const response = await fetch("/api/stops");
   if (!response.ok) return null;
