@@ -6,7 +6,7 @@ import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { RouteIcon } from "./icon";
+import { Icon } from "./icon";
 import { getVehicleFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
@@ -245,7 +245,7 @@ export function Information() {
   return (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-4">
       <div className="flex items-center gap-2">
-        <RouteIcon route={route} size="lg" suffix={iconSuffix} />
+        <Icon route={route} size="lg" suffix={iconSuffix} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-md font-semibold">{trip_headsign}</p>
           <span

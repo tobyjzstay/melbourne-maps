@@ -9,7 +9,7 @@ import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { useIsOverflowing } from "./components/util";
 import { STROKE } from "./constants";
-import { RouteIcon } from "./icon";
+import { Icon } from "./icon";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
@@ -131,7 +131,7 @@ function VariantButton({
       onClick={onSelect}
       className="group flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
     >
-      <RouteIcon route={route} size="sm" suffix={suffix} />
+      <Icon route={route} size="sm" suffix={suffix} />
       <span
         ref={ref}
         className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip"
@@ -198,7 +198,7 @@ function RouteRow({
           onClick={onToggleExpanded}
           className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
         >
-          <RouteIcon route={route} showNightRoute />
+          <Icon route={route} showNightRoute />
           <span
             ref={ref}
             className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300"

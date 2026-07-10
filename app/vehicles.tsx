@@ -5,10 +5,10 @@ import { VehiclePosition } from "@/types/vehiclepositions";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, STROKE, VEHICLES } from "./constants";
-import { iconBox, RouteIcon } from "./icon";
+import { Icon, iconBox } from "./icon";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { routeNumber } from "./lib/routes";
-import { variantSuffix, VariantKind } from "./lib/variants";
+import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
 
@@ -204,7 +204,7 @@ function Marker({
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
-      markerContent.innerHTML = renderToStaticMarkup(<RouteIcon route={route} size="md" suffix={suffix} />);
+      markerContent.innerHTML = renderToStaticMarkup(<Icon route={route} size="md" suffix={suffix} />);
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
@@ -299,7 +299,7 @@ const ARROW_PAD = -0.1;
 const ARROW_ROTATION: Record<Cardinal, number> = { N: 0, E: 90, S: 180, W: 270 };
 
 // Icon box the marker actually renders (RouteIcon size="md").
-const MARKER_BOX = iconBox("md");
+const MARKER_BOX = iconBox();
 
 // Right-isosceles (45-45-90) triangle sized to the icon: the hypotenuse spans
 // the icon height `h`, the right-angle vertex is the point at depth h/2, and

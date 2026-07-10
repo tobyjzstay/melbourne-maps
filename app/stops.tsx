@@ -1,6 +1,8 @@
 import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS } from "./constants";
 import { MapContext } from "./maps";
+import { Stop } from "./stop";
 import { getRouteColors, getZIndex, RouteType, ZIndexLayer } from "./util";
 
 // Below this zoom the network is too dense to show stops legibly.
@@ -22,31 +24,7 @@ function stopFill(): string {
 // Anchored so the dot's centre sits on the coordinate, matching .vehicle-marker.
 function buildStopContent(color: string, label: string | null): HTMLDivElement {
   const el = document.createElement("div");
-  Object.assign(el.style, {
-    position: "relative",
-    width: `${DIAMETER}em`,
-    height: `${DIAMETER}em`,
-    borderRadius: "100%",
-    background: COLORS.white,
-    border: `${BORDER}em solid ${color}`,
-    transform: "translateY(50%)",
-  } satisfies Partial<CSSStyleDeclaration>);
-
-  if (label) {
-    const text = document.createElement("span");
-    text.textContent = label;
-    Object.assign(text.style, {
-      position: "absolute",
-      left: "100%",
-      top: "100%",
-      transform: "translateY(-50%)",
-      color: "#333434",
-      fontFamily: "var(--font-network-sans)",
-      fontSize: "12px",
-      fontWeight: "400",
-    } satisfies Partial<CSSStyleDeclaration>);
-    el.appendChild(text);
-  }
+  el.innerHTML = renderToStaticMarkup(<Stop color={color} label={label ?? undefined} />);
   return el;
 }
 

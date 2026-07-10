@@ -33,7 +33,38 @@ export function variantSuffix(kind: VariantKind | undefined): string {
   return kind === "depot" ? "d" : kind === "other" ? "a" : "";
 }
 
-const isDepotTrip = (t: Trip) => /depot/i.test(t.trip_headsign ?? "");
+// GTFS stop_ids of the stops where a route terminates at a depot. A trip is a
+// depot trip when its last stop is one of these. (Verified against the current
+// GTFS shape_stops — the routes that terminate at each are noted.)
+//
+// Most depots have an explicit "… Tram Depot" stop. Kew and Preston depots have
+// none in the feed; their short-workings terminate at ordinary stops at the
+// depot (Kew: Barkers Rd at High/Church St; Preston: the High St/Plenty Rd/
+// Miller St junction). Validated against tramdetective.wongm.com/depots.php:
+// only routes that actually run a passenger short-working terminating at a
+// depot are listed — routes a depot merely supplies (deadhead only) are not.
+export const DEPOT_STOP_IDS = new Set<string>([
+  "18396", "19072", // Glenhuntly Tram Depot/Glenhuntly Rd — 67 (18396 is a terminus)
+  "19264", "19602", // Essendon Tram Depot/Mt Alexander Rd — 58/59 (both termini)
+  "19369", "19721", // Southbank Tram Depot/Light Rail — 12/58 (19721 is a terminus)
+  "19443", "19759", // Camberwell Tram Depot/Riversdale Rd — 70/75 (both termini)
+  "20532", "20533", // Malvern Tram Depot/Glenferrie Rd — 16 (both termini)
+  "16767", "16747", // Glenferrie Rd/High St — Malvern depot short-working, 6d
+  "16720", "17319", // Brunswick Tram Depot/Sydney Rd (currently pass-through only)
+  "17318",          // Moreland Rd/Sydney Rd — Brunswick depot short-working, 19d
+  "18343",          // Barkers Rd/Church St — Kew depot, 48d
+  "19389", "19742", // Findon Cres/Barkers Rd & Barkers Rd/High St — Kew depot, 109d
+  "4204", "6103",   // Miller St/High St & Dundas St/Plenty Rd — Preston depot, 86d
+]);
+
+// A trip runs to a depot when its terminating stop (last stop of its shape's
+// ordered stop list) is a known depot stop.
+const isDepotTrip = (trip: Trip, stopIdsByShape: Map<string, string[]> | null) => {
+  if (!trip.shape_id || !stopIdsByShape) return false;
+  const stops = stopIdsByShape.get(trip.shape_id);
+  if (!stops || stops.length === 0) return false;
+  return DEPOT_STOP_IDS.has(stops[stops.length - 1]);
+};
 
 /**
  * Classify every shape_id by its geometry's role within its route, so any
@@ -41,12 +72,13 @@ const isDepotTrip = (t: Trip) => /depot/i.test(t.trip_headsign ?? "");
  *
  * Trips are grouped per route by geometry fingerprint (many shape_ids share
  * one geometry). Within each direction the most-served geometry is "main"; a
- * geometry is "depot" when the majority of its trips run to/from a depot;
- * everything else is "other".
+ * geometry is "depot" when the majority of its trips terminate at a depot
+ * stop; everything else is "other".
  */
 export function buildVariantKinds(
   tripMap: Map<string, Trip>,
   shapesMap: Map<string, Shape[]>,
+  stopIdsByShape: Map<string, string[]> | null,
 ): Map<string, VariantKind> {
   type Group = {
     direction: Direction;
@@ -73,7 +105,7 @@ export function buildVariantKinds(
       groups.set(fp, g);
     }
     g.tripCount++;
-    if (isDepotTrip(trip)) g.depotCount++;
+    if (isDepotTrip(trip, stopIdsByShape)) g.depotCount++;
     g.shapeIds.add(trip.shape_id);
   }
 

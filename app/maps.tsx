@@ -173,8 +173,11 @@ function Maps() {
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
   const variantKinds = React.useMemo(
-    () => (tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap) : new Map<string, VariantKind>()),
-    [tripMap, shapesMap],
+    () =>
+      tripMap && shapesMap
+        ? buildVariantKinds(tripMap, shapesMap, stopIdsByShape)
+        : new Map<string, VariantKind>(),
+    [tripMap, shapesMap, stopIdsByShape],
   );
   // Only the main geometry of each route (no d/a suffix) is drawn on the map by
   // default; other variants are reachable only by selecting them in the filters.
