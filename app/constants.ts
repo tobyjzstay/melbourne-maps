@@ -6,7 +6,6 @@ export const MAP = {
   center: { lat: -37.8136, lng: 144.9631 }, // Melbourne CBD
   zoom: 13,
   zoomDebounceMs: 350,
-  simplifyTolerance: 0.0001, // base simplify tolerance at MAP.zoom
 } as const;
 
 export const VEHICLES = {

@@ -107,11 +107,10 @@ export function Vehicles({
               const tripId = vehicle.trip?.trip_id;
               if (!tripId) return;
               const trip = tripMap.get(tripId);
-              const sid = trip?.shape_id;
+              if (!trip) return;
+              const sid = trip.shape_id;
               const shapes = sid ? shapesMap.get(sid) : undefined;
-              if (!trip || !shapes) return;
-
-              const bounds = shapeBounds(shapes);
+              const bounds = shapes ? shapeBounds(shapes) : null;
               setSelected({
                 trip,
                 vehicleId: vehicle.vehicle?.id ?? null,
@@ -184,7 +183,7 @@ function Marker({
       markerRef.current = new maplibregl.Marker({ element: markerContent })
         .setLngLat([longitude, latitude])
         .addTo(map);
-      markerContent.addEventListener("click", () => onClickRef.current());
+      markerContent.addEventListener("click", (e) => { e.stopPropagation(); onClickRef.current(); });
     } else {
       updateMarker(markerRef.current, markerContent, visible, stale, zIndex, latitude, longitude);
     }

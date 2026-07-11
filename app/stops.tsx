@@ -7,8 +7,10 @@ import { MapContext } from "./maps";
 import { Stop } from "./stop";
 import { buildTimetableToGtfs, getRouteColors, getZIndex, ZIndexLayer } from "./util";
 
-// Below this zoom the network is too dense to show stops legibly.
+// Below this zoom the network is too dense to show stops at all.
 const MIN_ZOOM = 15;
+// Above this zoom, selected-route stops gain a name label.
+const LABEL_ZOOM = 17;
 
 // feed folder → marker fill colour, matching the mode palette.
 const FEED_COLORS = new Map<string, string>([
@@ -115,21 +117,20 @@ export function Stops() {
     const render = () => {
       const zoom = map.getZoom() ?? 0;
       const bounds = map.getBounds();
-      if (zoom < MIN_ZOOM || !bounds) {
-        clearAll();
-        return;
-      }
+      const showLabels = zoom >= LABEL_ZOOM;
 
       if (renderIds) {
         const visible = new Set<string>();
         renderIds.forEach((id) => {
           const stop = stopMap.get(id);
           if (!stop || stop.stop_lat == null || stop.stop_lon == null) return;
-          visible.add(id);
+          // Key encodes label state so markers are rebuilt when zoom crosses LABEL_ZOOM.
+          const key = showLabels ? `${id}:L` : id;
+          visible.add(key);
           addMarker(
-            id,
+            key,
             { lat: stop.stop_lat, lng: stop.stop_lon },
-            buildStopContent(routeColor ?? stopFill(stop), stop.stop_name || ""),
+            buildStopContent(routeColor ?? stopFill(stop), showLabels ? stop.stop_name || "" : null),
             stop.stop_name,
           );
         });
@@ -137,6 +138,10 @@ export function Stops() {
         return;
       }
 
+      if (zoom < MIN_ZOOM || !bounds) {
+        clearAll();
+        return;
+      }
       const visible = new Set<string>();
       stopMap.forEach((stop, id) => {
         if (stop.stop_lat == null || stop.stop_lon == null) return;

@@ -26,6 +26,7 @@ import {
   getShapeStopsMap,
   getStopMap,
   getTripMap,
+  shapeBounds,
 } from "./util";
 import { Vehicles } from "./vehicles";
 export { TRAM_FEED };
@@ -286,10 +287,11 @@ function Maps() {
     map.setFilter("selected-route", ["==", ["get", "shape_id"], shapeId] as FilterExpr);
   }, [map, selected]);
 
-  // Use a ref so the click handler always sees the latest tripMap without
-  // needing to be re-registered when it changes.
+  // Refs so click handlers always see the latest data without re-registering.
   const tripMapRef = React.useRef(tripMap);
   React.useEffect(() => { tripMapRef.current = tripMap; }, [tripMap]);
+  const shapesMapRef = React.useRef(shapesMap);
+  React.useEffect(() => { shapesMapRef.current = shapesMap; }, [shapesMap]);
 
   // Click a route line → select it and highlight it.
   React.useEffect(() => {
@@ -301,6 +303,9 @@ function Maps() {
       const trip = tripMapRef.current?.get(tripId);
       if (!trip) return;
       setSelected({ trip });
+      const shapes = trip.shape_id ? shapesMapRef.current?.get(trip.shape_id) : undefined;
+      const bounds = shapes ? shapeBounds(shapes) : null;
+      if (bounds) map.fitBounds(bounds, { padding: 80 });
     };
     map.on("click", "routes-line", handler);
     return () => { map.off("click", "routes-line", handler); };
@@ -407,7 +412,7 @@ function Maps() {
         <Information />
         <Stops />
         <MarkersMapContext.Provider value={markersMapRef}>
-          <div ref={mapContainer} className="absolute inset-0 h-full" />
+          <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
           <Vehicles
             map={map}
             routeMap={routeMap}

@@ -325,6 +325,11 @@ async function loadAll(): Promise<void> {
     const s: Record<string, number> = {};
     const byKey = new Map<string, number>();
     let tramZip: JSZip | null = null;
+    // Feeds with a small enough route count to warrant building shape→stops.
+    // Mirrors the client's AUTO_ENABLE_MAX_ROUTES threshold so every auto-
+    // enabled mode's stop list is available (large bus feeds are excluded).
+    const STOP_BUILD_MAX_ROUTES = 150;
+    const smallFeedZips: JSZip[] = [];
 
     for (const folder of folders) {
       const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
@@ -336,6 +341,7 @@ async function loadAll(): Promise<void> {
         allRoutes.push(r);
       }
       if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
+      if (routes.length <= STOP_BUILD_MAX_ROUTES) smallFeedZips.push(zip);
 
       const tripsFile = zip.file("trips.txt");
       if (tripsFile) for (const t of parseTable("trips", await tripsFile.async("text")) as Trip[]) allTrips.push(t);
@@ -348,8 +354,7 @@ async function loadAll(): Promise<void> {
       await accumulateShapes(zip, g, s, byKey);
     }
 
-    // Calendar + shape_stops come from the tram feed (schedule/stop features are
-    // tram-only for now).
+    // Calendar comes from the tram feed.
     calendarEntries = [];
     calendarDateEntries = [];
     if (tramZip) {
@@ -368,8 +373,12 @@ async function loadAll(): Promise<void> {
     bufs.calendar_dates = await gzip(JSON.stringify(calendarDateEntries));
     for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
 
-    // Derive shape → ordered stops from the tram feed's stop_times (streamed).
-    const shapeStops = tramZip ? await buildShapeStops(tramZip, allTrips) : {};
+    // Shape → ordered stops for all auto-enabled feeds (≤ STOP_BUILD_MAX_ROUTES
+    // routes). Streamed from stop_times.txt so memory stays flat across all feeds.
+    const shapeStopsParts = await Promise.all(
+      smallFeedZips.map((zip) => buildShapeStops(zip, allTrips))
+    );
+    const shapeStops = Object.assign({}, ...shapeStopsParts);
     const shapeStopsBuf = await gzip(JSON.stringify(shapeStops));
     cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
 
