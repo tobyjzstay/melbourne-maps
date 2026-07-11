@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "generate": "pnpm run \"/^generate:/\"",
+    "generate:route-ids": "tsx scripts/generate-route-ids.js"
   },
   "dependencies": {
     "gtfs-realtime-bindings": "^1.1.1",
@@ -27,6 +29,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
     "tailwindcss": "^4",
+    "tsx": "^4.23.0",
     "typescript": "^5"
   }
 }

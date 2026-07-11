@@ -1,3 +1,4 @@
+import { RouteId } from "@/generated/route-ids";
 import { Route } from "@/types/route";
 import { Shape } from "@/types/shape";
 import { Trip } from "@/types/trip";
@@ -60,7 +61,7 @@ function warnUnknownRoute(vehicle: transit_realtime.IVehiclePosition) {
 
 function fallbackRoute(vehicle: transit_realtime.IVehiclePosition): Route {
   return {
-    route_id: vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
+    route_id: (vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`) as RouteId,
     route_short_name: routeNumber(vehicle.trip?.routeId ?? undefined),
     route_type: RouteType.Tram,
     route_color: COLORS.unknownRoute,

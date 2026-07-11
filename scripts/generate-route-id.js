@@ -1,0 +1,71 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+
+const ROUTE_ID_PREFIX = "aus:vic:vic-";
+const OUTPUT_PATH = "generated/route-id.ts";
+
+async function main() {
+  const response = await fetch("http://localhost:3000/api/routes");
+  const routes = await response.json();
+
+  routes.sort((a, b) => {
+    if (a.route_type !== b.route_type) return a.route_type - b.route_type;
+    return compareParts(getRouteIdParts(a), getRouteIdParts(b));
+  });
+
+  let output = "export const RouteId = {\n";
+  let lastRouteType = null;
+  routes.forEach((route) => {
+    if (route.route_type !== lastRouteType) {
+      if (lastRouteType !== null) output += `\n`;
+      lastRouteType = route.route_type;
+    }
+    const key = getRouteIdParts(route).join("_");
+    output += `  ROUTE_${key}: "${route.route_id}",\n`;
+  });
+  output += "} as const;\n";
+  output += "\nexport type RouteId = typeof RouteId[keyof typeof RouteId];\n";
+
+  await mkdir(dirname(OUTPUT_PATH), { recursive: true });
+  await writeFile(OUTPUT_PATH, output);
+}
+
+function getRouteIdParts(route) {
+  let parts;
+
+  switch (route.route_type) {
+    case 0: // Tram
+    case 2: // Rail
+    case 102: // Long Distance Rail
+    case 204: // Regional Coach
+    case 400: // Urban Rail
+      parts = route.route_id.substring(ROUTE_ID_PREFIX.length).replace(/:$/, "").split("-");
+      break;
+    case 3: // Bus
+    case 701: // Regional Bus
+      parts = route.route_id.split("-");
+      break;
+    default:
+      throw new Error(`Unsupported route_type ${route.route_type} for "${route.route_id}"`);
+  }
+
+  return parts.map((part, index) => (index === 0 ? part.toUpperCase().padStart(2, "0") : part.toUpperCase()));
+}
+
+function compareParts(a, b) {
+  const length = Math.max(a.length, b.length);
+
+  for (let i = 0; i < length; i++) {
+    const partA = a[i] ?? "";
+    const partB = b[i] ?? "";
+
+    const comparison = partA.localeCompare(partB, undefined, {
+      numeric: true,
+    });
+
+    if (comparison !== 0) return comparison;
+  }
+
+  return 0;
+}
+main();

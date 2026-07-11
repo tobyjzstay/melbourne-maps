@@ -1,8 +1,9 @@
+import { RouteId } from "@/generated/route-ids";
 import type { Agency } from "@/types/agency";
-import type { Color, Text, UniqueId } from "@/types/common";
+import type { Color, Text } from "@/types/common";
 
 export type Route = {
-  route_id: UniqueId;
+  route_id: RouteId;
   agency_id?: Agency["agency_id"];
   route_short_name?: Text;
   route_long_name?: Text;

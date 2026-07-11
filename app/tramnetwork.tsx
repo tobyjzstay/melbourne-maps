@@ -4,7 +4,7 @@ import { Trip } from "@/types/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { STROKE } from "./constants";
-import { MapContext, TRAM_FEED } from "./maps";
+import { MapContext } from "./maps";
 
 // Draws one mode's entire network as a single-colour overlay. Every route shape
 // is drawn once per unique geometry — deduped by array-reference identity (the
@@ -32,7 +32,7 @@ function buildNetworkGeoJSON(
     const trip = tripForShape.get(shapeId);
     if (!trip) continue;
     const route = routeMap.get(trip.route_id);
-    if (!route || (route.feed ?? TRAM_FEED) !== feed) continue;
+    if (!route || String(route.route_type) !== feed) continue;
 
     seenGeom.add(shapes);
     const coords = shapes

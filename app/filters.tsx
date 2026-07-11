@@ -10,7 +10,8 @@ import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
-import { MapContext, TRAM_FEED } from "./maps";
+import { MODES } from "./lib/modes";
+import { MapContext } from "./maps";
 import { Icon } from "./route-icon";
 import { shapeBounds } from "./util";
 
@@ -359,10 +360,8 @@ export function Filters() {
     variantKinds,
     networkModes,
     setNetworkModes,
-    modes,
     enabledModes,
     setEnabledModes,
-    routeFeed,
   } = React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -370,22 +369,23 @@ export function Filters() {
     [routeMap],
   );
 
-  // Group routes by their mode/feed so each gets its own section.
+  // Group routes by route_type string so each mode gets its own section.
   const routesByFeed = React.useMemo(() => {
     const m = new Map<string, Route[]>();
     for (const route of routes) {
-      const feed = routeFeed.get(route.route_id) ?? TRAM_FEED;
+      const feed = String(route.route_type);
       let list = m.get(feed);
       if (!list) m.set(feed, (list = []));
       list.push(route);
     }
     return m;
-  }, [routes, routeFeed]);
-  const tramRoutes = routesByFeed.get(TRAM_FEED) ?? [];
+  }, [routes]);
 
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
-  // Which mode sections are open. Trams starts expanded.
-  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(new Set([TRAM_FEED]));
+  // Which mode sections are open. First mode starts expanded.
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(
+    () => new Set(MODES.length > 0 ? [MODES[0].feed] : []),
+  );
   const toggleMode = (id: string) =>
     setExpandedModes((prev) => {
       const next = new Set(prev);
@@ -400,11 +400,20 @@ export function Filters() {
       else next.add(id);
       return next;
     });
-  const toggleEnabledMode = (feed: string) =>
+  const toggleEnabledMode = (feed: string, modeRoutes: Route[]) =>
     setEnabledModes((prev) => {
       const next = new Set(prev);
-      if (next.has(feed)) next.delete(feed);
-      else next.add(feed);
+      if (next.has(feed)) {
+        next.delete(feed);
+      } else {
+        next.add(feed);
+        // Clear any per-route overrides when re-enabling so the whole mode shows.
+        setHiddenIds((h) => {
+          const hn = new Set(h);
+          modeRoutes.forEach((r) => hn.delete(r.route_id));
+          return hn;
+        });
+      }
       return next;
     });
 
@@ -427,23 +436,11 @@ export function Filters() {
 
   if (!map || routes.length === 0) return null;
 
-  const allVisible = tramRoutes.every((route) => !hiddenIds.has(route.route_id));
-  const someVisible = tramRoutes.some((route) => !hiddenIds.has(route.route_id));
-
   const toggle = (routeId: string) =>
     setHiddenIds((prev) => {
       const next = new Set(prev);
       if (next.has(routeId)) next.delete(routeId);
       else next.add(routeId);
-      return next;
-    });
-
-  const toggleAll = () =>
-    setHiddenIds((prev) => {
-      const next = new Set(prev);
-      // Only affect tram routes; other modes have their own sections.
-      if (allVisible) tramRoutes.forEach((r) => next.add(r.route_id));
-      else tramRoutes.forEach((r) => next.delete(r.route_id));
       return next;
     });
 
@@ -493,44 +490,28 @@ export function Filters() {
         <h1 className="text-sm font-semibold">Melbourne Network</h1>
         <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
       </div>
-      {/* One section per mode, all rendered identically. */}
       <div className="flex-1 overflow-y-auto">
-        <ModeSection
-          name="Trams"
-          color={COLORS.defaultTram}
-          count={tramRoutes.length}
-          checked={allVisible}
-          indeterminate={someVisible && !allVisible}
-          onToggleAll={toggleAll}
-          networkActive={networkModes.has(TRAM_FEED)}
-          onToggleNetwork={() => toggleNetwork(TRAM_FEED)}
-          expanded={expandedModes.has(TRAM_FEED)}
-          onToggle={() => toggleMode(TRAM_FEED)}
-        >
-          {routeRows(tramRoutes)}
-        </ModeSection>
-
-        {/* Other GTFS modes (train/bus/coach). The checkbox loads + renders the
-            mode; once loaded its routes list exactly like trams. */}
-        {modes.map((mode) => {
-          const feedRoutes = routesByFeed.get(mode.feed) ?? [];
+        {MODES.map((mode) => {
+          const modeRoutes = routesByFeed.get(mode.feed) ?? [];
           const enabled = enabledModes.has(mode.feed);
+          const allShown = modeRoutes.every((r) => !hiddenIds.has(r.route_id));
+          const someShown = modeRoutes.some((r) => !hiddenIds.has(r.route_id));
           return (
             <ModeSection
               key={mode.feed}
               name={mode.label}
               color={mode.color}
-              count={feedRoutes.length || mode.routeCount}
-              checked={enabled}
-              indeterminate={false}
-              onToggleAll={() => toggleEnabledMode(mode.feed)}
+              count={modeRoutes.length || mode.routeCount}
+              checked={enabled && allShown}
+              indeterminate={enabled && someShown && !allShown}
+              onToggleAll={() => toggleEnabledMode(mode.feed, modeRoutes)}
               networkActive={networkModes.has(mode.feed)}
               onToggleNetwork={() => toggleNetwork(mode.feed)}
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >
-              {feedRoutes.length > 0 ? (
-                routeRows(feedRoutes)
+              {modeRoutes.length > 0 ? (
+                routeRows(modeRoutes)
               ) : (
                 <p className="px-4 py-2 text-xs text-zinc-500">
                   {enabled ? "Loading…" : "Turn on to load its routes."}

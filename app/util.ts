@@ -3,6 +3,7 @@ import { Shape } from "@/types/shape";
 import { Stop } from "@/types/stop";
 import { Trip } from "@/types/trip";
 import { COLORS } from "./constants";
+import { routeColorOverride } from "./lib/route-colors";
 
 const Z_INDEX_BUFFER = 50000;
 
@@ -24,7 +25,7 @@ export enum ZIndexLayer {
 
 export function getRouteColors(route: Route) {
   const norm = (c?: string) => (c ? (c.startsWith("#") ? c : `#${c}`) : undefined);
-  const color = norm(route.route_color) ?? COLORS.defaultTram;
+  const color = routeColorOverride(route.route_id) ?? norm(route.route_color) ?? COLORS.defaultTram;
   const textColor = norm(route.route_text_color) ?? COLORS.white;
   return {
     backgroundColor: color,

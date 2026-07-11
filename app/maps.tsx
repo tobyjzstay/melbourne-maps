@@ -2,7 +2,6 @@
 "use client";
 
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
-import { ModeInfo } from "@/types/modes";
 import { Route } from "@/types/route";
 import { Shape } from "@/types/shape";
 import { Stop } from "@/types/stop";
@@ -12,7 +11,7 @@ import React from "react";
 import { COLORS, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
-import { MODES, TRAM_FEED } from "./lib/modes";
+import { MODES } from "./lib/modes";
 import { buildVariantKinds, VariantKind, variantSuffix } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
@@ -29,8 +28,6 @@ import {
   shapeBounds,
 } from "./util";
 import { Vehicles } from "./vehicles";
-export { TRAM_FEED };
-
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom;
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
@@ -68,17 +65,12 @@ export const MapContext = React.createContext<{
   variantKinds: Map<string, VariantKind>;
   // shape_id → ordered GTFS stop_ids (a variant's stops, from stop_times)
   stopIdsByShape: Map<string, string[]> | null;
-  // Modes whose whole network is drawn as a single-colour overlay (e.g. "tram").
+  // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
-  // Other transport modes (train/bus/coach) from the PTV GTFS, and which of
-  // them are currently rendered (by feed folder number).
-  modes: ModeInfo[];
+  // Which route_type strings are currently enabled (drive per-mode line visibility).
   enabledModes: Set<string>;
   setEnabledModes: React.Dispatch<React.SetStateAction<Set<string>>>;
-  // route_id → feed folder ("3" for tram). Groups routes by mode in the filters
-  // and drives per-mode polyline visibility.
-  routeFeed: Map<string, string>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<
@@ -131,7 +123,7 @@ function buildRoutesGeoJSON(
       properties: {
         shape_id: shapeId,
         route_id: trip.route_id,
-        feed: route.feed ?? TRAM_FEED,
+        feed: String(route.route_type),
         color: polylineColor,
         trip_id: trip.trip_id,
         is_main: isMain,
@@ -150,7 +142,6 @@ function Maps() {
   const [selected, setSelected] = React.useState<Selected>({ trip: null });
   const [showTracks, setShowTracks] = React.useState(true);
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
-  const [modes] = React.useState<ModeInfo[]>(MODES);
   const [enabledModes, setEnabledModes] = React.useState<Set<string>>(
     () => new Set(MODES.map((m) => m.feed)),
   );
@@ -237,13 +228,6 @@ function Maps() {
     });
   }, []);
 
-  // route_id → feed folder ("3" = tram), read off each route's server-set tag.
-  const routeFeed = React.useMemo(() => {
-    const m = new Map<string, string>();
-    routeMap?.forEach((route, id) => m.set(id, route.feed ?? TRAM_FEED));
-    return m;
-  }, [routeMap]);
-
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
@@ -267,7 +251,6 @@ function Maps() {
   React.useEffect(() => {
     if (!map || !map.getLayer("routes-line")) return;
     const visibleFeeds = [...enabledModes].filter((feed) => !networkModes.has(feed));
-    if (!networkModes.has(TRAM_FEED)) visibleFeeds.push(TRAM_FEED);
     const filter: FilterExpr = [
       "all",
       ["==", ["get", "is_main"], true],
@@ -398,15 +381,12 @@ function Maps() {
           stopIdsByShape,
           networkModes,
           setNetworkModes,
-          modes,
           enabledModes,
           setEnabledModes,
-          routeFeed,
         }}
       >
         <Filters />
         <TrackLayout />
-        <ModeNetwork feed={TRAM_FEED} color={COLORS.defaultTram} />
         {MODES.map((mode) => (
           <ModeNetwork key={mode.feed} feed={mode.feed} color={mode.color} />
         ))}
