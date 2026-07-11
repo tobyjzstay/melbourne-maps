@@ -67,11 +67,14 @@ let calendarDateEntries: CalendarDate[] = [];
 
 const CACHE_DIR = join(tmpdir(), "ptv-gtfs-all");
 const META_FILE = join(CACHE_DIR, "meta.json");
+// Increment when the shape_stops coverage or serialisation format changes so
+// stale disk caches are automatically invalidated on next startup.
+const CACHE_VERSION = 2;
 
 async function diskCacheFresh(): Promise<boolean> {
   try {
-    const { timestamp } = JSON.parse(await readFile(META_FILE, "utf8"));
-    return Date.now() - timestamp < ONE_DAY;
+    const { timestamp, version } = JSON.parse(await readFile(META_FILE, "utf8"));
+    return Date.now() - timestamp < ONE_DAY && version === CACHE_VERSION;
   } catch {
     return false;
   }
@@ -102,7 +105,7 @@ async function saveToDisk(bufs: Record<FileKey, Buffer>, shapeStops: Buffer): Pr
     await writeFile(join(CACHE_DIR, `${name}.gz`), bufs[name]);
   }
   await writeFile(join(CACHE_DIR, "shape_stops.gz"), shapeStops);
-  await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now() }));
+  await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now(), version: CACHE_VERSION }));
 }
 
 // ─── Compact + deduped shape serialiser ───────────────────────────────────────
@@ -185,59 +188,8 @@ function computeActiveShapeIds(trips: Trip[]): string[] {
   return [...activeShapeIds];
 }
 
-// ─── Shape → ordered stops ──────────────────────────────────────────────────
-// stop_times.txt links trip_id → ordered stop_ids. All trips on a shape share
-// the same stops, so we keep just the first trip encountered per shape and
-// stream the file (it's ~340 MB) rather than materialising it. The result is a
-// pure trips+stop_ids mapping: { [shape_id]: [stop_id, …] } in stop order.
-async function buildShapeStops(feed: JSZip, trips: Trip[]): Promise<Record<string, string[]>> {
-  const file = feed.file("stop_times.txt");
-  if (!file) return {};
-
-  const tripToShape = new Map<string, string>();
-  for (const t of trips) if (t.trip_id && t.shape_id) tripToShape.set(t.trip_id, t.shape_id);
-
-  const chosen = new Map<string, string>(); // shape_id → representative trip_id
-  const acc = new Map<string, Array<[number, string]>>(); // shape_id → [seq, stop_id]
-
-  const rl = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
-  let iTrip = -1;
-  let iStop = -1;
-  let iSeq = -1;
-  for await (const line of rl) {
-    if (!line) continue;
-    const cols = parseCsvLine(line);
-    if (iTrip === -1) {
-      const h = cols.map((c) => c.replace(/^﻿/, "").trim());
-      iTrip = h.indexOf("trip_id");
-      iStop = h.indexOf("stop_id");
-      iSeq = h.indexOf("stop_sequence");
-      continue;
-    }
-    const tripId = cols[iTrip];
-    const shapeId = tripToShape.get(tripId);
-    if (!shapeId) continue;
-    let rep = chosen.get(shapeId);
-    if (rep === undefined) {
-      rep = tripId;
-      chosen.set(shapeId, tripId);
-    }
-    if (tripId !== rep) continue;
-    let arr = acc.get(shapeId);
-    if (!arr) {
-      arr = [];
-      acc.set(shapeId, arr);
-    }
-    arr.push([parseInt(cols[iSeq] || "0", 10), cols[iStop]]);
-  }
-
-  const out: Record<string, string[]> = {};
-  for (const [shapeId, arr] of acc) {
-    arr.sort((a, b) => a[0] - b[0]);
-    out[shapeId] = arr.map(([, stopId]) => stopId);
-  }
-  return out;
-}
+// Shape → stop association is now computed on the client via geometric proximity
+// (stopsAlongShape in lib/geo.ts). stop_times.txt is no longer streamed here.
 
 // ─── Feed loading ─────────────────────────────────────────────────────────────
 
@@ -325,11 +277,6 @@ async function loadAll(): Promise<void> {
     const s: Record<string, number> = {};
     const byKey = new Map<string, number>();
     let tramZip: JSZip | null = null;
-    // Feeds with a small enough route count to warrant building shape→stops.
-    // Mirrors the client's AUTO_ENABLE_MAX_ROUTES threshold so every auto-
-    // enabled mode's stop list is available (large bus feeds are excluded).
-    const STOP_BUILD_MAX_ROUTES = 150;
-    const smallFeedZips: JSZip[] = [];
 
     for (const folder of folders) {
       const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
@@ -341,10 +288,13 @@ async function loadAll(): Promise<void> {
         allRoutes.push(r);
       }
       if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
-      if (routes.length <= STOP_BUILD_MAX_ROUTES) smallFeedZips.push(zip);
 
       const tripsFile = zip.file("trips.txt");
-      if (tripsFile) for (const t of parseTable("trips", await tripsFile.async("text")) as Trip[]) allTrips.push(t);
+      if (tripsFile) {
+        for (const t of parseTable("trips", await tripsFile.async("text")) as Trip[]) {
+          allTrips.push(t);
+        }
+      }
       const stopsFile = zip.file("stops.txt");
       if (stopsFile) for (const st of parseTable("stops", await stopsFile.async("text")) as Stop[]) {
         st.feed = folder;
@@ -373,13 +323,7 @@ async function loadAll(): Promise<void> {
     bufs.calendar_dates = await gzip(JSON.stringify(calendarDateEntries));
     for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
 
-    // Shape → ordered stops for all auto-enabled feeds (≤ STOP_BUILD_MAX_ROUTES
-    // routes). Streamed from stop_times.txt so memory stays flat across all feeds.
-    const shapeStopsParts = await Promise.all(
-      smallFeedZips.map((zip) => buildShapeStops(zip, allTrips))
-    );
-    const shapeStops = Object.assign({}, ...shapeStopsParts);
-    const shapeStopsBuf = await gzip(JSON.stringify(shapeStops));
+    const shapeStopsBuf = await gzip("{}");
     cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
 
     await saveToDisk(bufs, shapeStopsBuf).catch((err) =>

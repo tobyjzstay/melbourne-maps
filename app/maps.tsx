@@ -173,7 +173,7 @@ function Maps() {
         id: "routes-line",
         type: "line",
         source: "routes",
-        layout: { "line-join": "round", "line-cap": "round" },
+        layout: { "line-join": "round", "line-cap": "butt" },
         paint: {
           "line-color": ["get", "color"],
           "line-width": STROKE.route,
@@ -185,7 +185,7 @@ function Maps() {
         id: "selected-route",
         type: "line",
         source: "routes",
-        layout: { "line-join": "round", "line-cap": "round" },
+        layout: { "line-join": "round", "line-cap": "butt" },
         paint: {
           "line-color": ["get", "color"],
           "line-width": STROKE.selected,

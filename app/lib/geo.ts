@@ -1,4 +1,6 @@
 // Pure geo helpers, shared by the server router and any client geometry needs.
+import { Shape } from "@/types/shapes";
+import { Stop } from "@/types/stops";
 
 export const toRad = (deg: number) => (deg * Math.PI) / 180;
 
@@ -78,6 +80,84 @@ export function bearingAlongShape(
     }
   }
   return (bearing(path[bestIdx], path[bestIdx + 1]) + 360) % 360;
+}
+
+/**
+ * Returns stop_ids whose centroid lies within `thresholdM` metres of the given
+ * shape, ordered from the route's start to its end.
+ *
+ * Uses a cosLat-scaled equirectangular approximation (same as bearingAlongShape)
+ * with a bounding-box pre-filter so the O(stops × segments) inner loop only
+ * runs on candidates near the route.
+ */
+export function stopsAlongShape(
+  shapes: Shape[],
+  stopMap: Map<string, Stop>,
+  thresholdM = 80,
+): string[] {
+  if (shapes.length < 2 || stopMap.size === 0) return [];
+
+  const path = shapes
+    .slice()
+    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+
+  const midLat = (path[0].shape_pt_lat + path[path.length - 1].shape_pt_lat) / 2;
+  const cosLat = Math.cos((midLat * Math.PI) / 180);
+  const M_PER_DEG = 111_000;
+  const thresh2 = (thresholdM / M_PER_DEG) ** 2;
+  const margin = thresholdM / M_PER_DEG;
+
+  // Bounding box in raw coords (lon margin expanded for cosLat).
+  let minLat = path[0].shape_pt_lat, maxLat = minLat;
+  let minLon = path[0].shape_pt_lon, maxLon = minLon;
+  for (const p of path) {
+    if (p.shape_pt_lat < minLat) minLat = p.shape_pt_lat;
+    if (p.shape_pt_lat > maxLat) maxLat = p.shape_pt_lat;
+    if (p.shape_pt_lon < minLon) minLon = p.shape_pt_lon;
+    if (p.shape_pt_lon > maxLon) maxLon = p.shape_pt_lon;
+  }
+  minLat -= margin; maxLat += margin;
+  minLon -= margin / cosLat; maxLon += margin / cosLat;
+
+  // Pre-compute segments in cosLat-scaled space for reuse across stops.
+  type Seg = { ax: number; ay: number; dx: number; dy: number; len2: number; segLen: number };
+  const segs: Seg[] = [];
+  let totalLen = 0;
+  for (let i = 0; i < path.length - 1; i++) {
+    const ax = path[i].shape_pt_lon * cosLat, ay = path[i].shape_pt_lat;
+    const dx = path[i + 1].shape_pt_lon * cosLat - ax;
+    const dy = path[i + 1].shape_pt_lat - ay;
+    const len2 = dx * dx + dy * dy;
+    const segLen = Math.sqrt(len2);
+    segs.push({ ax, ay, dx, dy, len2, segLen });
+    totalLen += segLen;
+  }
+
+  const hits: { id: string; t: number }[] = [];
+
+  stopMap.forEach((stop, id) => {
+    const lat = stop.stop_lat, lon = stop.stop_lon;
+    if (lat == null || lon == null) return;
+    if (stop.location_type === 1) return; // skip parent stations
+    if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) return;
+
+    const px = lon * cosLat, py = lat;
+    let minDist2 = Infinity, bestT = 0, cumLen = 0;
+
+    for (const { ax, ay, dx, dy, len2, segLen } of segs) {
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+      const d2 = (px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2;
+      if (d2 < minDist2) {
+        minDist2 = d2;
+        bestT = totalLen > 0 ? (cumLen + t * segLen) / totalLen : 0;
+      }
+      cumLen += segLen;
+    }
+
+    if (minDist2 <= thresh2) hits.push({ id, t: bestT });
+  });
+
+  return hits.sort((a, b) => a.t - b.t).map((h) => h.id);
 }
 
 export type Cardinal = "N" | "E" | "S" | "W";

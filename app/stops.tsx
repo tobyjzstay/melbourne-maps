@@ -1,42 +1,26 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS } from "./constants";
-import { MODES, TRAM_FEED } from "./lib/modes";
+import { stopsAlongShape } from "./lib/geo";
 import { MapContext } from "./maps";
-import { Stop } from "./stop";
-import { buildTimetableToGtfs, getRouteColors, getZIndex, ZIndexLayer } from "./util";
+import { buildTimetableToGtfs, getRouteColors } from "./util";
 
-// Below this zoom the network is too dense to show stops at all.
 const MIN_ZOOM = 15;
-// Above this zoom, selected-route stops gain a name label.
 const LABEL_ZOOM = 17;
 
-// feed folder → marker fill colour, matching the mode palette.
-const FEED_COLORS = new Map<string, string>([
-  [TRAM_FEED, COLORS.defaultTram],
-  ...MODES.map((m): [string, string] => [m.feed, m.color]),
-]);
+const SOURCE = "stops-source";
+const CIRCLE = "stops-circle";
+const LABEL = "stops-label";
 
-function stopFill(stop: { feed?: string }): string {
-  return FEED_COLORS.get(stop.feed ?? "") ?? COLORS.defaultTram;
-}
-
-function buildStopContent(color: string, label: string | null): HTMLDivElement {
-  const el = document.createElement("div");
-  el.innerHTML = renderToStaticMarkup(<Stop color={color} label={label ?? undefined} />);
-  return el;
-}
+type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
+const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
 
 export function Stops() {
-  const { map, stopMap, stopIdsByShape, routeMap, selected } = React.useContext(MapContext);
-  const markersRef = React.useRef<Map<string, maplibregl.Marker>>(new Map());
+  const { map, stopMap, shapesMap, routeMap, selected } = React.useContext(MapContext);
+  const { trip, vehicleId, startTime, startDate } = selected;
 
-  const trip = selected.trip;
-  const { vehicleId, startTime, startDate } = selected;
   const routeNumber = trip && routeMap ? routeMap.get(trip.route_id)?.route_short_name : undefined;
   const headsign = trip?.trip_headsign;
-
   const token = trip ? `${trip.trip_id}:${vehicleId ?? ""}:${startTime ?? ""}:${startDate ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
@@ -46,6 +30,7 @@ export function Stops() {
 
   const ttToGtfs = React.useMemo(() => buildTimetableToGtfs(stopMap), [stopMap]);
 
+  // Resolve which stop IDs to highlight: live run pattern (trams) or shape stops.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
     if (!token || !routeNumber || !trip) return;
@@ -70,96 +55,114 @@ export function Stops() {
             setStored({ token, ids });
             return;
           }
+          // Run-pattern returned null — fall through to geometric stops below.
+          // The stop list is still correct; we just won't have time predictions.
         }
-        const ordered = trip.shape_id ? (stopIdsByShape?.get(trip.shape_id) ?? []) : [];
+        const shapes = trip.shape_id ? shapesMap?.get(trip.shape_id) : undefined;
+        const ordered = shapes && stopMap ? stopsAlongShape(shapes, stopMap) : [];
         setStored({ token, ids: new Set(ordered) });
       } catch {
-        // leave prior state; token mismatch makes render fall back to dot mode
+        // leave prior state; token mismatch makes render fall back correctly
       }
     };
     load();
     return () => { cancelled = true; };
-  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, stopIdsByShape]);
+  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, shapesMap, stopMap]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 
+  // ─── Add stops source + layers once when stopMap loads ───────────────────────
+  // All stops go into a single GeoJSON source; MapLibre renders them as WebGL
+  // circles — no DOM elements, no per-stop event listeners, viewport culling
+  // handled by the GPU.
   React.useEffect(() => {
     if (!map || !stopMap) return;
-    const markers = markersRef.current;
+    if (map.getSource(SOURCE)) return;
 
-    const clearAll = () => {
-      markers.forEach((m) => m.remove());
-      markers.clear();
-    };
-    const reconcile = (visible: Set<string>) => {
-      markers.forEach((marker, id) => {
-        if (!visible.has(id)) {
-          marker.remove();
-          markers.delete(id);
-        }
+    const features: object[] = [];
+    stopMap.forEach((stop, id) => {
+      if (stop.stop_lat == null || stop.stop_lon == null) return;
+      if (stop.location_type === 1) return; // skip parent stations
+      features.push({
+        type: "Feature",
+        properties: { stop_id: id, name: stop.stop_name ?? "" },
+        geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
       });
-    };
-    const addMarker = (
-      id: string,
-      position: { lat: number; lng: number },
-      content: HTMLElement,
-      title?: string,
-    ) => {
-      if (markers.has(id)) return;
-      content.style.zIndex = String(getZIndex(0, ZIndexLayer.STOP));
-      if (title) content.title = title;
-      const marker = new maplibregl.Marker({ element: content })
-        .setLngLat([position.lng, position.lat])
-        .addTo(map);
-      markers.set(id, marker);
-    };
+    });
 
-    const render = () => {
-      const zoom = map.getZoom() ?? 0;
-      const bounds = map.getBounds();
-      const showLabels = zoom >= LABEL_ZOOM;
+    map.addSource(SOURCE, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features } as Parameters<maplibregl.GeoJSONSource["setData"]>[0],
+    });
 
-      if (renderIds) {
-        const visible = new Set<string>();
-        renderIds.forEach((id) => {
-          const stop = stopMap.get(id);
-          if (!stop || stop.stop_lat == null || stop.stop_lon == null) return;
-          // Key encodes label state so markers are rebuilt when zoom crosses LABEL_ZOOM.
-          const key = showLabels ? `${id}:L` : id;
-          visible.add(key);
-          addMarker(
-            key,
-            { lat: stop.stop_lat, lng: stop.stop_lon },
-            buildStopContent(routeColor ?? stopFill(stop), showLabels ? stop.stop_name || "" : null),
-            stop.stop_name,
-          );
-        });
-        reconcile(visible);
-        return;
-      }
+    map.addLayer({
+      id: CIRCLE,
+      type: "circle",
+      source: SOURCE,
+      minzoom: MIN_ZOOM,
+      paint: {
+        "circle-radius": 4,
+        "circle-color": COLORS.white,
+        "circle-stroke-width": 2,
+        "circle-stroke-color": "#71717a",
+      },
+      filter: HIDDEN,
+    });
 
-      if (zoom < MIN_ZOOM || !bounds) {
-        clearAll();
-        return;
-      }
-      const visible = new Set<string>();
-      stopMap.forEach((stop, id) => {
-        if (stop.stop_lat == null || stop.stop_lon == null) return;
-        if (stop.location_type === 1) return; // skip parent stations
-        const position = { lat: stop.stop_lat, lng: stop.stop_lon };
-        if (!bounds.contains({ lng: position.lng, lat: position.lat })) return;
-        visible.add(id);
-        addMarker(id, position, buildStopContent(stopFill(stop), null), stop.stop_name);
-      });
-      reconcile(visible);
-    };
+    map.addLayer({
+      id: LABEL,
+      type: "symbol",
+      source: SOURCE,
+      minzoom: LABEL_ZOOM,
+      layout: {
+        "text-field": ["get", "name"],
+        "text-size": 11,
+        "text-anchor": "top",
+        "text-offset": [0, 0.5],
+        "text-max-width": 8,
+      },
+      paint: {
+        "text-color": "#e4e4e7",
+        "text-halo-color": "#09090b",
+        "text-halo-width": 1,
+      },
+      filter: HIDDEN,
+    });
 
-    render();
-    map.on("idle", render);
     return () => {
-      map.off("idle", render);
-      clearAll();
+      if (map.getLayer(LABEL)) map.removeLayer(LABEL);
+      if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
+      if (map.getSource(SOURCE)) map.removeSource(SOURCE);
     };
+  }, [map, stopMap]);
+
+  // ─── Sync filters/appearance with current selection ──────────────────────────
+  // stopMap in deps ensures this re-runs right after the source effect adds the
+  // layers (both fire in the same render when stopMap first loads).
+  React.useEffect(() => {
+    if (!map || !map.getLayer(CIRCLE)) return;
+
+    if (renderIds) {
+      const ids = [...renderIds];
+      if (ids.length > 0) {
+        const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
+        map.setFilter(CIRCLE, filter);
+        map.setFilter(LABEL, filter);
+        map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor ?? COLORS.defaultTram);
+        map.setLayerZoomRange(CIRCLE, 0, 24);
+        map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
+      } else {
+        map.setFilter(CIRCLE, HIDDEN);
+        map.setFilter(LABEL, HIDDEN);
+      }
+    } else {
+      // No selection: all stops visible at zoom ≥ MIN_ZOOM, no labels.
+      map.setFilter(CIRCLE, null);
+      map.setFilter(LABEL, HIDDEN);
+      map.setPaintProperty(CIRCLE, "circle-stroke-color", "#71717a");
+      map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
+      map.setLayerZoomRange(LABEL, 24, 24);
+    }
   }, [map, stopMap, renderIds, routeColor]);
 
   return null;

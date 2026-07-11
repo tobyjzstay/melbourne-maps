@@ -11,6 +11,7 @@ import { Icon } from "./route-icon";
 import { getVehicleFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
+import { stopsAlongShape } from "./lib/geo";
 import { buildTimetableToGtfs, getRouteColors } from "./util";
 
 // Zoom to at least this level when focusing a stop, so its marker is visible
@@ -271,7 +272,7 @@ function StopTimeline({
 }
 
 export function Information() {
-  const { map, routeMap, stopMap, stopIdsByShape, selected, setSelected, variantKinds } =
+  const { map, routeMap, shapesMap, stopMap, selected, setSelected, variantKinds } =
     React.useContext(MapContext);
   const { trip, vehicleId, startTime, startDate } = selected;
 
@@ -313,19 +314,22 @@ export function Information() {
         destination: pattern.destination,
         focusKey: pattern.runRef,
         emptyMessage: "Live stop times unavailable for this run.",
-        stops: pattern.stops.map<TimelineStop>((s) => {
-          const gtfsId = ttToGtfs.get(s.stopId);
-          return {
-            key: String(s.sequence),
-            name: s.stopName,
-            scheduled: s.scheduled,
-            estimated: s.estimated,
-            position: stopPosition(gtfsId ? stopMap?.get(gtfsId) : undefined),
-          };
-        }),
+        stops: pattern.stops
+          .filter((s) => ttToGtfs.has(s.stopId))
+          .map<TimelineStop>((s) => {
+            const gtfsId = ttToGtfs.get(s.stopId);
+            return {
+              key: String(s.sequence),
+              name: s.stopName,
+              scheduled: s.scheduled,
+              estimated: s.estimated,
+              position: stopPosition(gtfsId ? stopMap?.get(gtfsId) : undefined),
+            };
+          }),
       };
     }
-    const ordered = trip?.shape_id ? (stopIdsByShape?.get(trip.shape_id) ?? []) : [];
+    const shapes = trip?.shape_id ? shapesMap?.get(trip.shape_id) : undefined;
+    const ordered = shapes && stopMap ? stopsAlongShape(shapes, stopMap) : [];
     return {
       hasTimes: false,
       destination: trip?.trip_headsign ?? "",
@@ -342,10 +346,10 @@ export function Information() {
         };
       }),
     };
-  }, [pattern, trip, ttToGtfs, stopMap, stopIdsByShape]);
+  }, [pattern, trip, ttToGtfs, stopMap, shapesMap]);
 
   // Stops still loading: the live run (when a tram is picked) or the shape map.
-  const stopsLoading = startTime && startDate ? loading : stopIdsByShape == null;
+  const stopsLoading = startTime && startDate ? loading : !shapesMap || !stopMap;
 
   if (!map || !routeMap || !trip || !route) return null;
 
