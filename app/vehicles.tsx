@@ -1,7 +1,7 @@
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Trip } from "@/types/trips";
-import { VehiclePosition } from "@/types/vehiclepositions";
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Trip } from "@/types/trip";
+import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -16,13 +16,13 @@ import { getRouteColors, getZIndex, RouteType, shapeBounds, ZIndexLayer } from "
 // The GTFS-R feed carries no bearing, so infer heading from route geometry:
 // project the live position onto the trip's shape and read off the tangent.
 function resolveHeading(
-  vehicle: VehiclePosition,
+  vehicle: transit_realtime.IVehiclePosition,
   tripMap: Map<string, Trip>,
   shapesMap: Map<string, Shape[]>,
 ): number | null {
   const pos = vehicle.position;
   if (!pos || (pos.latitude === 0 && pos.longitude === 0)) return null;
-  const tripId = vehicle.trip?.trip_id;
+  const tripId = vehicle.trip?.tripId;
   const shapeId = tripId ? tripMap.get(tripId)?.shape_id : undefined;
   const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
   if (!shapes || shapes.length < 2) return null;
@@ -34,35 +34,35 @@ function resolveHeading(
 }
 
 function resolveRoute(
-  vehicle: VehiclePosition,
+  vehicle: transit_realtime.IVehiclePosition,
   routeMap: Map<string, Route>,
   tripMap: Map<string, Trip>,
 ): Route | null {
-  const tripId = vehicle.trip?.trip_id;
+  const tripId = vehicle.trip?.tripId;
   const viaTrip = tripId ? tripMap.get(tripId)?.route_id : undefined;
-  const routeId = viaTrip ?? vehicle.trip?.route_id;
+  const routeId = viaTrip ?? vehicle.trip?.routeId;
   return routeId ? (routeMap.get(routeId) ?? null) : null;
 }
 
 const warnedRoutes = new Set<string>();
 
-function warnUnknownRoute(vehicle: VehiclePosition) {
-  const key = vehicle.trip?.route_id ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
+function warnUnknownRoute(vehicle: transit_realtime.IVehiclePosition) {
+  const key = vehicle.trip?.routeId ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
   if (warnedRoutes.has(key)) return;
   warnedRoutes.add(key);
   console.warn("[vehicles] live tram with no matching GTFS route — rendering with fallback.", {
-    route_id: vehicle.trip?.route_id ?? null,
-    route_number: routeNumber(vehicle.trip?.route_id),
-    trip_id: vehicle.trip?.trip_id ?? null,
+    route_id: vehicle.trip?.routeId ?? null,
+    route_number: routeNumber(vehicle.trip?.routeId ?? undefined),
+    trip_id: vehicle.trip?.tripId ?? null,
     vehicle: vehicle.vehicle?.id ?? null,
   });
 }
 
-function fallbackRoute(vehicle: VehiclePosition): Route {
+function fallbackRoute(vehicle: transit_realtime.IVehiclePosition): Route {
   return {
-    route_id: vehicle.trip?.route_id ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
-    route_short_name: routeNumber(vehicle.trip?.route_id),
-    route_type: RouteType.TRAM,
+    route_id: vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`,
+    route_short_name: routeNumber(vehicle.trip?.routeId ?? undefined),
+    route_type: RouteType.Tram,
     route_color: COLORS.unknownRoute,
     route_text_color: COLORS.white,
   };
@@ -82,7 +82,7 @@ export function Vehicles({
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
   tripMap: Map<string, Trip> | null;
-  vehicleMap: Map<string, VehiclePosition>;
+  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   getVisibility: (id: string) => boolean;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
@@ -96,7 +96,7 @@ export function Vehicles({
         const route = matched ?? fallbackRoute(vehicle);
         const { polylineColor } = getRouteColors(route);
         const heading = resolveHeading(vehicle, tripMap, shapesMap);
-        const shapeId = vehicle.trip?.trip_id ? tripMap.get(vehicle.trip.trip_id)?.shape_id : undefined;
+        const shapeId = vehicle.trip?.tripId ? tripMap.get(vehicle.trip.tripId)?.shape_id : undefined;
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined);
         return (
           <Marker
@@ -104,7 +104,7 @@ export function Vehicles({
             heading={heading}
             suffix={suffix}
             onClick={() => {
-              const tripId = vehicle.trip?.trip_id;
+              const tripId = vehicle.trip?.tripId;
               if (!tripId) return;
               const trip = tripMap.get(tripId);
               if (!trip) return;
@@ -114,8 +114,8 @@ export function Vehicles({
               setSelected({
                 trip,
                 vehicleId: vehicle.vehicle?.id ?? null,
-                startTime: vehicle.trip?.start_time ?? null,
-                startDate: vehicle.trip?.start_date ?? null,
+                startTime: vehicle.trip?.startTime ?? null,
+                startDate: vehicle.trip?.startDate ?? null,
               });
               if (bounds) map.fitBounds(bounds, { padding: 80 });
             }}
@@ -139,7 +139,7 @@ function Marker({
 }: {
   onClick: () => void;
   route: Route;
-  vehicle: VehiclePosition;
+  vehicle: transit_realtime.IVehiclePosition;
   visible: boolean;
   heading: number | null;
   suffix: string;
@@ -153,13 +153,13 @@ function Marker({
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
   const { latitude, longitude } = position || {};
-  const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.trip_id ?? route_id;
+  const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { polylineColor } = getRouteColors(route);
 
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
 
-    const stale = Math.floor(Date.now() / 1000) - timestamp > VEHICLES.staleSeconds;
+    const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
     const zIndex = getZIndex(parseInt(vehicleId) || 0, stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
 
     if (latitude === 0 && longitude === 0) return; // null island

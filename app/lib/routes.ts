@@ -1,4 +1,4 @@
-import { Route } from "@/types/routes";
+import { Route } from "@/types/route";
 
 /** Human route number from a GTFS route id, e.g. "aus:vic:vic-03-30:" → "30". */
 export function routeNumber(routeId?: string): string {

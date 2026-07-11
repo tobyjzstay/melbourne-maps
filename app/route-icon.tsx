@@ -1,4 +1,4 @@
-import { Route } from "@/types/routes";
+import { Route } from "@/types/route";
 import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";

@@ -1,6 +1,6 @@
 // Pure geo helpers, shared by the server router and any client geometry needs.
-import { Shape } from "@/types/shapes";
-import { Stop } from "@/types/stops";
+import { Shape } from "@/types/shape";
+import { Stop } from "@/types/stop";
 
 export const toRad = (deg: number) => (deg * Math.PI) / 180;
 

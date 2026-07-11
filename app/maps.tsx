@@ -1,12 +1,12 @@
 // @refresh reset
 "use client";
 
+import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { ModeInfo } from "@/types/modes";
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Stop } from "@/types/stops";
-import { Trip } from "@/types/trips";
-import { VehiclePosition, VehiclePositions } from "@/types/vehiclepositions";
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Stop } from "@/types/stop";
+import { Trip } from "@/types/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP, STROKE, VEHICLES } from "./constants";
@@ -320,7 +320,7 @@ function Maps() {
   }, [map]);
 
   // Poll realtime vehicle positions.
-  const [vehicleMap, setVehicleMap] = React.useState<Map<string, VehiclePosition>>(new Map());
+  const [vehicleMap, setVehicleMap] = React.useState<Map<string, transit_realtime.IVehiclePosition>>(new Map());
   const markersMapRef = React.useRef(new Map<string, maplibregl.Marker[]>());
 
   React.useEffect(() => {
@@ -329,11 +329,12 @@ function Maps() {
     const update = async () => {
       try {
         const response = await fetch("/api/vehiclepositions");
-        const feed: VehiclePositions = await response.json();
+        const feed: transit_realtime.IFeedMessage = await response.json();
 
         const newShapeIds: string[] = [];
         feed.entity?.forEach(({ vehicle }) => {
-          const tripId = vehicle.trip?.trip_id;
+          if (!vehicle) return;
+          const tripId = vehicle.trip?.tripId;
           if (tripId) {
             const shapeId = tripMap.get(tripId)?.shape_id;
             if (shapeId) newShapeIds.push(shapeId);
@@ -351,7 +352,8 @@ function Maps() {
           const next = new Map(prev);
           const seen = new Set<string>();
           feed.entity?.forEach(({ vehicle }) => {
-            const id = vehicle.vehicle?.id ?? vehicle.trip?.trip_id;
+            if (!vehicle) return;
+            const id = vehicle.vehicle?.id ?? vehicle.trip?.tripId;
             if (!id) return;
             next.set(id, vehicle);
             seen.add(id);

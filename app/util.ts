@@ -1,14 +1,12 @@
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Stop } from "@/types/stops";
-import { Trip } from "@/types/trips";
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Stop } from "@/types/stop";
+import { Trip } from "@/types/trip";
 import { COLORS } from "./constants";
 
 const Z_INDEX_BUFFER = 50000;
 
-export enum RouteType {
-  TRAM = 0,
-}
+export { RouteType } from "@/types/route";
 
 // Ordered low → high stacking; getZIndex turns a layer + id into a z-index, so
 // "tracks beneath routes beneath vehicles" is enforced here, not by magic numbers.

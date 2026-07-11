@@ -1,12 +1,5 @@
 import { getKey, getTimestamp } from "@/app/util";
-import {
-  Direction,
-  Incrementality,
-  OccupancyStatus,
-  ScheduleRelationship,
-} from "@/types/common";
-import { FeedEntity, VehiclePositions } from "@/types/vehiclepositions";
-import GtfsRealtimeBindings from "gtfs-realtime-bindings";
+import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
 
 // GTFS-Realtime "Yarra Trams - Vehicle Positions" feed (protobuf binary).
@@ -18,9 +11,9 @@ const KEY = process.env.PTV_GTFSR_KEY;
 const KEY_HEADER = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
 const CACHE_MS = 5000;
 
-const EMPTY: VehiclePositions = {
+const EMPTY: transit_realtime.IFeedMessage = {
   entity: [],
-  header: { gtfs_realtime_version: "2.0", timestamp: 0 },
+  header: { gtfsRealtimeVersion: "2.0", timestamp: 0 },
 };
 
 // ─── Recently-seen memory ──────────────────────────────────────────────────
@@ -32,22 +25,22 @@ const EMPTY: VehiclePositions = {
 const INCLUDE_MS = 10 * 60_000; // keep surfacing a vanished tram for 10 minutes
 const FORGET_MS = 15 * 60_000; // then drop it from memory entirely
 
-type Remembered = { entity: FeedEntity; storedAt: number };
+type Remembered = { entity: transit_realtime.IFeedEntity; storedAt: number };
 const seen = new Map<string, Remembered>();
 
 // Identify a physical tram: fleet id first, then trip, then the feed entity id.
-function vehicleKey(e: FeedEntity): string {
-  return e.vehicle?.vehicle?.id ?? e.vehicle?.trip?.trip_id ?? e.id;
+function vehicleKey(e: transit_realtime.IFeedEntity): string {
+  return e.vehicle?.vehicle?.id ?? e.vehicle?.trip?.tripId ?? e.id;
 }
 
 // Fold a fresh feed (or null, when the upstream fetch failed) into the memory
 // and return the merged list: fresh vehicles plus any remembered within the
 // include window, minus anything past the forget window.
-function mergeWithRemembered(fresh: VehiclePositions | null): VehiclePositions {
+function mergeWithRemembered(fresh: transit_realtime.IFeedMessage | null): transit_realtime.IFeedMessage {
   const now = Date.now();
 
   if (fresh) {
-    for (const entity of fresh.entity) {
+    for (const entity of fresh.entity ?? []) {
       seen.set(vehicleKey(entity), { entity, storedAt: now });
     }
   }
@@ -56,7 +49,7 @@ function mergeWithRemembered(fresh: VehiclePositions | null): VehiclePositions {
   }
 
   const freshIds = new Set((fresh?.entity ?? []).map(vehicleKey));
-  const entity: FeedEntity[] = fresh ? [...fresh.entity] : [];
+  const entity: transit_realtime.IFeedEntity[] = fresh ? [...(fresh.entity ?? [])] : [];
   for (const [key, remembered] of seen) {
     if (freshIds.has(key)) continue; // a live sighting already covers this tram
     if (now - remembered.storedAt <= INCLUDE_MS) entity.push(remembered.entity);
@@ -76,10 +69,7 @@ export async function GET(request: Request) {
   if (cached) return json(cached);
 
   if (!URL || !KEY) {
-    console.warn(
-      getTimestamp(),
-      "GTFS-R not configured (set PTV_GTFSR_VEHICLEPOSITIONS_URL and PTV_GTFSR_KEY).",
-    );
+    console.warn(getTimestamp(), "GTFS-R not configured (set PTV_GTFSR_VEHICLEPOSITIONS_URL and PTV_GTFSR_KEY).");
     return json(JSON.stringify(mergeWithRemembered(null)));
   }
 
@@ -97,8 +87,7 @@ export async function GET(request: Request) {
       if (!response.ok) return json(JSON.stringify(mergeWithRemembered(null)));
 
       const buffer = new Uint8Array(await response.arrayBuffer());
-      const feed =
-        GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(buffer);
+      const feed = transit_realtime.FeedMessage.decode(buffer);
       const body = JSON.stringify(mergeWithRemembered(normalize(feed)));
       cache.put(key, body, CACHE_MS);
       return json(body);
@@ -113,8 +102,7 @@ export async function GET(request: Request) {
   return pending;
 }
 
-const json = (body: BodyInit) =>
-  new Response(body, { headers: { "Content-Type": "application/json" } });
+const json = (body: BodyInit) => new Response(body, { headers: { "Content-Type": "application/json" } });
 
 function num(value: unknown): number {
   if (value == null) return 0;
@@ -124,13 +112,11 @@ function num(value: unknown): number {
   return Number(value);
 }
 
-function normalize(
-  feed: GtfsRealtimeBindings.transit_realtime.FeedMessage,
-): VehiclePositions {
+function normalize(feed: transit_realtime.FeedMessage): transit_realtime.IFeedMessage {
   return {
     header: {
-      gtfs_realtime_version: feed.header?.gtfsRealtimeVersion ?? "2.0",
-      incrementality: feed.header?.incrementality as Incrementality | undefined,
+      gtfsRealtimeVersion: feed.header?.gtfsRealtimeVersion ?? "2.0",
+      incrementality: feed.header?.incrementality ?? undefined,
       timestamp: num(feed.header?.timestamp),
     },
     entity: (feed.entity ?? [])
@@ -142,14 +128,12 @@ function normalize(
           vehicle: {
             trip: v.trip
               ? {
-                  trip_id: v.trip.tripId ?? undefined,
-                  route_id: v.trip.routeId ?? undefined,
-                  direction_id: v.trip.directionId as Direction | undefined,
-                  start_time: v.trip.startTime ?? undefined,
-                  start_date: v.trip.startDate ?? undefined,
-                  schedule_relationship: v.trip.scheduleRelationship as
-                    | ScheduleRelationship
-                    | undefined,
+                  tripId: v.trip.tripId ?? undefined,
+                  routeId: v.trip.routeId ?? undefined,
+                  directionId: v.trip.directionId ?? undefined,
+                  startTime: v.trip.startTime ?? undefined,
+                  startDate: v.trip.startDate ?? undefined,
+                  scheduleRelationship: v.trip.scheduleRelationship ?? undefined,
                 }
               : undefined,
             vehicle: v.vehicle?.id ? { id: v.vehicle.id } : undefined,
@@ -160,7 +144,7 @@ function normalize(
                   bearing: v.position.bearing ?? undefined,
                 }
               : undefined,
-            occupancy_status: v.occupancyStatus as OccupancyStatus | undefined,
+            occupancyStatus: v.occupancyStatus ?? undefined,
             timestamp: num(v.timestamp),
           },
         };

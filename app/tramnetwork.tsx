@@ -1,8 +1,8 @@
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Trip } from "@/types/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Trip } from "@/types/trips";
 import { STROKE } from "./constants";
 import { MapContext, TRAM_FEED } from "./maps";
 

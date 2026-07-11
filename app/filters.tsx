@@ -1,17 +1,17 @@
-import { Direction } from "@/types/common";
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Stop } from "@/types/stops";
-import { Trip } from "@/types/trips";
+import { Direction } from "@/types";
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Stop } from "@/types/stop";
+import { Trip } from "@/types/trip";
 import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { Icon } from "./route-icon";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, TRAM_FEED } from "./maps";
+import { Icon } from "./route-icon";
 import { shapeBounds } from "./util";
 
 type RouteVariant = {
@@ -20,7 +20,7 @@ type RouteVariant = {
   label: string;
   trip: Trip;
   tripCount: number; // how many trips run this geometry — the standard route runs the most
-  shapeIds: string[]; // all shape_ids sharing this geometry (PTV re-issues per service period)
+  shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
 
 function nearestStopName(lat: number, lon: number, stopMap: Map<string, Stop>): string {
@@ -79,7 +79,7 @@ function buildVariants(
       if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
     }
     variants.push({
-      direction: trip.direction_id ?? Direction.OUTBOUND,
+      direction: trip.direction_id ?? Direction.Outbound,
       headsign,
       label,
       trip,
@@ -190,8 +190,8 @@ function RouteRow({
     b.tripCount - a.tripCount ||
     a.label.localeCompare(b.label);
 
-  const outbound = variants.filter((v) => v.direction === Direction.OUTBOUND).sort(byIcon);
-  const inbound = variants.filter((v) => v.direction === Direction.INBOUND).sort(byIcon);
+  const outbound = variants.filter((v) => v.direction === Direction.Outbound).sort(byIcon);
+  const inbound = variants.filter((v) => v.direction === Direction.Inbound).sort(byIcon);
   const allShapeIds = variants.flatMap((v) => v.shapeIds);
 
   return (

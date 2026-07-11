@@ -1,7 +1,7 @@
-import { Route } from "@/types/routes";
-import { Shape } from "@/types/shapes";
-import { Stop } from "@/types/stops";
-import { Trip } from "@/types/trips";
+import { Route } from "@/types/route";
+import { Shape } from "@/types/shape";
+import { Stop } from "@/types/stop";
+import { Trip } from "@/types/trip";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import JSZip from "jszip";
 import cache from "memory-cache";
@@ -284,7 +284,6 @@ async function loadAll(): Promise<void> {
       if (!routesFile) continue;
       const routes = parseTable("routes", await routesFile.async("text")) as Route[];
       for (const r of routes) {
-        r.feed = folder; // tag each route with its mode
         allRoutes.push(r);
       }
       if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
@@ -297,7 +296,6 @@ async function loadAll(): Promise<void> {
       }
       const stopsFile = zip.file("stops.txt");
       if (stopsFile) for (const st of parseTable("stops", await stopsFile.async("text")) as Stop[]) {
-        st.feed = folder;
         stopsById.set(st.stop_id, st);
       }
 

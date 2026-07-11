@@ -1,6 +1,6 @@
-import { Direction } from "@/types/common";
-import { Shape } from "@/types/shapes";
-import { Trip } from "@/types/trips";
+import { Direction } from "@/types";
+import { Shape } from "@/types/shape";
+import { Trip } from "@/types/trip";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
 // of re-issuing identical shapes under new shape_ids each service period
@@ -116,7 +116,7 @@ export function buildVariantKinds(
     let g = groups.get(fp);
     if (!g) {
       g = {
-        direction: trip.direction_id ?? Direction.OUTBOUND,
+        direction: trip.direction_id ?? Direction.Outbound,
         tripCount: 0,
         shapeIds: new Set(),
         stops: stopIdsByShape?.get(trip.shape_id) ?? [],

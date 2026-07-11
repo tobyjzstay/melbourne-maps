@@ -1,17 +1,17 @@
-import { Direction } from "@/types/common";
+import { Direction } from "@/types/trip";
 import { RunPattern } from "@/types/runpattern";
-import { Stop } from "@/types/stops";
+import { Stop } from "@/types/stop";
 import { Accessibility, ThermometerSnowflake } from "lucide-react";
 import React from "react";
 import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { Icon } from "./route-icon";
 import { getVehicleFleet } from "./lib/fleet";
+import { stopsAlongShape } from "./lib/geo";
 import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
-import { stopsAlongShape } from "./lib/geo";
+import { Icon } from "./route-icon";
 import { buildTimetableToGtfs, getRouteColors } from "./util";
 
 // Zoom to at least this level when focusing a stop, so its marker is visible
@@ -388,7 +388,7 @@ export function Information() {
         </IconButton>
       </div>
       <div className="flex items-center gap-2 text-xs">
-        <span>{trip.direction_id === Direction.INBOUND ? "Inbound" : "Outbound"}</span>
+        <span>{trip.direction_id === Direction.Inbound ? "Inbound" : "Outbound"}</span>
         {vehicleId && <span className="text-zinc-400">Tram {vehicleId}</span>}
         {label && <span className="text-zinc-400">{label}</span>}
         {accessible && <Accessibility className="size-4" />}
