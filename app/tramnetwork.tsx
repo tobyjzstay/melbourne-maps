@@ -3,15 +3,16 @@ import React from "react";
 import { Route } from "@/types/routes";
 import { Shape } from "@/types/shapes";
 import { Trip } from "@/types/trips";
-import { COLORS, STROKE } from "./constants";
+import { STROKE } from "./constants";
 import { MapContext, TRAM_FEED } from "./maps";
 
-// Draws the whole tram network as one green overlay. Every route shape is drawn
-// once per unique geometry — deduped by array-reference identity (the server
-// sends a compact dedup format where shared geometries are the same JS object).
-// Strokes are opaque so the many remaining overlaps render seamlessly.
-// Built once on first activation via a MapLibre GeoJSON source + layer.
-function buildTramNetworkGeoJSON(
+// Draws one mode's entire network as a single-colour overlay. Every route shape
+// is drawn once per unique geometry — deduped by array-reference identity (the
+// server sends a compact dedup format where shared geometries are the same JS
+// object). Built once on first activation; subsequent toggles only flip
+// visibility so we never reprocess shapes.
+function buildNetworkGeoJSON(
+  feed: string,
   shapesMap: Map<string, Shape[]>,
   tripMap: Map<string, Trip>,
   routeMap: Map<string, Route>,
@@ -31,7 +32,7 @@ function buildTramNetworkGeoJSON(
     const trip = tripForShape.get(shapeId);
     if (!trip) continue;
     const route = routeMap.get(trip.route_id);
-    if (!route || (route.feed ?? TRAM_FEED) !== TRAM_FEED) continue;
+    if (!route || (route.feed ?? TRAM_FEED) !== feed) continue;
 
     seenGeom.add(shapes);
     const coords = shapes
@@ -48,45 +49,37 @@ function buildTramNetworkGeoJSON(
   return { type: "FeatureCollection", features };
 }
 
-const SOURCE = "tram-network";
-const LAYER = "tram-network-line";
-
-export function TramNetwork() {
+export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
   const { map, shapesMap, tripMap, routeMap, networkModes } = React.useContext(MapContext);
-  const active = networkModes.has(TRAM_FEED);
+  const active = networkModes.has(feed);
   const builtRef = React.useRef(false);
+  const source = `network-${feed}`;
+  const layer = `network-${feed}-line`;
 
   React.useEffect(() => {
     if (!map || !shapesMap || !tripMap || !routeMap) return;
 
     if (builtRef.current) {
-      map.setLayoutProperty(LAYER, "visibility", active ? "visible" : "none");
+      map.setLayoutProperty(layer, "visibility", active ? "visible" : "none");
       return;
     }
 
-    const data = buildTramNetworkGeoJSON(shapesMap, tripMap, routeMap);
-    map.addSource(SOURCE, { type: "geojson", data: data as Parameters<maplibregl.GeoJSONSource["setData"]>[0] });
-    // Insert below routes-line so individual routes render on top.
+    if (!active) return;
+
+    const data = buildNetworkGeoJSON(feed, shapesMap, tripMap, routeMap);
+    map.addSource(source, { type: "geojson", data: data as Parameters<maplibregl.GeoJSONSource["setData"]>[0] });
     map.addLayer(
       {
-        id: LAYER,
+        id: layer,
         type: "line",
-        source: SOURCE,
-        layout: {
-          "line-join": "round",
-          "line-cap": "round",
-          visibility: active ? "visible" : "none",
-        },
-        paint: {
-          "line-color": COLORS.defaultTram,
-          "line-opacity": 1,
-          "line-width": STROKE.route,
-        },
+        source,
+        layout: { "line-join": "round", "line-cap": "round", visibility: "visible" },
+        paint: { "line-color": color, "line-opacity": 1, "line-width": STROKE.route },
       },
       "routes-line",
     );
     builtRef.current = true;
-  }, [map, shapesMap, tripMap, routeMap, active]);
+  }, [map, shapesMap, tripMap, routeMap, active, feed, color, source, layer]);
 
   return null;
 }

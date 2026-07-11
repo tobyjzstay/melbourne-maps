@@ -524,6 +524,8 @@ export function Filters() {
               checked={enabled}
               indeterminate={false}
               onToggleAll={() => toggleEnabledMode(mode.feed)}
+              networkActive={networkModes.has(mode.feed)}
+              onToggleNetwork={() => toggleNetwork(mode.feed)}
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >

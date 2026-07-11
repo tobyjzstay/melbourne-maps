@@ -9,7 +9,7 @@ import { Trip } from "@/types/trips";
 import { VehiclePosition, VehiclePositions } from "@/types/vehiclepositions";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP, STROKE, VEHICLES } from "./constants";
+import { COLORS, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { MODES, TRAM_FEED } from "./lib/modes";
@@ -17,7 +17,7 @@ import { buildVariantKinds, VariantKind, variantSuffix } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
-import { TramNetwork } from "./tramnetwork";
+import { ModeNetwork } from "./tramnetwork";
 import {
   getActiveShapeIds,
   getRouteColors,
@@ -35,9 +35,6 @@ const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom;
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
-// Modes with at most this many routes auto-render on load; larger ones (the bus
-// feeds) stay opt-in so the client isn't overwhelmed at startup.
-const AUTO_ENABLE_MAX_ROUTES = 150;
 
 // Extract the filter type from the setFilter signature.
 type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
@@ -155,7 +152,7 @@ function Maps() {
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
   const [modes] = React.useState<ModeInfo[]>(MODES);
   const [enabledModes, setEnabledModes] = React.useState<Set<string>>(
-    () => new Set(MODES.filter((m) => m.routeCount <= AUTO_ENABLE_MAX_ROUTES).map((m) => m.feed)),
+    () => new Set(MODES.map((m) => m.feed)),
   );
 
   // Initialise MapLibre once the container div is mounted.
@@ -269,7 +266,7 @@ function Maps() {
   // Update the routes-line filter whenever visibility state changes.
   React.useEffect(() => {
     if (!map || !map.getLayer("routes-line")) return;
-    const visibleFeeds = [...enabledModes];
+    const visibleFeeds = [...enabledModes].filter((feed) => !networkModes.has(feed));
     if (!networkModes.has(TRAM_FEED)) visibleFeeds.push(TRAM_FEED);
     const filter: FilterExpr = [
       "all",
@@ -407,7 +404,10 @@ function Maps() {
       >
         <Filters />
         <TrackLayout />
-        <TramNetwork />
+        <ModeNetwork feed={TRAM_FEED} color={COLORS.defaultTram} />
+        {MODES.map((mode) => (
+          <ModeNetwork key={mode.feed} feed={mode.feed} color={mode.color} />
+        ))}
         <Navigation />
         <Information />
         <Stops />
