@@ -1,5 +1,5 @@
-import { getTramData } from "../util";
+import { getData } from "../util";
 
 export async function GET(request: Request) {
-  return getTramData(request);
+  return getData(request);
 }

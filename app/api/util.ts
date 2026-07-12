@@ -1,7 +1,4 @@
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
+import { Route, Shape, Stop, Trip } from "@/types";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import JSZip from "jszip";
 import cache from "memory-cache";
@@ -10,18 +7,10 @@ import { join } from "path";
 import readline from "readline";
 import { promisify } from "util";
 import zlib from "zlib";
-import { getKey, getTimestamp } from "../util";
+import { getTimestamp } from "../util";
+import { Filename, parseCsvLine, parseTable } from "./parser";
 
 const gzip = promisify(zlib.gzip);
-
-export type Full = {
-  routes: Route[];
-  trips: Trip[];
-  // Compact lossless encoding: { [shape_id]: [lat, lon, lat, lon, ...] }
-  // Pre-sorted by sequence; avoids repeating field names for every point.
-  shapes: Record<string, number[]>;
-  stops: Stop[];
-};
 
 // Victoria publishes a single GTFS archive structured as a zip-of-zips, one
 // nested `google_transit.zip` per transport mode (folder "3" = tram). We load
@@ -30,10 +19,10 @@ export type Full = {
 // treats all modes identically. Each route is tagged with its feed folder.
 // shape_stops + calendar are derived from the tram feed only (schedule/stop
 // features are tram-only for now).
-const GTFS_URL =
-  process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
+const GTFS_URL = process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const TRAM_ROUTE_TYPE = 0;
 const FILES = ["routes", "trips", "shapes", "stops", "calendar", "calendar_dates"] as const;
+
 type FileKey = (typeof FILES)[number];
 const ONE_DAY = 86_400_000;
 
@@ -44,8 +33,13 @@ const DAY_KEYS: DayKey[] = ["sunday", "monday", "tuesday", "wednesday", "thursda
 
 type CalendarEntry = {
   service_id: string;
-  monday: number; tuesday: number; wednesday: number; thursday: number;
-  friday: number; saturday: number; sunday: number;
+  monday: number;
+  tuesday: number;
+  wednesday: number;
+  thursday: number;
+  friday: number;
+  saturday: number;
+  sunday: number;
   start_date: string; // YYYYMMDD
   end_date: string;
 };
@@ -91,7 +85,9 @@ async function fillFromDisk(): Promise<boolean> {
     cache.put("shape_stops", await readFile(join(CACHE_DIR, "shape_stops.gz")), ONE_DAY);
     // Restore calendar module vars from the cached buffers
     calendarEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar") as Buffer).toString()) as CalendarEntry[];
-    calendarDateEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar_dates") as Buffer).toString()) as CalendarDate[];
+    calendarDateEntries = JSON.parse(
+      zlib.gunzipSync(cache.get("calendar_dates") as Buffer).toString(),
+    ) as CalendarDate[];
     console.info(getTimestamp(), "Tram GTFS loaded from disk cache");
     return true;
   } catch {
@@ -191,7 +187,9 @@ function computeActiveShapeIds(trips: Trip[]): string[] {
 // Shape → stop association is now computed on the client via geometric proximity
 // (stopsAlongShape in lib/geo.ts). stop_times.txt is no longer streamed here.
 
-// ─── Feed loading ─────────────────────────────────────────────────────────────
+// ─── Feed loading (legacy) ────────────────────────────────────────────────────
+// loadAll() downloads the zip into memory and parses in one step. Kept for
+// reference; new code uses downloadRawZip + parseRawZip below.
 
 let pending: Promise<void> | null = null;
 
@@ -210,7 +208,10 @@ async function accumulateShapes(
   const file = zip.file("shapes.txt");
   if (!file) return;
   const rl = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
-  let iId = -1, iLat = -1, iLon = -1, iSeq = -1;
+  let iId = -1,
+    iLat = -1,
+    iLon = -1,
+    iSeq = -1;
   let curId: string | null = null;
   let pts: Array<[number, number, number]> = []; // [seq, lat, lon] for the current shape
 
@@ -257,7 +258,10 @@ async function accumulateShapes(
 
 // Download the archive once and combine EVERY mode into single bulk tables.
 async function loadAll(): Promise<void> {
-  if (pending) { await pending; return; }
+  if (pending) {
+    await pending;
+    return;
+  }
 
   pending = (async () => {
     const response = await fetch(GTFS_URL, { cache: "no-store", method: "GET" });
@@ -282,7 +286,7 @@ async function loadAll(): Promise<void> {
       const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
       const routesFile = zip.file("routes.txt");
       if (!routesFile) continue;
-      const routes = parseTable("routes", await routesFile.async("text")) as Route[];
+      const routes = parseTable(Filename.Routes, await routesFile.async("text")) as Route[];
       for (const r of routes) {
         allRoutes.push(r);
       }
@@ -290,14 +294,15 @@ async function loadAll(): Promise<void> {
 
       const tripsFile = zip.file("trips.txt");
       if (tripsFile) {
-        for (const t of parseTable("trips", await tripsFile.async("text")) as Trip[]) {
+        for (const t of parseTable(Filename.Trips, await tripsFile.async("text")) as Trip[]) {
           allTrips.push(t);
         }
       }
       const stopsFile = zip.file("stops.txt");
-      if (stopsFile) for (const st of parseTable("stops", await stopsFile.async("text")) as Stop[]) {
-        stopsById.set(st.stop_id, st);
-      }
+      if (stopsFile)
+        for (const st of parseTable(Filename.Stops, await stopsFile.async("text")) as Stop[]) {
+          stopsById.set(st.stop_id, st);
+        }
 
       await accumulateShapes(zip, g, s, byKey);
     }
@@ -307,9 +312,9 @@ async function loadAll(): Promise<void> {
     calendarDateEntries = [];
     if (tramZip) {
       const cal = tramZip.file("calendar.txt");
-      if (cal) calendarEntries = parseTable("calendar", await cal.async("text")) as CalendarEntry[];
+      if (cal) calendarEntries = parseTable(Filename.Calendar, await cal.async("text")) as CalendarEntry[];
       const cald = tramZip.file("calendar_dates.txt");
-      if (cald) calendarDateEntries = parseTable("calendar_dates", await cald.async("text")) as CalendarDate[];
+      if (cald) calendarDateEntries = parseTable(Filename.CalendarDates, await cald.async("text")) as CalendarDate[];
     }
 
     const bufs = {} as Record<FileKey, Buffer>;
@@ -340,37 +345,161 @@ async function loadAll(): Promise<void> {
   }
 }
 
+// ─── New: explicit download → parse pipeline ─────────────────────────────────
+// Two-step replacement for loadAll():
+//   1. downloadRawZip  — fetch the zip to disk once; reuse on re-parse.
+//   2. parseRawZip     — read from disk, iterate every numbered folder, append
+//                        each file's rows into the shared per-filename table.
+// ensureInitialized gates both steps behind a single shared promise so
+// concurrent API calls that arrive while the parse is running all wait on the
+// same work rather than launching duplicate downloads.
+
+const RAW_ZIP_PATH = join(CACHE_DIR, "gtfs.zip");
+
+// Saves the raw GTFS zip to CACHE_DIR/gtfs.zip if not already present (any
+// non-empty file is reused — freshness for re-download is not checked here;
+// bump CACHE_VERSION to force a full re-parse from a re-downloaded zip).
+async function downloadRawZip(): Promise<string> {
+  await mkdir(CACHE_DIR, { recursive: true });
+  try {
+    const existing = await readFile(RAW_ZIP_PATH);
+    if (existing.length > 0) {
+      console.info(getTimestamp(), "Re-using existing GTFS raw zip");
+      return RAW_ZIP_PATH;
+    }
+  } catch {
+    /* not on disk yet */
+  }
+
+  const response = await fetch(GTFS_URL, { cache: "no-store", method: "GET" });
+  console.info(getTimestamp(), "GET", response.status, GTFS_URL);
+  if (!response.ok) throw new Error(`GTFS download failed: ${response.status}`);
+  const buf = Buffer.from(await response.arrayBuffer());
+  await writeFile(RAW_ZIP_PATH, buf);
+  console.info(getTimestamp(), `Downloaded GTFS raw zip — ${(buf.length / 1e6).toFixed(1)} MB`);
+  return RAW_ZIP_PATH;
+}
+
+// Reads the zip-of-zips from zipPath, iterates every numbered folder, and
+// appends each folder's file rows into the matching combined table. Each table
+// is then gzip-serialised into the memory cache and written to disk.
+async function parseRawZip(zipPath: string): Promise<void> {
+  const outer = await new JSZip().loadAsync(await readFile(zipPath));
+  const folders = Object.keys(outer.files)
+    .map((n) => /^([^/]+)\/google_transit\.zip$/.exec(n)?.[1])
+    .filter((f): f is string => !!f)
+    .sort((a, b) => Number(a) - Number(b));
+
+  const allRoutes: Route[] = [];
+  const allTrips: Trip[] = [];
+  const stopsById = new Map<string, Stop>();
+  const g: number[][] = [];
+  const s: Record<string, number> = {};
+  const byKey = new Map<string, number>();
+  let tramZip: JSZip | null = null;
+
+  for (const folder of folders) {
+    const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
+
+    const routesFile = zip.file("routes.txt");
+    if (routesFile) {
+      const routes = parseTable(Filename.Routes, await routesFile.async("text")) as Route[];
+      for (const r of routes) allRoutes.push(r);
+      if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
+    }
+
+    const tripsFile = zip.file("trips.txt");
+    if (tripsFile) {
+      for (const t of parseTable(Filename.Trips, await tripsFile.async("text")) as Trip[]) {
+        allTrips.push(t);
+      }
+    }
+
+    const stopsFile = zip.file("stops.txt");
+    if (stopsFile) {
+      for (const st of parseTable(Filename.Stops, await stopsFile.async("text")) as Stop[]) {
+        stopsById.set(st.stop_id, st);
+      }
+    }
+
+    await accumulateShapes(zip, g, s, byKey);
+  }
+
+  calendarEntries = [];
+  calendarDateEntries = [];
+  if (tramZip) {
+    const cal = tramZip.file("calendar.txt");
+    if (cal) calendarEntries = parseTable(Filename.Calendar, await cal.async("text")) as CalendarEntry[];
+    const cald = tramZip.file("calendar_dates.txt");
+    if (cald) calendarDateEntries = parseTable(Filename.CalendarDates, await cald.async("text")) as CalendarDate[];
+  }
+
+  const bufs = {} as Record<FileKey, Buffer>;
+  bufs.routes = await gzip(JSON.stringify(allRoutes));
+  bufs.trips = await gzip(JSON.stringify(allTrips));
+  bufs.stops = await gzip(JSON.stringify([...stopsById.values()]));
+  bufs.shapes = await gzip(JSON.stringify({ g, s }));
+  bufs.calendar = await gzip(JSON.stringify(calendarEntries));
+  bufs.calendar_dates = await gzip(JSON.stringify(calendarDateEntries));
+  for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
+
+  const shapeStopsBuf = await gzip("{}");
+  cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
+
+  await saveToDisk(bufs, shapeStopsBuf).catch((err) =>
+    console.warn(getTimestamp(), "Disk cache write failed:", err.message),
+  );
+  console.info(
+    getTimestamp(),
+    `Parsed ${folders.length} GTFS feeds — ${allRoutes.length} routes, ${allTrips.length} trips, ${g.length} unique shapes`,
+  );
+}
+
+// Single shared promise — concurrent calls that arrive while initialisation is
+// in flight all await this rather than starting a second download+parse.
+let initPromise: Promise<void> | null = null;
+
+async function ensureInitialized(): Promise<void> {
+  if (cache.get("trips")) return; // memory cache already warm
+  if (await fillFromDisk()) return; // parsed disk cache hit
+
+  if (!initPromise) {
+    initPromise = (async () => {
+      const zipPath = await downloadRawZip();
+      await parseRawZip(zipPath);
+    })().finally(() => {
+      initPromise = null;
+    });
+  }
+  await initPromise;
+}
+
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 async function ensureLoaded(): Promise<void> {
-  if (!cache.get("trips")) {
-    if (!(await fillFromDisk())) await loadAll();
-  }
+  await ensureInitialized();
 }
 
-export async function getTramData(request: Request) {
-  const key = getKey(request.url) as FileKey;
-
-  let data = cache.get(key);
-  if (!data && (await fillFromDisk())) data = cache.get(key);
-  if (!data) {
-    await loadAll();
-    data = cache.get(key);
-  }
-
+// Extracts the cache key from the request path (e.g. /api/routes → "routes"),
+// ensures data is loaded, and streams the gzipped table back to the caller.
+export async function getData(request: Request) {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const key = pathname.replace(/^\/api\//, "");
+  await ensureInitialized();
+  // memory-cache returns any; explicit cast would break BodyInit assignability
+  const data = cache.get(key);
   const empty = await gzip(key === "shapes" ? "{}" : "[]");
-  const _response = respond(data ?? empty);
-  console.info(getTimestamp(), request.method, _response.status, request.url);
-  return _response;
+  const response = respond(data ?? empty);
+  console.info(getTimestamp(), request.method, response.status, request.url);
+  return response;
 }
 
 export async function getActiveShapeData(request: Request) {
   await ensureLoaded();
 
   const tripsData = cache.get("trips") as Buffer | null;
-  const trips = tripsData
-    ? (JSON.parse(zlib.gunzipSync(tripsData).toString()) as Trip[])
-    : [];
+  const trips = tripsData ? (JSON.parse(zlib.gunzipSync(tripsData).toString()) as Trip[]) : [];
 
   const activeShapeIds = computeActiveShapeIds(trips);
   const body = await gzip(JSON.stringify(activeShapeIds));
@@ -392,79 +521,3 @@ const respond = (body: BodyInit) =>
   new Response(body, {
     headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
   });
-
-// ─── GTFS CSV parser ─────────────────────────────────────────────────────────
-
-export function parseTable(name: FileKey, text: string): unknown[] {
-  const data: unknown[] = [];
-  let headers: (string | null)[] | null = null;
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    if (headers === null) {
-      headers = parseCsvLine(line).map((h) => h.replace(/^﻿/, "").trim());
-      continue;
-    }
-    const datum = Object.create(null);
-    const values = parseCsvLine(line);
-    for (let i = 0; i < headers.length; i++) {
-      const h = headers[i];
-      if (!h) continue;
-      datum[h] = coerce(name, h, values[i]);
-    }
-    data.push(datum);
-  }
-  return data;
-}
-
-function coerce(name: FileKey, header: string, raw: string): unknown {
-  const value = raw ?? "";
-  switch (name) {
-    case "routes":
-      if (header === "route_type") return int(value);
-      break;
-    case "trips":
-      if (header === "direction_id" || header === "wheelchair_accessible")
-        return int(value);
-      break;
-    case "shapes":
-      if (header === "shape_pt_lat" || header === "shape_pt_lon")
-        return parseFloat(value);
-      if (header === "shape_pt_sequence") return int(value);
-      if (header === "shape_dist_traveled") return float(value);
-      break;
-    case "stops":
-      if (header === "stop_lat" || header === "stop_lon") return float(value);
-      if (header === "location_type" || header === "wheelchair_boarding")
-        return int(value);
-      break;
-    case "calendar":
-      if (["monday","tuesday","wednesday","thursday","friday","saturday","sunday"].includes(header))
-        return int(value);
-      break;
-    case "calendar_dates":
-      if (header === "exception_type") return int(value);
-      break;
-  }
-  return value;
-}
-
-const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
-const float = (v: string) => (v === "" ? undefined : parseFloat(v));
-
-export function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (c === '"') {
-      if (quoted && line[i + 1] === '"') { field += '"'; i++; }
-      else quoted = !quoted;
-    } else if (c === "," && !quoted) {
-      result.push(field.trim());
-      field = "";
-    } else field += c;
-  }
-  result.push(field.trim());
-  return result;
-}

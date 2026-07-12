@@ -1,0 +1,115 @@
+import { validate } from "./validator";
+
+export enum Filename {
+  Agency = "agency",
+  Calendar = "calendar",
+  CalendarDates = "calendar-dates",
+  Levels = "levels",
+  Pathways = "pathways",
+  Routes = "routes",
+  Shapes = "shapes",
+  Stops = "stops",
+  StopTimes = "stop-times",
+  Trips = "trips",
+}
+
+export function parseTable(filename: Filename, text: string): unknown[] {
+  const parsed: unknown[] = [];
+  let headers: (string | null)[] | null = null;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    if (headers === null) {
+      headers = parseCsvLine(line).map((h) => h.replace(/^﻿/, "").trim());
+      continue;
+    }
+    const datum = Object.create(null);
+    const values = parseCsvLine(line);
+    for (let i = 0; i < headers.length; i++) {
+      const h = headers[i];
+      if (!h) continue;
+      datum[h] = coerce(filename, h, values[i]);
+    }
+    parsed.push(datum);
+  }
+  validate(filename, parsed);
+  return parsed;
+}
+
+export function parseCsvLine(line: string): string[] {
+  const result: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (quoted && line[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else quoted = !quoted;
+    } else if (c === "," && !quoted) {
+      result.push(field.trim());
+      field = "";
+    } else field += c;
+  }
+  result.push(field.trim());
+  return result;
+}
+
+function coerce(filename: Filename, header: string, raw: string): unknown {
+  const value = raw ?? "";
+  switch (filename) {
+    case Filename.Agency:
+      break;
+    case Filename.Calendar:
+      if (header === "monday") return int(value);
+      if (header === "tuesday") return int(value);
+      if (header === "wednesday") return int(value);
+      if (header === "thursday") return int(value);
+      if (header === "friday") return int(value);
+      if (header === "saturday") return int(value);
+      if (header === "sunday") return int(value);
+      break;
+    case Filename.CalendarDates:
+      if (header === "exception_type") return int(value);
+      break;
+    case Filename.Levels:
+      if (header === "level_index") return float(value);
+      break;
+    case Filename.Pathways:
+      if (header === "pathway_mode") return int(value);
+      if (header === "is_bidirectional") return int(value);
+      if (header === "traversal_time") return int(value);
+      break;
+    case Filename.Routes:
+      if (header === "route_type") return int(value);
+      break;
+    case Filename.Shapes:
+      if (header === "shape_pt_lat") return float(value);
+      if (header === "shape_pt_lon") return float(value);
+      if (header === "shape_pt_sequence") return int(value);
+      if (header === "shape_dist_traveled") return float(value);
+      break;
+    case Filename.Stops:
+      if (header === "stop_lat") return float(value);
+      if (header === "stop_lon") return float(value);
+      if (header === "location_type") return int(value);
+      if (header === "wheelchair_boarding") return int(value);
+      break;
+    case Filename.StopTimes:
+      if (header === "stop_sequence") return int(value);
+      if (header === "pickup_type") return int(value);
+      if (header === "drop_off_type") return int(value);
+      if (header === "shape_dist_traveled") return float(value);
+      break;
+    case Filename.Trips:
+      if (header === "direction_id") return int(value);
+      if (header === "wheelchair_accessible") return int(value);
+      if (header === "bikes_allowed") return int(value);
+      break;
+  }
+  // Empty CSV cell → absent field, consistent with how int() and float() behave.
+  return value === "" ? undefined : value;
+}
+
+const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
+const float = (v: string) => (v === "" ? undefined : parseFloat(v));

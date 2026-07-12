@@ -1,5 +1,6 @@
 export type Color = string;
 export type Date = globalThis.Date;
+export type DateString = string; // GTFS YYYYMMDD date strings (e.g. "20240101")
 export type Email = string;
 export type Float = number;
 export type Id = string;

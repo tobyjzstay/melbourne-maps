@@ -1,4 +1,4 @@
-import { Date, UniqueId } from "@/types/common";
+import { DateString, UniqueId } from "@/types/common";
 
 export type Calendar = {
   service_id: UniqueId;
@@ -9,8 +9,8 @@ export type Calendar = {
   friday: Availability;
   saturday: Availability;
   sunday: Availability;
-  start_date: Date;
-  end_date: Date;
+  start_date: DateString;
+  end_date: DateString;
 };
 
 export enum Availability {

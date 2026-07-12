@@ -1,4 +1,4 @@
-import { NonNegativeFloat, NonNegativeInteger, Time } from "@/types/common";
+import { NonNegativeFloat, NonNegativeInteger, Text, Time } from "@/types/common";
 import { Stop } from "@/types/stop";
 import { Trip } from "@/types/trip";
 

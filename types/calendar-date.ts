@@ -1,9 +1,9 @@
 import { Calendar } from "@/types/calendar";
-import { Date, Id } from "@/types/common";
+import { DateString, Id } from "@/types/common";
 
 export type CalendarDate = {
   service_id: Calendar["service_id"] | Id;
-  date: Date;
+  date: DateString;
   exception_type: ExceptionType;
 };
 

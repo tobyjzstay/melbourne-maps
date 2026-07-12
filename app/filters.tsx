@@ -7,10 +7,9 @@ import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-
 import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
-import { COLORS } from "./constants";
+import { MODES } from "./lib/modes";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
-import { MODES } from "./lib/modes";
 import { MapContext } from "./maps";
 import { Icon } from "./route-icon";
 import { shapeBounds } from "./util";
