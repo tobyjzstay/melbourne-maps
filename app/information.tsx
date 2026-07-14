@@ -8,7 +8,6 @@ import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
 import { getVehicleFleet } from "./lib/fleet";
-import { stopsAlongShape } from "./lib/geo";
 import { variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
 import { Icon } from "./route-icon";
@@ -272,7 +271,7 @@ function StopTimeline({
 }
 
 export function Information() {
-  const { map, routeMap, shapesMap, stopMap, selected, setSelected, variantKinds } =
+  const { map, routeMap, stopMap, selected, setSelected, variantKinds, stopIdsByShape } =
     React.useContext(MapContext);
   const { trip, vehicleId, startTime, startDate } = selected;
 
@@ -328,8 +327,7 @@ export function Information() {
           }),
       };
     }
-    const shapes = trip?.shape_id ? shapesMap?.get(trip.shape_id) : undefined;
-    const ordered = shapes && stopMap ? stopsAlongShape(shapes, stopMap) : [];
+    const ordered = stopIdsByShape?.get(trip?.shape_id ?? "") ?? [];
     return {
       hasTimes: false,
       destination: trip?.trip_headsign ?? "",
@@ -346,10 +344,9 @@ export function Information() {
         };
       }),
     };
-  }, [pattern, trip, ttToGtfs, stopMap, shapesMap]);
+  }, [pattern, trip, ttToGtfs, stopMap, stopIdsByShape]);
 
-  // Stops still loading: the live run (when a tram is picked) or the shape map.
-  const stopsLoading = startTime && startDate ? loading : !shapesMap || !stopMap;
+  const stopsLoading = startTime && startDate ? loading : !stopIdsByShape || !stopMap;
 
   if (!map || !routeMap || !trip || !route) return null;
 

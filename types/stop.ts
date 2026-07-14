@@ -11,6 +11,7 @@ export type Stop = {
   parent_station?: Stop["stop_id"];
   wheelchair_boarding?: WheelchairBoarding;
   level_id?: Level["level_id"];
+  feed?: string;
 };
 
 export enum LocationType {

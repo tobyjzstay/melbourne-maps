@@ -63,7 +63,7 @@ const CACHE_DIR = join(tmpdir(), "ptv-gtfs-all");
 const META_FILE = join(CACHE_DIR, "meta.json");
 // Increment when the shape_stops coverage or serialisation format changes so
 // stale disk caches are automatically invalidated on next startup.
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 async function diskCacheFresh(): Promise<boolean> {
   try {
@@ -184,8 +184,6 @@ function computeActiveShapeIds(trips: Trip[]): string[] {
   return [...activeShapeIds];
 }
 
-// Shape → stop association is now computed on the client via geometric proximity
-// (stopsAlongShape in lib/geo.ts). stop_times.txt is no longer streamed here.
 
 // ─── Feed loading (legacy) ────────────────────────────────────────────────────
 // loadAll() downloads the zip into memory and parses in one step. Kept for
@@ -471,6 +469,7 @@ async function parseRawZip(zipPath: string): Promise<void> {
     const stopsFile = zip.file("stops.txt");
     if (stopsFile) {
       for (const st of parseTable(Filename.Stops, await stopsFile.async("text")) as Stop[]) {
+        st.feed = folder;
         stopsById.set(st.stop_id, st);
       }
     }

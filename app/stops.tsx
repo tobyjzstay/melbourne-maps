@@ -1,8 +1,8 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "./constants";
-import { stopsAlongShape } from "./lib/geo";
 import { MapContext } from "./maps";
+import { MODES } from "./lib/modes";
 import { buildTimetableToGtfs, getRouteColors } from "./util";
 
 const MIN_ZOOM = 15;
@@ -15,8 +15,16 @@ const LABEL = "stops-label";
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
 
+// MapLibre match expression: stop circle border colour by transport mode.
+// Pairs are [feed (= route_type string), color] from MODES, with a grey fallback.
+const MODE_COLOR_EXPR = [
+  "match", ["get", "mode"],
+  ...MODES.flatMap((m) => [m.feed, m.color]),
+  "#71717a",
+] as unknown as maplibregl.ExpressionSpecification;
+
 export function Stops() {
-  const { map, stopMap, shapesMap, routeMap, selected } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, selected, stopIdsByShape } = React.useContext(MapContext);
   const { trip, vehicleId, startTime, startDate } = selected;
 
   const routeNumber = trip && routeMap ? routeMap.get(trip.route_id)?.route_short_name : undefined;
@@ -55,26 +63,22 @@ export function Stops() {
             setStored({ token, ids });
             return;
           }
-          // Run-pattern returned null — fall through to geometric stops below.
-          // The stop list is still correct; we just won't have time predictions.
         }
-        const shapes = trip.shape_id ? shapesMap?.get(trip.shape_id) : undefined;
-        const ordered = shapes && stopMap ? stopsAlongShape(shapes, stopMap) : [];
-        setStored({ token, ids: new Set(ordered) });
+        // Data-driven fallback: stop IDs from GTFS stop_times for this shape.
+        const ids = stopIdsByShape?.get(trip.shape_id ?? "") ?? [];
+        if (cancelled) return;
+        setStored({ token, ids: new Set(ids) });
       } catch {
         // leave prior state; token mismatch makes render fall back correctly
       }
     };
     load();
     return () => { cancelled = true; };
-  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, shapesMap, stopMap]);
+  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, stopIdsByShape]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 
   // ─── Add stops source + layers once when stopMap loads ───────────────────────
-  // All stops go into a single GeoJSON source; MapLibre renders them as WebGL
-  // circles — no DOM elements, no per-stop event listeners, viewport culling
-  // handled by the GPU.
   React.useEffect(() => {
     if (!map || !stopMap) return;
     if (map.getSource(SOURCE)) return;
@@ -85,7 +89,7 @@ export function Stops() {
       if (stop.location_type === 1) return; // skip parent stations
       features.push({
         type: "Feature",
-        properties: { stop_id: id, name: stop.stop_name ?? "" },
+        properties: { stop_id: id, name: stop.stop_name ?? "", mode: stop.feed ?? "" },
         geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
       });
     });
@@ -104,7 +108,7 @@ export function Stops() {
         "circle-radius": 4,
         "circle-color": COLORS.white,
         "circle-stroke-width": 2,
-        "circle-stroke-color": "#71717a",
+        "circle-stroke-color": MODE_COLOR_EXPR,
       },
       filter: HIDDEN,
     });
@@ -137,8 +141,6 @@ export function Stops() {
   }, [map, stopMap]);
 
   // ─── Sync filters/appearance with current selection ──────────────────────────
-  // stopMap in deps ensures this re-runs right after the source effect adds the
-  // layers (both fire in the same render when stopMap first loads).
   React.useEffect(() => {
     if (!map || !map.getLayer(CIRCLE)) return;
 
@@ -156,10 +158,10 @@ export function Stops() {
         map.setFilter(LABEL, HIDDEN);
       }
     } else {
-      // No selection: all stops visible at zoom ≥ MIN_ZOOM, no labels.
+      // No selection: all stops visible at zoom ≥ MIN_ZOOM, coloured by mode.
       map.setFilter(CIRCLE, null);
       map.setFilter(LABEL, HIDDEN);
-      map.setPaintProperty(CIRCLE, "circle-stroke-color", "#71717a");
+      map.setPaintProperty(CIRCLE, "circle-stroke-color", MODE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
     }
