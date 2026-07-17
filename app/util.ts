@@ -1,3 +1,4 @@
+import { StopTime } from "@/types";
 import { Route } from "@/types/route";
 import { Shape } from "@/types/shape";
 import { Stop } from "@/types/stop";
@@ -95,6 +96,47 @@ export async function getShapeMap() {
   }
 }
 
+export async function getStopMap() {
+  const response = await fetch("/api/stops");
+  if (!response.ok) return null;
+  try {
+    const stops: Stop[] = await response.json();
+    const stopMap = new Map<Stop["stop_id"], Stop>();
+    for (const stop of stops) stopMap.set(stop.stop_id, stop);
+    return stopMap;
+  } catch (error) {
+    console.error("Unable to parse stops.", error);
+    return null;
+  }
+}
+
+export async function getStopTimeMaps() {
+  const response = await fetch("/api/stop-times");
+  if (!response.ok) return null;
+  try {
+    const stopTimes: StopTime[] = await response.json();
+    const stopMap = new Map<StopTime["stop_id"], StopTime[]>();
+    const tripMap = new Map<StopTime["trip_id"], StopTime[]>();
+    for (const stopTime of stopTimes) {
+      const { stop_id, trip_id } = stopTime;
+
+      if (stop_id) {
+        const stopIdArray = stopMap.get(stop_id) ?? [];
+        stopIdArray.push(stopTime);
+        stopMap.set(stop_id, stopIdArray);
+      }
+
+      const tripIdArray = tripMap.get(trip_id) ?? [];
+      tripIdArray.push(stopTime);
+      tripMap.set(trip_id, tripIdArray);
+    }
+    return { stopMap, tripMap };
+  } catch (error) {
+    console.error("Unable to parse stop times.", error);
+    return null;
+  }
+}
+
 export async function getTripMap() {
   const response = await fetch("/api/trips");
   if (!response.ok) return null;
@@ -144,28 +186,13 @@ export function buildTimetableToGtfs(stopMap: Map<string, Stop> | null): Map<num
   return m;
 }
 
-export async function getStopMap() {
-  const response = await fetch("/api/stops");
-  if (!response.ok) return null;
-  try {
-    const stops: Stop[] = await response.json();
-    const stopMap = new Map<Stop["stop_id"], Stop>();
-    for (const stop of stops) stopMap.set(stop.stop_id, stop);
-    return stopMap;
-  } catch (error) {
-    console.error("Unable to parse stops.", error);
-    return null;
-  }
-}
-
 export function getZIndex(id: number, layer: ZIndexLayer) {
   return Z_INDEX_BUFFER * (layer + 1) - id;
 }
 
 export function getKey(urlString: string) {
   const url = new URL(urlString);
-  const pathParts = url.pathname.split("/").filter(Boolean);
-  return pathParts[pathParts.length - 1];
+  return url.pathname;
 }
 
 export function getTimestamp() {
@@ -178,10 +205,11 @@ export function getTimestamp() {
 
 // Compute [minLng, minLat] / [maxLng, maxLat] bounds for a shape, for use with
 // map.fitBounds(). Returns null if the shape has no points.
-export function shapeBounds(
-  shapes: Shape[],
-): [[number, number], [number, number]] | null {
-  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+export function shapeBounds(shapes: Shape[]): [[number, number], [number, number]] | null {
+  let minLng = Infinity,
+    maxLng = -Infinity,
+    minLat = Infinity,
+    maxLat = -Infinity;
   for (const s of shapes) {
     if (s.shape_pt_lon < minLng) minLng = s.shape_pt_lon;
     if (s.shape_pt_lon > maxLng) maxLng = s.shape_pt_lon;
@@ -189,5 +217,8 @@ export function shapeBounds(
     if (s.shape_pt_lat > maxLat) maxLat = s.shape_pt_lat;
   }
   if (!isFinite(minLng)) return null;
-  return [[minLng, minLat], [maxLng, maxLat]];
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ];
 }

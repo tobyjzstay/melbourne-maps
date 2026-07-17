@@ -6,6 +6,7 @@ import { Trip } from "@/types/trip";
 import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
+import { StatusDot } from "./components/StatusDot";
 import { useIsOverflowing } from "./components/util";
 import { MODES } from "./lib/modes";
 import { compareRouteNumber } from "./lib/routes";
@@ -90,29 +91,6 @@ function buildVariants(
 
   variants.sort((a, b) => a.direction - b.direction || a.label.localeCompare(b.label));
   return variants;
-}
-
-function StatusDot({
-  shapeIds,
-  activeShapeIds,
-  liveShapeIds,
-}: {
-  shapeIds: string[];
-  activeShapeIds: Set<string> | null;
-  liveShapeIds: Set<string>;
-}) {
-  if (activeShapeIds === null) return null; // schedule not loaded yet
-  const scheduled = shapeIds.some((id) => activeShapeIds.has(id));
-  const live = shapeIds.some((id) => liveShapeIds.has(id));
-  if (scheduled || live) {
-    return (
-      <span
-        title={scheduled ? "Running today" : "Live vehicle active"}
-        className={`shrink-0 h-1.5 w-1.5 rounded-full ${scheduled ? "bg-emerald-400" : "bg-amber-400"}`}
-      />
-    );
-  }
-  return <span className="shrink-0 h-1.5 w-1.5 rounded-full bg-zinc-600" title="Not scheduled today" />;
 }
 
 // A variant sub-route button. Its own component so each gets its own

@@ -149,7 +149,9 @@ function Marker({
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const onClickRef = React.useRef(onClick);
-  React.useEffect(() => { onClickRef.current = onClick; }, [onClick]);
+  React.useEffect(() => {
+    onClickRef.current = onClick;
+  }, [onClick]);
 
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
@@ -169,7 +171,9 @@ function Marker({
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
-      markerContent.innerHTML = renderToStaticMarkup(<Icon route={route} size="md" suffix={suffix} />);
+      markerContent.innerHTML = renderToStaticMarkup(
+        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} />,
+      );
       markerContent.style.cursor = "pointer";
       if (route_long_name) markerContent.title = route_long_name;
     }
@@ -181,10 +185,11 @@ function Marker({
     renderBearingArrow(markerContent, heading, polylineColor);
 
     if (!markerRef.current) {
-      markerRef.current = new maplibregl.Marker({ element: markerContent })
-        .setLngLat([longitude, latitude])
-        .addTo(map);
-      markerContent.addEventListener("click", (e) => { e.stopPropagation(); onClickRef.current(); });
+      markerRef.current = new maplibregl.Marker({ element: markerContent }).setLngLat([longitude, latitude]).addTo(map);
+      markerContent.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onClickRef.current();
+      });
     } else {
       updateMarker(markerRef.current, markerContent, visible, stale, zIndex, latitude, longitude);
     }
@@ -246,9 +251,7 @@ function stepAnimationPosition(
   marker.setLngLat([lng, lat]);
 
   if (progress < 1)
-    requestAnimationFrame((next) =>
-      stepAnimationPosition(marker, startTime, next, startLat, startLng, endLat, endLng),
-    );
+    requestAnimationFrame((next) => stepAnimationPosition(marker, startTime, next, startLat, startLng, endLat, endLng));
 }
 
 function easeInOutQuad(t: number) {
@@ -272,10 +275,14 @@ const arrowSvg = (color: string, h: number) => {
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   const { width, height } = MARKER_BOX;
   switch (cardinal) {
-    case "N": return { x: 0, y: -(height / 2 + ARROW_PAD) };
-    case "S": return { x: 0, y: height / 2 + ARROW_PAD };
-    case "E": return { x: width / 2 + ARROW_PAD, y: 0 };
-    case "W": return { x: -(width / 2 + ARROW_PAD), y: 0 };
+    case "N":
+      return { x: 0, y: -(height / 2 + ARROW_PAD) };
+    case "S":
+      return { x: 0, y: height / 2 + ARROW_PAD };
+    case "E":
+      return { x: width / 2 + ARROW_PAD, y: 0 };
+    case "W":
+      return { x: -(width / 2 + ARROW_PAD), y: 0 };
   }
 }
 

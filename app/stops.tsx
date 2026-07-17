@@ -1,12 +1,12 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "./constants";
-import { MapContext } from "./maps";
 import { MODES } from "./lib/modes";
+import { MapContext } from "./maps";
 import { buildTimetableToGtfs, getRouteColors } from "./util";
 
-const MIN_ZOOM = 15;
-const LABEL_ZOOM = 17;
+const MIN_ZOOM = 12;
+const LABEL_ZOOM = 15;
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
@@ -105,7 +105,6 @@ export function Stops() {
       source: SOURCE,
       minzoom: MIN_ZOOM,
       paint: {
-        "circle-radius": 4,
         "circle-color": COLORS.white,
         "circle-stroke-width": 2,
         "circle-stroke-color": MODE_COLOR_EXPR,

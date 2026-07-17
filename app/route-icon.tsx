@@ -1,11 +1,17 @@
 import { Route } from "@/types/route";
+import { transit_realtime } from "gtfs-realtime-bindings";
+import { getVehicleFleet } from "./lib/fleet";
 import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";
 
+const DISPLAY_ID = false;
+const DISPLAY_LABEL = false;
+
 const BOX = { width: 35, height: 19 } as const;
 const DEFAULT_SIZE: IconSize = "md";
 const NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
+const ROUTE_ID_PREFIX = "aus:vic:vic-";
 const SIZES = {
   sm: 0.8,
   md: 1,
@@ -22,18 +28,26 @@ export function Icon({
   size = DEFAULT_SIZE,
   showNightRoute,
   suffix = "",
+  vehicle,
 }: {
   route: Route;
   size?: IconSize;
   showNightRoute?: boolean;
   suffix?: string;
+  vehicle?: transit_realtime.IVehiclePosition["vehicle"];
 }) {
   const { backgroundColor, textColor } = getRouteColors(route);
 
   const scale = SIZES[size];
 
   const { route_short_name = "" } = route;
-  const displayName = route_short_name + suffix;
+  const { id } = vehicle || {};
+
+  let displayName = route_short_name;
+  if (vehicle) {
+    if (DISPLAY_ID) displayName = id || "N/A";
+    else if (DISPLAY_LABEL) displayName = getVehicleFleet(id || "")?.label || vehicle?.label || "N/A";
+  } else displayName = getRouteCode(route) + suffix;
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
 
@@ -69,4 +83,23 @@ export function Icon({
       )}
     </div>
   );
+}
+
+function getRouteCode(route: Route): typeof route.route_short_name {
+  const { route_short_name, route_type } = route;
+  let routeCode = route_short_name;
+  switch (route_type) {
+    case 0: // Tram
+    case 2: // Rail
+    case 102: // Long Distance Rail
+    case 204: // Regional Coach
+    case 400: // Urban Rail
+      routeCode = route.route_id.substring(ROUTE_ID_PREFIX.length).replace(/:$/, "").split("-")[1];
+      break;
+    case 3: // Bus
+    case 701: // Regional Bus
+      routeCode = route.route_id.split("-")[1];
+      break;
+  }
+  return routeCode?.toUpperCase() || route_short_name;
 }

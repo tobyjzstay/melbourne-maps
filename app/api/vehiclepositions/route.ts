@@ -2,98 +2,51 @@ import { getKey, getTimestamp } from "@/app/util";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
 
-// GTFS-Realtime "Yarra Trams - Vehicle Positions" feed (protobuf binary).
-// Endpoint URL, key header name, and key value come from the environment so
-// nothing portal-specific is hardcoded. The tram feed refreshes every ~60s and
-// is rate-limited (~24 calls / 60s), so we cache the decoded result for 20s.
-const URL = process.env.PTV_GTFSR_VEHICLEPOSITIONS_URL;
-const KEY = process.env.PTV_GTFSR_KEY;
-const KEY_HEADER = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
 const CACHE_MS = 5000;
+const FORGET_MS = 15 * 60_000;
 
-const EMPTY: transit_realtime.IFeedMessage = {
+const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
   entity: [],
   header: { gtfsRealtimeVersion: "2.0", timestamp: 0 },
 };
 
-// ─── Recently-seen memory ──────────────────────────────────────────────────
-// Trams occasionally drop out of the feed mid-route (a missed AVM report, a
-// dead spot) and reappear moments later. To keep them on the map instead of
-// flickering out, we remember the last position of every vehicle and merge the
-// still-recent ones back into the response. A fresh sighting always overrides
-// the remembered copy (same key), so live positions win.
-const INCLUDE_MS = 10 * 60_000; // keep surfacing a vanished tram for 10 minutes
-const FORGET_MS = 15 * 60_000; // then drop it from memory entirely
-
-type Remembered = { entity: transit_realtime.IFeedEntity; storedAt: number };
-const seen = new Map<string, Remembered>();
-
-// Identify a physical tram: fleet id first, then trip, then the feed entity id.
-function vehicleKey(e: transit_realtime.IFeedEntity): string {
-  return e.vehicle?.vehicle?.id ?? e.vehicle?.trip?.tripId ?? e.id;
-}
-
-// Fold a fresh feed (or null, when the upstream fetch failed) into the memory
-// and return the merged list: fresh vehicles plus any remembered within the
-// include window, minus anything past the forget window.
-function mergeWithRemembered(fresh: transit_realtime.IFeedMessage | null): transit_realtime.IFeedMessage {
-  const now = Date.now();
-
-  if (fresh) {
-    for (const entity of fresh.entity ?? []) {
-      seen.set(vehicleKey(entity), { entity, storedAt: now });
-    }
-  }
-  for (const [key, remembered] of seen) {
-    if (now - remembered.storedAt > FORGET_MS) seen.delete(key);
-  }
-
-  const freshIds = new Set((fresh?.entity ?? []).map(vehicleKey));
-  const entity: transit_realtime.IFeedEntity[] = fresh ? [...(fresh.entity ?? [])] : [];
-  for (const [key, remembered] of seen) {
-    if (freshIds.has(key)) continue; // a live sighting already covers this tram
-    if (now - remembered.storedAt <= INCLUDE_MS) entity.push(remembered.entity);
-  }
-
-  return {
-    header: fresh?.header ?? { ...EMPTY.header, timestamp: Math.floor(now / 1000) },
-    entity,
-  };
-}
-
+let lastMerged: transit_realtime.IFeedMessage | null = null;
 let pending: Promise<Response> | null = null;
 
 export async function GET(request: Request) {
-  const key = getKey(request.url);
-  const cached = cache.get(key);
+  const cacheKey = getKey(request.url);
+  const cached = cache.get(cacheKey);
   if (cached) return json(cached);
 
-  if (!URL || !KEY) {
-    console.warn(getTimestamp(), "GTFS-R not configured (set PTV_GTFSR_VEHICLEPOSITIONS_URL and PTV_GTFSR_KEY).");
-    return json(JSON.stringify(mergeWithRemembered(null)));
+  const key = process.env.PTV_GTFSR_KEY;
+  const keyHeader = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
+  const url = process.env.PTV_GTFSR_VEHICLEPOSITIONS_URL;
+
+  if (!url) {
+    console.error(getTimestamp(), "Missing PTV_GTFSR_VEHICLEPOSITIONS_URL environment variable.");
+    return json(JSON.stringify(merge(EMPTY_FEED_MESSAGE)));
   }
 
   if (pending) return pending;
 
   pending = (async () => {
     try {
-      const response = await fetch(URL, {
+      const response = await fetch(url, {
         cache: "no-store",
-        headers: { [KEY_HEADER]: KEY },
+        headers: key ? { [keyHeader]: key } : {},
       });
-      console.info(getTimestamp(), "GET", response.status, URL);
-      // On a failed fetch, still serve the remembered vehicles (don't age them
-      // off a bad response) rather than blanking the map.
-      if (!response.ok) return json(JSON.stringify(mergeWithRemembered(null)));
+      console.info(getTimestamp(), request.method, response.status, url);
+      if (!response.ok) return json(JSON.stringify(merge(EMPTY_FEED_MESSAGE)));
 
       const buffer = new Uint8Array(await response.arrayBuffer());
-      const feed = transit_realtime.FeedMessage.decode(buffer);
-      const body = JSON.stringify(mergeWithRemembered(normalize(feed)));
-      cache.put(key, body, CACHE_MS);
+      const feedMessage = transit_realtime.FeedMessage.decode(buffer);
+      lastMerged = merge(feedMessage);
+      const body = JSON.stringify(lastMerged);
+      cache.put(cacheKey, body, CACHE_MS);
       return json(body);
     } catch (error) {
       console.error(getTimestamp(), "Failed to read GTFS-R feed.", error);
-      return json(JSON.stringify(mergeWithRemembered(null)));
+      return json(JSON.stringify(merge(EMPTY_FEED_MESSAGE)));
     } finally {
       pending = null;
     }
@@ -102,7 +55,37 @@ export async function GET(request: Request) {
   return pending;
 }
 
-const json = (body: BodyInit) => new Response(body, { headers: { "Content-Type": "application/json" } });
+function merge(feedMessage: transit_realtime.IFeedMessage): transit_realtime.IFeedMessage {
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  const byVehicleId = new Map<string, transit_realtime.IFeedEntity>();
+  for (const entity of [...(lastMerged?.entity ?? []), ...(feedMessage.entity ?? [])]) {
+    const { vehicle } = entity;
+    if (!vehicle) continue;
+    const vehicleId = getVehicleId(vehicle);
+    if (!vehicleId) continue;
+    const existing = byVehicleId.get(vehicleId);
+    if (!existing || num(vehicle.timestamp) >= num(existing.vehicle?.timestamp)) {
+      byVehicleId.set(vehicleId, entity);
+    }
+  }
+
+  for (const [key, entity] of byVehicleId) {
+    if (nowSec - num(entity.vehicle?.timestamp) > FORGET_MS / 1000) byVehicleId.delete(key);
+  }
+
+  const entity = Array.from(byVehicleId.values());
+  const timestamp = Math.max(num(feedMessage.header?.timestamp), num(lastMerged?.header?.timestamp));
+
+  return {
+    header: { ...(feedMessage.header ?? EMPTY_FEED_MESSAGE.header), timestamp },
+    entity,
+  };
+}
+
+function getVehicleId(vehicle: transit_realtime.IVehiclePosition): string {
+  return vehicle?.vehicle?.id ?? "";
+}
 
 function num(value: unknown): number {
   if (value == null) return 0;
@@ -112,42 +95,4 @@ function num(value: unknown): number {
   return Number(value);
 }
 
-function normalize(feed: transit_realtime.FeedMessage): transit_realtime.IFeedMessage {
-  return {
-    header: {
-      gtfsRealtimeVersion: feed.header?.gtfsRealtimeVersion ?? "2.0",
-      incrementality: feed.header?.incrementality ?? undefined,
-      timestamp: num(feed.header?.timestamp),
-    },
-    entity: (feed.entity ?? [])
-      .filter((entity) => entity.vehicle)
-      .map((entity) => {
-        const v = entity.vehicle!;
-        return {
-          id: entity.id,
-          vehicle: {
-            trip: v.trip
-              ? {
-                  tripId: v.trip.tripId ?? undefined,
-                  routeId: v.trip.routeId ?? undefined,
-                  directionId: v.trip.directionId ?? undefined,
-                  startTime: v.trip.startTime ?? undefined,
-                  startDate: v.trip.startDate ?? undefined,
-                  scheduleRelationship: v.trip.scheduleRelationship ?? undefined,
-                }
-              : undefined,
-            vehicle: v.vehicle?.id ? { id: v.vehicle.id } : undefined,
-            position: v.position
-              ? {
-                  latitude: v.position.latitude,
-                  longitude: v.position.longitude,
-                  bearing: v.position.bearing ?? undefined,
-                }
-              : undefined,
-            occupancyStatus: v.occupancyStatus ?? undefined,
-            timestamp: num(v.timestamp),
-          },
-        };
-      }),
-  };
-}
+const json = (body: BodyInit) => new Response(body, { headers: { "Content-Type": "application/json" } });

@@ -1,6 +1,6 @@
-import { Direction } from "@/types/trip";
 import { RunPattern } from "@/types/runpattern";
 import { Stop } from "@/types/stop";
+import { Direction } from "@/types/trip";
 import { Accessibility, ThermometerSnowflake } from "lucide-react";
 import React from "react";
 import { IconButton } from "./components/IconButton";
@@ -354,7 +354,7 @@ export function Information() {
   const { route_long_name } = route;
   const { polylineColor } = getRouteColors(route);
   const iconSuffix = variantSuffix(trip.shape_id ? variantKinds.get(trip.shape_id) : undefined);
-  const { image, class: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
+  const { image, label: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
 
   const clear = () => setSelected({ trip: null });
 
