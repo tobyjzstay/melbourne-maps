@@ -1,6 +1,6 @@
 import { Route, RouteType } from "@/types/gtfs/route";
 import { transit_realtime } from "gtfs-realtime-bindings";
-import { getTramFleet } from "./lib/fleet";
+import { getFleet } from "./lib/fleet";
 import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";
@@ -40,13 +40,13 @@ export function Icon({
 
   const scale = SIZES[size];
 
-  const { route_short_name = "" } = route;
+  const { route_short_name = "", route_type } = route;
   const { id } = vehicle || {};
 
   let displayName = getRouteCode(route) + suffix;
   if (vehicle) {
     if (DISPLAY_ID) displayName = id || "N/A";
-    else if (DISPLAY_LABEL) displayName = getTramFleet(id || "")?.label || vehicle?.label || "N/A";
+    else if (DISPLAY_LABEL) displayName = getFleet(route_type, id || "")?.label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);

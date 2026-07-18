@@ -18,7 +18,7 @@ import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { getTramFleet } from "./lib/fleet";
+import { getFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext, Selected } from "./maps";
 import { Icon } from "./route-icon";
@@ -287,15 +287,14 @@ export function Information({ selected }: { selected: Selected }) {
   const { stop, trip, vehicle } = selected;
   const routeId = trip?.route_id || vehicle?.trip?.routeId;
   const route = routeId && routeMap?.get(routeId);
-  const { route_long_name } = route || {};
+  const { route_long_name, route_type } = route || {};
 
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;
 
   const { direction_id, shape_id, trip_headsign } = trip || tripMap?.get(tripId || "") || {};
-  const iconSuffix = shape_id ? variantSuffix(
-    variantKinds.get(shape_id),
-    route && typeof route === "object" ? route.route_type : RouteType.Bus,
-  ) : "";
+  const iconSuffix = shape_id
+    ? variantSuffix(variantKinds.get(shape_id), route && typeof route === "object" ? route.route_type : RouteType.Bus)
+    : "";
 
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
@@ -305,7 +304,7 @@ export function Information({ selected }: { selected: Selected }) {
     return parseDateTime(startDate, startTime);
   }, [startDate, startTime]);
   const vehicleId = vehicle?.vehicle?.id || "";
-  const { accessible, airConditioned, image, label } = getTramFleet(vehicleId) || {};
+  const { accessible, airConditioned, image, label } = getFleet(route_type, vehicleId) || {};
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;

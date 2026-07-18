@@ -1,10 +1,23 @@
-export type TramClass = { label: string; image?: string; accessible?: boolean; airConditioned?: boolean };
+import { RouteType } from "@/types/gtfs";
+
+export type Fleet = { label: string; image?: string; accessible?: boolean; airConditioned?: boolean };
+
+export function getFleet(routeType: RouteType | undefined, vehicleId: string): Fleet | null {
+  switch (routeType) {
+    case RouteType.Tram:
+      return getTramFleet(vehicleId);
+    case RouteType.UrbanRail:
+      return getRailFleet(vehicleId);
+    default:
+      return null;
+  }
+}
 
 /**
  * @see {@link https://yarratrams.com.au/our-fleet-today|Yarra Trams}
  * @see {@link https://vicsig.net/index.php?page=trams&section=rollingstock|Vicsig }
  */
-export function getTramFleet(vehicleId: string): TramClass | null {
+function getTramFleet(vehicleId: string): Fleet | null {
   const n = parseInt(vehicleId, 10);
   if (Number.isNaN(n)) return null;
 
@@ -23,6 +36,45 @@ export function getTramFleet(vehicleId: string): TramClass | null {
   if (n >= 6001 && n <= 6050) return { label: "E1", image: "e", accessible: true, airConditioned: true };
   if (n >= 6051 && n <= 6100) return { label: "E2", image: "e", accessible: true, airConditioned: true };
   if (n >= 7001 && n <= 7100) return { label: "G", accessible: true, airConditioned: true };
+
+  return null;
+}
+
+/**
+ * @see {@link https://vicsig.net/suburban/fleet|Vicsig }
+ */
+function getRailFleet(vehicleId: string): Fleet | null {
+  const cars = vehicleId.toUpperCase().split("-").filter(Boolean);
+
+  const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
+    {
+      regex: /^9[01237-9]\d{2}M$/,
+      fleet: { label: "HCMT", accessible: true, airConditioned: true },
+    },
+    {
+      regex: /^8[1-6]05M?$/,
+      fleet: { label: "X'Trapolis 2", accessible: true, airConditioned: true },
+    },
+    {
+      regex: /^(?:7\d{2}|8[0-3]\d|84[0-4])M$|^2(?:5[0-6]\d|57[0-2])T$/,
+      fleet: { label: "Siemens", accessible: true, airConditioned: true },
+    },
+    {
+      regex:
+        /^(?:[1-9]|[1-9]\d|1\d{2}|2(?:[0-7]\d|8[0-8])|8(?:5[1-9]|[6-9]\d)|9(?:[0-7]\d|8[0-6]))M$|^1(?:3(?:0[1-9]|[1-9]\d)|4(?:[0-3]\d|4[0-4])|6(?:2[6-9]|[3-8]\d|9[0-3]))T$/,
+      fleet: { label: "X'Trapolis 100", accessible: true, airConditioned: true },
+    },
+    {
+      regex: /^[3-6]\d{2}M$|^1[01]\d{2}T$/,
+      fleet: { label: "Comeng", airConditioned: true },
+    },
+  ];
+
+  for (const car of cars) {
+    for (const { regex, fleet } of fleets) {
+      if (regex.test(car)) return fleet;
+    }
+  }
 
   return null;
 }

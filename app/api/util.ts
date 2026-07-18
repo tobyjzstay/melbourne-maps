@@ -545,7 +545,9 @@ async function ensureInitialized(): Promise<void> {
       routeByRouteId = null;
       // Invalidate disk cache too — otherwise fillFromDisk reloads the same stale data.
       await unlink(META_FILE).catch(() => {});
-    } else return;
+    } else if (compactTripStops && tripById && routeByRouteId) return;
+    // Memory cache is warm but module-level vars were reset (e.g. HMR) — reload from disk.
+    cache.clear();
   }
   if (await fillFromDisk()) return; // parsed disk cache hit
 
