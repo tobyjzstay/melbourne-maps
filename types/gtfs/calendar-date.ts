@@ -1,5 +1,5 @@
-import { Calendar } from "@/types/calendar";
-import { DateString, Id } from "@/types/common";
+import { Calendar } from "@/types/gtfs/calendar";
+import { DateString, Id } from "@/types/gtfs/common";
 
 export type CalendarDate = {
   service_id: Calendar["service_id"] | Id;

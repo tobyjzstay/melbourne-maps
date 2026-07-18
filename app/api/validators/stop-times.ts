@@ -1,5 +1,5 @@
-import { StopTime } from "@/types";
-import { DropOffType, PickupType } from "@/types/stop-time";
+import { StopTime } from "@/types/gtfs";
+import { DropOffType, PickupType } from "@/types/gtfs/stop-time";
 import { assertEnum, assertNonNegativeFloat, assertNonNegativeInteger, assertText, assertTime } from "../validator";
 
 export function validateStopTimes(data: StopTime[]): void {

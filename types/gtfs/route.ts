@@ -1,6 +1,6 @@
 import { RouteId } from "@/generated/route-ids";
-import type { Agency } from "@/types/agency";
-import type { Color, Text } from "@/types/common";
+import type { Agency } from "@/types/gtfs/agency";
+import type { Color, Text } from "@/types/gtfs/common";
 
 export type Route = {
   route_id: RouteId;

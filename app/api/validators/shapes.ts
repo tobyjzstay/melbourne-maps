@@ -1,4 +1,4 @@
-import { Shape } from "@/types";
+import { Shape } from "@/types/gtfs";
 import { assertLatitude, assertLongitude, assertNonNegativeFloat, assertNonNegativeInteger, assertText } from "../validator";
 
 export function validateShapes(data: Shape[]): void {

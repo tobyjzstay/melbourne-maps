@@ -1,14 +1,10 @@
-import { StopTime } from "@/types";
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
+import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { COLORS } from "./constants";
 import { routeColorOverride } from "./lib/route-colors";
 
 const Z_INDEX_BUFFER = 50000;
 
-export { RouteType } from "@/types/route";
+export { RouteType } from "@/types/gtfs/route";
 
 // Ordered low → high stacking; getZIndex turns a layer + id into a z-index, so
 // "tracks beneath routes beneath vehicles" is enforced here, not by magic numbers.
@@ -38,7 +34,7 @@ export function getRouteColors(route: Route) {
 }
 
 export async function getRouteMap() {
-  const response = await fetch("/api/routes");
+  const response = await fetch("/api/gtfs/routes");
   if (!response.ok) return null;
   try {
     const routes: Route[] = await response.json();
@@ -86,7 +82,7 @@ function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
 }
 
 export async function getShapeMap() {
-  const response = await fetch("/api/shapes");
+  const response = await fetch("/api/gtfs/shapes");
   if (!response.ok) return null;
   try {
     return decodeCompactShapes(await response.json());
@@ -97,7 +93,7 @@ export async function getShapeMap() {
 }
 
 export async function getStopMap() {
-  const response = await fetch("/api/stops");
+  const response = await fetch("/api/gtfs/stops");
   if (!response.ok) return null;
   try {
     const stops: Stop[] = await response.json();
@@ -110,35 +106,8 @@ export async function getStopMap() {
   }
 }
 
-export async function getStopTimeMaps() {
-  const response = await fetch("/api/stop-times");
-  if (!response.ok) return null;
-  try {
-    const stopTimes: StopTime[] = await response.json();
-    const stopMap = new Map<StopTime["stop_id"], StopTime[]>();
-    const tripMap = new Map<StopTime["trip_id"], StopTime[]>();
-    for (const stopTime of stopTimes) {
-      const { stop_id, trip_id } = stopTime;
-
-      if (stop_id) {
-        const stopIdArray = stopMap.get(stop_id) ?? [];
-        stopIdArray.push(stopTime);
-        stopMap.set(stop_id, stopIdArray);
-      }
-
-      const tripIdArray = tripMap.get(trip_id) ?? [];
-      tripIdArray.push(stopTime);
-      tripMap.set(trip_id, tripIdArray);
-    }
-    return { stopMap, tripMap };
-  } catch (error) {
-    console.error("Unable to parse stop times.", error);
-    return null;
-  }
-}
-
 export async function getTripMap() {
-  const response = await fetch("/api/trips");
+  const response = await fetch("/api/gtfs/trips");
   if (!response.ok) return null;
   try {
     const trips: Trip[] = await response.json();
@@ -149,6 +118,13 @@ export async function getTripMap() {
     console.error("Unable to parse trips.", error);
     return null;
   }
+}
+
+// Fetch stop-time rows for a single trip on demand.
+export async function getStopTimesForTrip(tripId: string): Promise<import("@/types/gtfs").StopTime[] | null> {
+  const res = await fetch(`/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`);
+  if (!res.ok) return null;
+  return res.json();
 }
 
 // { shape_id → ordered GTFS stop_ids } — each variant's stops from stop_times.
@@ -221,4 +197,13 @@ export function shapeBounds(shapes: Shape[]): [[number, number], [number, number
     [minLng, minLat],
     [maxLng, maxLat],
   ];
+}
+
+
+export function num(value: unknown): number {
+  if (value == null) return 0;
+  // protobuf.js may represent 64-bit ints as Long objects.
+  if (typeof value === "object" && "toNumber" in (value as object))
+    return (value as { toNumber: () => number }).toNumber();
+  return Number(value);
 }

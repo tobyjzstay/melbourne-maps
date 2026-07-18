@@ -1,5 +1,5 @@
+import { RouteType } from "@/types/gtfs/route";
 import { ModeInfo } from "@/types/modes";
-import { RouteType } from "@/types/route";
 
 // All transport modes, keyed by GTFS route_type string.
 // Order determines the display order in the filters panel.

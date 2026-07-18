@@ -149,6 +149,20 @@
   --color-map-open-land-3: #94eb7c; /* C37 M0 Y47 K8 */
   --color-map-water-1: #b9e8ed; /* C22 M2 Y0 K7 */
   --color-map-water-2: #a7e3e8; /* C28 M2 Y0 K9 */
+
+  --color-hover: rgba(255, 255, 255, 0.1);
+  --color-focus: var(--color-hover);
+
+  --color-live: var(--color-emerald-400);
+  --color-scheduled: var(--color-live);
+  --color-unscheduled: var(--color-amber-400);
+  --color-inactive: var(--color-ptv-mid-grey);
+}
+
+@layer base {
+  * {
+    @apply focus:outline-none focus:ring-0;
+  }
 }
 
 @font-face {
@@ -197,8 +211,12 @@ body {
 }
 
 @keyframes marquee {
-  from { transform: translateX(var(--marquee-from, 0px)); }
-  to   { transform: translateX(var(--marquee-to,   0px)); }
+  from {
+    transform: translateX(var(--marquee-from, 0px));
+  }
+  to {
+    transform: translateX(var(--marquee-to, 0px));
+  }
 }
 
 /* display:inline so the parent's text-overflow:ellipsis can clip it.

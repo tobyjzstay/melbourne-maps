@@ -1,4 +1,4 @@
-import { DateString, UniqueId } from "@/types/common";
+import { DateString, UniqueId } from "@/types/gtfs/common";
 
 export type Calendar = {
   service_id: UniqueId;

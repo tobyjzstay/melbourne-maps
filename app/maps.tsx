@@ -1,14 +1,11 @@
 // @refresh reset
 "use client";
 
+import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP, STROKE, VEHICLES } from "./constants";
+import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { MODES } from "./lib/modes";
@@ -32,17 +29,13 @@ const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom;
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
-
 // Extract the filter type from the setFilter signature.
 type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
 
 export type Selected = {
-  trip: Trip | null;
-  vehicleId?: string | null;
-  // Realtime run start (GTFS-R TripDescriptor) — needed to bridge to the PTV
-  // Timetable run and fetch its stopping pattern. Set only for live trams.
-  startTime?: string | null; // "HH:MM:SS" (may exceed 24h for after-midnight runs)
-  startDate?: string | null; // "YYYYMMDD"
+  stop?: Stop;
+  trip?: Trip;
+  vehicle?: transit_realtime.IVehiclePosition;
 };
 
 export const MapContext = React.createContext<{
@@ -73,9 +66,7 @@ export const MapContext = React.createContext<{
   setEnabledModes: React.Dispatch<React.SetStateAction<Set<string>>>;
 }>(Object.create(null));
 
-export const MarkersMapContext = React.createContext<React.RefObject<
-  Map<string, maplibregl.Marker[]>
-> | null>(null);
+export const MarkersMapContext = React.createContext<React.RefObject<Map<string, maplibregl.Marker[]>> | null>(null);
 
 // Build the GeoJSON FeatureCollection for all route lines.
 // One feature per unique (route, geometry) pair — deduplicated via the shared
@@ -104,7 +95,10 @@ function buildRoutesGeoJSON(
     if (!route) continue;
 
     let seen = seenRouteGeom.get(trip.route_id);
-    if (!seen) { seen = new Set(); seenRouteGeom.set(trip.route_id, seen); }
+    if (!seen) {
+      seen = new Set();
+      seenRouteGeom.set(trip.route_id, seen);
+    }
     if (seen.has(shapes)) continue;
     seen.add(shapes);
 
@@ -139,12 +133,10 @@ const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 function Maps() {
   const mapContainer = React.useRef<HTMLDivElement>(null);
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
-  const [selected, setSelected] = React.useState<Selected>({ trip: null });
+  const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
-  const [enabledModes, setEnabledModes] = React.useState<Set<string>>(
-    () => new Set(MODES.map((m) => m.feed)),
-  );
+  const [enabledModes, setEnabledModes] = React.useState<Set<string>>(() => new Set(MODES.map((m) => m.feed)));
 
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
@@ -185,14 +177,20 @@ function Maps() {
       });
       setMap(m);
     });
-    return () => { m.remove(); };
+    return () => {
+      m.remove();
+    };
   }, []);
 
   // Change cursor to pointer when hovering over a route.
   React.useEffect(() => {
     if (!map) return;
-    const enter = () => { map.getCanvas().style.cursor = "pointer"; };
-    const leave = () => { map.getCanvas().style.cursor = ""; };
+    const enter = () => {
+      map.getCanvas().style.cursor = "pointer";
+    };
+    const leave = () => {
+      map.getCanvas().style.cursor = "";
+    };
     map.on("mouseenter", "routes-line", enter);
     map.on("mouseleave", "routes-line", leave);
     return () => {
@@ -233,9 +231,7 @@ function Maps() {
 
   const variantKinds = React.useMemo(
     () =>
-      tripMap && shapesMap
-        ? buildVariantKinds(tripMap, shapesMap, stopIdsByShape)
-        : new Map<string, VariantKind>(),
+      tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap, stopIdsByShape) : new Map<string, VariantKind>(),
     [tripMap, shapesMap, stopIdsByShape],
   );
 
@@ -244,7 +240,9 @@ function Maps() {
     if (!map || !routeMap || !shapesMap || !tripMap) return;
     const source = map.getSource("routes") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    source.setData(buildRoutesGeoJSON(routeMap, shapesMap, tripMap, variantKinds) as Parameters<typeof source.setData>[0]);
+    source.setData(
+      buildRoutesGeoJSON(routeMap, shapesMap, tripMap, variantKinds) as Parameters<typeof source.setData>[0],
+    );
   }, [map, routeMap, shapesMap, tripMap, variantKinds]);
 
   // Update the routes-line filter whenever visibility state changes.
@@ -269,9 +267,13 @@ function Maps() {
 
   // Refs so click handlers always see the latest data without re-registering.
   const tripMapRef = React.useRef(tripMap);
-  React.useEffect(() => { tripMapRef.current = tripMap; }, [tripMap]);
+  React.useEffect(() => {
+    tripMapRef.current = tripMap;
+  }, [tripMap]);
   const shapesMapRef = React.useRef(shapesMap);
-  React.useEffect(() => { shapesMapRef.current = shapesMap; }, [shapesMap]);
+  React.useEffect(() => {
+    shapesMapRef.current = shapesMap;
+  }, [shapesMap]);
 
   // Click a route line → select it and highlight it.
   React.useEffect(() => {
@@ -288,7 +290,9 @@ function Maps() {
       if (bounds) map.fitBounds(bounds, { padding: 80 });
     };
     map.on("click", "routes-line", handler);
-    return () => { map.off("click", "routes-line", handler); };
+    return () => {
+      map.off("click", "routes-line", handler);
+    };
   }, [map]);
 
   // Click on empty map → deselect.
@@ -296,10 +300,12 @@ function Maps() {
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
       const features = map.queryRenderedFeatures(e.point, { layers: ["routes-line"] });
-      if (features.length === 0) setSelected({ trip: null });
+      if (features.length === 0) setSelected({});
     };
     map.on("click", handler);
-    return () => { map.off("click", handler); };
+    return () => {
+      map.off("click", handler);
+    };
   }, [map]);
 
   // Poll realtime vehicle positions.
@@ -311,7 +317,7 @@ function Maps() {
 
     const update = async () => {
       try {
-        const response = await fetch("/api/vehiclepositions");
+        const response = await fetch("/api/gtfs/vehiclepositions");
         const feed: transit_realtime.IFeedMessage = await response.json();
 
         const newShapeIds: string[] = [];
@@ -391,7 +397,7 @@ function Maps() {
           <ModeNetwork key={mode.feed} feed={mode.feed} color={mode.color} />
         ))}
         <Navigation />
-        <Information />
+        <Information selected={selected} />
         <Stops />
         <MarkersMapContext.Provider value={markersMapRef}>
           <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />

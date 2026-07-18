@@ -1,8 +1,8 @@
-import { Calendar } from "@/types/calendar";
-import { CalendarDate } from "@/types/calendar-date";
-import { Id, Text, UniqueId } from "@/types/common";
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
+import { Calendar } from "@/types/gtfs/calendar";
+import { CalendarDate } from "@/types/gtfs/calendar-date";
+import { Id, Text, UniqueId } from "@/types/gtfs/common";
+import { Route } from "@/types/gtfs/route";
+import { Shape } from "@/types/gtfs/shape";
 
 export type Trip = {
   route_id: Route["route_id"];

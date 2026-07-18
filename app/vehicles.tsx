@@ -1,7 +1,7 @@
 import { RouteId } from "@/generated/route-ids";
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Trip } from "@/types/trip";
+import { Route } from "@/types/gtfs/route";
+import { Shape } from "@/types/gtfs/shape";
+import { Trip } from "@/types/gtfs/trip";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -112,12 +112,7 @@ export function Vehicles({
               const sid = trip.shape_id;
               const shapes = sid ? shapesMap.get(sid) : undefined;
               const bounds = shapes ? shapeBounds(shapes) : null;
-              setSelected({
-                trip,
-                vehicleId: vehicle.vehicle?.id ?? null,
-                startTime: vehicle.trip?.startTime ?? null,
-                startDate: vehicle.trip?.startDate ?? null,
-              });
+              setSelected({ vehicle });
               if (bounds) map.fitBounds(bounds, { padding: 80 });
             }}
             route={route}

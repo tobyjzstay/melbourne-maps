@@ -111,5 +111,5 @@ function coerce(filename: Filename, header: string, raw: string): unknown {
   return value === "" ? undefined : value;
 }
 
-const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
+export const int = (v: string) => (v === "" ? undefined : parseInt(v, 10));
 const float = (v: string) => (v === "" ? undefined : parseFloat(v));

@@ -1,4 +1,4 @@
-import type { Float, Text, UniqueId } from "@/types/common";
+import type { Float, Text, UniqueId } from "@/types/gtfs/common";
 
 export type Level = {
   level_id: UniqueId;

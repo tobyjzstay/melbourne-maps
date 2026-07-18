@@ -1,8 +1,8 @@
-import { Direction } from "@/types";
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
+import { Direction } from "@/types/gtfs";
+import { Route } from "@/types/gtfs/route";
+import { Shape } from "@/types/gtfs/shape";
+import { Stop } from "@/types/gtfs/stop";
+import { Trip } from "@/types/gtfs/trip";
 import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";

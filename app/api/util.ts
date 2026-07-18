@@ -1,5 +1,5 @@
-import { Route, Shape, Stop, Trip } from "@/types";
-import { mkdir, readFile, writeFile } from "fs/promises";
+import { Route, Shape, Stop, StopTime, Trip } from "@/types/gtfs";
+import { mkdir, readFile, unlink, writeFile } from "fs/promises";
 import JSZip from "jszip";
 import cache from "memory-cache";
 import { tmpdir } from "os";
@@ -63,7 +63,15 @@ const CACHE_DIR = join(tmpdir(), "ptv-gtfs-all");
 const META_FILE = join(CACHE_DIR, "meta.json");
 // Increment when the shape_stops coverage or serialisation format changes so
 // stale disk caches are automatically invalidated on next startup.
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 8;
+
+// Compact stop-times index (tram feed only).
+// Each value is pipe-separated stops: "seq,stop_id,dep_time|seq,stop_id,dep_time|..."
+// Stored as strings rather than StopTime objects to minimise heap (~10× smaller).
+let compactTripStops: Map<string, string> | null = null;
+// Fast lookups for the PTV bridge: trip_id → Trip, route_id → Route.
+let tripById: Map<string, Trip> | null = null;
+let routeByRouteId: Map<string, Route> | null = null;
 
 async function diskCacheFresh(): Promise<boolean> {
   try {
@@ -80,9 +88,14 @@ async function fillFromDisk(): Promise<boolean> {
     for (const name of FILES) {
       cache.put(name, await readFile(join(CACHE_DIR, `${name}.gz`)), ONE_DAY);
     }
-    // shape_stops is derived; a cache predating it throws here → treated as
-    // stale, forcing a re-download that recomputes it.
     cache.put("shape_stops", await readFile(join(CACHE_DIR, "shape_stops.gz")), ONE_DAY);
+    const compactBuf = await readFile(join(CACHE_DIR, "compact-trips.gz"));
+    const compactObj = JSON.parse(zlib.gunzipSync(compactBuf).toString()) as Record<string, string>;
+    compactTripStops = new Map(Object.entries(compactObj));
+    const trips = JSON.parse(zlib.gunzipSync(cache.get("trips") as Buffer).toString()) as Trip[];
+    tripById = new Map(trips.map((t) => [t.trip_id, t]));
+    const routes = JSON.parse(zlib.gunzipSync(cache.get("routes") as Buffer).toString()) as Route[];
+    routeByRouteId = new Map(routes.map((r) => [r.route_id as string, r]));
     // Restore calendar module vars from the cached buffers
     calendarEntries = JSON.parse(zlib.gunzipSync(cache.get("calendar") as Buffer).toString()) as CalendarEntry[];
     calendarDateEntries = JSON.parse(
@@ -95,12 +108,13 @@ async function fillFromDisk(): Promise<boolean> {
   }
 }
 
-async function saveToDisk(bufs: Record<FileKey, Buffer>, shapeStops: Buffer): Promise<void> {
+async function saveToDisk(bufs: Record<FileKey, Buffer>, shapeStops: Buffer, compactTrips?: Buffer): Promise<void> {
   await mkdir(CACHE_DIR, { recursive: true });
   for (const name of FILES) {
     await writeFile(join(CACHE_DIR, `${name}.gz`), bufs[name]);
   }
   await writeFile(join(CACHE_DIR, "shape_stops.gz"), shapeStops);
+  if (compactTrips) await writeFile(join(CACHE_DIR, "compact-trips.gz"), compactTrips);
   await writeFile(META_FILE, JSON.stringify({ timestamp: Date.now(), version: CACHE_VERSION }));
 }
 
@@ -183,7 +197,6 @@ function computeActiveShapeIds(trips: Trip[]): string[] {
   }
   return [...activeShapeIds];
 }
-
 
 // ─── Feed loading (legacy) ────────────────────────────────────────────────────
 // loadAll() downloads the zip into memory and parses in one step. Kept for
@@ -378,54 +391,57 @@ async function downloadRawZip(): Promise<string> {
   return RAW_ZIP_PATH;
 }
 
-// Builds shape_id → ordered stop_id[] by streaming stop_times.txt for a single
-// feed zip. Uses only the first trip encountered per shape (all trips on a shape
-// share the same stops), so memory stays flat even for large feeds.
-async function buildShapeStops(feed: JSZip, trips: Trip[]): Promise<Record<string, string[]>> {
+// Parses stop_times.txt for the tram feed only, returning:
+//   shapeStops   — shape_id → ordered stop_id[] (representative trip per shape)
+//   compactStops — trip_id → "seq,stop_id,dep_time|..." compact string
+// Only the tram feed (5 MB stop_times) is processed. Other small feeds like
+// metro rail have 320+ MB of stop_times and would cause OOM if included.
+async function buildShapeStopsAndTimes(
+  feed: JSZip,
+  trips: Trip[],
+): Promise<{ shapeStops: Record<string, string[]>; compactStops: Map<string, string> }> {
   const file = feed.file("stop_times.txt");
-  if (!file) return {};
+  if (!file) return { shapeStops: {}, compactStops: new Map() };
+
+  const stopTimes = parseTable(Filename.StopTimes, await file.async("text")) as StopTime[];
 
   const tripToShape = new Map<string, string>();
   for (const t of trips) if (t.trip_id && t.shape_id) tripToShape.set(t.trip_id, t.shape_id);
 
-  const chosen = new Map<string, string>(); // shape_id → representative trip_id
-  const acc = new Map<string, Array<[number, string]>>(); // shape_id → [seq, stop_id]
+  const chosen = new Map<string, string>();
+  const shapeAcc = new Map<string, Array<[number, string]>>();
+  const tripAcc = new Map<string, Array<[number, string, string]>>();
 
-  const rl = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
-  let iTrip = -1, iStop = -1, iSeq = -1;
-  for await (const line of rl) {
-    if (!line) continue;
-    const cols = parseCsvLine(line);
-    if (iTrip === -1) {
-      const h = cols.map((c) => c.replace(/^﻿/, "").trim());
-      iTrip = h.indexOf("trip_id");
-      iStop = h.indexOf("stop_id");
-      iSeq = h.indexOf("stop_sequence");
-      continue;
+  for (const st of stopTimes) {
+    const shapeId = tripToShape.get(st.trip_id);
+    if (shapeId) {
+      let rep = chosen.get(shapeId);
+      if (rep === undefined) { rep = st.trip_id; chosen.set(shapeId, rep); }
+      if (st.trip_id === rep) {
+        let arr = shapeAcc.get(shapeId);
+        if (!arr) { arr = []; shapeAcc.set(shapeId, arr); }
+        arr.push([st.stop_sequence, st.stop_id ?? ""]);
+      }
     }
-    const tripId = cols[iTrip];
-    const shapeId = tripToShape.get(tripId);
-    if (!shapeId) continue;
-    let rep = chosen.get(shapeId);
-    if (rep === undefined) { rep = tripId; chosen.set(shapeId, tripId); }
-    if (tripId !== rep) continue;
-    let arr = acc.get(shapeId);
-    if (!arr) { arr = []; acc.set(shapeId, arr); }
-    arr.push([parseInt(cols[iSeq] || "0", 10), cols[iStop]]);
+    let arr = tripAcc.get(st.trip_id);
+    if (!arr) { arr = []; tripAcc.set(st.trip_id, arr); }
+    arr.push([st.stop_sequence, st.stop_id ?? "", st.departure_time ?? st.arrival_time ?? ""]);
   }
 
-  const out: Record<string, string[]> = {};
-  for (const [shapeId, arr] of acc) {
+  const shapeStops: Record<string, string[]> = {};
+  for (const [shapeId, arr] of shapeAcc) {
     arr.sort((a, b) => a[0] - b[0]);
-    out[shapeId] = arr.map(([, stopId]) => stopId);
+    shapeStops[shapeId] = arr.map(([, id]) => id);
   }
-  return out;
-}
 
-// Feeds with at most this many routes get shape→stops built from stop_times.txt.
-// Mirrors the client's AUTO_ENABLE_MAX_ROUTES so every auto-enabled mode has
-// stop data; large bus feeds are excluded to keep parse time reasonable.
-const STOP_BUILD_MAX_ROUTES = 150;
+  const compactStops = new Map<string, string>();
+  for (const [tripId, arr] of tripAcc) {
+    arr.sort((a, b) => a[0] - b[0]);
+    compactStops.set(tripId, arr.map(([seq, sid, t]) => `${seq},${sid},${t}`).join("|"));
+  }
+
+  return { shapeStops, compactStops };
+}
 
 // Reads the zip-of-zips from zipPath, iterates every numbered folder, and
 // appends each folder's file rows into the matching combined table. Each table
@@ -444,7 +460,6 @@ async function parseRawZip(zipPath: string): Promise<void> {
   const s: Record<string, number> = {};
   const byKey = new Map<string, number>();
   let tramZip: JSZip | null = null;
-  const smallFeedZips: JSZip[] = [];
 
   for (const folder of folders) {
     const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
@@ -456,7 +471,6 @@ async function parseRawZip(zipPath: string): Promise<void> {
         allRoutes.push(r);
       }
       if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
-      if (routes.length <= STOP_BUILD_MAX_ROUTES) smallFeedZips.push(zip);
     }
 
     const tripsFile = zip.file("trips.txt");
@@ -495,12 +509,20 @@ async function parseRawZip(zipPath: string): Promise<void> {
   bufs.calendar_dates = await gzip(JSON.stringify(calendarDateEntries));
   for (const name of FILES) cache.put(name, bufs[name], ONE_DAY);
 
-  const shapeStopsParts = await Promise.all(smallFeedZips.map((zip) => buildShapeStops(zip, allTrips)));
-  const shapeStops = Object.assign({}, ...shapeStopsParts);
-  const shapeStopsBuf = await gzip(JSON.stringify(shapeStops));
+  const tramResult = tramZip
+    ? await buildShapeStopsAndTimes(tramZip, allTrips)
+    : { shapeStops: {}, compactStops: new Map<string, string>() };
+  const shapeStopsBuf = await gzip(JSON.stringify(tramResult.shapeStops));
   cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
+  compactTripStops = tramResult.compactStops;
+  tripById = new Map(allTrips.map((t) => [t.trip_id, t]));
+  routeByRouteId = new Map(allRoutes.map((r) => [r.route_id as string, r]));
 
-  await saveToDisk(bufs, shapeStopsBuf).catch((err) =>
+  const compactObj: Record<string, string> = {};
+  compactTripStops.forEach((v, k) => { compactObj[k] = v; });
+  const compactBuf = await gzip(JSON.stringify(compactObj));
+
+  await saveToDisk(bufs, shapeStopsBuf, compactBuf).catch((err) =>
     console.warn(getTimestamp(), "Disk cache write failed:", err.message),
   );
   console.info(
@@ -515,11 +537,15 @@ let initPromise: Promise<void> | null = null;
 
 async function ensureInitialized(): Promise<void> {
   if (cache.get("trips")) {
-    // Detect stale memory cache: shape_stops was "{}" before stop-time parsing
-    // was added. Clear and re-initialise so the next request rebuilds everything.
     const ss = cache.get("shape_stops") as Buffer | null;
-    if (!ss || zlib.gunzipSync(ss).toString() === "{}") cache.clear();
-    else return;
+    if (!ss || zlib.gunzipSync(ss).toString() === "{}") {
+      cache.clear();
+      compactTripStops = null;
+      tripById = null;
+      routeByRouteId = null;
+      // Invalidate disk cache too — otherwise fillFromDisk reloads the same stale data.
+      await unlink(META_FILE).catch(() => {});
+    } else return;
   }
   if (await fillFromDisk()) return; // parsed disk cache hit
 
@@ -540,12 +566,13 @@ async function ensureLoaded(): Promise<void> {
   await ensureInitialized();
 }
 
-// Extracts the cache key from the request path (e.g. /api/routes → "routes"),
-// ensures data is loaded, and streams the gzipped table back to the caller.
+// Extracts the cache key from the request path (strips /api/ or /api/gtfs/,
+// converts kebab-case to snake_case), ensures data is loaded, and streams the
+// gzipped table back to the caller.
 export async function getData(request: Request) {
   const url = new URL(request.url);
   const { pathname } = url;
-  const key = pathname.replace(/^\/api\//, "");
+  const key = pathname.replace(/^\/api\/(gtfs\/)?/, "").replace(/-/g, "_");
   await ensureInitialized();
   // memory-cache returns any; explicit cast would break BodyInit assignability
   const data = cache.get(key);
@@ -575,6 +602,55 @@ export async function getShapeStopsData(request: Request) {
   const empty = await gzip("{}");
   console.info(getTimestamp(), request.method, 200, request.url);
   return respond(data ?? empty);
+}
+
+// Parses a compact trip entry ("seq,stop_id,time|...") into client-friendly objects.
+function parseCompactStops(compact: string): Array<{ stop_id: string; stop_sequence: number; departure_time: string | null }> {
+  return compact.split("|").map((entry) => {
+    const i1 = entry.indexOf(",");
+    const i2 = entry.indexOf(",", i1 + 1);
+    return {
+      stop_sequence: Number(entry.slice(0, i1)),
+      stop_id: entry.slice(i1 + 1, i2),
+      departure_time: entry.slice(i2 + 1) || null,
+    };
+  });
+}
+
+export async function getStopTimeData(request: Request): Promise<Response> {
+  await ensureLoaded();
+  const url = new URL(request.url);
+  const tripId = url.searchParams.get("trip_id");
+  if (tripId) {
+    const compact = compactTripStops?.get(tripId);
+    const stops = compact ? parseCompactStops(compact) : [];
+    return new Response(JSON.stringify(stops), { headers: { "Content-Type": "application/json" } });
+  }
+  // Root endpoint: not practical to serve all stop times; return empty.
+  return new Response("[]", { headers: { "Content-Type": "application/json" } });
+}
+
+// Resolves a GTFS trip_id to the params needed by resolveRunPattern.
+// Returns null if the trip or its route is unknown, or if no stop times exist.
+export async function getGtfsTripContext(tripId: string): Promise<{
+  routeNumber: string;
+  headsign: string;
+  startTime: string;
+} | null> {
+  await ensureLoaded();
+  const trip = tripById?.get(tripId);
+  if (!trip) return null;
+  const route = routeByRouteId?.get(trip.route_id as string);
+  const routeNumber = route ? String(route.route_short_name ?? "") : "";
+  if (!routeNumber) return null;
+  const headsign = trip.trip_headsign ?? "";
+  const compact = compactTripStops?.get(tripId);
+  if (!compact) return null;
+  // First stop's departure time is the run start time.
+  const firstEntry = compact.slice(0, compact.indexOf("|") === -1 ? undefined : compact.indexOf("|"));
+  const startTime = firstEntry.slice(firstEntry.lastIndexOf(",") + 1);
+  if (!startTime) return null;
+  return { routeNumber, headsign, startTime };
 }
 
 const respond = (body: BodyInit) =>

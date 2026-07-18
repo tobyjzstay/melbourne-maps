@@ -1,4 +1,4 @@
-import { Agency } from "@/types";
+import { Agency } from "@/types/gtfs";
 import { assertLanguageCode, assertText, assertTimezone, assertUniqueId, assertUrl } from "../validator";
 
 export function validateAgency(data: Agency[]): void {

@@ -1,6 +1,6 @@
-import { Direction } from "@/types";
-import { Shape } from "@/types/shape";
-import { Trip } from "@/types/trip";
+import { Direction } from "@/types/gtfs";
+import { Shape } from "@/types/gtfs/shape";
+import { Trip } from "@/types/gtfs/trip";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
 // of re-issuing identical shapes under new shape_ids each service period

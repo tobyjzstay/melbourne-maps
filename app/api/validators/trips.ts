@@ -1,5 +1,5 @@
-import { Trip } from "@/types";
-import { BikesAllowed, Direction, WheelchairAccessible } from "@/types/trip";
+import { Trip } from "@/types/gtfs";
+import { BikesAllowed, Direction, WheelchairAccessible } from "@/types/gtfs/trip";
 import { assertEnum, assertText, assertUniqueId } from "../validator";
 
 export function validateTrips(data: Trip[]): void {

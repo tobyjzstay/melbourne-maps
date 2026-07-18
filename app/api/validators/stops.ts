@@ -1,5 +1,5 @@
-import { Stop } from "@/types";
-import { LocationType, WheelchairBoarding } from "@/types/stop";
+import { Stop } from "@/types/gtfs";
+import { LocationType, WheelchairBoarding } from "@/types/gtfs/stop";
 import { assertEnum, assertLatitude, assertLongitude, assertText, assertUniqueId, assertUrl } from "../validator";
 
 export function validateStops(data: Stop[]): void {

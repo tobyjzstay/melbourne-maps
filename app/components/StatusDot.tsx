@@ -1,5 +1,5 @@
 type StatusDotProps = {
-  className: string;
+  className?: string;
   title: string;
 };
 
@@ -20,13 +20,34 @@ export function StatusDot({
   liveShapeIds: Set<string>;
 }) {
   let status: Status;
-  if (!activeShapeIds) status = Status.INACTIVE;
-  else if (shapeIds.some((id) => liveShapeIds.has(id))) status = Status.LIVE;
-  else if (shapeIds.some((id) => activeShapeIds.has(id))) status = Status.SCHEDULED;
-  else status = Status.UNSCHEDULED;
+
+  const live = shapeIds.some((id) => liveShapeIds.has(id));
+  const active = shapeIds.some((id) => activeShapeIds?.has(id));
+
+  if (live) {
+    if (active) {
+      status = Status.LIVE;
+    } else {
+      status = Status.UNSCHEDULED;
+    }
+  } else {
+    if (active) {
+      status = Status.SCHEDULED;
+    } else {
+      status = Status.INACTIVE;
+    }
+  }
 
   const { className, title } = getStatusClassName(status);
 
+  if (status === Status.LIVE) {
+    return (
+      <span title={title} className="relative flex h-1.5 w-1.5 shrink-0 items-center justify-center">
+        <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-75 animate-ping" />
+        <span className="relative h-1.5 w-1.5 rounded-full bg-emerald-400" />
+      </span>
+    );
+  }
   return <span title={title} className={`shrink-0 h-1.5 w-1.5 rounded-full ${className}`} />;
 }
 
@@ -34,7 +55,7 @@ function getStatusClassName(status: Status): StatusDotProps {
   switch (status) {
     case Status.LIVE:
       // pulsing green dot for live vehicles with glow
-      return { className: "bg-emerald-400 animate-pulse shadow-md shadow-emerald-500/50", title: "Live" };
+      return { title: "Live" };
     case Status.SCHEDULED:
       return { className: "bg-emerald-400", title: "Scheduled" };
     case Status.UNSCHEDULED:

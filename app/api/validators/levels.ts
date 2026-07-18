@@ -1,4 +1,4 @@
-import { Level } from "@/types";
+import { Level } from "@/types/gtfs";
 import { assertFloat, assertText, assertUniqueId } from "../validator";
 
 export function validateLevels(data: Level[]): void {

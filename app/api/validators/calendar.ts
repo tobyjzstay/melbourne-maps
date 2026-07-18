@@ -1,5 +1,5 @@
-import { Calendar } from "@/types";
-import { Availability } from "@/types/calendar";
+import { Calendar } from "@/types/gtfs";
+import { Availability } from "@/types/gtfs/calendar";
 import { assertDateString, assertEnum, assertUniqueId } from "../validator";
 
 export function validateCalendar(data: Calendar[]): void {

@@ -1,6 +1,6 @@
-import { NonNegativeFloat, NonNegativeInteger, Text, Time } from "@/types/common";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
+import { NonNegativeFloat, NonNegativeInteger, Text, Time } from "@/types/gtfs/common";
+import { Stop } from "@/types/gtfs/stop";
+import { Trip } from "@/types/gtfs/trip";
 
 export type StopTime = {
   trip_id: Trip["trip_id"];

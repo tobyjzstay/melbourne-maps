@@ -1,4 +1,4 @@
-import { Route } from "@/types/route";
+import { Route } from "@/types/gtfs/route";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { getVehicleFleet } from "./lib/fleet";
 import { getRouteColors } from "./util";

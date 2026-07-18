@@ -1,6 +1,6 @@
-import { Route } from "@/types/route";
-import { Shape } from "@/types/shape";
-import { Trip } from "@/types/trip";
+import { Route } from "@/types/gtfs/route";
+import { Shape } from "@/types/gtfs/shape";
+import { Trip } from "@/types/gtfs/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { STROKE } from "./constants";

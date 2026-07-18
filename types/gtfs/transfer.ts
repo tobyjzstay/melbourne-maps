@@ -1,7 +1,7 @@
-import { NonNegativeInteger } from "@/types/common";
-import { Route } from "@/types/route";
-import { Stop } from "@/types/stop";
-import { Trip } from "@/types/trip";
+import { NonNegativeInteger } from "@/types/gtfs/common";
+import { Route } from "@/types/gtfs/route";
+import { Stop } from "@/types/gtfs/stop";
+import { Trip } from "@/types/gtfs/trip";
 
 export type Transfer = {
   from_stop_id?: Stop["stop_id"];

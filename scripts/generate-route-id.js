@@ -5,7 +5,7 @@ const ROUTE_ID_PREFIX = "aus:vic:vic-";
 const OUTPUT_PATH = "generated/route-id.ts";
 
 async function main() {
-  const response = await fetch("http://localhost:3000/api/routes");
+  const response = await fetch("http://localhost:3000/api/gtfs/routes");
   const routes = await response.json();
 
   routes.sort((a, b) => {

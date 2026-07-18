@@ -18,18 +18,19 @@ const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["lite
 // MapLibre match expression: stop circle border colour by transport mode.
 // Pairs are [feed (= route_type string), color] from MODES, with a grey fallback.
 const MODE_COLOR_EXPR = [
-  "match", ["get", "mode"],
+  "match",
+  ["get", "mode"],
   ...MODES.flatMap((m) => [m.feed, m.color]),
   "#71717a",
 ] as unknown as maplibregl.ExpressionSpecification;
 
 export function Stops() {
   const { map, stopMap, routeMap, selected, stopIdsByShape } = React.useContext(MapContext);
-  const { trip, vehicleId, startTime, startDate } = selected;
+  const { trip, vehicle, stop } = selected;
 
   const routeNumber = trip && routeMap ? routeMap.get(trip.route_id)?.route_short_name : undefined;
   const headsign = trip?.trip_headsign;
-  const token = trip ? `${trip.trip_id}:${vehicleId ?? ""}:${startTime ?? ""}:${startDate ?? ""}` : null;
+  const token = trip ? `${trip.trip_id}:${vehicle?.vehicle?.id ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
     const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
@@ -45,25 +46,6 @@ export function Stops() {
     let cancelled = false;
     const load = async () => {
       try {
-        if (startTime && startDate) {
-          const q = new URLSearchParams({
-            route: routeNumber,
-            headsign: headsign ?? "",
-            start_date: startDate,
-            start_time: startTime,
-          });
-          const { pattern } = await fetch(`/api/run-pattern?${q}`).then((r) => r.json());
-          if (cancelled) return;
-          if (pattern) {
-            const ids = new Set<string>();
-            for (const s of pattern.stops) {
-              const g = ttToGtfs.get(s.stopId);
-              if (g) ids.add(g);
-            }
-            setStored({ token, ids });
-            return;
-          }
-        }
         // Data-driven fallback: stop IDs from GTFS stop_times for this shape.
         const ids = stopIdsByShape?.get(trip.shape_id ?? "") ?? [];
         if (cancelled) return;
@@ -73,8 +55,10 @@ export function Stops() {
       }
     };
     load();
-    return () => { cancelled = true; };
-  }, [token, routeNumber, headsign, startTime, startDate, ttToGtfs, trip, stopIdsByShape]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, routeNumber, headsign, ttToGtfs, trip, stopIdsByShape]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 

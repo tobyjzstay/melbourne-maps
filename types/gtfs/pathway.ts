@@ -1,5 +1,5 @@
-import type { PositiveInteger, UniqueId } from "@/types/common";
-import { Stop } from "@/types/stop";
+import type { PositiveInteger, UniqueId } from "@/types/gtfs/common";
+import { Stop } from "@/types/gtfs/stop";
 
 export interface Pathway {
   pathway_id: UniqueId;

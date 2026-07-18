@@ -1,32 +1,33 @@
+import { Stop } from "@/types/gtfs/stop";
+import { StopTime } from "@/types/gtfs/stop-time";
+import { Direction } from "@/types/gtfs/trip";
 import { RunPattern } from "@/types/runpattern";
-import { Stop } from "@/types/stop";
-import { Direction } from "@/types/trip";
-import { Accessibility, ThermometerSnowflake } from "lucide-react";
+import {
+  Accessibility,
+  Calendar1,
+  CalendarArrowUp,
+  Clock1,
+  Focus,
+  IdCard,
+  Loader2,
+  Shapes,
+  Signpost,
+  ThermometerSnowflake,
+} from "lucide-react";
 import React from "react";
-import { IconButton } from "./components/IconButton";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
 import { getVehicleFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
-import { MapContext } from "./maps";
+import { MapContext, Selected } from "./maps";
 import { Icon } from "./route-icon";
-import { buildTimetableToGtfs, getRouteColors } from "./util";
+import { getStopTimesForTrip, num } from "./util";
 
 // Zoom to at least this level when focusing a stop, so its marker is visible
 // (the Stops layer only renders at/above its own minimum zoom).
 const FOCUS_ZOOM = 16;
-
-const MELB = "Australia/Melbourne";
-const fmtTime = (iso: string | null) =>
-  iso
-    ? new Date(iso).toLocaleTimeString("en-AU", {
-        timeZone: MELB,
-        hour: "2-digit",
-        minute: "2-digit",
-        hour12: false,
-      })
-    : "";
+const PASSED_STOP_COLOR = "#707372"; // --color-ptv-mid-grey
 
 type LatLng = { lat: number; lng: number };
 
@@ -38,6 +39,9 @@ type TimelineStop = {
   name: string;
   scheduled: string | null;
   estimated: string | null;
+  /** PTV scheduled_departure_utc — valid UTC ISO used only for progress tracking.
+   *  Distinct from `scheduled` which is the GTFS local "HH:MM:SS" for display. */
+  utcAnchor: string | null;
   position: LatLng | null;
 };
 
@@ -45,11 +49,10 @@ const stopPosition = (stop: Stop | undefined): LatLng | null =>
   stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
+// Calls /api/ptv/run which resolves the GTFS→PTV bridge server-side.
 function useRunPattern(
-  route: string | undefined,
-  headsign: string | undefined,
+  tripId: string | null | undefined,
   startDate: string | null | undefined,
-  startTime: string | null | undefined,
   vehicleId: string | null | undefined,
 ) {
   const [pattern, setPattern] = React.useState<RunPattern | null>(null);
@@ -58,31 +61,33 @@ function useRunPattern(
   React.useEffect(() => {
     // No live run (e.g. a plain route selection) → drop any previous tram's
     // pattern so the timeline falls back to the route's stop list.
-    if (!route || !startDate || !startTime) {
+    if (!tripId || !startDate) {
       queueMicrotask(() => {
         setPattern(null);
         setLoading(false);
       });
       return;
     }
+    // Capture narrowed strings before the async closure (TS can't narrow across async boundary).
+    const tid = tripId;
+    const date = startDate;
     let cancelled = false;
     const load = async (initial: boolean) => {
-      if (initial) setPattern(null); // clear the previous tram's timeline
-      setLoading(true);
+      // Only show the loading state on first fetch — background refreshes
+      // update silently so the stop list stays mounted and scroll is preserved.
+      if (initial) {
+        setPattern(null);
+        setLoading(true);
+      }
       try {
-        const q = new URLSearchParams({
-          route,
-          headsign: headsign ?? "",
-          start_date: startDate,
-          start_time: startTime,
-        });
-        const res = await fetch(`/api/run-pattern?${q}`);
+        const q = new URLSearchParams({ trip_id: tid, date });
+        const res = await fetch(`/api/ptv/run?${q}`);
         const data = await res.json();
         if (!cancelled) setPattern(data.pattern ?? null);
       } catch {
         if (!cancelled) setPattern(null);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (initial && !cancelled) setLoading(false);
       }
     };
     // queueMicrotask keeps the setState calls out of the synchronous effect body.
@@ -93,14 +98,10 @@ function useRunPattern(
       clearInterval(id);
     };
     // vehicleId changes when a different tram is picked (same route/time reuse).
-  }, [route, headsign, startDate, startTime, vehicleId]);
+  }, [tripId, startDate, vehicleId]);
 
   return { pattern, loading };
 }
-
-// Travelled portion of the route is drawn in grey, matching the greyed-out
-// stop names — colour is reserved for where the tram still has to go.
-const PASSED = "#71717a"; // zinc-500
 
 function StopRow({
   stop,
@@ -109,7 +110,7 @@ function StopRow({
   current,
   first,
   last,
-  onSelect,
+  onSelect: onClick,
   rowRef,
 }: {
   stop: TimelineStop;
@@ -121,47 +122,44 @@ function StopRow({
   onSelect: () => void;
   rowRef?: React.Ref<HTMLLIElement>;
 }) {
-  const scheduled = fmtTime(stop.scheduled);
-  const estimated = fmtTime(stop.estimated);
-  const delayed = estimated && estimated !== scheduled;
+  const { estimated, scheduled } = stop;
+  const estimatedTime = parseDateTime(undefined, estimated);
+  const scheduledTime = parseDateTime(undefined, scheduled);
+  const isDelayed = estimatedTime && estimatedTime !== scheduledTime;
 
   // The segment above the dot is travelled once the tram is at/past this stop;
   // the segment below is travelled only once this stop itself is behind it.
-  const aboveColor = passed || current ? PASSED : color;
-  const belowColor = passed ? PASSED : color;
-  const dotColor = passed ? PASSED : color;
+  const lineColor = passed ? PASSED_STOP_COLOR : color;
 
   return (
     <li
-      ref={rowRef}
-      role="button"
-      tabIndex={0}
-      onClick={onSelect}
+      className="flex cursor-pointer items-stretch gap-2 rounded hover:bg-hover focus:bg-focus px-2"
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onSelect();
+          onClick();
         }
       }}
-      className="flex cursor-pointer items-stretch gap-2 rounded hover:bg-white/5 focus:bg-white/5 focus:outline-none"
+      onClick={onClick}
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
     >
-      {/* rail: the route line with a rounded stop dot centred on it — white
-          fill, route-colour outline, matching the map. Current stop is filled
-          with the route colour. Full dot sits inside the rail (not clipped).
-          Line is split above/below the dot so the first/last stops don't draw
-          a dangling segment past the ends of the run. */}
-      <div className="relative flex w-3 flex-none justify-center">
+      <div className="relative flex flex-none justify-center">
         {!first && (
-          <span className="absolute left-1/2 top-0 h-3 w-1 -translate-x-1/2" style={{ backgroundColor: aboveColor }} />
+          <span
+            className="absolute left-1/2 top-0 h-3 w-1 -translate-x-1/2"
+            style={{ backgroundColor: current ? PASSED_STOP_COLOR : lineColor }}
+          />
         )}
         {!last && (
           <span
             className="absolute bottom-0 left-1/2 top-3 w-1 -translate-x-1/2"
-            style={{ backgroundColor: belowColor }}
+            style={{ backgroundColor: lineColor }}
           />
         )}
         <span
-          style={{ borderColor: dotColor, backgroundColor: current ? dotColor : COLORS.white }}
+          style={{ borderColor: lineColor, backgroundColor: COLORS.white }}
           className="relative mt-1.5 h-3 w-3 rounded-full border-2"
         />
       </div>
@@ -173,11 +171,15 @@ function StopRow({
         >
           {stop.name}
         </span>
-        {scheduled && (
+        {scheduledTime && (
           <span className="shrink-0 text-right text-[11px] tabular-nums">
-            {delayed && <span className="mr-1 text-emerald-300">{estimated}</span>}
-            <span className={delayed ? "text-zinc-500 line-through" : passed ? "text-zinc-500" : "text-zinc-400"}>
-              {scheduled}
+            {isDelayed && (
+              <span className="mr-1 text-emerald-300">
+                {estimatedTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
+              </span>
+            )}
+            <span className={isDelayed ? "text-zinc-500 line-through" : passed ? "text-zinc-500" : "text-zinc-400"}>
+              {scheduledTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
             </span>
           </span>
         )}
@@ -186,21 +188,17 @@ function StopRow({
   );
 }
 
-function StopTimeline({
+const StopTimeline = React.memo(function StopTimeline({
   stops,
   hasTimes,
-  destination,
   loading,
-  emptyMessage,
   focusKey,
   color,
   onFocus,
 }: {
   stops: TimelineStop[];
   hasTimes: boolean; // true for a live run (times + progress), false for a route
-  destination: string;
   loading: boolean;
-  emptyMessage: string;
   focusKey: string; // changes when the selection changes → re-scroll to current
   color: string;
   onFocus: (position: LatLng) => void;
@@ -216,67 +214,106 @@ function StopTimeline({
     return () => clearInterval(id);
   }, []);
 
-  // First stop whose (estimated ?? scheduled) time is still ahead = where the
-  // tram is heading; everything before it has been passed. Only meaningful for
-  // a live run; a plain route has no "current" stop.
+  // Stop closest to the current time = where the tram is right now.
+  // Uses minimum |time - now| so: past-all → last stop, future-all → first
+  // stop, in-between → whichever end of the current segment is nearer.
   const currentIndex = React.useMemo(() => {
-    if (!hasTimes) return -1;
-    return stops.findIndex((s) => {
-      const t = s.estimated ?? s.scheduled;
-      return t ? new Date(t).getTime() >= now : false;
-    });
+    if (!hasTimes || stops.length === 0) return -1;
+    let best = -1;
+    let bestDiff = Infinity;
+    for (let i = 0; i < stops.length; i++) {
+      const t = stops[i].estimated ?? stops[i].utcAnchor;
+      if (!t) continue;
+      const diff = Math.abs(new Date(t).getTime() - now);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = i;
+      }
+    }
+    return best;
   }, [stops, hasTimes, now]);
 
-  // Bring the current stop into view when the selection changes.
-  React.useEffect(() => {
-    currentRef.current?.scrollIntoView({ block: "center" });
-  }, [focusKey]);
-
-  if (stops.length === 0) {
-    return (
-      <p className="border-t border-white/10 pt-2 text-xs text-zinc-500">
-        {loading ? "Loading stops…" : emptyMessage}
-      </p>
-    );
-  }
+  // Scroll the current stop into view synchronously on the first render after
+  // data lands for this focusKey, before the browser paints (no visible jump).
+  // Runs unconditionally (Rules of Hooks); the guard inside handles skipping.
+  const lastScrolledKey = React.useRef<string | null>(null);
+  const lastScrolledList = React.useRef<HTMLOListElement | null>(null);
+  // No dependency array — runs after every render. Guards handle the logic:
+  // 1. skip until there is a valid current stop
+  // 2. skip if both focusKey AND the <ol> element are unchanged — this
+  //    deliberately re-scrolls when the <ol> is a new DOM node (StrictMode
+  //    double-invoke, or re-mount after a deselect) even if focusKey is the
+  //    same, because the new element starts at scrollTop = 0.
+  // 3. skip (without committing) while the refs aren't in the DOM yet so the
+  //    next render automatically retries.
+  React.useLayoutEffect(() => {
+    if (currentIndex < 0) return;
+    const list = listRef.current;
+    const el = currentRef.current;
+    if (!list || !el) return;
+    if (focusKey === lastScrolledKey.current && list === lastScrolledList.current) return;
+    lastScrolledKey.current = focusKey;
+    lastScrolledList.current = list;
+    el.scrollIntoView({ block: "center" });
+  });
 
   return (
-    <div className="border-t border-white/10 pt-2">
-      <div className="mb-1 flex items-center justify-between">
-        <p className="text-[10px] font-medium uppercase tracking-wide text-zinc-500">Stops → {destination}</p>
-        {hasTimes && (
-          <span className="text-[10px] text-zinc-500 tabular-nums">
-            sched <span className="text-emerald-300">· live</span>
-          </span>
-        )}
-      </div>
-      {/* the route line lives inside each row's rail, so nothing is clipped */}
-      <ol ref={listRef} className="relative max-h-[45vh] overflow-y-auto pr-1">
-        {stops.map((s, i) => (
-          <StopRow
-            key={s.key}
-            stop={s}
-            color={color}
-            passed={hasTimes && (currentIndex === -1 || i < currentIndex)}
-            current={hasTimes && i === currentIndex}
-            first={i === 0}
-            last={i === stops.length - 1}
-            onSelect={() => s.position && onFocus(s.position)}
-            rowRef={hasTimes && i === currentIndex ? currentRef : undefined}
-          />
-        ))}
-      </ol>
+    <div className="flex h-42 justify-center">
+      {loading ? (
+        <Loader2 className="animate-spin text-ptv-light-warm-grey" />
+      ) : (
+        <ol ref={listRef} className="relative max-h-42 w-full overflow-y-auto pr-1">
+          {stops.map((s, i) => (
+            <StopRow
+              key={s.key}
+              stop={s}
+              color={color}
+              passed={hasTimes && (currentIndex === -1 || i < currentIndex)}
+              current={hasTimes && i === currentIndex}
+              first={i === 0}
+              last={i === stops.length - 1}
+              onSelect={() => s.position && onFocus(s.position)}
+              rowRef={hasTimes && i === currentIndex ? currentRef : undefined}
+            />
+          ))}
+        </ol>
+      )}
     </div>
   );
-}
+});
 
-export function Information() {
-  const { map, routeMap, stopMap, selected, setSelected, variantKinds, stopIdsByShape } =
-    React.useContext(MapContext);
-  const { trip, vehicleId, startTime, startDate } = selected;
+export function Information({ selected }: { selected: Selected }) {
+  const { map, routeMap, stopMap, tripMap, setSelected, variantKinds, stopIdsByShape } = React.useContext(MapContext);
+  const { stop, trip, vehicle } = selected;
+  const routeId = trip?.route_id || vehicle?.trip?.routeId;
+  const route = routeId && routeMap?.get(routeId);
+  const { route_long_name } = route || {};
 
-  const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
-  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([trip?.route_id]);
+  const tripId = trip?.trip_id || vehicle?.trip?.tripId;
+
+  const { direction_id, shape_id, trip_headsign } = trip || tripMap?.get(tripId || "") || {};
+  const iconSuffix = shape_id ? variantSuffix(variantKinds.get(shape_id)) : "";
+
+  const { position, timestamp } = vehicle || {};
+  const { startDate, startTime } = vehicle?.trip || {};
+
+  const startDateTime = React.useMemo(() => {
+    if (!startDate || !startTime) return null;
+    return parseDateTime(startDate, startTime);
+  }, [startDate, startTime]);
+  const vehicleId = vehicle?.vehicle?.id || "";
+  const { accessible, airConditioned, image, label } = getVehicleFleet(vehicleId) || {};
+
+  const latLng = React.useMemo(() => {
+    if (!stop && !position) return null;
+
+    return {
+      lat: stop?.stop_lat ?? position?.latitude ?? 0,
+      lng: stop?.stop_lon ?? position?.longitude ?? 0,
+    };
+  }, [stop, position]);
+
+  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([vehicleId]);
   // Its own overflow state (reset when the headsign changes) so the destination
   // marquee-scrolls independently of the route long name below it.
   const {
@@ -284,129 +321,245 @@ export function Information() {
     overflowing: headsignOverflowing,
     animationKey: headsignKey,
   } = useIsOverflowing<HTMLSpanElement>([trip?.trip_headsign]);
-  const { pattern, loading } = useRunPattern(
-    route?.route_short_name,
-    trip?.trip_headsign,
-    startDate,
-    startTime,
-    vehicleId,
-  );
 
-  // Centre the map on a stop, zooming in enough that its marker renders.
-  const focusPosition = React.useCallback(
-    (position: LatLng) => {
+  const focusPosition = () => {
+    if (!map) return;
+    if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
+
+    if (!latLng) return;
+    map.panTo([latLng.lng, latLng.lat]);
+  };
+
+  const onFocusStop = React.useCallback(
+    ({ lat, lng }: LatLng) => {
       if (!map) return;
       if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
-      map.panTo([position.lng, position.lat]);
+      map.panTo([lng, lat]);
     },
     [map],
   );
 
-  // The stops to show: a live run's pattern (with times) when a tram is
-  // selected, otherwise the selected route's ordered stops (no times). Each
-  // stop resolves to a GTFS position so clicking it can focus the map.
-  const ttToGtfs = React.useMemo(() => buildTimetableToGtfs(stopMap), [stopMap]);
-  const timeline = React.useMemo(() => {
-    if (pattern) {
-      return {
-        hasTimes: true,
-        destination: pattern.destination,
-        focusKey: pattern.runRef,
-        emptyMessage: "Live stop times unavailable for this run.",
-        stops: pattern.stops
-          .filter((s) => ttToGtfs.has(s.stopId))
-          .map<TimelineStop>((s) => {
-            const gtfsId = ttToGtfs.get(s.stopId);
-            return {
-              key: String(s.sequence),
-              name: s.stopName,
-              scheduled: s.scheduled,
-              estimated: s.estimated,
-              position: stopPosition(gtfsId ? stopMap?.get(gtfsId) : undefined),
-            };
-          }),
-      };
+  // Fetch GTFS scheduled stops for the selected trip on demand.
+  const [gtfsData, setGtfsData] = React.useState<StopTime[] | null>(null);
+  const [gtfsLoading, setGtfsLoading] = React.useState(false);
+  React.useEffect(() => {
+    if (!tripId) {
+      setGtfsData(null);
+      return;
     }
-    const ordered = stopIdsByShape?.get(trip?.shape_id ?? "") ?? [];
-    return {
-      hasTimes: false,
-      destination: trip?.trip_headsign ?? "",
-      focusKey: trip?.shape_id ?? "",
-      emptyMessage: "No stops for this route.",
-      stops: ordered.map<TimelineStop>((id, i) => {
-        const gtfsStop = stopMap?.get(id);
-        return {
-          key: `${id}:${i}`,
-          name: gtfsStop?.stop_name ?? id,
-          scheduled: null,
-          estimated: null,
-          position: stopPosition(gtfsStop),
-        };
-      }),
+    let cancelled = false;
+    setGtfsLoading(true);
+    getStopTimesForTrip(tripId)
+      .then((d) => {
+        if (!cancelled) {
+          setGtfsData(d);
+          setGtfsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGtfsData(null);
+          setGtfsLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [pattern, trip, ttToGtfs, stopMap, stopIdsByShape]);
+  }, [tripId]);
 
-  const stopsLoading = startTime && startDate ? loading : !stopIdsByShape || !stopMap;
+  // Live run pattern (trams only — needs a trip_id and service date).
+  const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null);
 
-  if (!map || !routeMap || !trip || !route) return null;
+  // PTV stops sorted by departure sequence, used for the estimated-time overlay.
+  const ptvSorted = React.useMemo(() => [...(pattern?.stops ?? [])].sort((a, b) => a.sequence - b.sequence), [pattern]);
 
-  const { trip_headsign } = trip;
-  const { route_long_name } = route;
-  const { polylineColor } = getRouteColors(route);
-  const iconSuffix = variantSuffix(trip.shape_id ? variantKinds.get(trip.shape_id) : undefined);
-  const { image, label: label, accessible, airConditioned } = getVehicleFleet(vehicleId || "") || {};
+  // Merged timeline: GTFS stops as the base (with map positions and local
+  // scheduled times), overlaid with PTV real-time estimates by stop index.
+  // Falls back to PTV-only if GTFS stop-times haven't loaded yet.
+  const destination = trip_headsign ?? "";
+  const timelineStops: TimelineStop[] = React.useMemo(() => {
+    const gtfsSorted = [...(gtfsData ?? [])].sort((a, b) => a.stop_sequence - b.stop_sequence);
+    if (gtfsSorted.length === 0) {
+      // GTFS not loaded yet — show PTV-only stops so something appears immediately.
+      return ptvSorted.map(
+        (ps, i): TimelineStop => ({
+          key: `ptv-${i}`,
+          name: ps.stopName,
+          scheduled: ps.scheduled,
+          estimated: ps.estimated,
+          utcAnchor: ps.scheduled,
+          position: null,
+        }),
+      );
+    }
+    return gtfsSorted.map((st, i): TimelineStop => {
+      const s = stopMap?.get(st.stop_id ?? "");
+      const ptv = ptvSorted[i];
+      return {
+        key: `${st.stop_id}-${st.stop_sequence}`,
+        name: s?.stop_name ?? st.stop_id ?? "",
+        scheduled: st.departure_time ?? st.arrival_time ?? null,
+        estimated: ptv?.estimated ?? null,
+        utcAnchor: ptv?.scheduled ?? null,
+        position: stopPosition(s),
+      };
+    });
+  }, [gtfsData, ptvSorted, stopMap]);
 
-  const clear = () => setSelected({ trip: null });
+  // hasTimes drives progress tracking (passed/current stop highlight).
+  // Requires ISO UTC times, which only PTV estimates provide — GTFS scheduled
+  // times are local "HH:MM:SS" strings and can't be compared to Date.now().
+  const hasTimes = ptvSorted.length > 0;
+  const timelineLoading = patternLoading || gtfsLoading;
 
   return (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-4">
-      <div className="flex items-center gap-2">
-        <Icon route={route} size="lg" suffix={iconSuffix} />
-        <div className="min-w-0 flex-1">
-          <span
-            ref={headsignRef}
-            className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-md font-semibold"
-          >
-            <span key={headsignKey} className={`marquee${headsignOverflowing ? " animate-auto" : ""}`}>
-              {trip_headsign}
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-2">
+      <div
+        className="flex flex-col gap-2 p-2"
+        style={{
+          paddingBottom: tripId ? 0 : undefined,
+        }}
+      >
+        <div className="flex items-center gap-2">
+          {route && <Icon route={route} size="lg" suffix={iconSuffix} />}
+          <div className="min-w-0 flex-1">
+            <span
+              ref={headsignRef}
+              className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-md font-semibold"
+            >
+              <span key={headsignKey} className={`marquee${headsignOverflowing ? " animate-auto" : ""}`}>
+                {trip_headsign}
+              </span>
             </span>
-          </span>
-          <span
-            ref={ref}
-            className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-zinc-300"
-          >
-            <span key={animationKey} className={`marquee${overflowing ? " animate-auto" : ""}`}>
-              {route_long_name}
+            <span
+              ref={ref}
+              className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-ptv-light-warm-grey"
+            >
+              <span key={animationKey} className={`marquee${overflowing ? " animate-auto" : ""}`}>
+                {route_long_name}
+              </span>
             </span>
-          </span>
+          </div>
+          {latLng && (
+            <button className="focus:bg-focus hover:bg-hover rounded p-1" onClick={focusPosition}>
+              <Focus />
+            </button>
+          )}
         </div>
-        <IconButton onClick={clear} label="Clear selection">
-          ✕
-        </IconButton>
-      </div>
-      <div className="flex items-center gap-2 text-xs">
-        <span>{trip.direction_id === Direction.Inbound ? "Inbound" : "Outbound"}</span>
-        {vehicleId && <span className="text-zinc-400">Tram {vehicleId}</span>}
-        {label && <span className="text-zinc-400">{label}</span>}
-        {accessible && <Accessibility className="size-4" />}
-        {airConditioned && <ThermometerSnowflake className="size-4" />}
-      </div>
-      {image && (
-        <div className="flex w-fit items-center justify-center">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`/trams/${image}.png`} alt={label} className="block h-8" />
+        <div className="flex items-center gap-2 text-xs flex-wrap">
+          {direction_id != null && (
+            <div className="flex items-center gap-1">
+              <Signpost className="size-4" />
+              {directionLabels[direction_id]}
+            </div>
+          )}
+          {vehicleId && (
+            <div className="flex items-center gap-1">
+              <IdCard className="size-4" />
+              Tram {vehicleId}
+            </div>
+          )}
+          {label && (
+            <div className="flex items-center gap-1">
+              <Shapes className="size-4" />
+              {label}
+            </div>
+          )}
+          {accessible && <Accessibility className="size-4" />}
+          {airConditioned && <ThermometerSnowflake className="size-4" />}
+          {startDateTime && (
+            <>
+              <div className="flex items-center gap-1">
+                <Calendar1 className="size-4" />
+                {startDateTime.toLocaleDateString()}
+              </div>
+              <div className="flex items-center gap-1">
+                <Clock1 className="size-4" />
+                {startDateTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
+              </div>
+            </>
+          )}
+          <LastUpdated timestamp={timestamp} />
         </div>
+        {image && (
+          <div className="flex w-fit items-center justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`/trams/${image}.png`} alt={label} className="block h-8" />
+          </div>
+        )}
+      </div>
+      {tripId && (
+        <StopTimeline
+          stops={timelineStops}
+          hasTimes={hasTimes}
+          loading={timelineLoading}
+          focusKey={tripId}
+          color={route ? `#${route.route_color || "fff"}` : "#fff"}
+          onFocus={onFocusStop}
+        />
       )}
-      <StopTimeline
-        stops={timeline.stops}
-        hasTimes={timeline.hasTimes}
-        destination={timeline.destination}
-        loading={stopsLoading}
-        emptyMessage={timeline.emptyMessage}
-        focusKey={timeline.focusKey}
-        color={polylineColor}
-        onFocus={focusPosition}
-      />
     </Panel>
   );
+}
+
+function LastUpdated({ timestamp }: { timestamp: unknown }) {
+  const [now, setNow] = React.useState(Date.now);
+  const tsNum = num(timestamp);
+  React.useEffect(() => {
+    if (timestamp == null || tsNum === 0) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [timestamp, tsNum]);
+  if (timestamp == null || tsNum === 0) return null;
+  const elapsed = Math.floor(now / 1000 - tsNum);
+  if (elapsed <= 0) return null;
+  return (
+    <div className="flex items-center gap-1">
+      <CalendarArrowUp className="size-4" />
+      {`${Math.floor(elapsed / 60)}m ${elapsed % 60}s`}
+    </div>
+  );
+}
+
+const directionLabels: Record<Direction, string> = {
+  [Direction.Inbound]: "Inbound",
+  [Direction.Outbound]: "Outbound",
+};
+
+function parseDateTime(date?: string | null, time?: string | null): Date | null {
+  if (!date && !time) return null;
+
+  let year = 1970;
+  let month = 0;
+  let day = 1;
+
+  if (date) {
+    year = Number(date.slice(0, 4)) || year;
+    month = (Number(date.slice(4, 6)) || 1) - 1;
+    day = Number(date.slice(6, 8)) || day;
+  }
+
+  let hours = 0;
+  let minutes = 0;
+  let seconds = 0;
+
+  if (time) {
+    const [hStr = "0", mStr = "0", sStr = "0"] = time.split(":");
+
+    const rawHours = Number(hStr) || 0;
+    const extraDays = Math.floor(rawHours / 24);
+
+    hours = rawHours % 24;
+    minutes = Number(mStr) || 0;
+    seconds = Number(sStr) || 0;
+
+    const result = new Date(year, month, day, hours, minutes, seconds);
+    result.setDate(result.getDate() + extraDays);
+
+    return result;
+  }
+
+  return new Date(year, month, day, 0, 0, 0);
 }

@@ -1,4 +1,4 @@
-import { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, StopTime, Trip } from "@/types";
+import { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, StopTime, Trip } from "@/types/gtfs";
 import { Filename } from "./parser";
 import { validateAgency } from "./validators/agency";
 import { validateCalendar } from "./validators/calendar";
@@ -7,8 +7,8 @@ import { validateLevels } from "./validators/levels";
 import { validatePathways } from "./validators/pathways";
 import { validateRoutes } from "./validators/routes";
 import { validateShapes } from "./validators/shapes";
-import { validateStops } from "./validators/stops";
 import { validateStopTimes } from "./validators/stop-times";
+import { validateStops } from "./validators/stops";
 import { validateTrips } from "./validators/trips";
 
 // ─── Dispatcher ───────────────────────────────────────────────────────────────
