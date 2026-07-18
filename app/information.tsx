@@ -22,7 +22,7 @@ import { getVehicleFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext, Selected } from "./maps";
 import { Icon } from "./route-icon";
-import { getStopTimesForTrip, num } from "./util";
+import { getStopTimesForTrip, num, RouteType } from "./util";
 
 // Zoom to at least this level when focusing a stop, so its marker is visible
 // (the Stops layer only renders at/above its own minimum zoom).
@@ -292,7 +292,10 @@ export function Information({ selected }: { selected: Selected }) {
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;
 
   const { direction_id, shape_id, trip_headsign } = trip || tripMap?.get(tripId || "") || {};
-  const iconSuffix = shape_id ? variantSuffix(variantKinds.get(shape_id)) : "";
+  const iconSuffix = shape_id ? variantSuffix(
+    variantKinds.get(shape_id),
+    route && typeof route === "object" ? route.route_type : RouteType.Bus,
+  ) : "";
 
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
@@ -456,7 +459,7 @@ export function Information({ selected }: { selected: Selected }) {
           {vehicleId && (
             <div className="flex items-center gap-1">
               <IdCard className="size-4" />
-              Tram {vehicleId}
+              {vehicleId}
             </div>
           )}
           {label && (

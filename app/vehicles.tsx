@@ -51,19 +51,21 @@ function warnUnknownRoute(vehicle: transit_realtime.IVehiclePosition) {
   const key = vehicle.trip?.routeId ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
   if (warnedRoutes.has(key)) return;
   warnedRoutes.add(key);
-  console.warn("[vehicles] live tram with no matching GTFS route — rendering with fallback.", {
+  console.warn("[vehicles] live vehicle with no matching GTFS route — rendering with fallback.", {
     route_id: vehicle.trip?.routeId ?? null,
-    route_number: routeNumber(vehicle.trip?.routeId ?? undefined),
     trip_id: vehicle.trip?.tripId ?? null,
     vehicle: vehicle.vehicle?.id ?? null,
   });
 }
 
-function fallbackRoute(vehicle: transit_realtime.IVehiclePosition): Route {
+function fallbackRoute(vehicle: transit_realtime.IVehiclePosition, routeMap: Map<string, Route>): Route {
+  const routeId = vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`;
+  // Try direct routeMap lookup in case tripMap missed it (different ID format).
+  const known = routeMap.get(routeId);
   return {
-    route_id: (vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`) as RouteId,
-    route_short_name: routeNumber(vehicle.trip?.routeId ?? undefined),
-    route_type: RouteType.Tram,
+    route_id: routeId as RouteId,
+    route_short_name: known?.route_short_name ?? routeNumber(vehicle.trip?.routeId ?? undefined),
+    route_type: known?.route_type ?? RouteType.Bus,
     route_color: COLORS.unknownRoute,
     route_text_color: COLORS.white,
   };
@@ -94,11 +96,11 @@ export function Vehicles({
         if (!map || !routeMap || !shapesMap || !tripMap) return null;
         const matched = resolveRoute(vehicle, routeMap, tripMap);
         if (!matched && vehicle.position) warnUnknownRoute(vehicle);
-        const route = matched ?? fallbackRoute(vehicle);
+        const route = matched ?? fallbackRoute(vehicle, routeMap);
         const { polylineColor } = getRouteColors(route);
         const heading = resolveHeading(vehicle, tripMap, shapesMap);
         const shapeId = vehicle.trip?.tripId ? tripMap.get(vehicle.trip.tripId)?.shape_id : undefined;
-        const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined);
+        const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         return (
           <Marker
             key={vehicleId}

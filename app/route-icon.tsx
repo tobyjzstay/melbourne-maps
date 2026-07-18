@@ -43,11 +43,11 @@ export function Icon({
   const { route_short_name = "" } = route;
   const { id } = vehicle || {};
 
-  let displayName = route_short_name;
+  let displayName = getRouteCode(route) + suffix;
   if (vehicle) {
     if (DISPLAY_ID) displayName = id || "N/A";
     else if (DISPLAY_LABEL) displayName = getVehicleFleet(id || "")?.label || vehicle?.label || "N/A";
-  } else displayName = getRouteCode(route) + suffix;
+  }
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
 

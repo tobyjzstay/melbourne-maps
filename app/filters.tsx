@@ -160,7 +160,7 @@ function RouteRow({
   // Order variants by the icon text (route number + d/a suffix), then by the
   // long name when those match.
   const iconText = (v: RouteVariant) =>
-    `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined)}`;
+    `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type)}`;
   // Within a suffix tier, the most-served geometry (the standard full route)
   // sorts first, so a short-working tail never leads its direction.
   const byIcon = (a: RouteVariant, b: RouteVariant) =>
@@ -222,7 +222,7 @@ function RouteRow({
                     key={i}
                     route={route}
                     variant={variant}
-                    suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined)}
+                    suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined, route.route_type)}
                     activeShapeIds={activeShapeIds}
                     liveShapeIds={liveShapeIds}
                     onSelect={() => onSelectVariant(variant)}

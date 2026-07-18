@@ -9,7 +9,7 @@ import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { MODES } from "./lib/modes";
-import { buildVariantKinds, VariantKind, variantSuffix } from "./lib/variants";
+import { buildVariantKinds, VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
@@ -103,7 +103,8 @@ function buildRoutesGeoJSON(
     seen.add(shapes);
 
     const { polylineColor } = getRouteColors(route);
-    const isMain = variantSuffix(variantKinds.get(shapeId)) === "";
+    const kind = variantKinds.get(shapeId);
+    const isMain = !kind || kind === "main";
 
     const coords = shapes
       .slice()

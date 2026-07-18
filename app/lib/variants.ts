@@ -1,6 +1,7 @@
 import { Direction } from "@/types/gtfs";
 import { Shape } from "@/types/gtfs/shape";
 import { Trip } from "@/types/gtfs/trip";
+import { RouteType } from "@/types/gtfs/route";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
 // of re-issuing identical shapes under new shape_ids each service period
@@ -28,8 +29,10 @@ export function shapeFingerprint(coords: Shape[]): string {
 //  other = any other variant ("a")
 export type VariantKind = "main" | "depot" | "other";
 
-/** Suffix appended to a route number for a variant of the given kind. */
-export function variantSuffix(kind: VariantKind | undefined): string {
+/** Suffix appended to a route number for a variant of the given kind.
+ *  Only trams use a/d suffixes; all other modes return "". */
+export function variantSuffix(kind: VariantKind | undefined, routeType: number): string {
+  if (routeType !== RouteType.Tram) return "";
   return kind === "depot" ? "d" : kind === "other" ? "a" : "";
 }
 
