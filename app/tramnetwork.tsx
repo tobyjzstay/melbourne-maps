@@ -50,8 +50,8 @@ function buildNetworkGeoJSON(
 }
 
 export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
-  const { map, shapesMap, tripMap, routeMap, networkModes } = React.useContext(MapContext);
-  const active = networkModes.has(feed);
+  const { map, shapesMap, tripMap, routeMap, networkModes, enabledModes } = React.useContext(MapContext);
+  const active = networkModes.has(feed) && enabledModes.has(feed);
   const builtRef = React.useRef(false);
   const source = `network-${feed}`;
   const layer = `network-${feed}-line`;

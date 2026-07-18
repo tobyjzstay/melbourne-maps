@@ -22,6 +22,7 @@ import {
   getShapeStopsMap,
   getStopMap,
   getTripMap,
+  RouteType,
   shapeBounds,
 } from "./util";
 import { Vehicles } from "./vehicles";
@@ -136,7 +137,9 @@ function Maps() {
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
+  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
+    new Set([String(RouteType.Bus), String(RouteType.RegionalBus), String(RouteType.RegionalCoach)]),
+  );
   const [enabledModes, setEnabledModes] = React.useState<Set<string>>(() => new Set(MODES.map((m) => m.feed)));
 
   // Initialise MapLibre once the container div is mounted.

@@ -18,7 +18,7 @@ import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
-import { getVehicleFleet } from "./lib/fleet";
+import { getTramFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext, Selected } from "./maps";
 import { Icon } from "./route-icon";
@@ -305,7 +305,7 @@ export function Information({ selected }: { selected: Selected }) {
     return parseDateTime(startDate, startTime);
   }, [startDate, startTime]);
   const vehicleId = vehicle?.vehicle?.id || "";
-  const { accessible, airConditioned, image, label } = getVehicleFleet(vehicleId) || {};
+  const { accessible, airConditioned, image, label } = getTramFleet(vehicleId) || {};
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;

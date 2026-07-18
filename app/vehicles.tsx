@@ -8,11 +8,14 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "./constants";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
+import { MODES } from "./lib/modes";
 import { routeNumber } from "./lib/routes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
 import { getRouteColors, getZIndex, RouteType, shapeBounds, ZIndexLayer } from "./util";
+
+const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 
 // The GTFS-R feed carries no bearing, so infer heading from route geometry:
 // project the live position onto the trip's shape and read off the tangent.
@@ -90,6 +93,8 @@ export function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
+  const { networkModes, enabledModes } = React.useContext(MapContext);
+
   return (
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
@@ -97,14 +102,18 @@ export function Vehicles({
         const matched = resolveRoute(vehicle, routeMap, tripMap);
         if (!matched && vehicle.position) warnUnknownRoute(vehicle);
         const route = matched ?? fallbackRoute(vehicle, routeMap);
-        const { polylineColor } = getRouteColors(route);
         const heading = resolveHeading(vehicle, tripMap, shapesMap);
         const shapeId = vehicle.trip?.tripId ? tripMap.get(vehicle.trip.tripId)?.shape_id : undefined;
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
+        if (!enabledModes.has(String(route.route_type))) return null;
+        const networkColor = networkModes.has(String(route.route_type))
+          ? MODE_COLORS.get(String(route.route_type))
+          : undefined;
         return (
           <Marker
             key={vehicleId}
             heading={heading}
+            networkColor={networkColor}
             suffix={suffix}
             onClick={() => {
               const tripId = vehicle.trip?.tripId;
@@ -134,6 +143,7 @@ function Marker({
   visible,
   heading,
   suffix,
+  networkColor,
 }: {
   onClick: () => void;
   route: Route;
@@ -141,6 +151,7 @@ function Marker({
   visible: boolean;
   heading: number | null;
   suffix: string;
+  networkColor?: string;
 }) {
   const { map } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
@@ -150,11 +161,23 @@ function Marker({
     onClickRef.current = onClick;
   }, [onClick]);
 
+  // Remove the MapLibre marker from the map when this component unmounts
+  // (mode disabled, or vehicle dropped from feed).
+  React.useEffect(() => {
+    return () => {
+      markerRef.current?.remove();
+      markerRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
   const { latitude, longitude } = position || {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
-  const { polylineColor } = getRouteColors(route);
+  const { polylineColor, textColor } = getRouteColors(route);
+  const effectiveColor = networkColor ?? polylineColor;
+  const effectiveTextColor = networkColor ? COLORS.white : textColor;
 
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
@@ -179,7 +202,8 @@ function Marker({
     markerContent.style.filter = stale ? "grayscale(100%)" : "none";
     markerContent.style.zIndex = String(zIndex);
 
-    renderBearingArrow(markerContent, heading, polylineColor);
+    renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
+    renderBearingArrow(markerContent, heading, effectiveColor);
 
     if (!markerRef.current) {
       markerRef.current = new maplibregl.Marker({ element: markerContent }).setLngLat([longitude, latitude]).addTo(map);
@@ -193,7 +217,7 @@ function Marker({
 
     markersMap.current.set(vehicleId, [markerRef.current]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heading, latitude, longitude, map, markersMap, onClick, timestamp, vehicleId, visible]);
+  }, [effectiveColor, effectiveTextColor, heading, latitude, longitude, map, markersMap, onClick, timestamp, vehicleId, visible]);
 
   return null;
 }
@@ -255,6 +279,15 @@ function easeInOutQuad(t: number) {
   return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
 }
 
+// ─── Marker color override ────────────────────────────────────────────────
+
+function renderMarkerColor(markerContent: HTMLElement, bgColor: string, fgColor: string) {
+  const iconEl = markerContent.firstElementChild as HTMLElement | null;
+  if (!iconEl) return;
+  iconEl.style.backgroundColor = bgColor;
+  iconEl.style.color = fgColor;
+}
+
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────
 
 const ARROW_PAD = -0.1;
@@ -299,6 +332,9 @@ function renderBearingArrow(markerContent: HTMLElement, heading: number | null, 
     const iconEl = (markerContent.firstElementChild as HTMLElement | null) ?? markerContent;
     iconEl.appendChild(el);
   }
+  const polygon = el.querySelector("polygon");
+  if (polygon) polygon.setAttribute("fill", color);
+
   const cardinal = toCardinal(heading);
   const { x, y } = arrowOffset(cardinal);
   el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;

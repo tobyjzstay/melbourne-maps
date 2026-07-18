@@ -13,7 +13,13 @@ import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext } from "./maps";
 import { Icon } from "./route-icon";
-import { shapeBounds } from "./util";
+import { RouteType, shapeBounds } from "./util";
+
+const NO_NETWORK_FEEDS = new Set([
+  String(RouteType.Rail),
+  String(RouteType.RegionalCoach),
+  String(RouteType.LongDistanceRail),
+]);
 
 type RouteVariant = {
   direction: Direction;
@@ -483,7 +489,7 @@ export function Filters() {
               indeterminate={enabled && someShown && !allShown}
               onToggleAll={() => toggleEnabledMode(mode.feed, modeRoutes)}
               networkActive={networkModes.has(mode.feed)}
-              onToggleNetwork={() => toggleNetwork(mode.feed)}
+              onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >

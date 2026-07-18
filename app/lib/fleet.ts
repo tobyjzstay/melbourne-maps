@@ -4,7 +4,7 @@ export type TramClass = { label: string; image?: string; accessible?: boolean; a
  * @see {@link https://yarratrams.com.au/our-fleet-today|Yarra Trams}
  * @see {@link https://vicsig.net/index.php?page=trams&section=rollingstock|Vicsig }
  */
-export function getVehicleFleet(vehicleId: string): TramClass | null {
+export function getTramFleet(vehicleId: string): TramClass | null {
   const n = parseInt(vehicleId, 10);
   if (Number.isNaN(n)) return null;
 

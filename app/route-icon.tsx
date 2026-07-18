@@ -1,6 +1,6 @@
-import { Route } from "@/types/gtfs/route";
+import { Route, RouteType } from "@/types/gtfs/route";
 import { transit_realtime } from "gtfs-realtime-bindings";
-import { getVehicleFleet } from "./lib/fleet";
+import { getTramFleet } from "./lib/fleet";
 import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";
@@ -46,7 +46,7 @@ export function Icon({
   let displayName = getRouteCode(route) + suffix;
   if (vehicle) {
     if (DISPLAY_ID) displayName = id || "N/A";
-    else if (DISPLAY_LABEL) displayName = getVehicleFleet(id || "")?.label || vehicle?.label || "N/A";
+    else if (DISPLAY_LABEL) displayName = getTramFleet(id || "")?.label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
@@ -89,15 +89,15 @@ function getRouteCode(route: Route): typeof route.route_short_name {
   const { route_short_name, route_type } = route;
   let routeCode = route_short_name;
   switch (route_type) {
-    case 0: // Tram
-    case 2: // Rail
-    case 102: // Long Distance Rail
-    case 204: // Regional Coach
-    case 400: // Urban Rail
+    case RouteType.Tram:
+    case RouteType.Rail:
+    case RouteType.LongDistanceRail:
+    case RouteType.RegionalCoach:
+    case RouteType.UrbanRail:
       routeCode = route.route_id.substring(ROUTE_ID_PREFIX.length).replace(/:$/, "").split("-")[1];
       break;
-    case 3: // Bus
-    case 701: // Regional Bus
+    case RouteType.Bus:
+    case RouteType.RegionalBus:
       routeCode = route.route_id.split("-")[1];
       break;
   }
