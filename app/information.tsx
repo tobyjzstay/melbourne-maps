@@ -39,14 +39,57 @@ type TimelineStop = {
   name: string;
   scheduled: string | null;
   estimated: string | null;
-  /** PTV scheduled_departure_utc — valid UTC ISO used only for progress tracking.
-   *  Distinct from `scheduled` which is the GTFS local "HH:MM:SS" for display. */
+  /** UTC ISO used for progress tracking (past/current/next highlight).
+   *  From PTV scheduled_departure_utc when available, otherwise derived from
+   *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
   utcAnchor: string | null;
   position: LatLng | null;
 };
 
 const stopPosition = (stop: Stop | undefined): LatLng | null =>
   stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
+
+// Convert a GTFS "HH:MM:SS" local Melbourne time (may exceed 24h) + YYYYMMDD
+// service date to a UTC ISO string, so it can be compared to Date.now().
+function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | null {
+  const parts = timeStr.split(":");
+  if (parts.length < 2) return null;
+  const hh = parseInt(parts[0], 10);
+  const mm = parseInt(parts[1], 10);
+  const ss = parseInt(parts[2] ?? "0", 10);
+  if (isNaN(hh) || isNaN(mm)) return null;
+  const extraDays = Math.floor(hh / 24);
+  const h = hh % 24;
+  const y = parseInt(dateStr.slice(0, 4), 10);
+  const mo = parseInt(dateStr.slice(4, 6), 10);
+  const d = parseInt(dateStr.slice(6, 8), 10);
+  // Guess: treat the wall-clock time as UTC, then find the Melbourne offset at
+  // that instant to correct it (same approach as runpattern.ts on the server).
+  const guess = Date.UTC(y, mo - 1, d + extraDays, h, mm, ss);
+  const dtf = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Australia/Melbourne",
+    hour12: false,
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit",
+  });
+  const p = Object.fromEntries(dtf.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
+  return new Date(guess - (asUtc - guess)).toISOString();
+}
+
+// Melbourne's current service date as YYYYMMDD. Runs start ~3am so midnight–3am
+// Melbourne local time belongs to the previous calendar day's service.
+function melbServiceDate(): string {
+  const dtf = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Melbourne",
+    year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", hour12: false,
+  });
+  const p = Object.fromEntries(dtf.formatToParts(new Date()).map((x) => [x.type, x.value]));
+  let d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
+  if (+p.hour < 3) d = new Date(d.getTime() - 86_400_000);
+  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+}
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
 // Calls /api/ptv/run which resolves the GTFS→PTV bridge server-side.
@@ -369,11 +412,16 @@ export function Information({ selected }: { selected: Selected }) {
     };
   }, [tripId]);
 
-  // Live run pattern (trams only — needs a trip_id and service date).
+  // Live run pattern — needs a trip_id and service date from a live vehicle.
   const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null);
 
   // PTV stops sorted by departure sequence, used for the estimated-time overlay.
   const ptvSorted = React.useMemo(() => [...(pattern?.stops ?? [])].sort((a, b) => a.sequence - b.sequence), [pattern]);
+
+  // Service date for GTFS→UTC time anchor conversion. Only live vehicles supply
+  // startDate (from GTFS-RT); variant/filter selections have no date and must
+  // not get past/current/next highlighting, so we don't fall back to today.
+  const serviceDate = startDate ?? null;
 
   // Merged timeline: GTFS stops as the base (with map positions and local
   // scheduled times), overlaid with PTV real-time estimates by stop index.
@@ -397,21 +445,25 @@ export function Information({ selected }: { selected: Selected }) {
     return gtfsSorted.map((st, i): TimelineStop => {
       const s = stopMap?.get(st.stop_id ?? "");
       const ptv = ptvSorted[i];
+      const gtfsTime = st.departure_time ?? st.arrival_time ?? null;
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",
-        scheduled: st.departure_time ?? st.arrival_time ?? null,
+        // Only include times for live vehicle tracking (when serviceDate is
+        // available). Static route/variant selections run multiple times per
+        // day, so a single trip's schedule is misleading without a known date.
+        scheduled: serviceDate ? gtfsTime : null,
         estimated: ptv?.estimated ?? null,
-        utcAnchor: ptv?.scheduled ?? null,
+        utcAnchor: ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null),
         position: stopPosition(s),
       };
     });
-  }, [gtfsData, ptvSorted, stopMap]);
+  }, [gtfsData, ptvSorted, stopMap, serviceDate]);
 
   // hasTimes drives progress tracking (passed/current stop highlight).
-  // Requires ISO UTC times, which only PTV estimates provide — GTFS scheduled
-  // times are local "HH:MM:SS" strings and can't be compared to Date.now().
-  const hasTimes = ptvSorted.length > 0;
+  // True whenever any stop has a UTC anchor — either from PTV or derived from
+  // GTFS scheduled times + service date.
+  const hasTimes = timelineStops.some((s) => s.utcAnchor !== null);
   const timelineLoading = patternLoading || gtfsLoading;
 
   return (

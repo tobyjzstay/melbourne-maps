@@ -4,7 +4,9 @@ import { Trip } from "@/types/gtfs/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { STROKE } from "./constants";
+import { insertMapLayerBefore } from "./lib/layer-order";
 import { MapContext } from "./maps";
+import { ZIndexLayer } from "./util";
 
 // Draws one mode's entire network as a single-colour overlay. Every route shape
 // is drawn once per unique geometry — deduped by array-reference identity (the
@@ -76,7 +78,7 @@ export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
         layout: { "line-join": "round", "line-cap": "round", visibility: "visible" },
         paint: { "line-color": color, "line-opacity": 1, "line-width": STROKE.route },
       },
-      "routes-line",
+      insertMapLayerBefore(map, ZIndexLayer.POLYLINE),
     );
     builtRef.current = true;
   }, [map, shapesMap, tripMap, routeMap, active, feed, color, source, layer]);

@@ -19,6 +19,7 @@ const NO_NETWORK_FEEDS = new Set([
   String(RouteType.Rail),
   String(RouteType.RegionalCoach),
   String(RouteType.LongDistanceRail),
+  "skybus",
 ]);
 
 type RouteVariant = {
@@ -228,7 +229,10 @@ function RouteRow({
                     key={i}
                     route={route}
                     variant={variant}
-                    suffix={variantSuffix(variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined, route.route_type)}
+                    suffix={variantSuffix(
+                      variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
+                      route.route_type,
+                    )}
                     activeShapeIds={activeShapeIds}
                     liveShapeIds={liveShapeIds}
                     onSelect={() => onSelectVariant(variant)}
@@ -243,21 +247,8 @@ function RouteRow({
   );
 }
 
-// Black/white text for legibility on a solid mode colour (relative luminance).
-function readableTextColor(hex: string): string {
-  const c = hex.replace("#", "");
-  const r = parseInt(c.slice(0, 2), 16) / 255;
-  const g = parseInt(c.slice(2, 4), 16) / 255;
-  const b = parseInt(c.slice(4, 6), 16) / 255;
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5 ? "#000000" : "#ffffff";
-}
-
-// A collapsible section for one transport mode (Trams today; Train/Bus later).
-// The header is filled with the mode's network colour and carries a checkbox
-// that shows/hides every route in the mode (indeterminate = only some shown).
 function ModeSection({
   name,
-  color,
   count,
   checked,
   indeterminate,
@@ -269,7 +260,6 @@ function ModeSection({
   children,
 }: {
   name: string;
-  color: string;
   count: number;
   checked: boolean;
   indeterminate: boolean;
@@ -285,12 +275,11 @@ function ModeSection({
     if (checkboxRef.current) checkboxRef.current.indeterminate = indeterminate;
   }, [indeterminate]);
 
+  const image = MODES.find((m) => m.label === name)?.image;
+
   return (
     <div>
-      <div
-        className="flex w-full items-center gap-2 px-4 py-2.5"
-        style={{ backgroundColor: color, color: readableTextColor(color) }}
-      >
+      <div className="flex w-full items-center gap-2 px-4 py-2.5">
         <input
           ref={checkboxRef}
           type="checkbox"
@@ -301,7 +290,8 @@ function ModeSection({
         />
         {/* label + chevron toggle the accordion */}
         <button type="button" onClick={onToggle} className="flex flex-1 items-center gap-2 text-left">
-          <span className="flex-1 text-sm font-semibold">{name}</span>
+          {image && <img src={`/pictograms/${image}.svg`} alt="" className="size-8 shrink-0" />}
+          <span className="text-sm font-semibold">{name}</span>
           <span className="text-xs tabular-nums opacity-80">{count}</span>
         </button>
         {/* whole-network overlay toggle (ring in the header's own text colour when on) */}
@@ -352,11 +342,11 @@ export function Filters() {
     [routeMap],
   );
 
-  // Group routes by route_type string so each mode gets its own section.
+  // Group routes by feed key (route.feed if set, else route_type string).
   const routesByFeed = React.useMemo(() => {
     const m = new Map<string, Route[]>();
     for (const route of routes) {
-      const feed = String(route.route_type);
+      const feed = route.feed ?? String(route.route_type);
       let list = m.get(feed);
       if (!list) m.set(feed, (list = []));
       list.push(route);
@@ -483,8 +473,7 @@ export function Filters() {
             <ModeSection
               key={mode.feed}
               name={mode.label}
-              color={mode.color}
-              count={modeRoutes.length || mode.routeCount}
+              count={modeRoutes.length}
               checked={enabled && allShown}
               indeterminate={enabled && someShown && !allShown}
               onToggleAll={() => toggleEnabledMode(mode.feed, modeRoutes)}

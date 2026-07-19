@@ -1,14 +1,54 @@
 import { RouteType } from "@/types/gtfs/route";
-import { ModeInfo } from "@/types/modes";
 
-// All transport modes, keyed by GTFS route_type string.
-// Order determines the display order in the filters panel.
-export const MODES: ModeInfo[] = [
-  { feed: String(RouteType.Tram),            label: "Trams",          color: "#78BE20", routeCount: 24  },
-  { feed: String(RouteType.UrbanRail),        label: "Metro Train",    color: "#0072ce", routeCount: 34  },
-  { feed: String(RouteType.Rail),             label: "Regional Train", color: "#8f1a95", routeCount: 13  },
-  { feed: String(RouteType.Bus),              label: "Bus",            color: "#ff8200", routeCount: 542 },
-  { feed: String(RouteType.RegionalBus),      label: "Regional Bus",   color: "#ff8200", routeCount: 621 },
-  { feed: String(RouteType.RegionalCoach),    label: "Regional Coach", color: "#a57fb2", routeCount: 51  },
-  { feed: String(RouteType.LongDistanceRail), label: "Interstate",     color: "#707372", routeCount: 1   },
+type Mode = { color: string; feed: string; image?: string; label: string };
+
+export const MODES: Mode[] = [
+  {
+    color: "#78be20", // --color-tram
+    feed: String(RouteType.Tram),
+    image: "tram",
+    label: "Trams",
+  },
+  {
+    color: "#0072ce", // --color-metro-train
+    feed: String(RouteType.UrbanRail),
+    image: "train",
+    label: "Metro Train",
+  },
+  {
+    color: "#8f1a95", // --color-regional-train
+    feed: String(RouteType.Rail),
+    image: "regional-train",
+    label: "Regional Train",
+  },
+  {
+    color: "#ff8200", // --color-bus
+    feed: String(RouteType.Bus),
+    image: "bus",
+    label: "Bus",
+  },
+  {
+    color: "#ff8200", // --color-bus
+    feed: String(RouteType.RegionalBus),
+    image: "bus",
+    label: "Regional Bus",
+  },
+  {
+    color: "#a57fb2", // --color-regional-coach
+    feed: String(RouteType.RegionalCoach),
+    image: "coach",
+    label: "Regional Coach",
+  },
+  {
+    color: "#ed1c24",
+    feed: "skybus",
+    image: "skybus",
+    label: "SkyBus",
+  },
+  {
+    color: "#000000",
+    feed: String(RouteType.LongDistanceRail),
+    image: "interstate",
+    label: "Interstate",
+  },
 ];

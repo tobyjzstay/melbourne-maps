@@ -71,13 +71,14 @@ function melbLocalToUtc(dateStr: string, timeStr: string): { utc: Date; hm: stri
 // a couple of live calls (departures + pattern) per request.
 const DAY = 86_400_000;
 
-async function getTramRoutes(): Promise<PtvRoute[]> {
-  const hit = cache.get("ptv:routes") as PtvRoute[] | null;
+async function getRoutesForMode(ptvRouteType: number): Promise<PtvRoute[]> {
+  const key = `ptv:routes:${ptvRouteType}`;
+  const hit = cache.get(key) as PtvRoute[] | null;
   if (hit) return hit;
   const data = await ptvGet<{ routes: PtvRoute[] }>(
-    `/v3/routes?route_types=${PTV_TRAM_ROUTE_TYPE}`,
+    `/v3/routes?route_types=${ptvRouteType}`,
   );
-  cache.put("ptv:routes", data.routes, DAY);
+  cache.put(key, data.routes, DAY);
   return data.routes;
 }
 
@@ -90,12 +91,12 @@ async function getDirections(routeId: number): Promise<PtvDirection[]> {
   return data.directions;
 }
 
-async function getOriginStop(routeId: number, directionId: number): Promise<PtvStop | null> {
-  const key = `ptv:origin:${routeId}:${directionId}`;
+async function getOriginStop(routeId: number, directionId: number, ptvRouteType: number): Promise<PtvStop | null> {
+  const key = `ptv:origin:${routeId}:${directionId}:${ptvRouteType}`;
   const hit = cache.get(key) as PtvStop | null;
   if (hit) return hit;
   const data = await ptvGet<{ stops: PtvStop[] }>(
-    `/v3/stops/route/${routeId}/route_type/${PTV_TRAM_ROUTE_TYPE}?direction_id=${directionId}`,
+    `/v3/stops/route/${routeId}/route_type/${ptvRouteType}?direction_id=${directionId}`,
   );
   const ordered = (data.stops ?? []).slice().sort((a, b) => a.stop_sequence - b.stop_sequence);
   const origin = ordered.find((s) => s.stop_sequence > 0) ?? ordered[0] ?? null;
@@ -119,10 +120,11 @@ export async function resolveRunPattern(params: {
   headsign: string;
   startDate: string;
   startTime: string;
+  ptvRouteType?: number;
 }): Promise<RunPattern | null> {
-  const { routeNumber, headsign, startDate, startTime } = params;
+  const { routeNumber, headsign, startDate, startTime, ptvRouteType = PTV_TRAM_ROUTE_TYPE } = params;
 
-  const route = (await getTramRoutes()).find((r) => r.route_number === routeNumber);
+  const route = (await getRoutesForMode(ptvRouteType)).find((r) => r.route_number === routeNumber);
   if (!route) return null;
 
   const directions = await getDirections(route.route_id);
@@ -137,10 +139,10 @@ export async function resolveRunPattern(params: {
 
   let runRef: string | null = null;
   for (const dir of candidates) {
-    const origin = await getOriginStop(route.route_id, dir.direction_id);
+    const origin = await getOriginStop(route.route_id, dir.direction_id, ptvRouteType);
     if (!origin) continue;
     const deps = await ptvGet<{ departures: PtvPatternResponse["departures"] }>(
-      `/v3/departures/route_type/${PTV_TRAM_ROUTE_TYPE}/stop/${origin.stop_id}` +
+      `/v3/departures/route_type/${ptvRouteType}/stop/${origin.stop_id}` +
         `/route/${route.route_id}?direction_id=${dir.direction_id}` +
         `&date_utc=${encodeURIComponent(dateUtc)}&max_results=10&expand=Run`,
     );
@@ -155,7 +157,7 @@ export async function resolveRunPattern(params: {
   if (!runRef) return null;
 
   const pattern = await ptvGet<PtvPatternResponse>(
-    `/v3/pattern/run/${encodeURIComponent(runRef)}/route_type/${PTV_TRAM_ROUTE_TYPE}` +
+    `/v3/pattern/run/${encodeURIComponent(runRef)}/route_type/${ptvRouteType}` +
       `?expand=Stop&expand=Departure`,
   );
 

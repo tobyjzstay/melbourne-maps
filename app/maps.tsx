@@ -14,6 +14,7 @@ import { Navigation } from "./navigation";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import { ModeNetwork } from "./tramnetwork";
+import { insertMapLayerBefore } from "./lib/layer-order";
 import {
   getActiveShapeIds,
   getRouteColors,
@@ -24,6 +25,7 @@ import {
   getTripMap,
   RouteType,
   shapeBounds,
+  ZIndexLayer,
 } from "./util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
@@ -119,7 +121,7 @@ function buildRoutesGeoJSON(
       properties: {
         shape_id: shapeId,
         route_id: trip.route_id,
-        feed: String(route.route_type),
+        feed: route.feed ?? String(route.route_type),
         color: polylineColor,
         trip_id: trip.trip_id,
         is_main: isMain,
@@ -156,29 +158,35 @@ function Maps() {
       // Routes source — data is populated once GTFS loads.
       m.addSource("routes", { type: "geojson", data: EMPTY_GEOJSON });
       // Main route lines; visibility is controlled via setFilter.
-      m.addLayer({
-        id: "routes-line",
-        type: "line",
-        source: "routes",
-        layout: { "line-join": "round", "line-cap": "butt" },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": STROKE.route,
+      m.addLayer(
+        {
+          id: "routes-line",
+          type: "line",
+          source: "routes",
+          layout: { "line-join": "round", "line-cap": "butt" },
+          paint: {
+            "line-color": ["get", "color"],
+            "line-width": STROKE.route,
+          },
+          filter: ["==", ["get", "is_main"], true],
         },
-        filter: ["==", ["get", "is_main"], true],
-      });
+        insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
+      );
       // Selected route is drawn above regular lines.
-      m.addLayer({
-        id: "selected-route",
-        type: "line",
-        source: "routes",
-        layout: { "line-join": "round", "line-cap": "butt" },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": STROKE.selected,
+      m.addLayer(
+        {
+          id: "selected-route",
+          type: "line",
+          source: "routes",
+          layout: { "line-join": "round", "line-cap": "butt" },
+          paint: {
+            "line-color": ["get", "color"],
+            "line-width": STROKE.selected,
+          },
+          filter: ["==", ["get", "shape_id"], ""],
         },
-        filter: ["==", ["get", "shape_id"], ""],
-      });
+        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+      );
       setMap(m);
     });
     return () => {

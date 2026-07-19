@@ -1,9 +1,10 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "./constants";
+import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { MapContext } from "./maps";
-import { buildTimetableToGtfs, getRouteColors } from "./util";
+import { getRouteColors, ZIndexLayer } from "./util";
 
 const MIN_ZOOM = 12;
 const LABEL_ZOOM = 15;
@@ -25,40 +26,30 @@ const MODE_COLOR_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification;
 
 export function Stops() {
-  const { map, stopMap, routeMap, selected, stopIdsByShape } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, tripMap, selected, stopIdsByShape, enabledModes } = React.useContext(MapContext);
   const { trip, vehicle, stop } = selected;
 
-  const routeNumber = trip && routeMap ? routeMap.get(trip.route_id)?.route_short_name : undefined;
-  const headsign = trip?.trip_headsign;
-  const token = trip ? `${trip.trip_id}:${vehicle?.vehicle?.id ?? ""}` : null;
+  // When a vehicle is selected without an explicit trip (setSelected({ vehicle })),
+  // resolve the trip from tripMap so stops highlight correctly.
+  const resolvedTrip = trip ?? (vehicle?.trip?.tripId ? tripMap?.get(vehicle.trip.tripId) : undefined);
+
+  const token = resolvedTrip ? `${resolvedTrip.trip_id}:${vehicle?.vehicle?.id ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
-    const route = trip && routeMap ? routeMap.get(trip.route_id) : undefined;
+    const route = resolvedTrip && routeMap ? routeMap.get(resolvedTrip.route_id) : undefined;
     return route ? getRouteColors(route).polylineColor : null;
-  }, [trip, routeMap]);
+  }, [resolvedTrip, routeMap]);
 
-  const ttToGtfs = React.useMemo(() => buildTimetableToGtfs(stopMap), [stopMap]);
-
-  // Resolve which stop IDs to highlight: live run pattern (trams) or shape stops.
+  // Resolve stop IDs for the selected route/vehicle from shape_stops data.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
-    if (!token || !routeNumber || !trip) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        // Data-driven fallback: stop IDs from GTFS stop_times for this shape.
-        const ids = stopIdsByShape?.get(trip.shape_id ?? "") ?? [];
-        if (cancelled) return;
-        setStored({ token, ids: new Set(ids) });
-      } catch {
-        // leave prior state; token mismatch makes render fall back correctly
-      }
-    };
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, [token, routeNumber, headsign, ttToGtfs, trip, stopIdsByShape]);
+    if (!token || !resolvedTrip) return;
+    const ids = stopIdsByShape?.get(resolvedTrip.shape_id ?? "") ?? [];
+    // If there's no shape-stops data for this route, leave renderIds null so
+    // the browse-mode filter stays active rather than hiding all stops.
+    if (ids.length === 0) return;
+    setStored({ token, ids: new Set(ids) });
+  }, [token, resolvedTrip, stopIdsByShape]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 
@@ -67,15 +58,21 @@ export function Stops() {
     if (!map || !stopMap) return;
     if (map.getSource(SOURCE)) return;
 
+    // One feature per (stop, mode). A stop served by several modes (e.g. a rail
+    // interchange used by metro + regional) emits one feature per mode, stacked
+    // at the same coordinate, so each can be filtered independently by mode.
     const features: object[] = [];
     stopMap.forEach((stop, id) => {
       if (stop.stop_lat == null || stop.stop_lon == null) return;
       if (stop.location_type === 1) return; // skip parent stations
-      features.push({
-        type: "Feature",
-        properties: { stop_id: id, name: stop.stop_name ?? "", mode: stop.feed ?? "" },
-        geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
-      });
+      const modes = stop.modes && stop.modes.length > 0 ? stop.modes : stop.feed ? [stop.feed] : [""];
+      for (const mode of modes) {
+        features.push({
+          type: "Feature",
+          properties: { stop_id: id, name: stop.stop_name ?? "", mode },
+          geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
+        });
+      }
     });
 
     map.addSource(SOURCE, {
@@ -83,43 +80,53 @@ export function Stops() {
       data: { type: "FeatureCollection", features } as Parameters<maplibregl.GeoJSONSource["setData"]>[0],
     });
 
-    map.addLayer({
-      id: CIRCLE,
-      type: "circle",
-      source: SOURCE,
-      minzoom: MIN_ZOOM,
-      paint: {
-        "circle-color": COLORS.white,
-        "circle-stroke-width": 2,
-        "circle-stroke-color": MODE_COLOR_EXPR,
+    map.addLayer(
+      {
+        id: CIRCLE,
+        type: "circle",
+        source: SOURCE,
+        minzoom: MIN_ZOOM,
+        paint: {
+          "circle-color": COLORS.white,
+          "circle-stroke-width": 2,
+          "circle-stroke-color": MODE_COLOR_EXPR,
+        },
+        filter: HIDDEN,
       },
-      filter: HIDDEN,
-    });
+      insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
 
-    map.addLayer({
-      id: LABEL,
-      type: "symbol",
-      source: SOURCE,
-      minzoom: LABEL_ZOOM,
-      layout: {
-        "text-field": ["get", "name"],
-        "text-size": 11,
-        "text-anchor": "top",
-        "text-offset": [0, 0.5],
-        "text-max-width": 8,
+    map.addLayer(
+      {
+        id: LABEL,
+        type: "symbol",
+        source: SOURCE,
+        minzoom: LABEL_ZOOM,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-size": 11,
+          "text-anchor": "top",
+          "text-offset": [0, 0.5],
+          "text-max-width": 8,
+        },
+        paint: {
+          "text-color": "#e4e4e7",
+          "text-halo-color": "#09090b",
+          "text-halo-width": 1,
+        },
+        filter: HIDDEN,
       },
-      paint: {
-        "text-color": "#e4e4e7",
-        "text-halo-color": "#09090b",
-        "text-halo-width": 1,
-      },
-      filter: HIDDEN,
-    });
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
+    );
 
     return () => {
-      if (map.getLayer(LABEL)) map.removeLayer(LABEL);
-      if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
-      if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      try {
+        if (map.getLayer(LABEL)) map.removeLayer(LABEL);
+        if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
+        if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      } catch {
+        // Map was already removed (e.g. during HMR) — nothing to clean up.
+      }
     };
   }, [map, stopMap]);
 
@@ -133,7 +140,7 @@ export function Stops() {
         const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
         map.setFilter(CIRCLE, filter);
         map.setFilter(LABEL, filter);
-        map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor ?? COLORS.defaultTram);
+        map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
         map.setLayerZoomRange(CIRCLE, 0, 24);
         map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
       } else {
@@ -141,14 +148,17 @@ export function Stops() {
         map.setFilter(LABEL, HIDDEN);
       }
     } else {
-      // No selection: all stops visible at zoom ≥ MIN_ZOOM, coloured by mode.
-      map.setFilter(CIRCLE, null);
+      // No selection: show stops whose mode is enabled, coloured by mode. A stop
+      // shared across modes has one feature per mode, so it stays visible as long
+      // as any of its modes is enabled.
+      const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...enabledModes]]];
+      map.setFilter(CIRCLE, modeFilter);
       map.setFilter(LABEL, HIDDEN);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", MODE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
     }
-  }, [map, stopMap, renderIds, routeColor]);
+  }, [map, stopMap, renderIds, routeColor, enabledModes]);
 
   return null;
 }

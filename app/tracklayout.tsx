@@ -2,7 +2,8 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { MapContext } from "./maps";
-import { getZIndex, ZIndexLayer } from "./util";
+import { insertMapLayerBefore } from "./lib/layer-order";
+import { ZIndexLayer } from "./util";
 
 type Layout = {
   ways: {
@@ -64,8 +65,7 @@ export function TrackLayout() {
               "line-width": STROKE.track,
             },
           },
-          // Insert before tram-network-line if it exists, else before routes-line.
-          map.getLayer("tram-network-line") ? "tram-network-line" : "routes-line",
+          insertMapLayerBefore(map, ZIndexLayer.TRACK),
         );
         builtRef.current = true;
       } finally {
@@ -75,10 +75,6 @@ export function TrackLayout() {
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, showTracks]);
-
-  // Suppress unused-variable warnings; getZIndex/ZIndexLayer kept for z-ordering reference.
-  void getZIndex;
-  void ZIndexLayer;
 
   if (!map) return null;
   return null;

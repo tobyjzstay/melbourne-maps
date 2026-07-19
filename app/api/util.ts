@@ -63,7 +63,7 @@ const CACHE_DIR = join(tmpdir(), "ptv-gtfs-all");
 const META_FILE = join(CACHE_DIR, "meta.json");
 // Increment when the shape_stops coverage or serialisation format changes so
 // stale disk caches are automatically invalidated on next startup.
-const CACHE_VERSION = 8;
+const CACHE_VERSION = 12;
 
 // Compact stop-times index (tram feed only).
 // Each value is pipe-separated stops: "seq,stop_id,dep_time|seq,stop_id,dep_time|..."
@@ -391,11 +391,30 @@ async function downloadRawZip(): Promise<string> {
   return RAW_ZIP_PATH;
 }
 
-// Parses stop_times.txt for the tram feed only, returning:
+// The most common route_type in a feed folder, as a string. Used as the folder's
+// canonical stop mode so a stop's mode set stays small (one entry per folder).
+function modalRouteType(routes: Route[]): string {
+  const counts = new Map<string, number>();
+  for (const r of routes) {
+    const k = String(r.route_type);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  let best = "";
+  let bestN = -1;
+  for (const [k, n] of counts) {
+    if (n > bestN) {
+      bestN = n;
+      best = k;
+    }
+  }
+  return best;
+}
+
+// Parses stop_times.txt for one feed folder, returning:
 //   shapeStops   — shape_id → ordered stop_id[] (representative trip per shape)
 //   compactStops — trip_id → "seq,stop_id,dep_time|..." compact string
-// Only the tram feed (5 MB stop_times) is processed. Other small feeds like
-// metro rail have 320+ MB of stop_times and would cause OOM if included.
+// Called for every non-bus folder (inline in the loop while the zip is in scope).
+// Folder 4 (bus, 565 MB stop_times) is the only one skipped to avoid OOM.
 async function buildShapeStopsAndTimes(
   feed: JSZip,
   trips: Trip[],
@@ -456,28 +475,45 @@ async function parseRawZip(zipPath: string): Promise<void> {
   const allRoutes: Route[] = [];
   const allTrips: Trip[] = [];
   const stopsById = new Map<string, Stop>();
+  // stop_id → set of canonical modes (one per feed folder the stop appears in).
+  // Rail interchanges appear in the regional + metro + interstate folders and so
+  // accumulate multiple modes; this drives per-mode stop visibility on the map.
+  const stopModes = new Map<string, Set<string>>();
   const g: number[][] = [];
   const s: Record<string, number> = {};
   const byKey = new Map<string, number>();
   let tramZip: JSZip | null = null;
+  // Accumulated shape_stops and compact_stops from every non-bus folder.
+  // Tram is also processed after the loop (tramZip kept) so its calender is
+  // available; everything is merged before writing to cache.
+  const allShapeStops: Record<string, string[]> = {};
+  const allCompactStops = new Map<string, string>();
 
   for (const folder of folders) {
     const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
 
+    // A folder maps to a single canonical mode (its most common route_type) —
+    // e.g. folder 4 mixes metro bus + a few regional bus routes, both "bus".
+    let isTramFolder = false;
+    let folderMode = "";
     const routesFile = zip.file("routes.txt");
     if (routesFile) {
       const routes = parseTable(Filename.Routes, await routesFile.async("text")) as Route[];
+      if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) { tramZip = zip; isTramFolder = true; }
+      // Folder 11 is SkyBus — give it a synthetic feed key so it appears as its
+      // own mode even though its route_type (3) is shared with metropolitan buses.
+      folderMode = folder === "11" ? "skybus" : modalRouteType(routes);
       for (const r of routes) {
+        r.feed = folderMode;
         allRoutes.push(r);
       }
-      if (routes.some((r) => r.route_type === TRAM_ROUTE_TYPE)) tramZip = zip;
     }
 
+    const folderTrips: Trip[] = [];
     const tripsFile = zip.file("trips.txt");
     if (tripsFile) {
-      for (const t of parseTable(Filename.Trips, await tripsFile.async("text")) as Trip[]) {
-        allTrips.push(t);
-      }
+      const parsed = parseTable(Filename.Trips, await tripsFile.async("text")) as Trip[];
+      for (const t of parsed) { allTrips.push(t); folderTrips.push(t); }
     }
 
     const stopsFile = zip.file("stops.txt");
@@ -485,10 +521,31 @@ async function parseRawZip(zipPath: string): Promise<void> {
       for (const st of parseTable(Filename.Stops, await stopsFile.async("text")) as Stop[]) {
         st.feed = folder;
         stopsById.set(st.stop_id, st);
+        if (folderMode) {
+          let modes = stopModes.get(st.stop_id);
+          if (!modes) stopModes.set(st.stop_id, (modes = new Set()));
+          modes.add(folderMode);
+        }
       }
     }
 
     await accumulateShapes(zip, g, s, byKey);
+
+    // Build shape_stops + compact_stops for every non-bus folder inline (zip
+    // still in scope). Tram is also processed after the loop to keep tramZip
+    // available for calendar parsing. Folder 4 (bus, 565 MB stop_times) is
+    // skipped to avoid OOM — bus stop/timeline highlighting is not supported.
+    if (!isTramFolder && folder !== "4") {
+      const folderResult = await buildShapeStopsAndTimes(zip, folderTrips);
+      Object.assign(allShapeStops, folderResult.shapeStops);
+      folderResult.compactStops.forEach((v, k) => allCompactStops.set(k, v));
+    }
+  }
+
+  // Attach the accumulated mode set to each surviving stop record.
+  for (const [id, stop] of stopsById) {
+    const modes = stopModes.get(id);
+    if (modes) stop.modes = [...modes].sort();
   }
 
   calendarEntries = [];
@@ -512,9 +569,12 @@ async function parseRawZip(zipPath: string): Promise<void> {
   const tramResult = tramZip
     ? await buildShapeStopsAndTimes(tramZip, allTrips)
     : { shapeStops: {}, compactStops: new Map<string, string>() };
-  const shapeStopsBuf = await gzip(JSON.stringify(tramResult.shapeStops));
+  // Merge shape_stops and compact_stops from all feeds (non-bus inline + tram).
+  const combinedShapeStops: Record<string, string[]> = { ...allShapeStops, ...tramResult.shapeStops };
+  tramResult.compactStops.forEach((v, k) => allCompactStops.set(k, v));
+  const shapeStopsBuf = await gzip(JSON.stringify(combinedShapeStops));
   cache.put("shape_stops", shapeStopsBuf, ONE_DAY);
-  compactTripStops = tramResult.compactStops;
+  compactTripStops = allCompactStops;
   tripById = new Map(allTrips.map((t) => [t.trip_id, t]));
   routeByRouteId = new Map(allRoutes.map((r) => [r.route_id as string, r]));
 
@@ -638,6 +698,7 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   routeNumber: string;
   headsign: string;
   startTime: string;
+  routeType: number;
 } | null> {
   await ensureLoaded();
   const trip = tripById?.get(tripId);
@@ -652,7 +713,8 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   const firstEntry = compact.slice(0, compact.indexOf("|") === -1 ? undefined : compact.indexOf("|"));
   const startTime = firstEntry.slice(firstEntry.lastIndexOf(",") + 1);
   if (!startTime) return null;
-  return { routeNumber, headsign, startTime };
+  const routeType = route?.route_type ?? 3;
+  return { routeNumber, headsign, startTime, routeType };
 }
 
 const respond = (body: BodyInit) =>

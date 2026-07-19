@@ -10,6 +10,10 @@ export type Route = {
   route_type: RouteType;
   route_color: Color;
   route_text_color: Color;
+  // Synthetic mode key assigned server-side per feed folder. Matches the `feed`
+  // field in MODES so routes from the same folder group together even when their
+  // route_type is shared with another mode (e.g. SkyBus vs metropolitan buses).
+  feed?: string;
 };
 
 export enum RouteType {

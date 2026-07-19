@@ -1,7 +1,7 @@
 import { getTimestamp } from "@/app/util";
 import { RunPattern } from "@/types/runpattern";
 import cache from "memory-cache";
-import { ptvConfigured } from "../../ptv";
+import { gtfsToPtvRouteType, ptvConfigured } from "../../ptv";
 import { resolveRunPattern } from "../../runpattern";
 import { getGtfsTripContext } from "../../util";
 
@@ -39,6 +39,7 @@ export async function GET(request: Request) {
       headsign: ctx.headsign,
       startDate: date,
       startTime: ctx.startTime,
+      ptvRouteType: gtfsToPtvRouteType(ctx.routeType),
     });
     const body = JSON.stringify({ pattern });
     cache.put(cacheKey, body, CACHE_MS);

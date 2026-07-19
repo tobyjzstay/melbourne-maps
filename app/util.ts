@@ -14,6 +14,7 @@ export enum ZIndexLayer {
   POLYLINE,
   POLYLINE_SELECTED,
   STOP,
+  STOP_LABEL,
   NAV_ROUTE,
   MARKER_STALE,
   MARKER,
@@ -22,14 +23,12 @@ export enum ZIndexLayer {
 
 export function getRouteColors(route: Route) {
   const norm = (c?: string) => (c ? (c.startsWith("#") ? c : `#${c}`) : undefined);
-  const color = routeColorOverride(route.route_id) ?? norm(route.route_color) ?? COLORS.defaultTram;
+  const color = routeColorOverride(route.route_id) ?? norm(route.route_color) ?? COLORS.unknownRoute;
   const textColor = norm(route.route_text_color) ?? COLORS.white;
   return {
     backgroundColor: color,
     polylineColor: color,
-    strokeColor: COLORS.white,
     textColor,
-    typeColor: COLORS.defaultTram,
   };
 }
 
@@ -198,7 +197,6 @@ export function shapeBounds(shapes: Shape[]): [[number, number], [number, number
     [maxLng, maxLat],
   ];
 }
-
 
 export function num(value: unknown): number {
   if (value == null) return 0;

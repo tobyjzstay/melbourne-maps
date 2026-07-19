@@ -105,9 +105,10 @@ export function Vehicles({
         const heading = resolveHeading(vehicle, tripMap, shapesMap);
         const shapeId = vehicle.trip?.tripId ? tripMap.get(vehicle.trip.tripId)?.shape_id : undefined;
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
-        if (!enabledModes.has(String(route.route_type))) return null;
-        const networkColor = networkModes.has(String(route.route_type))
-          ? MODE_COLORS.get(String(route.route_type))
+        const routeFeed = route.feed ?? String(route.route_type);
+        if (!enabledModes.has(routeFeed)) return null;
+        const networkColor = networkModes.has(routeFeed)
+          ? MODE_COLORS.get(routeFeed)
           : undefined;
         return (
           <Marker
@@ -168,7 +169,7 @@ function Marker({
       markerRef.current?.remove();
       markerRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   const { route_id, route_long_name } = route;
@@ -176,13 +177,13 @@ function Marker({
   const { latitude, longitude } = position || {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { polylineColor, textColor } = getRouteColors(route);
-  const effectiveColor = networkColor ?? polylineColor;
-  const effectiveTextColor = networkColor ? COLORS.white : textColor;
+  const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
+  const effectiveColor = stale ? COLORS.stale : (networkColor ?? polylineColor);
+  const effectiveTextColor = stale ? COLORS.staleText : (networkColor ? COLORS.white : textColor);
 
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
 
-    const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
     const zIndex = getZIndex(parseInt(vehicleId) || 0, stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
 
     if (latitude === 0 && longitude === 0) return; // null island
@@ -199,7 +200,6 @@ function Marker({
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
-    markerContent.style.filter = stale ? "grayscale(100%)" : "none";
     markerContent.style.zIndex = String(zIndex);
 
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
@@ -212,7 +212,7 @@ function Marker({
         onClickRef.current();
       });
     } else {
-      updateMarker(markerRef.current, markerContent, visible, stale, zIndex, latitude, longitude);
+      updateMarker(markerRef.current, markerContent, visible, zIndex, latitude, longitude);
     }
 
     markersMap.current.set(vehicleId, [markerRef.current]);
@@ -226,14 +226,12 @@ const updateMarker = (
   marker: maplibregl.Marker,
   markerContent: HTMLElement,
   visible: boolean,
-  stale: boolean,
   zIndex: number,
   endLat: number,
   endLng: number,
 ) => {
   markerContent.style.zIndex = String(zIndex);
   const prevVisible = markerContent.style.visibility === "visible";
-  markerContent.style.filter = stale ? "grayscale(100%)" : "none";
   markerContent.style.visibility = visible ? "visible" : "hidden";
 
   if (!visible) return;

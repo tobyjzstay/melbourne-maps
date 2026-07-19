@@ -18,6 +18,23 @@ const KEY = process.env.PTV_API_KEY;
 /** Timetable API route_type for trams (NB: differs from GTFS, where tram = 0). */
 export const PTV_TRAM_ROUTE_TYPE = 1;
 
+/**
+ * Map a GTFS route_type to the PTV Timetable API route_type.
+ * PTV numbering: 0=Metro Train, 1=Tram, 2=Bus, 3=V/Line (train+coach), 4=Night Bus.
+ */
+export function gtfsToPtvRouteType(gtfsRouteType: number): number {
+  switch (gtfsRouteType) {
+    case 0:   return 1; // Tram
+    case 400: return 0; // Metro Train (UrbanRail)
+    case 2:   return 3; // Rail → V/Line
+    case 102: return 3; // LongDistanceRail → V/Line
+    case 204: return 3; // RegionalCoach → V/Line
+    case 3:   return 2; // Bus
+    case 701: return 2; // RegionalBus
+    default:  return 2;
+  }
+}
+
 export function ptvConfigured(): boolean {
   return Boolean(DEV_ID && KEY);
 }

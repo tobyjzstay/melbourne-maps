@@ -12,6 +12,10 @@ export type Stop = {
   wheelchair_boarding?: WheelchairBoarding;
   level_id?: Level["level_id"];
   feed?: string;
+  // Route-type strings (canonical mode per feed folder) that serve this stop.
+  // A stop shared by metro + regional rail carries both, so it stays visible
+  // while either mode is enabled. Populated server-side in parseRawZip.
+  modes?: string[];
 };
 
 export enum LocationType {
