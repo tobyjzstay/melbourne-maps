@@ -1,12 +1,11 @@
 import { Route } from "@/types/gtfs/route";
 import { Shape } from "@/types/gtfs/shape";
-import { Trip } from "@/types/gtfs/trip";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MapContext } from "./maps";
-import { ZIndexLayer } from "./util";
+import { ShapeMeta, ZIndexLayer } from "./util";
 
 // Draws one mode's entire network as a single-colour overlay. Every route shape
 // is drawn once per unique geometry — deduped by array-reference identity (the
@@ -16,24 +15,18 @@ import { ZIndexLayer } from "./util";
 function buildNetworkGeoJSON(
   feed: string,
   shapesMap: Map<string, Shape[]>,
-  tripMap: Map<string, Trip>,
+  shapeMetaMap: Map<string, ShapeMeta>,
   routeMap: Map<string, Route>,
 ): { type: "FeatureCollection"; features: object[] } {
-  const tripForShape = new Map<string, Trip>();
-  tripMap.forEach((trip) => {
-    if (!trip.shape_id || tripForShape.has(trip.shape_id)) return;
-    tripForShape.set(trip.shape_id, trip);
-  });
-
   const seenGeom = new Set<Shape[]>();
   const features: object[] = [];
 
   for (const [shapeId, shapes] of shapesMap) {
     if (shapes.length < 2 || seenGeom.has(shapes)) continue;
 
-    const trip = tripForShape.get(shapeId);
-    if (!trip) continue;
-    const route = routeMap.get(trip.route_id);
+    const meta = shapeMetaMap.get(shapeId);
+    if (!meta) continue;
+    const route = routeMap.get(meta.route_id);
     if (!route || String(route.route_type) !== feed) continue;
 
     seenGeom.add(shapes);
@@ -52,14 +45,14 @@ function buildNetworkGeoJSON(
 }
 
 export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
-  const { map, shapesMap, tripMap, routeMap, networkModes, enabledModes } = React.useContext(MapContext);
+  const { map, shapesMap, shapeMetaMap, routeMap, networkModes, enabledModes } = React.useContext(MapContext);
   const active = networkModes.has(feed) && enabledModes.has(feed);
   const builtRef = React.useRef(false);
   const source = `network-${feed}`;
   const layer = `network-${feed}-line`;
 
   React.useEffect(() => {
-    if (!map || !shapesMap || !tripMap || !routeMap) return;
+    if (!map || !shapesMap || !shapeMetaMap || !routeMap) return;
 
     if (builtRef.current) {
       map.setLayoutProperty(layer, "visibility", active ? "visible" : "none");
@@ -68,7 +61,7 @@ export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
 
     if (!active) return;
 
-    const data = buildNetworkGeoJSON(feed, shapesMap, tripMap, routeMap);
+    const data = buildNetworkGeoJSON(feed, shapesMap, shapeMetaMap, routeMap);
     map.addSource(source, { type: "geojson", data: data as Parameters<maplibregl.GeoJSONSource["setData"]>[0] });
     map.addLayer(
       {
@@ -81,7 +74,7 @@ export function ModeNetwork({ feed, color }: { feed: string; color: string }) {
       insertMapLayerBefore(map, ZIndexLayer.POLYLINE),
     );
     builtRef.current = true;
-  }, [map, shapesMap, tripMap, routeMap, active, feed, color, source, layer]);
+  }, [map, shapesMap, shapeMetaMap, routeMap, active, feed, color, source, layer]);
 
   return null;
 }

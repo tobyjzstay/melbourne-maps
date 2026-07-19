@@ -26,30 +26,36 @@ const MODE_COLOR_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification;
 
 export function Stops() {
-  const { map, stopMap, routeMap, tripMap, selected, stopIdsByShape, enabledModes } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, selected, stopIdsByShape, enabledModes } = React.useContext(MapContext);
   const { trip, vehicle, stop } = selected;
 
-  // When a vehicle is selected without an explicit trip (setSelected({ vehicle })),
-  // resolve the trip from tripMap so stops highlight correctly.
-  const resolvedTrip = trip ?? (vehicle?.trip?.tripId ? tripMap?.get(vehicle.trip.tripId) : undefined);
+  // When a vehicle is selected without an explicit trip, resolve the shape/route
+  // via tripShapeMap → shapeMetaMap so stops highlight correctly.
+  const vehicleTripId = !trip ? vehicle?.trip?.tripId : undefined;
+  const vehicleShapeId = vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined;
+  const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
 
-  const token = resolvedTrip ? `${resolvedTrip.trip_id}:${vehicle?.vehicle?.id ?? ""}` : null;
+  const resolvedShapeId = trip?.shape_id ?? vehicleShapeId;
+  const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id;
+  const resolvedTripId = trip?.trip_id ?? vehicleMeta?.trip_id;
+
+  const token = resolvedTripId ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
-    const route = resolvedTrip && routeMap ? routeMap.get(resolvedTrip.route_id) : undefined;
+    const route = resolvedRouteId && routeMap ? routeMap.get(resolvedRouteId) : undefined;
     return route ? getRouteColors(route).polylineColor : null;
-  }, [resolvedTrip, routeMap]);
+  }, [resolvedRouteId, routeMap]);
 
   // Resolve stop IDs for the selected route/vehicle from shape_stops data.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
-    if (!token || !resolvedTrip) return;
-    const ids = stopIdsByShape?.get(resolvedTrip.shape_id ?? "") ?? [];
+    if (!token || !resolvedShapeId) return;
+    const ids = stopIdsByShape?.get(resolvedShapeId) ?? [];
     // If there's no shape-stops data for this route, leave renderIds null so
     // the browse-mode filter stays active rather than hiding all stops.
     if (ids.length === 0) return;
     setStored({ token, ids: new Set(ids) });
-  }, [token, resolvedTrip, stopIdsByShape]);
+  }, [token, resolvedShapeId, stopIdsByShape]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 

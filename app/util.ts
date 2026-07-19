@@ -1,6 +1,7 @@
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { COLORS } from "./constants";
 import { routeColorOverride } from "./lib/route-colors";
+import { VariantKind } from "./lib/variants";
 
 const Z_INDEX_BUFFER = 50000;
 
@@ -91,6 +92,56 @@ export async function getShapeMap() {
   }
 }
 
+// Decode {g, s, m} from the main shapes endpoint: geometry for main shapes
+// plus metadata for all shapes. Returns null on failure.
+export async function getMainShapes(): Promise<{
+  shapesMap: Map<string, Shape[]>;
+  metaMap: Map<string, ShapeMeta>;
+} | null> {
+  const response = await fetch("/api/gtfs/shapes?main_only=true");
+  if (!response.ok) return null;
+  try {
+    const payload = (await response.json()) as {
+      g?: number[][];
+      s?: Record<string, number>;
+      m?: Record<string, ShapeMeta>;
+    };
+    const shapesMap = decodeCompactShapes(payload);
+    const metaMap = new Map<string, ShapeMeta>();
+    if (payload.m) {
+      for (const [shapeId, meta] of Object.entries(payload.m)) metaMap.set(shapeId, meta);
+    }
+    return { shapesMap, metaMap };
+  } catch (error) {
+    console.error("Unable to parse main shapes.", error);
+    return null;
+  }
+}
+
+export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
+  const response = await fetch(`/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`);
+  if (!response.ok) return null;
+  try {
+    const shapeMap = decodeCompactShapes(await response.json());
+    return shapeMap.get(shapeId) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// Fetch one or more trips by trip_id (comma-separated list accepted).
+// Returns Trip[] in the same format as the full trips endpoint, just filtered.
+export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
+  if (tripIds.length === 0) return [];
+  const response = await fetch(`/api/gtfs/trips?trip_id=${tripIds.map(encodeURIComponent).join(",")}`);
+  if (!response.ok) return [];
+  try {
+    return (await response.json()) as Trip[];
+  } catch {
+    return [];
+  }
+}
+
 export async function getStopMap() {
   const response = await fetch("/api/gtfs/stops");
   if (!response.ok) return null;
@@ -119,6 +170,14 @@ export async function getTripMap() {
   }
 }
 
+export type ShapeMeta = {
+  route_id: string;
+  trip_id: string;
+  headsign: string;
+  direction: number;
+  kind: VariantKind;
+};
+
 // Fetch stop-time rows for a single trip on demand.
 export async function getStopTimesForTrip(tripId: string): Promise<import("@/types/gtfs").StopTime[] | null> {
   const res = await fetch(`/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`);
@@ -135,16 +194,6 @@ export async function getShapeStopsMap(): Promise<Map<string, string[]> | null> 
     return new Map(Object.entries(obj));
   } catch (error) {
     console.error("Unable to parse shape stops.", error);
-    return null;
-  }
-}
-
-export async function getActiveShapeIds(): Promise<string[] | null> {
-  const response = await fetch("/api/active-shapes");
-  if (!response.ok) return null;
-  try {
-    return (await response.json()) as string[];
-  } catch {
     return null;
   }
 }

@@ -5,38 +5,17 @@ type StatusDotProps = {
 
 export enum Status {
   LIVE,
-  SCHEDULED,
-  UNSCHEDULED,
   INACTIVE,
 }
 
 export function StatusDot({
   shapeIds,
-  activeShapeIds,
   liveShapeIds,
 }: {
   shapeIds: string[];
-  activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
 }) {
-  let status: Status;
-
-  const live = shapeIds.some((id) => liveShapeIds.has(id));
-  const active = shapeIds.some((id) => activeShapeIds?.has(id));
-
-  if (live) {
-    if (active) {
-      status = Status.LIVE;
-    } else {
-      status = Status.UNSCHEDULED;
-    }
-  } else {
-    if (active) {
-      status = Status.SCHEDULED;
-    } else {
-      status = Status.INACTIVE;
-    }
-  }
+  const status = shapeIds.some((id) => liveShapeIds.has(id)) ? Status.LIVE : Status.INACTIVE;
 
   const { className, title } = getStatusClassName(status);
 
@@ -54,12 +33,7 @@ export function StatusDot({
 function getStatusClassName(status: Status): StatusDotProps {
   switch (status) {
     case Status.LIVE:
-      // pulsing green dot for live vehicles with glow
       return { title: "Live" };
-    case Status.SCHEDULED:
-      return { className: "bg-emerald-400", title: "Scheduled" };
-    case Status.UNSCHEDULED:
-      return { className: "bg-amber-400", title: "Unscheduled" };
     case Status.INACTIVE:
       return { className: "bg-zinc-400", title: "Inactive" };
   }

@@ -1,31 +1,31 @@
 // @refresh reset
 "use client";
 
-import { Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { Direction, Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
+import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
-import { buildVariantKinds, VariantKind } from "./lib/variants";
+import { VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
-import { Stops } from "./stops";
 import { RailNetwork } from "./railnetwork";
+import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import { ModeNetwork } from "./tramnetwork";
-import { insertMapLayerBefore } from "./lib/layer-order";
 import {
-  getActiveShapeIds,
+  getMainShapes,
   getRouteColors,
   getRouteMap,
-  getShapeMap,
+  getShapeById,
   getShapeStopsMap,
   getStopMap,
-  getTripMap,
-  RouteType,
+  getTripsByIds,
   shapeBounds,
+  ShapeMeta,
   ZIndexLayer,
 } from "./util";
 import { Vehicles } from "./vehicles";
@@ -46,7 +46,8 @@ export const MapContext = React.createContext<{
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
-  tripMap: Map<string, Trip> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  tripShapeMap: Map<string, string> | null;
   stopMap: Map<string, Stop> | null;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
@@ -57,8 +58,6 @@ export const MapContext = React.createContext<{
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
   showRailNetwork: boolean;
   setShowRailNetwork: React.Dispatch<React.SetStateAction<boolean>>;
-  // null = schedule not yet loaded → treat as "show all"
-  activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -80,37 +79,28 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 function buildRoutesGeoJSON(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
-  tripMap: Map<string, Trip>,
-  variantKinds: Map<string, VariantKind>,
+  shapeMetaMap: Map<string, ShapeMeta>,
 ): { type: "FeatureCollection"; features: object[] } {
-  // One representative trip per shape_id (first encountered).
-  const tripForShape = new Map<string, Trip>();
-  tripMap.forEach((trip) => {
-    if (!trip.shape_id || tripForShape.has(trip.shape_id)) return;
-    tripForShape.set(trip.shape_id, trip);
-  });
-
   // Dedup: skip shape_ids whose route already has this geometry.
   const seenRouteGeom = new Map<string, Set<Shape[]>>();
 
   const features: object[] = [];
   for (const [shapeId, shapes] of shapesMap) {
-    const trip = tripForShape.get(shapeId);
-    if (!trip) continue;
-    const route = routeMap.get(trip.route_id);
+    const meta = shapeMetaMap.get(shapeId);
+    if (!meta) continue;
+    const route = routeMap.get(meta.route_id);
     if (!route) continue;
 
-    let seen = seenRouteGeom.get(trip.route_id);
+    let seen = seenRouteGeom.get(meta.route_id);
     if (!seen) {
       seen = new Set();
-      seenRouteGeom.set(trip.route_id, seen);
+      seenRouteGeom.set(meta.route_id, seen);
     }
     if (seen.has(shapes)) continue;
     seen.add(shapes);
 
     const { polylineColor } = getRouteColors(route);
-    const kind = variantKinds.get(shapeId);
-    const isMain = !kind || kind === "main";
+    const isMain = meta.kind === "main";
 
     const coords = shapes
       .slice()
@@ -123,10 +113,10 @@ function buildRoutesGeoJSON(
       type: "Feature",
       properties: {
         shape_id: shapeId,
-        route_id: trip.route_id,
+        route_id: meta.route_id,
         feed: route.feed ?? String(route.route_type),
         color: polylineColor,
-        trip_id: trip.trip_id,
+        trip_id: meta.trip_id,
         is_main: isMain,
       },
       geometry: { type: "LineString", coordinates: coords },
@@ -143,9 +133,7 @@ function Maps() {
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
   const [showRailNetwork, setShowRailNetwork] = React.useState(true);
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
-    new Set([String(RouteType.Bus), String(RouteType.RegionalBus), String(RouteType.RegionalCoach)]),
-  );
+  const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
   const [enabledModes, setEnabledModes] = React.useState<Set<string>>(() => new Set(MODES.map((m) => m.feed)));
 
   // Initialise MapLibre once the container div is mounted.
@@ -217,49 +205,57 @@ function Maps() {
 
   const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(null);
   const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(null);
-  const [tripMap, setTripMap] = React.useState<Map<string, Trip> | null>(null);
+  const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<string, ShapeMeta> | null>(null);
+  const [tripShapeMap, setTripShapeMap] = React.useState<Map<string, string> | null>(null);
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
   const [stopIdsByShape, setStopIdsByShape] = React.useState<Map<string, string[]> | null>(null);
-  const [activeShapeIds, setActiveShapeIds] = React.useState<Set<string> | null>(null);
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
 
-  // Load all GTFS data in bulk — routes/shapes/trips/stops combined across modes.
+  // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
+  // heavier 960 KB payload doesn't delay the initial render.
   React.useEffect(() => {
     Promise.all([
       getRouteMap(),
-      getShapeMap(),
-      getTripMap(),
-      getStopMap(),
-      getActiveShapeIds(),
+      getMainShapes(),
       getShapeStopsMap(),
-    ]).then(([routes, shapes, trips, stops, activeIds, shapeStops]) => {
+    ]).then(([routes, mainShapes, shapeStops]) => {
       setRouteMap(routes);
-      setShapesMap(shapes);
-      setTripMap(trips);
-      setStopMap(stops);
-      setActiveShapeIds(activeIds ? new Set(activeIds) : null);
+      if (mainShapes) {
+        setShapesMap(mainShapes.shapesMap);
+        setShapeMetaMap(mainShapes.metaMap);
+        // Build initial trip→shape index by inverting the metadata map.
+        // Representative trip_id per shape — covers most live vehicles.
+        const initial = new Map<string, string>();
+        for (const [shapeId, meta] of mainShapes.metaMap) initial.set(meta.trip_id, shapeId);
+        setTripShapeMap(initial);
+      }
       setStopIdsByShape(shapeStops);
     });
+  }, []);
+
+  React.useEffect(() => {
+    getStopMap().then((stops) => { if (stops) setStopMap(stops); });
   }, []);
 
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
-  const variantKinds = React.useMemo(
-    () =>
-      tripMap && shapesMap ? buildVariantKinds(tripMap, shapesMap, stopIdsByShape) : new Map<string, VariantKind>(),
-    [tripMap, shapesMap, stopIdsByShape],
-  );
+  const variantKinds = React.useMemo(() => {
+    if (!shapeMetaMap) return new Map<string, VariantKind>();
+    const kinds = new Map<string, VariantKind>();
+    for (const [shapeId, meta] of shapeMetaMap) kinds.set(shapeId, meta.kind);
+    return kinds;
+  }, [shapeMetaMap]);
 
   // Populate (or refresh) the routes GeoJSON source whenever data changes.
   React.useEffect(() => {
-    if (!map || !routeMap || !shapesMap || !tripMap) return;
+    if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
     const source = map.getSource("routes") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
     source.setData(
-      buildRoutesGeoJSON(routeMap, shapesMap, tripMap, variantKinds) as Parameters<typeof source.setData>[0],
+      buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap) as Parameters<typeof source.setData>[0],
     );
-  }, [map, routeMap, shapesMap, tripMap, variantKinds]);
+  }, [map, routeMap, shapesMap, shapeMetaMap]);
 
   // Update the routes-line filter whenever visibility state changes.
   React.useEffect(() => {
@@ -282,14 +278,65 @@ function Maps() {
   }, [map, selected]);
 
   // Refs so click handlers always see the latest data without re-registering.
-  const tripMapRef = React.useRef(tripMap);
+  const shapeMetaMapRef = React.useRef(shapeMetaMap);
   React.useEffect(() => {
-    tripMapRef.current = tripMap;
-  }, [tripMap]);
+    shapeMetaMapRef.current = shapeMetaMap;
+  }, [shapeMetaMap]);
   const shapesMapRef = React.useRef(shapesMap);
   React.useEffect(() => {
     shapesMapRef.current = shapesMap;
   }, [shapesMap]);
+
+  // Track in-flight shape fetches so we don't double-fetch the same shape_id.
+  const loadingShapeIdsRef = React.useRef(new Set<string>());
+
+  // When selection changes to a shape not yet in shapesMap, fetch it on demand
+  // and fit the map to it once it arrives. If the selected vehicle's trip_id is
+  // not yet in tripShapeMap, resolve it first via the trips endpoint.
+  React.useEffect(() => {
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const shapeId = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+
+    // trip_id known but shape not resolved yet — fetch the trip to get shape_id
+    if (!shapeId && vehicleTripId && tripShapeMap && !tripShapeMap.has(vehicleTripId)) {
+      let cancelled = false;
+      getTripsByIds([vehicleTripId]).then((trips) => {
+        if (cancelled) return;
+        const trip = trips[0];
+        if (trip?.shape_id) {
+          setTripShapeMap((prev) => {
+            const next = new Map(prev ?? []);
+            next.set(vehicleTripId, trip.shape_id!);
+            return next;
+          });
+        }
+      });
+      return () => { cancelled = true; };
+    }
+
+    if (
+      !shapeId ||
+      !shapesMapRef.current ||
+      shapesMapRef.current.has(shapeId) ||
+      loadingShapeIdsRef.current.has(shapeId)
+    ) return;
+
+    let cancelled = false;
+    loadingShapeIdsRef.current.add(shapeId);
+    getShapeById(shapeId).then((shapes) => {
+      loadingShapeIdsRef.current.delete(shapeId);
+      if (cancelled || !shapes) return;
+      setShapesMap((prev) => {
+        if (!prev || prev.has(shapeId)) return prev;
+        const next = new Map(prev);
+        next.set(shapeId, shapes);
+        return next;
+      });
+      const bounds = shapeBounds(shapes);
+      if (bounds && map) map.fitBounds(bounds, { padding: 80 });
+    });
+    return () => { cancelled = true; };
+  }, [selected, tripShapeMap, map]);
 
   // Click a route line → select it and highlight it.
   React.useEffect(() => {
@@ -297,11 +344,19 @@ function Maps() {
     const handler = (e: maplibregl.MapLayerMouseEvent) => {
       const feature = e.features?.[0];
       if (!feature?.properties) return;
-      const tripId = feature.properties.trip_id as string;
-      const trip = tripMapRef.current?.get(tripId);
-      if (!trip) return;
+      const shapeId = feature.properties.shape_id as string;
+      const meta = shapeMetaMapRef.current?.get(shapeId);
+      if (!meta) return;
+      const trip: Trip = {
+        trip_id: meta.trip_id,
+        route_id: meta.route_id as Trip["route_id"],
+        shape_id: shapeId,
+        trip_headsign: meta.headsign,
+        direction_id: meta.direction as Direction,
+        service_id: "",
+      };
       setSelected({ trip });
-      const shapes = trip.shape_id ? shapesMapRef.current?.get(trip.shape_id) : undefined;
+      const shapes = shapesMapRef.current?.get(shapeId);
       const bounds = shapes ? shapeBounds(shapes) : null;
       if (bounds) map.fitBounds(bounds, { padding: 80 });
     };
@@ -328,8 +383,13 @@ function Maps() {
   const [vehicleMap, setVehicleMap] = React.useState<Map<string, transit_realtime.IVehiclePosition>>(new Map());
   const markersMapRef = React.useRef(new Map<string, maplibregl.Marker[]>());
 
+  // Ref so the poll callback always reads the latest tripShapeMap without being
+  // a dependency (avoids restarting the interval on every trip resolution).
+  const tripShapeMapRef = React.useRef(tripShapeMap);
+  React.useEffect(() => { tripShapeMapRef.current = tripShapeMap; }, [tripShapeMap]);
+
   React.useEffect(() => {
-    if (!routeMap || !shapesMap || !tripMap) return;
+    if (!routeMap || !shapesMap) return;
 
     const update = async () => {
       try {
@@ -337,19 +397,42 @@ function Maps() {
         const feed: transit_realtime.IFeedMessage = await response.json();
 
         const newShapeIds: string[] = [];
+        const unknownTripIds: string[] = [];
         feed.entity?.forEach(({ vehicle }) => {
           if (!vehicle) return;
           const tripId = vehicle.trip?.tripId;
-          if (tripId) {
-            const shapeId = tripMap.get(tripId)?.shape_id;
-            if (shapeId) newShapeIds.push(shapeId);
-          }
+          if (!tripId) return;
+          const shapeId = tripShapeMapRef.current?.get(tripId);
+          if (shapeId) newShapeIds.push(shapeId);
+          else if (!tripShapeMapRef.current?.has(tripId)) unknownTripIds.push(tripId);
         });
+
         if (newShapeIds.length > 0) {
           setLiveShapeIds((prev) => {
             const toAdd = newShapeIds.filter((id) => !prev.has(id));
             if (toAdd.length === 0) return prev;
             return new Set([...prev, ...toAdd]);
+          });
+        }
+
+        // Batch-resolve any trip_ids not yet in the cache via ?trip_id=X,Y,...
+        if (unknownTripIds.length > 0) {
+          getTripsByIds(unknownTripIds).then((trips) => {
+            const updates: [string, string][] = [];
+            for (const trip of trips) {
+              if (trip.trip_id && trip.shape_id) updates.push([trip.trip_id, trip.shape_id]);
+            }
+            if (updates.length === 0) return;
+            setTripShapeMap((prev) => {
+              const next = new Map(prev ?? []);
+              updates.forEach(([tid, sid]) => next.set(tid, sid));
+              return next;
+            });
+            setLiveShapeIds((prev) => {
+              const toAdd = updates.map(([, sid]) => sid).filter((id) => !prev.has(id));
+              if (toAdd.length === 0) return prev;
+              return new Set([...prev, ...toAdd]);
+            });
           });
         }
 
@@ -379,7 +462,7 @@ function Maps() {
     update();
     const interval = setInterval(update, UPDATE_INTERVAL);
     return () => clearInterval(interval);
-  }, [routeMap, shapesMap, tripMap]);
+  }, [routeMap, shapesMap]);
 
   return (
     <div className="relative h-screen w-screen overflow-hidden">
@@ -388,7 +471,8 @@ function Maps() {
           map,
           routeMap,
           shapesMap,
-          tripMap,
+          shapeMetaMap,
+          tripShapeMap,
           stopMap,
           hiddenIds,
           getVisibility,
@@ -399,7 +483,6 @@ function Maps() {
           setShowTracks,
           showRailNetwork,
           setShowRailNetwork,
-          activeShapeIds,
           liveShapeIds,
           variantKinds,
           stopIdsByShape,
@@ -424,7 +507,8 @@ function Maps() {
             map={map}
             routeMap={routeMap}
             shapesMap={shapesMap}
-            tripMap={tripMap}
+            tripShapeMap={tripShapeMap}
+            shapeMetaMap={shapeMetaMap}
             vehicleMap={vehicleMap}
             getVisibility={getVisibility}
             setSelected={setSelected}

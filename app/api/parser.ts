@@ -1,20 +1,21 @@
-import { validate } from "./validator";
+import { validate, ValidationMap } from "./validator";
 
 export enum Filename {
   Agency = "agency",
   Calendar = "calendar",
-  CalendarDates = "calendar-dates",
+  CalendarDates = "calendar_dates",
   Levels = "levels",
   Pathways = "pathways",
   Routes = "routes",
   Shapes = "shapes",
   Stops = "stops",
-  StopTimes = "stop-times",
+  StopTimes = "stop_times",
+  Transfers = "transfers",
   Trips = "trips",
 }
 
-export function parseTable(filename: Filename, text: string): unknown[] {
-  const parsed: unknown[] = [];
+export function parseTable(filename: Filename, text: string): ValidationMap[typeof filename] {
+  const parsed: ValidationMap[typeof filename] = [];
   let headers: (string | null)[] | null = null;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
@@ -100,6 +101,10 @@ function coerce(filename: Filename, header: string, raw: string): unknown {
       if (header === "pickup_type") return int(value);
       if (header === "drop_off_type") return int(value);
       if (header === "shape_dist_traveled") return float(value);
+      break;
+    case Filename.Transfers:
+      if (header === "transfer_type") return int(value);
+      if (header === "min_transfer_time") return int(value);
       break;
     case Filename.Trips:
       if (header === "direction_id") return int(value);

@@ -326,7 +326,7 @@ const StopTimeline = React.memo(function StopTimeline({
 });
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, tripMap, setSelected, variantKinds, stopIdsByShape } = React.useContext(MapContext);
+  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, setSelected, variantKinds, stopIdsByShape } = React.useContext(MapContext);
   const { stop, trip, vehicle } = selected;
   const routeId = trip?.route_id || vehicle?.trip?.routeId;
   const route = routeId && routeMap?.get(routeId);
@@ -334,7 +334,13 @@ export function Information({ selected }: { selected: Selected }) {
 
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;
 
-  const { direction_id, shape_id, trip_headsign } = trip || tripMap?.get(tripId || "") || {};
+  // When a vehicle is selected (no trip object), resolve direction/shape/headsign
+  // from the vehicle's trip_id via tripShapeMap → shapeMetaMap.
+  const vehicleShapeId = !trip && tripId ? tripShapeMap?.get(tripId) : undefined;
+  const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
+  const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as import("@/types/gtfs/trip").Direction | undefined);
+  const shape_id = trip?.shape_id ?? vehicleShapeId;
+  const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
   const iconSuffix = shape_id
     ? variantSuffix(variantKinds.get(shape_id), route && typeof route === "object" ? route.route_type : RouteType.Bus)
     : "";

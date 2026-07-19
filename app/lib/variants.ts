@@ -102,10 +102,27 @@ export function buildVariantKinds(
   // turns an O(trips) fingerprint pass into O(shapes).
   const fpCache = new Map<string, string>();
 
+  // Shapes not yet in shapesMap — classified in a second pass once the loaded
+  // shapes have determined the main geometry per route+direction. Only collected
+  // when stop data is available (trams), since bus variants never show a suffix.
+  const unloaded = new Map<string, { routeId: string; direction: Direction; stops: string[] }>();
+
   for (const trip of tripMap.values()) {
     if (!trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
-    if (!coords) continue;
+    if (!coords) {
+      if (!unloaded.has(trip.shape_id) && stopIdsByShape) {
+        const stops = stopIdsByShape.get(trip.shape_id);
+        if (stops?.length) {
+          unloaded.set(trip.shape_id, {
+            routeId: trip.route_id,
+            direction: trip.direction_id ?? Direction.Outbound,
+            stops,
+          });
+        }
+      }
+      continue;
+    }
     let fp = fpCache.get(trip.shape_id);
     if (fp === undefined) {
       fp = shapeFingerprint(coords);
@@ -133,12 +150,18 @@ export function buildVariantKinds(
   const terminus = (g: Group) => (g.stops.length ? g.stops[g.stops.length - 1] : null);
 
   const kinds = new Map<string, VariantKind>();
-  for (const groups of byRoute.values()) {
+  // Remember the main group per (routeId, direction) for the second pass.
+  const mainByRouteDir = new Map<string, Group>(); // key: `${routeId}:${direction}`
+
+  for (const [routeId, groups] of byRoute) {
     // Most-served geometry per direction = the main route for that direction.
     const mainByDirection = new Map<Direction, Group>();
     for (const g of groups.values()) {
       const cur = mainByDirection.get(g.direction);
       if (!cur || g.tripCount > cur.tripCount) mainByDirection.set(g.direction, g);
+    }
+    for (const [dir, main] of mainByDirection) {
+      mainByRouteDir.set(`${routeId}:${dir}`, main);
     }
     for (const g of groups.values()) {
       const main = mainByDirection.get(g.direction);
@@ -156,5 +179,22 @@ export function buildVariantKinds(
       for (const shapeId of g.shapeIds) kinds.set(shapeId, kind);
     }
   }
+
+  // Second pass: classify shapes not yet in shapesMap using stop-based heuristics.
+  // Produces the same depot/tail/other classification without needing the geometry.
+  for (const [shapeId, { routeId, direction, stops }] of unloaded) {
+    const main = mainByRouteDir.get(`${routeId}:${direction}`);
+    const end = stops[stops.length - 1];
+    let kind: VariantKind;
+    if (DEPOT_STOP_IDS.has(end)) {
+      kind = "depot";
+    } else if (main && isTail(stops, main.stops)) {
+      kind = "main";
+    } else {
+      kind = "other";
+    }
+    kinds.set(shapeId, kind);
+  }
+
   return kinds;
 }

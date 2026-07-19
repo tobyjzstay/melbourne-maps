@@ -1,7 +1,5 @@
-import { RouteId } from "@/generated/route-ids";
 import { Route } from "@/types/gtfs/route";
 import { Shape } from "@/types/gtfs/shape";
-import { Trip } from "@/types/gtfs/trip";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -13,7 +11,7 @@ import { routeNumber } from "./lib/routes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
-import { getRouteColors, getZIndex, RouteType, shapeBounds, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, RouteType, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 
@@ -21,13 +19,13 @@ const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.col
 // project the live position onto the trip's shape and read off the tangent.
 function resolveHeading(
   vehicle: transit_realtime.IVehiclePosition,
-  tripMap: Map<string, Trip>,
+  tripShapeMap: Map<string, string>,
   shapesMap: Map<string, Shape[]>,
 ): number | null {
   const pos = vehicle.position;
   if (!pos || (pos.latitude === 0 && pos.longitude === 0)) return null;
   const tripId = vehicle.trip?.tripId;
-  const shapeId = tripId ? tripMap.get(tripId)?.shape_id : undefined;
+  const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
   const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
   if (!shapes || shapes.length < 2) return null;
   const path = shapes
@@ -40,11 +38,12 @@ function resolveHeading(
 function resolveRoute(
   vehicle: transit_realtime.IVehiclePosition,
   routeMap: Map<string, Route>,
-  tripMap: Map<string, Trip>,
+  tripShapeMap: Map<string, string>,
+  shapeMetaMap: Map<string, ShapeMeta>,
 ): Route | null {
   const tripId = vehicle.trip?.tripId;
-  const viaTrip = tripId ? tripMap.get(tripId)?.route_id : undefined;
-  const routeId = viaTrip ?? vehicle.trip?.routeId;
+  const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
+  const routeId = (shapeId ? shapeMetaMap.get(shapeId)?.route_id : undefined) ?? vehicle.trip?.routeId;
   return routeId ? (routeMap.get(routeId) ?? null) : null;
 }
 
@@ -63,10 +62,9 @@ function warnUnknownRoute(vehicle: transit_realtime.IVehiclePosition) {
 
 function fallbackRoute(vehicle: transit_realtime.IVehiclePosition, routeMap: Map<string, Route>): Route {
   const routeId = vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`;
-  // Try direct routeMap lookup in case tripMap missed it (different ID format).
   const known = routeMap.get(routeId);
   return {
-    route_id: routeId as RouteId,
+    route_id: routeId as Route["route_id"],
     route_short_name: known?.route_short_name ?? routeNumber(vehicle.trip?.routeId ?? undefined),
     route_type: known?.route_type ?? RouteType.Bus,
     route_color: COLORS.unknownRoute,
@@ -78,7 +76,8 @@ export function Vehicles({
   map,
   routeMap,
   shapesMap,
-  tripMap,
+  tripShapeMap,
+  shapeMetaMap,
   vehicleMap,
   getVisibility,
   setSelected,
@@ -87,7 +86,8 @@ export function Vehicles({
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
-  tripMap: Map<string, Trip> | null;
+  tripShapeMap: Map<string, string> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   getVisibility: (id: string) => boolean;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
@@ -98,12 +98,12 @@ export function Vehicles({
   return (
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
-        if (!map || !routeMap || !shapesMap || !tripMap) return null;
-        const matched = resolveRoute(vehicle, routeMap, tripMap);
+        if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap) return null;
+        const matched = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
         if (!matched && vehicle.position) warnUnknownRoute(vehicle);
         const route = matched ?? fallbackRoute(vehicle, routeMap);
-        const heading = resolveHeading(vehicle, tripMap, shapesMap);
-        const shapeId = vehicle.trip?.tripId ? tripMap.get(vehicle.trip.tripId)?.shape_id : undefined;
+        const heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
+        const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         const routeFeed = route.feed ?? String(route.route_type);
         if (!enabledModes.has(routeFeed)) return null;
@@ -118,10 +118,7 @@ export function Vehicles({
             suffix={suffix}
             onClick={() => {
               const tripId = vehicle.trip?.tripId;
-              if (!tripId) return;
-              const trip = tripMap.get(tripId);
-              if (!trip) return;
-              const sid = trip.shape_id;
+              const sid = tripId ? tripShapeMap.get(tripId) : undefined;
               const shapes = sid ? shapesMap.get(sid) : undefined;
               const bounds = shapes ? shapeBounds(shapes) : null;
               setSelected({ vehicle });

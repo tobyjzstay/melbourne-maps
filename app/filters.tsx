@@ -51,40 +51,51 @@ function buildVariants(
   shapesMap: Map<string, Shape[]>,
   stopMap: Map<string, Stop> | null,
 ): RouteVariant[] {
-  // Group trips by geometry fingerprint; collect all shape_ids per group.
+  // Group trips by geometry fingerprint when coords are loaded, or by
+  // headsign+direction as a fallback for shapes not yet fetched. This ensures
+  // non-main variants still appear in the filter even before on-demand loading.
   const byFp = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number }>();
-  const fpCache = new Map<string, string>(); // fingerprint per shape_id (buses reuse shapes heavily)
+  const fpCache = new Map<string, string>();
 
   for (const trip of routeTrips) {
     if (!trip.shape_id) continue;
     const coords = shapesMap.get(trip.shape_id);
-    if (!coords) continue;
-    let fp = fpCache.get(trip.shape_id);
-    if (fp === undefined) {
-      fp = shapeFingerprint(coords);
-      fpCache.set(trip.shape_id, fp);
-    }
-    const group = byFp.get(fp);
-    if (!group) {
-      byFp.set(fp, { trip, shapeIds: [trip.shape_id!], tripCount: 1 });
+    let key: string;
+    if (coords) {
+      let fp = fpCache.get(trip.shape_id);
+      if (fp === undefined) {
+        fp = shapeFingerprint(coords);
+        fpCache.set(trip.shape_id, fp);
+      }
+      key = fp;
     } else {
-      group.shapeIds.push(trip.shape_id!);
+      // Shape not loaded yet — group by headsign+direction to avoid showing
+      // hundreds of service-period duplicates while still surfacing distinct variants.
+      key = `unloaded:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
+    }
+    const group = byFp.get(key);
+    if (!group) {
+      byFp.set(key, { trip, shapeIds: [trip.shape_id], tripCount: 1 });
+    } else {
+      group.shapeIds.push(trip.shape_id);
       group.tripCount++;
     }
   }
 
   const variants: RouteVariant[] = [];
   for (const [, { trip, shapeIds, tripCount }] of byFp) {
-    const coords = shapesMap.get(trip.shape_id!)!;
-    const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+    const coords = shapesMap.get(trip.shape_id!);
     const headsign = trip.trip_headsign ?? trip.shape_id ?? routeId;
     let label = headsign;
-    if (stopMap && sorted.length > 0) {
-      const s = sorted[0];
-      const e = sorted[sorted.length - 1];
-      const startStop = nearestStopName(s.shape_pt_lat, s.shape_pt_lon, stopMap);
-      const endStop = nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap);
-      if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
+    if (coords && stopMap) {
+      const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+      if (sorted.length > 0) {
+        const s = sorted[0];
+        const e = sorted[sorted.length - 1];
+        const startStop = nearestStopName(s.shape_pt_lat, s.shape_pt_lon, stopMap);
+        const endStop = nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap);
+        if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
+      }
     }
     variants.push({
       direction: trip.direction_id ?? Direction.Outbound,
@@ -106,14 +117,12 @@ function VariantButton({
   route,
   variant,
   suffix,
-  activeShapeIds,
   liveShapeIds,
   onSelect,
 }: {
   route: Route;
   variant: RouteVariant;
   suffix: string;
-  activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
   onSelect: () => void;
 }) {
@@ -131,7 +140,7 @@ function VariantButton({
       >
         <span className={`marquee${overflowing ? " animate" : ""}`}>{variant.label}</span>
       </span>
-      <StatusDot shapeIds={variant.shapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+      <StatusDot shapeIds={variant.shapeIds} liveShapeIds={liveShapeIds} />
     </button>
   );
 }
@@ -141,7 +150,6 @@ type RouteRowProps = {
   checked: boolean;
   expanded: boolean;
   variants: RouteVariant[];
-  activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
   variantKinds: Map<string, VariantKind>;
   onToggle: () => void;
@@ -154,7 +162,6 @@ function RouteRow({
   checked,
   expanded,
   variants,
-  activeShapeIds,
   liveShapeIds,
   variantKinds,
   onToggle,
@@ -209,7 +216,7 @@ function RouteRow({
               ) : (
                 <ChevronRight className="size-3 shrink-0 text-zinc-500" />
               ))}
-            <StatusDot shapeIds={allShapeIds} activeShapeIds={activeShapeIds} liveShapeIds={liveShapeIds} />
+            <StatusDot shapeIds={allShapeIds} liveShapeIds={liveShapeIds} />
           </div>
         </button>
       </div>
@@ -233,7 +240,6 @@ function RouteRow({
                       variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
                       route.route_type,
                     )}
-                    activeShapeIds={activeShapeIds}
                     liveShapeIds={liveShapeIds}
                     onSelect={() => onSelectVariant(variant)}
                   />
@@ -322,13 +328,12 @@ export function Filters() {
   const {
     map,
     routeMap,
-    tripMap,
+    shapeMetaMap,
     shapesMap,
     stopMap,
     hiddenIds,
     setHiddenIds,
     setSelected,
-    activeShapeIds,
     liveShapeIds,
     variantKinds,
     networkModes,
@@ -396,20 +401,28 @@ export function Filters() {
 
   const variantsByRoute = React.useMemo(() => {
     const m = new Map<string, RouteVariant[]>();
-    if (!tripMap || !shapesMap) return m;
-    // Group trips by route in one pass, then build each route's variants from
-    // its own trips (buses have far too many trips for a per-route filter scan).
+    if (!shapeMetaMap || !shapesMap) return m;
+    // One synthetic trip per shape_id (the representative trip stored in shape-meta).
+    // Group by route in one pass, then build each route's variants.
     const tripsByRoute = new Map<string, Trip[]>();
-    tripMap.forEach((trip) => {
-      let list = tripsByRoute.get(trip.route_id);
-      if (!list) tripsByRoute.set(trip.route_id, (list = []));
+    for (const [shapeId, meta] of shapeMetaMap) {
+      const trip: Trip = {
+        trip_id: meta.trip_id,
+        route_id: meta.route_id as Trip["route_id"],
+        shape_id: shapeId,
+        trip_headsign: meta.headsign,
+        direction_id: meta.direction as Direction,
+        service_id: "",
+      };
+      let list = tripsByRoute.get(meta.route_id);
+      if (!list) tripsByRoute.set(meta.route_id, (list = []));
       list.push(trip);
-    });
+    }
     for (const route of routes) {
       m.set(route.route_id, buildVariants(route.route_id, tripsByRoute.get(route.route_id) ?? [], shapesMap, stopMap));
     }
     return m;
-  }, [routes, tripMap, shapesMap, stopMap]);
+  }, [routes, shapeMetaMap, shapesMap, stopMap]);
 
   if (!map || routes.length === 0) return null;
 
@@ -433,11 +446,14 @@ export function Filters() {
     if (!map || !shapesMap) return;
     const { shape_id } = variant.trip;
     if (!shape_id) return;
-    const shapes = shapesMap.get(shape_id);
-    if (!shapes) return;
-    const bounds = shapeBounds(shapes);
     setSelected({ trip: variant.trip });
-    if (bounds) map.fitBounds(bounds, { padding: 80 });
+    const shapes = shapesMap.get(shape_id);
+    if (shapes) {
+      const bounds = shapeBounds(shapes);
+      if (bounds) map.fitBounds(bounds, { padding: 80 });
+    }
+    // If the shape isn't loaded, the on-demand effect in maps.tsx fetches it and
+    // calls fitBounds once it arrives.
   };
 
   // Same rich rows for every mode: route icon, variants, per-route toggle, click.
@@ -450,7 +466,6 @@ export function Filters() {
           checked={!hiddenIds.has(route.route_id)}
           expanded={expandedIds.has(route.route_id)}
           variants={variantsByRoute.get(route.route_id) ?? []}
-          activeShapeIds={activeShapeIds}
           liveShapeIds={liveShapeIds}
           variantKinds={variantKinds}
           onToggle={() => toggle(route.route_id)}
