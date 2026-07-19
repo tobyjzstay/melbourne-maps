@@ -12,6 +12,7 @@ import { MODES } from "./lib/modes";
 import { buildVariantKinds, VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { Stops } from "./stops";
+import { RailNetwork } from "./railnetwork";
 import { TrackLayout } from "./tracklayout";
 import { ModeNetwork } from "./tramnetwork";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -54,6 +55,8 @@ export const MapContext = React.createContext<{
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   showTracks: boolean;
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
+  showRailNetwork: boolean;
+  setShowRailNetwork: React.Dispatch<React.SetStateAction<boolean>>;
   // null = schedule not yet loaded → treat as "show all"
   activeShapeIds: Set<string> | null;
   liveShapeIds: Set<string>;
@@ -139,6 +142,7 @@ function Maps() {
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
+  const [showRailNetwork, setShowRailNetwork] = React.useState(true);
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(
     new Set([String(RouteType.Bus), String(RouteType.RegionalBus), String(RouteType.RegionalCoach)]),
   );
@@ -393,6 +397,8 @@ function Maps() {
           setSelected,
           showTracks,
           setShowTracks,
+          showRailNetwork,
+          setShowRailNetwork,
           activeShapeIds,
           liveShapeIds,
           variantKinds,
@@ -404,6 +410,7 @@ function Maps() {
         }}
       >
         <Filters />
+        <RailNetwork />
         <TrackLayout />
         {MODES.map((mode) => (
           <ModeNetwork key={mode.feed} feed={mode.feed} color={mode.color} />

@@ -7,6 +7,8 @@ import { ZIndexLayer } from "../util";
 // argument to map.addLayer(). Each drawing component passes its own tier so
 // z-ordering is driven by the ZIndexLayer enum, not by scattered magic strings.
 const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
+  [ZIndexLayer.TRACK,            "rail-network-service-line"],
+  [ZIndexLayer.TRACK,            "rail-network-line"],
   [ZIndexLayer.TRACK,            "track-layout-line"],
   [ZIndexLayer.POLYLINE,         "tram-network-line"],
   [ZIndexLayer.POLYLINE,         "routes-line"],

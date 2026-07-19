@@ -3,7 +3,7 @@ import { Route } from "@/types/gtfs/route";
 import { Shape } from "@/types/gtfs/shape";
 import { Stop } from "@/types/gtfs/stop";
 import { Trip } from "@/types/gtfs/trip";
-import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff } from "lucide-react";
+import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff, TrainTrack } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
@@ -335,6 +335,10 @@ export function Filters() {
     setNetworkModes,
     enabledModes,
     setEnabledModes,
+    showTracks,
+    setShowTracks,
+    showRailNetwork,
+    setShowRailNetwork,
   } = React.useContext(MapContext);
 
   const routes = React.useMemo(
@@ -460,7 +464,31 @@ export function Filters() {
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
       <div className="border-b border-white/10 px-4 py-3">
-        <h1 className="text-sm font-semibold">Melbourne Network</h1>
+        <div className="flex items-center justify-between">
+          <h1 className="text-sm font-semibold">Melbourne Network</h1>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => setShowTracks((v) => !v)}
+              aria-pressed={showTracks}
+              title={`${showTracks ? "Hide" : "Show"} tram track layout`}
+              style={{ color: showTracks ? "#78be20" : undefined }}
+              className={`shrink-0 rounded p-1 transition ${showTracks ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+            >
+              <TrainTrack className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRailNetwork((v) => !v)}
+              aria-pressed={showRailNetwork}
+              title={`${showRailNetwork ? "Hide" : "Show"} rail track layout`}
+              style={{ color: showRailNetwork ? "#0072ce" : undefined }}
+              className={`shrink-0 rounded p-1 transition ${showRailNetwork ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+            >
+              <TrainTrack className="size-4" />
+            </button>
+          </div>
+        </div>
         <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
       </div>
       <div className="flex-1 overflow-y-auto">

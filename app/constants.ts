@@ -18,7 +18,8 @@ export const VEHICLES = {
 export const COLORS = {
   white: "#ffffff", // --color-white
   unknownRoute: "#9e9e9e", // unmatched live vehicle
-  track: "#333434", // OSM track-network overlay
+  track: "#333434", // OSM tram track-network overlay
+  railTrack: "#2c3550", // OSM rail network overlay
   navRoute: "#22d3ee", // A→B routing line
   pinStart: "#22c55e",
   pinEnd: "#ef4444",
@@ -31,4 +32,6 @@ export const STROKE = {
   route: 5,
   selected: 7,
   track: 5,
+  rail: 5,
+  railService: 5,
 } as const;
