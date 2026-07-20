@@ -1,7 +1,8 @@
-import { Route, Shape, StopTime, Trip } from "@/types/gtfs";
+import { Agency, Level, Route, Shape, StopTime, Trip } from "@/types/gtfs";
 import { mkdir, readFile, writeFile } from "fs/promises";
 import JSZip from "jszip";
 import cache from "memory-cache";
+import StreamZip from "node-stream-zip";
 import { tmpdir } from "os";
 import { join } from "path";
 import readline from "readline";
@@ -78,10 +79,13 @@ async function downloadRawZip(): Promise<string> {
 }
 
 async function parseGtfs(path: string): Promise<void> {
-  const outer = await new JSZip().loadAsync(await readFile(path));
-  const folders = Object.keys(outer.files)
-    .map((n) => /^([^/]+)\/google_transit\.zip$/.exec(n)?.[1])
-    .filter((f): f is string => !!f)
+  // StreamZip reads the outer zip from disk entry-by-entry rather than loading
+  // the whole file into memory — the outer zip is several hundred MB compressed.
+  const outerZip = new StreamZip.async({ file: path });
+  const outerEntries = await outerZip.entries();
+  const folders = Object.keys(outerEntries)
+    .map((name) => /^([^/]+)\/google_transit\.zip$/.exec(name)?.[1])
+    .filter((folder): folder is string => !!folder)
     .sort((a, b) => Number(a) - Number(b));
 
   const parsedRows: Record<Filename, unknown[]> = {
@@ -99,7 +103,10 @@ async function parseGtfs(path: string): Promise<void> {
   };
 
   for (const folder of folders) {
-    const zip = await new JSZip().loadAsync(await outer.file(`${folder}/google_transit.zip`)!.async("uint8array"));
+    // entryData reads and decompresses only this one entry from disk.
+    // innerZipBuffer goes out of scope at the end of this iteration, freeing it.
+    const innerZipBuffer = await outerZip.entryData(`${folder}/google_transit.zip`);
+    const zip = await new JSZip().loadAsync(innerZipBuffer);
     for (const file of zip.file(/\.txt$/)) {
       const text = await file.async("text");
       const name = file.name.slice(0, ".txt".length * -1);
@@ -108,7 +115,18 @@ async function parseGtfs(path: string): Promise<void> {
       const data = parseTable(filename, text);
       switch (filename) {
         case Filename.Agency:
-          for (const row of data) parsedRows[filename].push(row);
+          const agencyData = data as Agency[];
+
+          const uniqueAgencyIds = new Set<string>();
+          agencyData.filter((agency) => {
+            const agency_id = agency.agency_id;
+            if (!agency_id) return true;
+            if (uniqueAgencyIds.has(agency_id)) return false;
+            uniqueAgencyIds.add(agency_id);
+            return true;
+          });
+
+          for (const row of agencyData) parsedRows[filename].push(row);
           break;
         case Filename.Calendar:
           for (const row of data) parsedRows[filename].push(row);
@@ -117,7 +135,18 @@ async function parseGtfs(path: string): Promise<void> {
           for (const row of data) parsedRows[filename].push(row);
           break;
         case Filename.Levels:
-          for (const row of data) parsedRows[filename].push(row);
+          const levelData = data as Level[];
+
+          const uniqueLevelIds = new Set<string>();
+          levelData.filter((level) => {
+            const level_id = level.level_id;
+            if (!level_id) return true;
+            if (uniqueLevelIds.has(level_id)) return false;
+            uniqueLevelIds.add(level_id);
+            return true;
+          });
+
+          for (const row of levelData) parsedRows[filename].push(row);
           break;
         case Filename.Pathways:
           for (const row of data) parsedRows[filename].push(row);
@@ -145,6 +174,8 @@ async function parseGtfs(path: string): Promise<void> {
       }
     }
   }
+
+  await outerZip.close();
 
   const compressedBuffers = {} as Record<Filename, Buffer>;
   for (const filename of FILENAMES) {
