@@ -14,10 +14,13 @@ export enum Filename {
   Trips = "trips",
 }
 
-export function parseTable(filename: Filename, text: string): ValidationMap[typeof filename] {
+export async function parseTable(
+  filename: Filename,
+  lines: AsyncIterable<string>,
+): Promise<ValidationMap[typeof filename]> {
   const parsed: ValidationMap[typeof filename] = [];
   let headers: (string | null)[] | null = null;
-  for (const line of text.split("\n")) {
+  for await (const line of lines) {
     if (!line.trim()) continue;
     if (headers === null) {
       headers = parseCsvLine(line).map((h) => h.replace(/^﻿/, "").trim());

@@ -108,11 +108,11 @@ async function parseGtfs(path: string): Promise<void> {
     const innerZipBuffer = await outerZip.entryData(`${folder}/google_transit.zip`);
     const zip = await new JSZip().loadAsync(innerZipBuffer);
     for (const file of zip.file(/\.txt$/)) {
-      const text = await file.async("text");
       const name = file.name.slice(0, ".txt".length * -1);
       if (!FILENAMES.includes(name as Filename)) throw new Error(`Unexpected file: ${name}`);
       const filename = name as Filename;
-      const data = parseTable(filename, text);
+      const lineReader = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
+      const data = await parseTable(filename, lineReader);
       switch (filename) {
         case Filename.Agency:
           const agencyData = data as Agency[];
@@ -337,7 +337,8 @@ async function buildShapeStopsAndTimes(
   const file = feed.file("stop_times.txt");
   if (!file) return { shapeStops: {}, compactStops: new Map() };
 
-  const stopTimes = parseTable(Filename.StopTimes, await file.async("text")) as StopTime[];
+  const lineReader = readline.createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
+  const stopTimes = (await parseTable(Filename.StopTimes, lineReader)) as StopTime[];
 
   const tripToShape = new Map<string, string>();
   for (const t of trips) if (t.trip_id && t.shape_id) tripToShape.set(t.trip_id, t.shape_id);
