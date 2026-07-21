@@ -14,11 +14,14 @@ export enum Filename {
   Trips = "trips",
 }
 
-export async function parseTable(
+// Streams one CSV table row-by-row, yielding a coerced object per data line.
+// Holds only a single row at a time — the ingest pipeline relies on this to keep
+// memory bounded when parsing multi-hundred-MB tables (e.g. bus stop_times.txt).
+// Note: does NOT validate (validation needs the full table); parseTable does.
+export async function* parseRows(
   filename: Filename,
   lines: AsyncIterable<string>,
-): Promise<ValidationMap[typeof filename]> {
-  const parsed: ValidationMap[typeof filename] = [];
+): AsyncGenerator<Record<string, unknown>> {
   let headers: (string | null)[] | null = null;
   for await (const line of lines) {
     if (!line.trim()) continue;
@@ -26,15 +29,23 @@ export async function parseTable(
       headers = parseCsvLine(line).map((h) => h.replace(/^﻿/, "").trim());
       continue;
     }
-    const datum = Object.create(null);
+    const datum: Record<string, unknown> = Object.create(null);
     const values = parseCsvLine(line);
     for (let i = 0; i < headers.length; i++) {
       const h = headers[i];
       if (!h) continue;
       datum[h] = coerce(filename, h, values[i]);
     }
-    parsed.push(datum);
+    yield datum;
   }
+}
+
+export async function parseTable(
+  filename: Filename,
+  lines: AsyncIterable<string>,
+): Promise<ValidationMap[typeof filename]> {
+  const parsed: ValidationMap[typeof filename] = [];
+  for await (const datum of parseRows(filename, lines)) parsed.push(datum as never);
   validate(filename, parsed);
   return parsed;
 }
@@ -59,7 +70,7 @@ export function parseCsvLine(line: string): string[] {
   return result;
 }
 
-function coerce(filename: Filename, header: string, raw: string): unknown {
+export function coerce(filename: Filename, header: string, raw: string): unknown {
   const value = raw ?? "";
   switch (filename) {
     case Filename.Agency:

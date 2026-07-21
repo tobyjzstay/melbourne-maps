@@ -133,7 +133,13 @@ export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
 // Returns Trip[] in the same format as the full trips endpoint, just filtered.
 export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
   if (tripIds.length === 0) return [];
-  const response = await fetch(`/api/gtfs/trips?trip_id=${tripIds.map(encodeURIComponent).join(",")}`);
+  // POST rather than a ?trip_id= query string: the id list can hold hundreds of
+  // live trips, which would exceed URL-length limits (HTTP 431) as a GET.
+  const response = await fetch("/api/gtfs/trips", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ trip_ids: tripIds }),
+  });
   if (!response.ok) return [];
   try {
     return (await response.json()) as Trip[];
@@ -183,19 +189,6 @@ export async function getStopTimesForTrip(tripId: string): Promise<import("@/typ
   const res = await fetch(`/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`);
   if (!res.ok) return null;
   return res.json();
-}
-
-// { shape_id → ordered GTFS stop_ids } — each variant's stops from stop_times.
-export async function getShapeStopsMap(): Promise<Map<string, string[]> | null> {
-  const response = await fetch("/api/shape-stops");
-  if (!response.ok) return null;
-  try {
-    const obj = (await response.json()) as Record<string, string[]>;
-    return new Map(Object.entries(obj));
-  } catch (error) {
-    console.error("Unable to parse shape stops.", error);
-    return null;
-  }
 }
 
 // Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Bridges

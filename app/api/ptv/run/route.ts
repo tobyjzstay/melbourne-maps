@@ -1,9 +1,9 @@
+import { getGtfsTripContext } from "@/app/api/util";
 import { getTimestamp } from "@/app/util";
 import { RunPattern } from "@/types/runpattern";
 import cache from "memory-cache";
 import { gtfsToPtvRouteType, ptvConfigured } from "../../ptv";
 import { resolveRunPattern } from "../../runpattern";
-import { getGtfsTripContext } from "../../util";
 
 // Real-time stopping pattern resolved from a GTFS trip_id + service date.
 // The GTFS→PTV bridge (route number, headsign, start time) is performed

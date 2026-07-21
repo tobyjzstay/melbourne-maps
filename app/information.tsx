@@ -326,7 +326,7 @@ const StopTimeline = React.memo(function StopTimeline({
 });
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, setSelected, variantKinds, stopIdsByShape } = React.useContext(MapContext);
+  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, setSelected, variantKinds } = React.useContext(MapContext);
   const { stop, trip, vehicle } = selected;
   const routeId = trip?.route_id || vehicle?.trip?.routeId;
   const route = routeId && routeMap?.get(routeId);

@@ -4,7 +4,7 @@ import { COLORS } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { MapContext } from "./maps";
-import { getRouteColors, ZIndexLayer } from "./util";
+import { getRouteColors, getStopTimesForTrip, ZIndexLayer } from "./util";
 
 const MIN_ZOOM = 12;
 const LABEL_ZOOM = 15;
@@ -26,7 +26,7 @@ const MODE_COLOR_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification;
 
 export function Stops() {
-  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, selected, stopIdsByShape, enabledModes } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, selected, enabledModes } = React.useContext(MapContext);
   const { trip, vehicle, stop } = selected;
 
   // When a vehicle is selected without an explicit trip, resolve the shape/route
@@ -35,7 +35,6 @@ export function Stops() {
   const vehicleShapeId = vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined;
   const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
 
-  const resolvedShapeId = trip?.shape_id ?? vehicleShapeId;
   const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id;
   const resolvedTripId = trip?.trip_id ?? vehicleMeta?.trip_id;
 
@@ -46,16 +45,24 @@ export function Stops() {
     return route ? getRouteColors(route).polylineColor : null;
   }, [resolvedRouteId, routeMap]);
 
-  // Resolve stop IDs for the selected route/vehicle from shape_stops data.
+  // Resolve stop IDs for the selected route/vehicle by fetching the trip's stop
+  // times on demand (GTFS stop_times, ordered by sequence) — no upfront map.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
-    if (!token || !resolvedShapeId) return;
-    const ids = stopIdsByShape?.get(resolvedShapeId) ?? [];
-    // If there's no shape-stops data for this route, leave renderIds null so
-    // the browse-mode filter stays active rather than hiding all stops.
-    if (ids.length === 0) return;
-    setStored({ token, ids: new Set(ids) });
-  }, [token, resolvedShapeId, stopIdsByShape]);
+    if (!token || !resolvedTripId) return;
+    let cancelled = false;
+    getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
+      if (cancelled || !stopTimes) return;
+      const ids = stopTimes.map((st) => st.stop_id).filter((id): id is string => !!id);
+      // No stop times for this trip → leave renderIds null so the browse-mode
+      // filter stays active rather than hiding all stops.
+      if (ids.length === 0) return;
+      setStored({ token, ids: new Set(ids) });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, resolvedTripId]);
 
   const renderIds = stored && stored.token === token ? stored.ids : null;
 

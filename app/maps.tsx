@@ -21,7 +21,6 @@ import {
   getRouteColors,
   getRouteMap,
   getShapeById,
-  getShapeStopsMap,
   getStopMap,
   getTripsByIds,
   shapeBounds,
@@ -62,7 +61,6 @@ export const MapContext = React.createContext<{
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
   // shape_id → ordered GTFS stop_ids (a variant's stops, from stop_times)
-  stopIdsByShape: Map<string, string[]> | null;
   // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -208,17 +206,12 @@ function Maps() {
   const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<string, ShapeMeta> | null>(null);
   const [tripShapeMap, setTripShapeMap] = React.useState<Map<string, string> | null>(null);
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
-  const [stopIdsByShape, setStopIdsByShape] = React.useState<Map<string, string[]> | null>(null);
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
 
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
   // heavier 960 KB payload doesn't delay the initial render.
   React.useEffect(() => {
-    Promise.all([
-      getRouteMap(),
-      getMainShapes(),
-      getShapeStopsMap(),
-    ]).then(([routes, mainShapes, shapeStops]) => {
+    Promise.all([getRouteMap(), getMainShapes()]).then(([routes, mainShapes]) => {
       setRouteMap(routes);
       if (mainShapes) {
         setShapesMap(mainShapes.shapesMap);
@@ -229,7 +222,6 @@ function Maps() {
         for (const [shapeId, meta] of mainShapes.metaMap) initial.set(meta.trip_id, shapeId);
         setTripShapeMap(initial);
       }
-      setStopIdsByShape(shapeStops);
     });
   }, []);
 
@@ -485,7 +477,6 @@ function Maps() {
           setShowRailNetwork,
           liveShapeIds,
           variantKinds,
-          stopIdsByShape,
           networkModes,
           setNetworkModes,
           enabledModes,

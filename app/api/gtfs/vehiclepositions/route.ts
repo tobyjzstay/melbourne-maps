@@ -24,10 +24,10 @@ function getFeedConfigs(): FeedConfig[] {
   const defaultKey = process.env.PTV_GTFSR_KEY;
 
   const definitions = [
-    { urlEnv: "PTV_GTFSR_VEHICLEPOSITIONS_URL",          keyEnv: "PTV_GTFSR_KEY"          },
-    { urlEnv: "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL",     keyEnv: "PTV_GTFSR_METRO_KEY"    },
-    { urlEnv: "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL",       keyEnv: "PTV_GTFSR_BUS_KEY"      },
-    { urlEnv: "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL",  keyEnv: "PTV_GTFSR_REGIONAL_KEY" },
+    { urlEnv: "PTV_GTFSR_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_KEY" },
+    { urlEnv: "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_METRO_KEY" },
+    { urlEnv: "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_BUS_KEY" },
+    { urlEnv: "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_REGIONAL_KEY" },
   ];
 
   return definitions
