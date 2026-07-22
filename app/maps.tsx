@@ -1,7 +1,7 @@
 // @refresh reset
 "use client";
 
-import { Direction, Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -15,7 +15,6 @@ import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
-import { ModeNetwork } from "./tramnetwork";
 import {
   getMainShapes,
   getRouteColors,
@@ -24,6 +23,7 @@ import {
   getShapesByIds,
   getStopMap,
   getTripsByIds,
+  routeZOrder,
   shapeBounds,
   ShapeMeta,
   ZIndexLayer,
@@ -71,6 +71,9 @@ export const MapContext = React.createContext<{
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<Map<string, maplibregl.Marker[]>> | null>(null);
+
+// Mode (feed) → single overlay colour, for the "service network" view.
+const MODE_COLORS = new Map(MODES.map((m) => [m.feed, m.color]));
 
 // [lon, lat] path per shape geometry, cached by reference. Shapes arrive already
 // ordered by shape_pt_sequence, so this just avoids re-allocating the coordinate
@@ -127,6 +130,9 @@ function buildRoutesGeoJSON(
         color: polylineColor,
         trip_id: meta.trip_id,
         is_main: isMain,
+        // Stack lines by the same route order as the markers (trams on top, …).
+        // MapLibre draws higher line-sort-key on top, so negate the enum index.
+        sortKey: -routeZOrder(meta.route_id),
       },
       geometry: { type: "LineString", coordinates: coords },
     });
@@ -142,7 +148,12 @@ function Maps() {
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
   const [showRailNetwork, setShowRailNetwork] = React.useState(true);
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(new Set());
+  // Bus networks default to the service-network overlay (a single-colour map of
+  // every route) rather than individual coloured lines — there are too many bus
+  // routes for per-line rendering to be legible by default.
+  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
+    () => new Set([String(RouteType.Bus), String(RouteType.RegionalBus)]),
+  );
   const [enabledModes, setEnabledModes] = React.useState<Set<string>>(() => new Set(MODES.map((m) => m.feed)));
 
   // Initialise MapLibre once the container div is mounted.
@@ -164,7 +175,7 @@ function Maps() {
           id: "routes-line",
           type: "line",
           source: "routes",
-          layout: { "line-join": "round", "line-cap": "butt" },
+          layout: { "line-join": "round", "line-cap": "butt", "line-sort-key": ["get", "sortKey"] },
           paint: {
             "line-color": ["get", "color"],
             "line-width": STROKE.route,
@@ -264,17 +275,27 @@ function Maps() {
     );
   }, [map, routeMap, shapesMap, shapeMetaMap]);
 
-  // Update the routes-line filter whenever visibility state changes.
+  // Update the routes-line filter + colour whenever visibility/network state
+  // changes. Networked modes ("service network" view) render in their single mode
+  // colour within this same layer — not a separate overlay — so line-sort-key
+  // keeps every route line (networked or not) in one consistent mode z-order.
   React.useEffect(() => {
     if (!map || !map.getLayer("routes-line")) return;
-    const visibleFeeds = [...enabledModes].filter((feed) => !networkModes.has(feed));
     const filter: FilterExpr = [
       "all",
       ["==", ["get", "is_main"], true],
       ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
-      ["in", ["get", "feed"], ["literal", visibleFeeds]],
+      ["in", ["get", "feed"], ["literal", [...enabledModes]]],
     ] as FilterExpr;
     map.setFilter("routes-line", filter);
+
+    const networked = [...networkModes].filter((feed) => enabledModes.has(feed));
+    const colorExpr = (
+      networked.length > 0
+        ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
+        : ["get", "color"]
+    ) as unknown as maplibregl.ExpressionSpecification;
+    map.setPaintProperty("routes-line", "line-color", colorExpr);
   }, [map, hiddenIds, enabledModes, networkModes]);
 
   // Keep the selected-route highlight in sync with the current selection.
@@ -542,9 +563,6 @@ function Maps() {
         <Filters />
         <RailNetwork />
         <TrackLayout />
-        {MODES.map((mode) => (
-          <ModeNetwork key={mode.feed} feed={mode.feed} color={mode.color} />
-        ))}
         <Navigation />
         <Information selected={selected} />
         <Stops />

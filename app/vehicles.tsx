@@ -10,7 +10,7 @@ import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
-import { getRouteColors, getZIndex, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, routeZOrder, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 
@@ -174,7 +174,7 @@ function Marker({
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
 
-    const zIndex = getZIndex(parseInt(vehicleId) || 0, stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
+    const zIndex = getZIndex(routeZOrder(route_id), stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
 
     if (latitude === 0 && longitude === 0) return; // null island
 

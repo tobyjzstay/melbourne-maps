@@ -25,6 +25,10 @@ const MODE_COLOR_EXPR = [
   "#71717a",
 ] as unknown as maplibregl.ExpressionSpecification;
 
+// Mode stacking order (same source of truth as routes/markers): each mode's
+// index in MODES. Used to sort stop circles so higher-priority modes sit on top.
+const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
+
 export function Stops() {
   const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, selected, enabledModes } = React.useContext(MapContext);
   const { trip, vehicle, stop } = selected;
@@ -82,7 +86,10 @@ export function Stops() {
       for (const mode of modes) {
         features.push({
           type: "Feature",
-          properties: { stop_id: id, name: stop.stop_name ?? "", mode },
+          // Stack stops by mode (trams on top, …) — negated rank because MapLibre
+          // draws higher circle-sort-key on top. Keeps stops consistent with the
+          // route lines and vehicle markers.
+          properties: { stop_id: id, name: stop.stop_name ?? "", mode, sortKey: -(MODE_RANK.get(mode) ?? MODES.length) },
           geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
         });
       }
@@ -99,6 +106,7 @@ export function Stops() {
         type: "circle",
         source: SOURCE,
         minzoom: MIN_ZOOM,
+        layout: { "circle-sort-key": ["get", "sortKey"] },
         paint: {
           "circle-color": COLORS.white,
           "circle-stroke-width": 2,

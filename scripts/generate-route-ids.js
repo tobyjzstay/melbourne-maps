@@ -1,24 +1,34 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { MODES } from "@/app/lib/modes";
 
 const ROUTE_ID_PREFIX = "aus:vic:vic-";
-const OUTPUT_PATH = "generated/route-id.ts";
+const OUTPUT_PATH = "generated/route-ids.ts";
+
+// Routes are grouped/ordered by mode using the exact order in app/lib/modes.ts —
+// the single source of truth. A route's mode is its `feed` (not route_type), so
+// SkyBus is ordered separately from ordinary buses. Within a mode, routes sort by
+// number. Regenerate (`pnpm run generate:route-ids`) whenever modes.ts changes.
+const MODE_ORDER = new Map(MODES.map((m, i) => [m.feed, i]));
+const modeRank = (route) => MODE_ORDER.get(route.feed) ?? MODES.length;
 
 async function main() {
   const response = await fetch("http://localhost:3000/api/gtfs/routes");
   const routes = await response.json();
 
   routes.sort((a, b) => {
-    if (a.route_type !== b.route_type) return a.route_type - b.route_type;
+    const ra = modeRank(a);
+    const rb = modeRank(b);
+    if (ra !== rb) return ra - rb;
     return compareParts(getRouteIdParts(a), getRouteIdParts(b));
   });
 
   let output = "export const RouteId = {\n";
-  let lastRouteType = null;
+  let lastFeed = null;
   routes.forEach((route) => {
-    if (route.route_type !== lastRouteType) {
-      if (lastRouteType !== null) output += `\n`;
-      lastRouteType = route.route_type;
+    if (route.feed !== lastFeed) {
+      if (lastFeed !== null) output += `\n`;
+      lastFeed = route.feed;
     }
     const key = getRouteIdParts(route).join("_");
     output += `  ROUTE_${key}: "${route.route_id}",\n`;
