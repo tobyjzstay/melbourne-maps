@@ -31,6 +31,26 @@ type RouteVariant = {
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
 
+// A shape's endpoint stop names, cached by geometry reference. nearestStopName
+// scans every stop, so without this the ~2000 loaded variants would each trigger
+// two full stop scans on every variantsByRoute recompute (e.g. each selection,
+// which grows shapesMap) — the main cause of the on-click freeze.
+const endpointNamesCache = new WeakMap<Shape[], { start: string; end: string }>();
+function shapeEndpointNames(coords: Shape[], stopMap: Map<string, Stop>): { start: string; end: string } {
+  let ep = endpointNamesCache.get(coords);
+  if (!ep) {
+    // coords are already ordered by shape_pt_sequence (decodeCompactShapes).
+    const s = coords[0];
+    const e = coords[coords.length - 1];
+    ep = {
+      start: nearestStopName(s.shape_pt_lat, s.shape_pt_lon, stopMap),
+      end: nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap),
+    };
+    endpointNamesCache.set(coords, ep);
+  }
+  return ep;
+}
+
 function nearestStopName(lat: number, lon: number, stopMap: Map<string, Stop>): string {
   let best = Infinity;
   let name = "";
@@ -87,15 +107,9 @@ function buildVariants(
     const coords = shapesMap.get(trip.shape_id!);
     const headsign = trip.trip_headsign ?? trip.shape_id ?? routeId;
     let label = headsign;
-    if (coords && stopMap) {
-      const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
-      if (sorted.length > 0) {
-        const s = sorted[0];
-        const e = sorted[sorted.length - 1];
-        const startStop = nearestStopName(s.shape_pt_lat, s.shape_pt_lon, stopMap);
-        const endStop = nearestStopName(e.shape_pt_lat, e.shape_pt_lon, stopMap);
-        if (startStop && endStop) label = `${headsign} (${startStop} → ${endStop})`;
-      }
+    if (coords && coords.length > 0 && stopMap) {
+      const { start, end } = shapeEndpointNames(coords, stopMap);
+      if (start && end) label = `${headsign} (${start} → ${end})`;
     }
     variants.push({
       direction: trip.direction_id ?? Direction.Outbound,

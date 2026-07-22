@@ -7,11 +7,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "./constants";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { MODES } from "./lib/modes";
-import { routeNumber } from "./lib/routes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
-import { getRouteColors, getZIndex, RouteType, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 
@@ -55,33 +54,15 @@ function resolveRoute(
 ): Route | null {
   const tripId = vehicle.trip?.tripId;
   const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
-  const routeId = (shapeId ? shapeMetaMap.get(shapeId)?.route_id : undefined) ?? vehicle.trip?.routeId;
+  // Authoritative: a shape belongs to exactly one route (verified 1:1 in the
+  // data), so the resolved shape's route_id is the vehicle's real GTFS route_id.
+  const viaShape = shapeId ? shapeMetaMap.get(shapeId)?.route_id : undefined;
+  // The GTFS-R feed's trip.routeId is only a real route_id for trams/trains; buses
+  // send the route *number* (short_name), which is ambiguous and not a route_id —
+  // so only trust the feed value when it is itself a known route_id.
+  const feedRouteId = vehicle.trip?.routeId ?? undefined;
+  const routeId = viaShape ?? (feedRouteId && routeMap.has(feedRouteId) ? feedRouteId : undefined);
   return routeId ? (routeMap.get(routeId) ?? null) : null;
-}
-
-const warnedRoutes = new Set<string>();
-
-function warnUnknownRoute(vehicle: transit_realtime.IVehiclePosition) {
-  const key = vehicle.trip?.routeId ?? `vehicle:${vehicle.vehicle?.id ?? ""}`;
-  if (warnedRoutes.has(key)) return;
-  warnedRoutes.add(key);
-  console.warn("[vehicles] live vehicle with no matching GTFS route — rendering with fallback.", {
-    route_id: vehicle.trip?.routeId ?? null,
-    trip_id: vehicle.trip?.tripId ?? null,
-    vehicle: vehicle.vehicle?.id ?? null,
-  });
-}
-
-function fallbackRoute(vehicle: transit_realtime.IVehiclePosition, routeMap: Map<string, Route>): Route {
-  const routeId = vehicle.trip?.routeId ?? `unknown:${vehicle.vehicle?.id ?? ""}`;
-  const known = routeMap.get(routeId);
-  return {
-    route_id: routeId as Route["route_id"],
-    route_short_name: known?.route_short_name ?? routeNumber(vehicle.trip?.routeId ?? undefined),
-    route_type: known?.route_type ?? RouteType.Bus,
-    route_color: COLORS.unknownRoute,
-    route_text_color: COLORS.white,
-  };
 }
 
 export function Vehicles({
@@ -111,17 +92,18 @@ export function Vehicles({
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
         if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap) return null;
-        const matched = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
-        if (!matched && vehicle.position) warnUnknownRoute(vehicle);
-        const route = matched ?? fallbackRoute(vehicle, routeMap);
+        // Only render vehicles we can attribute to a real GTFS route — never a
+        // fabricated route_id. Unmatched vehicles are almost always mid-resolution
+        // (their trip_id is still being fetched → shape → route) and appear a
+        // moment later; the rest are live trips absent from the static GTFS.
+        const route = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
+        if (!route) return null;
         const heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
         const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         const routeFeed = route.feed ?? String(route.route_type);
         if (!enabledModes.has(routeFeed)) return null;
-        const networkColor = networkModes.has(routeFeed)
-          ? MODE_COLORS.get(routeFeed)
-          : undefined;
+        const networkColor = networkModes.has(routeFeed) ? MODE_COLORS.get(routeFeed) : undefined;
         return (
           <Marker
             key={vehicleId}
@@ -178,7 +160,6 @@ function Marker({
       markerRef.current?.remove();
       markerRef.current = null;
     };
-     
   }, []);
 
   const { route_id, route_long_name } = route;
@@ -188,7 +169,7 @@ function Marker({
   const { polylineColor, textColor } = getRouteColors(route);
   const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
   const effectiveColor = stale ? COLORS.stale : (networkColor ?? polylineColor);
-  const effectiveTextColor = stale ? COLORS.staleText : (networkColor ? COLORS.white : textColor);
+  const effectiveTextColor = stale ? COLORS.staleText : networkColor ? COLORS.white : textColor;
 
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
@@ -225,8 +206,23 @@ function Marker({
     }
 
     markersMap.current.set(vehicleId, [markerRef.current]);
+    // onClick is intentionally excluded — the click handler reads onClickRef, so a
+    // new onClick identity each render must NOT re-run this effect (it would redo
+    // ~400 marker DOM updates on every selection). Real changes come via the
+    // vehicle's own data below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveColor, effectiveTextColor, heading, latitude, longitude, map, markersMap, onClick, timestamp, vehicleId, visible]);
+  }, [
+    effectiveColor,
+    effectiveTextColor,
+    heading,
+    latitude,
+    longitude,
+    map,
+    markersMap,
+    timestamp,
+    vehicleId,
+    visible,
+  ]);
 
   return null;
 }

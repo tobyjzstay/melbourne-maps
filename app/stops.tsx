@@ -149,17 +149,16 @@ export function Stops() {
 
     if (renderIds) {
       const ids = [...renderIds];
-      if (ids.length > 0) {
-        const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
-        map.setFilter(CIRCLE, filter);
-        map.setFilter(LABEL, filter);
-        map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
-        map.setLayerZoomRange(CIRCLE, 0, 24);
-        map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
-      } else {
-        map.setFilter(CIRCLE, HIDDEN);
-        map.setFilter(LABEL, HIDDEN);
-      }
+      const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
+      map.setFilter(CIRCLE, filter);
+      map.setFilter(LABEL, filter);
+      map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
+      map.setLayerZoomRange(CIRCLE, 0, 24);
+      map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
+    } else if (token) {
+      // A selection is active but its stops haven't resolved yet — keep the
+      // current filter rather than flashing every stop back on during the switch.
+      return;
     } else {
       // No selection: show stops whose mode is enabled, coloured by mode. A stop
       // shared across modes has one feature per mode, so it stays visible as long
@@ -171,7 +170,7 @@ export function Stops() {
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
     }
-  }, [map, stopMap, renderIds, routeColor, enabledModes]);
+  }, [map, stopMap, renderIds, routeColor, enabledModes, token]);
 
   return null;
 }

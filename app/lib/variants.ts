@@ -5,7 +5,16 @@ import { Shape } from "@/types/gtfs/shape";
 // of re-issuing identical shapes under new shape_ids each service period
 // (vpt-32 → vpt-45 etc.) while staying robust to genuinely different shapes
 // that share a start/end.
+const fingerprintCache = new WeakMap<Shape[], string>();
 export function shapeFingerprint(coords: Shape[]): string {
+  const cached = fingerprintCache.get(coords);
+  if (cached !== undefined) return cached;
+  const fp = computeFingerprint(coords);
+  fingerprintCache.set(coords, fp);
+  return fp;
+}
+
+function computeFingerprint(coords: Shape[]): string {
   const n = coords.length;
   if (n === 0) return "";
   const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);

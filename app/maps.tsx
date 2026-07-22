@@ -72,6 +72,19 @@ export const MapContext = React.createContext<{
 
 export const MarkersMapContext = React.createContext<React.RefObject<Map<string, maplibregl.Marker[]>> | null>(null);
 
+// [lon, lat] path per shape geometry, cached by reference. Shapes arrive already
+// ordered by shape_pt_sequence, so this just avoids re-allocating the coordinate
+// array every time the routes source is rebuilt (e.g. on each selection).
+const lineCoordsCache = new WeakMap<Shape[], [number, number][]>();
+function lineCoords(shapes: Shape[]): [number, number][] {
+  let c = lineCoordsCache.get(shapes);
+  if (!c) {
+    c = shapes.map((s) => [s.shape_pt_lon, s.shape_pt_lat] as [number, number]);
+    lineCoordsCache.set(shapes, c);
+  }
+  return c;
+}
+
 // Build the GeoJSON FeatureCollection for all route lines.
 // One feature per unique (route, geometry) pair — deduplicated via the shared
 // array reference that the server sends in compact dedup format.
@@ -101,10 +114,7 @@ function buildRoutesGeoJSON(
     const { polylineColor } = getRouteColors(route);
     const isMain = meta.kind === "main";
 
-    const coords = shapes
-      .slice()
-      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-      .map((s) => [s.shape_pt_lon, s.shape_pt_lat]);
+    const coords = lineCoords(shapes);
 
     if (coords.length < 2) continue;
 

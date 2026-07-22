@@ -328,9 +328,6 @@ const StopTimeline = React.memo(function StopTimeline({
 export function Information({ selected }: { selected: Selected }) {
   const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, setSelected, variantKinds } = React.useContext(MapContext);
   const { stop, trip, vehicle } = selected;
-  const routeId = trip?.route_id || vehicle?.trip?.routeId;
-  const route = routeId && routeMap?.get(routeId);
-  const { route_long_name, route_type } = route || {};
 
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;
 
@@ -338,12 +335,20 @@ export function Information({ selected }: { selected: Selected }) {
   // from the vehicle's trip_id via tripShapeMap → shapeMetaMap.
   const vehicleShapeId = !trip && tripId ? tripShapeMap?.get(tripId) : undefined;
   const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
+
+  // Resolve the real GTFS route_id via the trip's shape. The feed's trip.routeId
+  // is only a real route_id for trams/trains; buses send the (ambiguous) route
+  // number, so only trust it when it is itself a known route_id.
+  const feedRouteId = vehicle?.trip?.routeId ?? undefined;
+  const routeId =
+    trip?.route_id ?? vehicleMeta?.route_id ?? (feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined);
+  const route = routeId ? routeMap?.get(routeId) : undefined;
+  const { route_long_name, route_type } = route || {};
+
   const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as import("@/types/gtfs/trip").Direction | undefined);
   const shape_id = trip?.shape_id ?? vehicleShapeId;
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
-  const iconSuffix = shape_id
-    ? variantSuffix(variantKinds.get(shape_id), route && typeof route === "object" ? route.route_type : RouteType.Bus)
-    : "";
+  const iconSuffix = shape_id ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus) : "";
 
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
