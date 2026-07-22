@@ -21,6 +21,7 @@ import {
   getRouteColors,
   getRouteMap,
   getShapeById,
+  getShapesByIds,
   getStopMap,
   getTripsByIds,
   shapeBounds,
@@ -207,6 +208,10 @@ function Maps() {
   const [tripShapeMap, setTripShapeMap] = React.useState<Map<string, string> | null>(null);
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
+  // Geometry for live vehicles' actual shapes (often non-"main" variants absent
+  // from the main-shapes payload). Kept separate from shapesMap so it never
+  // affects route-line rendering — used only for vehicle heading + fit-bounds.
+  const [liveShapeGeom, setLiveShapeGeom] = React.useState<Map<string, Shape[]>>(new Map());
 
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
   // heavier 960 KB payload doesn't delay the initial render.
@@ -278,9 +283,50 @@ function Maps() {
   React.useEffect(() => {
     shapesMapRef.current = shapesMap;
   }, [shapesMap]);
+  const liveShapeGeomRef = React.useRef(liveShapeGeom);
+  React.useEffect(() => {
+    liveShapeGeomRef.current = liveShapeGeom;
+  }, [liveShapeGeom]);
 
   // Track in-flight shape fetches so we don't double-fetch the same shape_id.
   const loadingShapeIdsRef = React.useRef(new Set<string>());
+  const loadingLiveShapesRef = React.useRef(new Set<string>());
+
+  // Batch-load geometry for live vehicles' shapes that aren't already available
+  // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
+  // variants — most trams and trains — have no geometry to infer a heading from.
+  React.useEffect(() => {
+    const missing = [...liveShapeIds].filter(
+      (id) =>
+        !shapesMapRef.current?.has(id) &&
+        !liveShapeGeomRef.current.has(id) &&
+        !loadingLiveShapesRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    missing.forEach((id) => loadingLiveShapesRef.current.add(id));
+    let cancelled = false;
+    getShapesByIds(missing).then((loaded) => {
+      missing.forEach((id) => loadingLiveShapesRef.current.delete(id));
+      if (cancelled || loaded.size === 0) return;
+      setLiveShapeGeom((prev) => {
+        const next = new Map(prev);
+        for (const [id, shapes] of loaded) next.set(id, shapes);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveShapeIds]);
+
+  // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
+  // live variants loaded above. Rendering keeps using main-only shapesMap.
+  const vehicleShapesMap = React.useMemo(() => {
+    if (liveShapeGeom.size === 0) return shapesMap;
+    const merged = new Map(shapesMap ?? []);
+    for (const [id, shapes] of liveShapeGeom) if (!merged.has(id)) merged.set(id, shapes);
+    return merged;
+  }, [shapesMap, liveShapeGeom]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand
   // and fit the map to it once it arrives. If the selected vehicle's trip_id is
@@ -497,7 +543,7 @@ function Maps() {
           <Vehicles
             map={map}
             routeMap={routeMap}
-            shapesMap={shapesMap}
+            shapesMap={vehicleShapesMap}
             tripShapeMap={tripShapeMap}
             shapeMetaMap={shapeMetaMap}
             vehicleMap={vehicleMap}

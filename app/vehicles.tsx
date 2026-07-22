@@ -15,6 +15,22 @@ import { getRouteColors, getZIndex, RouteType, shapeBounds, ShapeMeta, ZIndexLay
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 
+// Sorted {lat,lon} path per shape geometry, cached so headings for hundreds of
+// live vehicles don't re-sort and re-allocate the full polyline every render.
+// Keyed by the Shape[] reference (stable per shape in the shape maps).
+const pathCache = new WeakMap<Shape[], { lat: number; lon: number }[]>();
+function preparePath(shapes: Shape[]): { lat: number; lon: number }[] {
+  let path = pathCache.get(shapes);
+  if (!path) {
+    path = shapes
+      .slice()
+      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
+      .map((s) => ({ lat: s.shape_pt_lat, lon: s.shape_pt_lon }));
+    pathCache.set(shapes, path);
+  }
+  return path;
+}
+
 // The GTFS-R feed carries no bearing, so infer heading from route geometry:
 // project the live position onto the trip's shape and read off the tangent.
 function resolveHeading(
@@ -28,11 +44,7 @@ function resolveHeading(
   const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
   const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
   if (!shapes || shapes.length < 2) return null;
-  const path = shapes
-    .slice()
-    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-    .map((s) => ({ lat: s.shape_pt_lat, lon: s.shape_pt_lon }));
-  return bearingAlongShape({ lat: pos.latitude, lon: pos.longitude }, path);
+  return bearingAlongShape({ lat: pos.latitude, lon: pos.longitude }, preparePath(shapes));
 }
 
 function resolveRoute(

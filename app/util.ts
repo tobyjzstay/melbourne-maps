@@ -129,6 +129,23 @@ export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
   }
 }
 
+// Batch geometry for many shape_ids → Map<shape_id, Shape[]>. POSTed because the
+// id list can hold hundreds of live-vehicle shapes (URL-length / HTTP 431).
+export async function getShapesByIds(shapeIds: string[]): Promise<Map<string, Shape[]>> {
+  if (shapeIds.length === 0) return new Map();
+  const response = await fetch("/api/gtfs/shapes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shape_ids: shapeIds }),
+  });
+  if (!response.ok) return new Map();
+  try {
+    return decodeCompactShapes(await response.json());
+  } catch {
+    return new Map();
+  }
+}
+
 // Fetch one or more trips by trip_id (comma-separated list accepted).
 // Returns Trip[] in the same format as the full trips endpoint, just filtered.
 export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {

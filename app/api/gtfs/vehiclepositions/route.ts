@@ -11,7 +11,7 @@ const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
 };
 
 let lastMerged: transit_realtime.IFeedMessage | null = null;
-let pending: Promise<Response> | null = null;
+let pending: Promise<string> | null = null;
 
 interface FeedConfig {
   url: string;
@@ -67,33 +67,36 @@ export async function GET(request: Request) {
     return json(JSON.stringify(merge(EMPTY_FEED_MESSAGE)));
   }
 
-  if (pending) return pending;
+  // Coalesce concurrent requests onto one upstream fetch. `pending` holds the
+  // body STRING (not a Response) — a Response body can only be read once, so
+  // sharing a Response object across callers 500s all but the first.
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const results = await Promise.all(feeds.map((f) => fetchFeed(f, request.method)));
 
-  pending = (async () => {
-    try {
-      const results = await Promise.all(feeds.map((f) => fetchFeed(f, request.method)));
+        const combined: transit_realtime.IFeedMessage = {
+          header: {
+            gtfsRealtimeVersion: "2.0",
+            timestamp: Math.max(...results.map((f) => num(f.header?.timestamp))),
+          },
+          entity: results.flatMap((f) => f.entity ?? []),
+        };
 
-      const combined: transit_realtime.IFeedMessage = {
-        header: {
-          gtfsRealtimeVersion: "2.0",
-          timestamp: Math.max(...results.map((f) => num(f.header?.timestamp))),
-        },
-        entity: results.flatMap((f) => f.entity ?? []),
-      };
+        lastMerged = merge(combined);
+        const body = JSON.stringify(lastMerged);
+        cache.put(cacheKey, body, CACHE_MS);
+        return body;
+      } catch (error) {
+        console.error(getTimestamp(), "Failed to read GTFS-R feeds.", error);
+        return JSON.stringify(merge(EMPTY_FEED_MESSAGE));
+      } finally {
+        pending = null;
+      }
+    })();
+  }
 
-      lastMerged = merge(combined);
-      const body = JSON.stringify(lastMerged);
-      cache.put(cacheKey, body, CACHE_MS);
-      return json(body);
-    } catch (error) {
-      console.error(getTimestamp(), "Failed to read GTFS-R feeds.", error);
-      return json(JSON.stringify(merge(EMPTY_FEED_MESSAGE)));
-    } finally {
-      pending = null;
-    }
-  })();
-
-  return pending;
+  return json(await pending);
 }
 
 function merge(feedMessage: transit_realtime.IFeedMessage): transit_realtime.IFeedMessage {

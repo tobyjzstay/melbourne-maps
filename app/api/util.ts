@@ -172,6 +172,34 @@ export async function getShapeByIdData(shapeId: string): Promise<Response> {
   return gzipResponse(await gzip(JSON.stringify({ g: [coords], s: { [shapeId]: 0 } })));
 }
 
+// Geometry for a batch of shape_ids as the deduped {g,s} structure. Used to
+// resolve headings/bounds for live vehicles running non-main shape variants,
+// whose geometry isn't in the main-shapes payload.
+export async function getShapesByIdsData(shapeIds: string[]): Promise<Response> {
+  if (shapeIds.length === 0) return gzipResponse(await gzip('{"g":[],"s":{}}'));
+  const placeholders = shapeIds.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(
+      `SELECT sh.shape_id AS shape_id, sh.geom_idx AS geom_idx, gm.coords AS coords
+       FROM shapes sh JOIN geometries gm ON gm.idx = sh.geom_idx
+       WHERE sh.shape_id IN (${placeholders})`,
+    )
+    .all(...shapeIds) as Array<{ shape_id: string; geom_idx: number; coords: string }>;
+  const g: number[][] = [];
+  const posByGeom = new Map<number, number>();
+  const s: Record<string, number> = {};
+  for (const r of rows) {
+    let pos = posByGeom.get(r.geom_idx);
+    if (pos === undefined) {
+      pos = g.length;
+      g.push(JSON.parse(r.coords));
+      posByGeom.set(r.geom_idx, pos);
+    }
+    s[r.shape_id] = pos;
+  }
+  return gzipResponse(await gzip(JSON.stringify({ g, s })));
+}
+
 // One or more trips by id — returns the same Trip[] shape as the full endpoint.
 export async function getFilteredTripData(tripIds: string[]): Promise<Response> {
   if (tripIds.length === 0) return gzipResponse(await gzip("[]"));
