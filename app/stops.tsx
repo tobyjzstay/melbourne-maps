@@ -3,7 +3,7 @@ import React from "react";
 import { COLORS } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
-import { MapContext } from "./maps";
+import { MapContext, SelectedContext } from "./maps";
 import { getRouteColors, getStopTimesForTrip, ZIndexLayer } from "./util";
 
 const MIN_ZOOM = 15;
@@ -30,7 +30,8 @@ const MODE_COLOR_EXPR = [
 const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
 
 export function Stops() {
-  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, selected, enabledModes } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, enabledModes } = React.useContext(MapContext);
+  const { selected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 
   // When a vehicle is selected without an explicit trip, resolve the shape/route

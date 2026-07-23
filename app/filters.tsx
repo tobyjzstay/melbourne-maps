@@ -11,7 +11,7 @@ import { useIsOverflowing } from "./components/util";
 import { MODES } from "./lib/modes";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
-import { MapContext } from "./maps";
+import { MapContext, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
 import { RouteType, shapeBounds } from "./util";
 
@@ -347,7 +347,6 @@ export function Filters() {
     stopMap,
     hiddenIds,
     setHiddenIds,
-    setSelected,
     liveShapeIds,
     variantKinds,
     networkModes,
@@ -359,6 +358,7 @@ export function Filters() {
     showRailNetwork,
     setShowRailNetwork,
   } = React.useContext(MapContext);
+  const { setSelected } = React.useContext(SelectedContext);
 
   const routes = React.useMemo(
     () => (routeMap ? Array.from(routeMap.values()).sort(compareRouteNumber) : []),

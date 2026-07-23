@@ -65,7 +65,14 @@ function resolveRoute(
   return routeId ? (routeMap.get(routeId) ?? null) : null;
 }
 
-export function Vehicles({
+type HeadingCacheEntry = {
+  shapeId: string | undefined;
+  lat: number | undefined;
+  lon: number | undefined;
+  heading: number | null;
+};
+
+export const Vehicles = React.memo(function Vehicles({
   map,
   routeMap,
   shapesMap,
@@ -87,6 +94,7 @@ export function Vehicles({
   variantKinds: Map<string, VariantKind>;
 }) {
   const { networkModes, enabledModes } = React.useContext(MapContext);
+  const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   return (
     <>
@@ -98,8 +106,17 @@ export function Vehicles({
         // moment later; the rest are live trips absent from the static GTFS.
         const route = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
         if (!route) return null;
-        const heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
         const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
+        const lat = vehicle.position?.latitude;
+        const lon = vehicle.position?.longitude;
+        const cached = headingCache.current.get(vehicleId);
+        let heading: number | null;
+        if (cached && cached.shapeId === shapeId && cached.lat === lat && cached.lon === lon) {
+          heading = cached.heading;
+        } else {
+          heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
+          headingCache.current.set(vehicleId, { shapeId, lat, lon, heading });
+        }
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         const routeFeed = route.feed ?? String(route.route_type);
         if (!enabledModes.has(routeFeed)) return null;
@@ -126,7 +143,7 @@ export function Vehicles({
       })}
     </>
   );
-}
+});
 
 function Marker({
   onClick,

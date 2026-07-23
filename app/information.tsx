@@ -20,7 +20,7 @@ import { useIsOverflowing } from "./components/util";
 import { COLORS } from "./constants";
 import { getFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
-import { MapContext, Selected } from "./maps";
+import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
 import { getStopTimesForTrip, num, RouteType } from "./util";
 
@@ -332,7 +332,8 @@ const StopTimeline = React.memo(function StopTimeline({
 });
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, setSelected, variantKinds } = React.useContext(MapContext);
+  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds } = React.useContext(MapContext);
+  const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle } = selected;
 
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;

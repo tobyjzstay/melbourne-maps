@@ -42,6 +42,11 @@ export type Selected = {
   vehicle?: transit_realtime.IVehiclePosition;
 };
 
+export const SelectedContext = React.createContext<{
+  selected: Selected;
+  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+}>(Object.create(null));
+
 export const MapContext = React.createContext<{
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
@@ -52,8 +57,6 @@ export const MapContext = React.createContext<{
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
-  selected: Selected;
-  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   showTracks: boolean;
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
   showRailNetwork: boolean;
@@ -61,7 +64,6 @@ export const MapContext = React.createContext<{
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
-  // shape_id → ordered GTFS stop_ids (a variant's stops, from stop_times)
   // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -533,54 +535,66 @@ function Maps() {
     return () => clearInterval(interval);
   }, [routeMap, shapesMap]);
 
+  const selectedContextValue = React.useMemo(
+    () => ({ selected, setSelected }),
+    // setSelected is a stable React dispatcher; selected is the only real dep.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected],
+  );
+
+  const mapContextValue = React.useMemo(
+    () => ({
+      map,
+      routeMap,
+      shapesMap,
+      shapeMetaMap,
+      tripShapeMap,
+      stopMap,
+      hiddenIds,
+      getVisibility,
+      setHiddenIds,
+      showTracks,
+      setShowTracks,
+      showRailNetwork,
+      setShowRailNetwork,
+      liveShapeIds,
+      variantKinds,
+      networkModes,
+      setNetworkModes,
+      enabledModes,
+      setEnabledModes,
+    }),
+    // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, liveShapeIds, variantKinds, networkModes, enabledModes],
+  );
+
   return (
     <div className="relative h-screen w-screen overflow-hidden">
-      <MapContext.Provider
-        value={{
-          map,
-          routeMap,
-          shapesMap,
-          shapeMetaMap,
-          tripShapeMap,
-          stopMap,
-          hiddenIds,
-          getVisibility,
-          setHiddenIds,
-          selected,
-          setSelected,
-          showTracks,
-          setShowTracks,
-          showRailNetwork,
-          setShowRailNetwork,
-          liveShapeIds,
-          variantKinds,
-          networkModes,
-          setNetworkModes,
-          enabledModes,
-          setEnabledModes,
-        }}
-      >
-        <Filters />
-        <RailNetwork />
-        <TrackLayout />
-        <Navigation />
-        <Information selected={selected} />
-        <Stops />
-        <MarkersMapContext.Provider value={markersMapRef}>
-          <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
-          <Vehicles
-            map={map}
-            routeMap={routeMap}
-            shapesMap={vehicleShapesMap}
-            tripShapeMap={tripShapeMap}
-            shapeMetaMap={shapeMetaMap}
-            vehicleMap={vehicleMap}
-            getVisibility={getVisibility}
-            setSelected={setSelected}
-            variantKinds={variantKinds}
-          />
-        </MarkersMapContext.Provider>
-      </MapContext.Provider>
+      <SelectedContext.Provider value={selectedContextValue}>
+        <MapContext.Provider value={mapContextValue}>
+          <Filters />
+          <RailNetwork />
+          <TrackLayout />
+          <Navigation />
+          <Information selected={selected} />
+          <Stops />
+          <MarkersMapContext.Provider value={markersMapRef}>
+            <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
+            <Vehicles
+              map={map}
+              routeMap={routeMap}
+              shapesMap={vehicleShapesMap}
+              tripShapeMap={tripShapeMap}
+              shapeMetaMap={shapeMetaMap}
+              vehicleMap={vehicleMap}
+              getVisibility={getVisibility}
+              setSelected={setSelected}
+              variantKinds={variantKinds}
+            />
+          </MarkersMapContext.Provider>
+        </MapContext.Provider>
+      </SelectedContext.Provider>
     </div>
   );
 }
