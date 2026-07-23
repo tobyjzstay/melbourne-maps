@@ -1,4 +1,4 @@
-import { RouteType } from "@/types/gtfs/route";
+import { RouteType } from "@/types/gtfs";
 
 type Mode = { color: string; feed: string; image?: string; label: string };
 

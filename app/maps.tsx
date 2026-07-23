@@ -303,9 +303,14 @@ function Maps() {
   // Keep the selected-route highlight in sync with the current selection.
   React.useEffect(() => {
     if (!map || !map.getLayer("selected-route")) return;
-    const shapeId = selected.trip?.shape_id ?? "";
+    // A selected vehicle carries no trip object — resolve its shape via the
+    // vehicle's trip_id (same path as the on-demand shape fetch below), or the
+    // highlight would only ever appear for route-line clicks, never vehicles.
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const shapeId =
+      selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ?? "";
     map.setFilter("selected-route", ["==", ["get", "shape_id"], shapeId] as FilterExpr);
-  }, [map, selected]);
+  }, [map, selected, tripShapeMap]);
 
   // Refs so click handlers always see the latest data without re-registering.
   const shapeMetaMapRef = React.useRef(shapeMetaMap);

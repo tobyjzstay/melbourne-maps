@@ -4,7 +4,7 @@ import { COLORS } from "./constants";
 import { routeColorOverride } from "./lib/route-colors";
 import { VariantKind } from "./lib/variants";
 
-const Z_INDEX_BUFFER = 50000;
+const Z_INDEX_BUFFER = 10000;
 
 // Stable per-route stacking order: each route's index in the generated RouteId
 // enum (ordered by mode then route number). Used as the getZIndex tiebreaker so
@@ -15,21 +15,16 @@ export function routeZOrder(routeId: string): number {
   return ROUTE_Z_ORDER.get(routeId) ?? ROUTE_Z_ORDER.size;
 }
 
-export { RouteType } from "@/types/gtfs/route";
-
 // Ordered low → high stacking; getZIndex turns a layer + id into a z-index, so
 // "tracks beneath routes beneath vehicles" is enforced here, not by magic numbers.
 export enum ZIndexLayer {
   TRACK,
-  TRACK_SWITCH,
   POLYLINE,
   POLYLINE_SELECTED,
   STOP,
   STOP_LABEL,
-  NAV_ROUTE,
   MARKER_STALE,
   MARKER,
-  NAV_PIN,
 }
 
 export function getRouteColors(route: Route) {

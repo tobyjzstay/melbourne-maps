@@ -1,5 +1,4 @@
-import { RouteType } from "@/types/gtfs/route";
-import { Shape } from "@/types/gtfs/shape";
+import { RouteType, Shape } from "@/types/gtfs";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
 // of re-issuing identical shapes under new shape_ids each service period

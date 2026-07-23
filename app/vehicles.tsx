@@ -1,5 +1,4 @@
-import { Route } from "@/types/gtfs/route";
-import { Shape } from "@/types/gtfs/shape";
+import { Route, Shape } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";

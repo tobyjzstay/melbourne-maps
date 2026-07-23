@@ -1,5 +1,4 @@
-import { Route } from "@/types/gtfs";
-import { RouteType } from "@/types/gtfs/route";
+import { Route, RouteType } from "@/types/gtfs";
 import { assertColor, assertEnum, assertText } from "../validator";
 
 export function validateRoutes(data: Route[]): void {

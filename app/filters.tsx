@@ -1,8 +1,4 @@
-import { Direction } from "@/types/gtfs";
-import { Route } from "@/types/gtfs/route";
-import { Shape } from "@/types/gtfs/shape";
-import { Stop } from "@/types/gtfs/stop";
-import { Trip } from "@/types/gtfs/trip";
+import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff, TrainTrack } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -13,7 +9,7 @@ import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
-import { RouteType, shapeBounds } from "./util";
+import { shapeBounds } from "./util";
 
 const NO_NETWORK_FEEDS = new Set([
   String(RouteType.Rail),

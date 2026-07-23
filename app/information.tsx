@@ -1,6 +1,4 @@
-import { Stop } from "@/types/gtfs/stop";
-import { StopTime } from "@/types/gtfs/stop-time";
-import { Direction } from "@/types/gtfs/trip";
+import { Direction, RouteType, Stop, StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
 import {
   Accessibility,
@@ -22,7 +20,7 @@ import { getFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
-import { getStopTimesForTrip, num, RouteType } from "./util";
+import { getStopTimesForTrip, num } from "./util";
 
 // Zoom to at least this level when focusing a stop, so its marker is visible
 // (the Stops layer only renders at/above its own minimum zoom).
@@ -69,8 +67,12 @@ function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | null {
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone: "Australia/Melbourne",
     hour12: false,
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   });
   const p = Object.fromEntries(dtf.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
   const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
@@ -82,8 +84,11 @@ function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | null {
 function melbServiceDate(): string {
   const dtf = new Intl.DateTimeFormat("en-AU", {
     timeZone: "Australia/Melbourne",
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    hour12: false,
   });
   const p = Object.fromEntries(dtf.formatToParts(new Date()).map((x) => [x.type, x.value]));
   let d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
@@ -352,10 +357,12 @@ export function Information({ selected }: { selected: Selected }) {
   const route = routeId ? routeMap?.get(routeId) : undefined;
   const { route_long_name, route_type } = route || {};
 
-  const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as import("@/types/gtfs/trip").Direction | undefined);
+  const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   const shape_id = trip?.shape_id ?? vehicleShapeId;
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
-  const iconSuffix = shape_id ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus) : "";
+  const iconSuffix = shape_id
+    ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus)
+    : "";
 
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
@@ -469,7 +476,8 @@ export function Information({ selected }: { selected: Selected }) {
       // Only meaningful for live runs (serviceDate present) — static route/variant
       // selections run many times a day, so a single trip's schedule would be
       // misleading without a known date.
-      const scheduledUtc = ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
+      const scheduledUtc =
+        ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",

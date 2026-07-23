@@ -17,16 +17,15 @@
  * Run:  pnpm run ingest            (downloads the archive, or reuses data/source/gtfs.zip)
  *       pnpm run ingest --zip x    (use a local archive)
  */
+import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
+import { Filename, parseRows } from "@/app/api/parser";
+import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
+import JSZip from "jszip";
+import StreamZip from "node-stream-zip";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import JSZip from "jszip";
-import StreamZip from "node-stream-zip";
-import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
-import { Filename, parseRows } from "@/app/api/parser";
-import type { Agency, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
-import type { Calendar } from "@/types/gtfs/calendar";
 
 const GTFS_URL = process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const BATCH = 20_000; // rows per SQLite transaction during bulk insert

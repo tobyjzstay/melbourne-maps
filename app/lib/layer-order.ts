@@ -1,20 +1,21 @@
 import maplibregl from "maplibre-gl";
 import { ZIndexLayer } from "../util";
 
-// Canonical MapLibre layer IDs, ordered lowest to highest within each
-// ZIndexLayer tier. insertMapLayerBefore() scans this list to find the first
-// existing layer at or above a requested tier, which becomes the `beforeId`
-// argument to map.addLayer(). Each drawing component passes its own tier so
+// Canonical MapLibre layer IDs, kept sorted ascending by ZIndexLayer tier.
+// insertMapLayerBefore() scans this list in order to find the first existing
+// layer at or above a requested tier, which becomes the `beforeId` argument to
+// map.addLayer(). The ascending sort is what makes "first match" the *lowest*
+// qualifying layer — keep this list in sync with the ZIndexLayer enum order.
 // z-ordering is driven by the ZIndexLayer enum, not by scattered magic strings.
 const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
-  [ZIndexLayer.TRACK,            "rail-network-service-line"],
-  [ZIndexLayer.TRACK,            "rail-network-line"],
-  [ZIndexLayer.TRACK,            "track-layout-line"],
-  [ZIndexLayer.POLYLINE,         "tram-network-line"],
-  [ZIndexLayer.POLYLINE,         "routes-line"],
-  [ZIndexLayer.POLYLINE_SELECTED,"selected-route"],
-  [ZIndexLayer.STOP,             "stops-circle"],
-  [ZIndexLayer.STOP_LABEL,       "stops-label"],
+  [ZIndexLayer.TRACK, "rail-network-service-line"],
+  [ZIndexLayer.TRACK, "rail-network-line"],
+  [ZIndexLayer.TRACK, "track-layout-line"],
+  [ZIndexLayer.POLYLINE, "tram-network-line"],
+  [ZIndexLayer.POLYLINE, "routes-line"],
+  [ZIndexLayer.POLYLINE_SELECTED, "selected-route"],
+  [ZIndexLayer.STOP, "stops-circle"],
+  [ZIndexLayer.STOP_LABEL, "stops-label"],
 ];
 
 // Returns the ID of the lowest existing MapLibre layer at or above `tier`,
