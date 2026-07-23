@@ -148,6 +148,7 @@ function Marker({
   const { map } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
+  const renderedSuffixRef = React.useRef<string | null>(null);
   const onClickRef = React.useRef(onClick);
   React.useEffect(() => {
     onClickRef.current = onClick;
@@ -187,6 +188,14 @@ function Marker({
       );
       markerContent.style.cursor = "pointer";
       if (route_long_name) markerContent.title = route_long_name;
+      renderedSuffixRef.current = suffix;
+    } else if (suffix !== renderedSuffixRef.current) {
+      // Suffix resolved after initial render — rebuild inner HTML.
+      // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
+      markerContent.innerHTML = renderToStaticMarkup(
+        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} />,
+      );
+      renderedSuffixRef.current = suffix;
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
@@ -219,6 +228,7 @@ function Marker({
     longitude,
     map,
     markersMap,
+    suffix,
     timestamp,
     vehicleId,
     visible,

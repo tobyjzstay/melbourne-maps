@@ -6,7 +6,7 @@ import { MODES } from "./lib/modes";
 import { MapContext } from "./maps";
 import { getRouteColors, getStopTimesForTrip, ZIndexLayer } from "./util";
 
-const MIN_ZOOM = 12;
+const MIN_ZOOM = 15;
 const LABEL_ZOOM = 15;
 
 const SOURCE = "stops-source";

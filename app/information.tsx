@@ -166,9 +166,15 @@ function StopRow({
   rowRef?: React.Ref<HTMLLIElement>;
 }) {
   const { estimated, scheduled } = stop;
-  const estimatedTime = parseDateTime(undefined, estimated);
-  const scheduledTime = parseDateTime(undefined, scheduled);
-  const isDelayed = estimatedTime && estimatedTime !== scheduledTime;
+  // scheduled/estimated are UTC ISO strings — parse with Date, not the GTFS
+  // "HH:MM:SS" parser (which turns an ISO string into 12:XX AM).
+  const estimatedTime = estimated ? new Date(estimated) : null;
+  const scheduledTime = scheduled ? new Date(scheduled) : null;
+  // Delayed = the real-time estimate lands in a different minute than scheduled.
+  const isDelayed =
+    estimatedTime != null &&
+    (scheduledTime == null ||
+      Math.round(estimatedTime.getTime() / 60000) !== Math.round(scheduledTime.getTime() / 60000));
 
   // The segment above the dot is travelled once the tram is at/past this stop;
   // the segment below is travelled only once this stop itself is behind it.
@@ -457,15 +463,18 @@ export function Information({ selected }: { selected: Selected }) {
       const s = stopMap?.get(st.stop_id ?? "");
       const ptv = ptvSorted[i];
       const gtfsTime = st.departure_time ?? st.arrival_time ?? null;
+      // Normalise scheduled to a UTC ISO string (prefer PTV's, else derive from
+      // the GTFS local time + service date) so it matches `estimated`'s format.
+      // Only meaningful for live runs (serviceDate present) — static route/variant
+      // selections run many times a day, so a single trip's schedule would be
+      // misleading without a known date.
+      const scheduledUtc = ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",
-        // Only include times for live vehicle tracking (when serviceDate is
-        // available). Static route/variant selections run multiple times per
-        // day, so a single trip's schedule is misleading without a known date.
-        scheduled: serviceDate ? gtfsTime : null,
+        scheduled: scheduledUtc,
         estimated: ptv?.estimated ?? null,
-        utcAnchor: ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null),
+        utcAnchor: scheduledUtc,
         position: stopPosition(s),
       };
     });
