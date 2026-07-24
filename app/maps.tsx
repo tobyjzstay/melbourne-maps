@@ -169,12 +169,32 @@ function Maps() {
     if (!mapContainer.current) return;
     const m = new maplibregl.Map({
       container: mapContainer.current,
-      style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
+      style: "https://tiles.openfreemap.org/styles/positron",
       center: [CENTER.lng, CENTER.lat],
       zoom: ZOOM,
     });
     m.on("error", (e) => console.error("[maplibre]", e.error));
     m.on("load", () => {
+      // 3D buildings — inserted before the first symbol layer so place/road
+      // labels from the base style remain above the extrusions.
+      const firstSymbolId = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
+      m.addLayer(
+        {
+          id: "3d-buildings",
+          source: "openmaptiles",
+          "source-layer": "building",
+          type: "fill-extrusion",
+          minzoom: 14,
+          paint: {
+            "fill-extrusion-color": "#d4cfc9",
+            "fill-extrusion-height": ["get", "render_height"],
+            "fill-extrusion-base": ["get", "render_min_height"],
+            "fill-extrusion-opacity": 0.7,
+          },
+        },
+        firstSymbolId,
+      );
+
       // Routes source — data is populated once GTFS loads.
       m.addSource("routes", { type: "geojson", data: EMPTY_GEOJSON });
       // Main route lines; visibility is controlled via setFilter.
@@ -549,7 +569,7 @@ function Maps() {
   const selectedContextValue = React.useMemo(
     () => ({ selected, setSelected }),
     // setSelected is a stable React dispatcher; selected is the only real dep.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
     [selected],
   );
 
@@ -580,7 +600,7 @@ function Maps() {
       setEnabledModes,
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
     [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, showVehicleId, showVehicleLabel, liveShapeIds, variantKinds, networkModes, enabledModes],
   );
 
