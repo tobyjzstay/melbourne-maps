@@ -11,6 +11,7 @@ import {
   Shapes,
   Signpost,
   ThermometerSnowflake,
+  Train,
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -372,9 +373,11 @@ export function Information({ selected }: { selected: Selected }) {
     return parseDateTime(startDate, startTime);
   }, [startDate, startTime]);
   const vehicleId = vehicle?.vehicle?.id || "";
-  const { accessible, airConditioned, image, label: _label, name } = getFleet(route_type, vehicleId) || {};
+  const { accessible, airConditioned, image, label: _label, name, ids: _ids } = getFleet(route_type, vehicleId) || {};
   const label = _label || vehicle?.vehicle?.label || "";
   const labelName = name && label ? `${name} (${label})` : label;
+  const ids = _ids?.map((id) => id.id).join(", ") || vehicle?.vehicle?.id;
+  const units = _ids?.map((id) => id.unit).join(", ");
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -538,10 +541,16 @@ export function Information({ selected }: { selected: Selected }) {
               {directionLabels[direction_id]}
             </div>
           )}
-          {vehicleId && (
+          {ids && (
             <div className="flex items-center gap-1">
-              <IdCard className="size-4" />
-              {vehicleId}
+              <IdCard className="size-4 shrink-0" />
+              {ids}
+            </div>
+          )}
+          {units && (
+            <div className="flex items-center gap-1">
+              <Train className="size-4 shrink-0" />
+              {units}
             </div>
           )}
           {labelName && (

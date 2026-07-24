@@ -42,16 +42,20 @@ export function Icon({
   const scale = SIZES[size];
 
   const { route_short_name = "", route_type } = route;
-  const { id } = vehicle || {};
+  const { id: vehicleId } = vehicle || {};
 
   const routeCode = getRouteCode(route);
   let displayName = routeCode + suffix;
   if (vehicle) {
-    if (showVehicleId) displayName = id?.split("-")[0] || "N/A";
-    else if (showVehicleLabel) displayName = getFleet(route_type, id || "")?.label || vehicle?.label || "N/A";
+    const { ids: units, label } = getFleet(route_type, vehicleId || "") || {};
+    if (showVehicleId) displayName = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
+    else if (showVehicleLabel) displayName = label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
+
+  const lines = displayName.includes("\n") ? displayName.split("\n").slice(0, 2) : null;
+  const longestLine = lines ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "") : displayName;
 
   return (
     <div
@@ -59,15 +63,17 @@ export function Icon({
       style={{
         backgroundColor,
         color: textColor,
+        flexDirection: lines ? "column" : undefined,
         fontFamily: "var(--font-network-sans)",
-        fontSize: calculateFontSize(displayName, scale),
+        fontSize: calculateFontSize(longestLine, scale, !!lines),
         height: BOX.height * scale,
         justifyContent: nightRoute ? "left" : "center",
+        lineHeight: lines ? `${(BOX.height / 2) * scale}px` : undefined,
         paddingLeft: nightRoute ? 15 - displayName.length * 4 + "px" : 0,
         width: BOX.width * scale,
       }}
     >
-      {displayName}
+      {lines ? lines.map((line, i) => <span key={i}>{line}</span>) : displayName}
       {nightRoute && (
         <span
           aria-hidden
@@ -106,8 +112,9 @@ function getRouteCode(route: Route): typeof route.route_short_name {
   return routeCode?.toUpperCase() || route_short_name;
 }
 
-function calculateFontSize(displayName: string, scale: (typeof SIZES)[IconSize]): number {
-  if (displayName.length < 4) return 13 * scale;
-  if (displayName.length === 4) return 12 * scale;
-  return Math.min(12, (12 * 4) / (displayName.length - 0.5)) * scale;
+function calculateFontSize(displayName: string, scale: (typeof SIZES)[IconSize], multiLine?: boolean): number {
+  const max = multiLine ? 7 : 13;
+  if (displayName.length < 4) return max * scale;
+  if (displayName.length === 4) return Math.min(max, 12) * scale;
+  return Math.min(max, (12 * 4) / (displayName.length - 0.5)) * scale;
 }
