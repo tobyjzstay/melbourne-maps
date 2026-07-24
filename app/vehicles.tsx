@@ -161,10 +161,11 @@ function Marker({
   suffix: string;
   networkColor?: string;
 }) {
-  const { map } = React.useContext(MapContext);
+  const { map, showVehicleId, showVehicleLabel } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
+  const renderedDisplayRef = React.useRef<[boolean, boolean]>([false, false]);
   const onClickRef = React.useRef(onClick);
   React.useEffect(() => {
     onClickRef.current = onClick;
@@ -196,22 +197,26 @@ function Marker({
     if (latitude === 0 && longitude === 0) return; // null island
 
     let markerContent = markerRef.current?.getElement() as HTMLDivElement | null;
+    const displayChanged =
+      showVehicleId !== renderedDisplayRef.current[0] || showVehicleLabel !== renderedDisplayRef.current[1];
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} />,
+        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} showVehicleId={showVehicleId} showVehicleLabel={showVehicleLabel} />,
       );
       markerContent.style.cursor = "pointer";
       if (route_long_name) markerContent.title = route_long_name;
       renderedSuffixRef.current = suffix;
-    } else if (suffix !== renderedSuffixRef.current) {
-      // Suffix resolved after initial render — rebuild inner HTML.
+      renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
+    } else if (suffix !== renderedSuffixRef.current || displayChanged) {
+      // Suffix resolved after initial render, or display toggle changed — rebuild inner HTML.
       // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} />,
+        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} showVehicleId={showVehicleId} showVehicleLabel={showVehicleLabel} />,
       );
       renderedSuffixRef.current = suffix;
+      renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
     }
 
     markerContent.style.visibility = visible ? "visible" : "hidden";
@@ -244,6 +249,8 @@ function Marker({
     longitude,
     map,
     markersMap,
+    showVehicleId,
+    showVehicleLabel,
     suffix,
     timestamp,
     vehicleId,

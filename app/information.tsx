@@ -372,7 +372,9 @@ export function Information({ selected }: { selected: Selected }) {
     return parseDateTime(startDate, startTime);
   }, [startDate, startTime]);
   const vehicleId = vehicle?.vehicle?.id || "";
-  const { accessible, airConditioned, image, label } = getFleet(route_type, vehicleId) || {};
+  const { accessible, airConditioned, image, label: _label, name } = getFleet(route_type, vehicleId) || {};
+  const label = _label || vehicle?.vehicle?.label || "";
+  const labelName = name && label ? `${name} (${label})` : label;
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -542,10 +544,10 @@ export function Information({ selected }: { selected: Selected }) {
               {vehicleId}
             </div>
           )}
-          {label && (
+          {labelName && (
             <div className="flex items-center gap-1">
               <Shapes className="size-4" />
-              {label}
+              {labelName}
             </div>
           )}
           {accessible && <Accessibility className="size-4" />}

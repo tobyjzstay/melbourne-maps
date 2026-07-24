@@ -1,5 +1,5 @@
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import { ChevronDown, ChevronRight, Route as RouteIcon, RouteOff, TrainTrack } from "lucide-react";
+import { ChevronDown, ChevronRight, Hash, Route as RouteIcon, RouteOff, Tag, TrainTrack } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
@@ -353,6 +353,10 @@ export function Filters() {
     setShowTracks,
     showRailNetwork,
     setShowRailNetwork,
+    showVehicleId,
+    setShowVehicleId,
+    showVehicleLabel,
+    setShowVehicleLabel,
   } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
@@ -492,6 +496,24 @@ export function Filters() {
         <div className="flex items-center justify-between">
           <h1 className="text-sm font-semibold">Melbourne Network</h1>
           <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => setShowVehicleId((v) => !v)}
+              aria-pressed={showVehicleId}
+              title={`${showVehicleId ? "Hide" : "Show"} vehicle ID`}
+              className={`shrink-0 rounded p-1 transition ${showVehicleId ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+            >
+              <Hash className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVehicleLabel((v) => !v)}
+              aria-pressed={showVehicleLabel}
+              title={`${showVehicleLabel ? "Hide" : "Show"} vehicle class`}
+              className={`shrink-0 rounded p-1 transition ${showVehicleLabel ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+            >
+              <Tag className="size-4" />
+            </button>
             <button
               type="button"
               onClick={() => setShowTracks((v) => !v)}

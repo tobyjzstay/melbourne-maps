@@ -5,9 +5,6 @@ import { getRouteColors } from "./util";
 
 type IconSize = "sm" | "md" | "lg";
 
-const DISPLAY_ID = false;
-const DISPLAY_LABEL = false;
-
 const BOX = { width: 35, height: 19 } as const;
 const DEFAULT_SIZE: IconSize = "md";
 const NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
@@ -27,12 +24,16 @@ export function Icon({
   route,
   size = DEFAULT_SIZE,
   showNightRoute,
+  showVehicleId,
+  showVehicleLabel,
   suffix = "",
   vehicle,
 }: {
   route: Route;
   size?: IconSize;
   showNightRoute?: boolean;
+  showVehicleId?: boolean;
+  showVehicleLabel?: boolean;
   suffix?: string;
   vehicle?: transit_realtime.IVehiclePosition["vehicle"];
 }) {
@@ -43,10 +44,11 @@ export function Icon({
   const { route_short_name = "", route_type } = route;
   const { id } = vehicle || {};
 
-  let displayName = getRouteCode(route) + suffix;
+  const routeCode = getRouteCode(route);
+  let displayName = routeCode + suffix;
   if (vehicle) {
-    if (DISPLAY_ID) displayName = id || "N/A";
-    else if (DISPLAY_LABEL) displayName = getFleet(route_type, id || "")?.label || vehicle?.label || "N/A";
+    if (showVehicleId) displayName = id?.split("-")[0] || "N/A";
+    else if (showVehicleLabel) displayName = getFleet(route_type, id || "")?.label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
@@ -58,7 +60,7 @@ export function Icon({
         backgroundColor,
         color: textColor,
         fontFamily: "var(--font-network-sans)",
-        fontSize: 13 * scale,
+        fontSize: calculateFontSize(displayName, scale),
         height: BOX.height * scale,
         justifyContent: nightRoute ? "left" : "center",
         paddingLeft: nightRoute ? 15 - displayName.length * 4 + "px" : 0,
@@ -102,4 +104,10 @@ function getRouteCode(route: Route): typeof route.route_short_name {
       break;
   }
   return routeCode?.toUpperCase() || route_short_name;
+}
+
+function calculateFontSize(displayName: string, scale: (typeof SIZES)[IconSize]): number {
+  if (displayName.length < 4) return 13 * scale;
+  if (displayName.length === 4) return 12 * scale;
+  return Math.min(12, (12 * 4) / (displayName.length - 0.5)) * scale;
 }

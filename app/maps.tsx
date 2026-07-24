@@ -61,6 +61,10 @@ export const MapContext = React.createContext<{
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
   showRailNetwork: boolean;
   setShowRailNetwork: React.Dispatch<React.SetStateAction<boolean>>;
+  showVehicleId: boolean;
+  setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
+  showVehicleLabel: boolean;
+  setShowVehicleLabel: React.Dispatch<React.SetStateAction<boolean>>;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -150,6 +154,8 @@ function Maps() {
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(true);
   const [showRailNetwork, setShowRailNetwork] = React.useState(true);
+  const [showVehicleId, setShowVehicleId] = React.useState(false);
+  const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
   // Bus networks default to the service-network overlay (a single-colour map of
   // every route) rather than individual coloured lines — there are too many bus
   // routes for per-line rendering to be legible by default.
@@ -562,6 +568,10 @@ function Maps() {
       setShowTracks,
       showRailNetwork,
       setShowRailNetwork,
+      showVehicleId,
+      setShowVehicleId,
+      showVehicleLabel,
+      setShowVehicleLabel,
       liveShapeIds,
       variantKinds,
       networkModes,
@@ -571,7 +581,7 @@ function Maps() {
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, liveShapeIds, variantKinds, networkModes, enabledModes],
+    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, showVehicleId, showVehicleLabel, liveShapeIds, variantKinds, networkModes, enabledModes],
   );
 
   return (
