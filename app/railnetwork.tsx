@@ -1,6 +1,8 @@
+import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import { RailCategory, railFilter } from "./lib/rail";
 import { MapContext } from "./maps";
 import { ZIndexLayer } from "./util";
 
@@ -8,21 +10,32 @@ const SOURCE = "rail-network";
 const LAYER = "rail-network-line";
 const LAYER_SERVICE = "rail-network-service-line";
 
+// Filters splitting the source into main running lines vs service tracks (sidings,
+// yards), each ANDed with the selected category so only that category is drawn.
+const mainFilter = (cat: RailCategory) =>
+  ["all", railFilter(cat), ["==", ["get", "service"], null]] as unknown as maplibregl.FilterSpecification;
+const serviceFilter = (cat: RailCategory) =>
+  ["all", railFilter(cat), ["!=", ["get", "service"], null]] as unknown as maplibregl.FilterSpecification;
+
 export function RailNetwork() {
-  const { map, showRailNetwork } = React.useContext(MapContext);
+  const { map, railNetwork } = React.useContext(MapContext);
   const builtRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!map) return;
 
     if (builtRef.current) {
-      const vis = showRailNetwork ? "visible" : "none";
+      if (railNetwork) {
+        map.setFilter(LAYER, mainFilter(railNetwork));
+        map.setFilter(LAYER_SERVICE, serviceFilter(railNetwork));
+      }
+      const vis = railNetwork ? "visible" : "none";
       map.setLayoutProperty(LAYER, "visibility", vis);
       map.setLayoutProperty(LAYER_SERVICE, "visibility", vis);
       return;
     }
 
-    if (!showRailNetwork) return;
+    if (!railNetwork) return; // nothing selected yet — don't fetch until first use
 
     let cancelled = false;
     (async () => {
@@ -42,7 +55,7 @@ export function RailNetwork() {
             id: LAYER_SERVICE,
             type: "line",
             source: SOURCE,
-            filter: ["!=", ["get", "service"], null],
+            filter: serviceFilter(railNetwork),
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.railTrack,
@@ -58,7 +71,7 @@ export function RailNetwork() {
             id: LAYER,
             type: "line",
             source: SOURCE,
-            filter: ["==", ["get", "service"], null],
+            filter: mainFilter(railNetwork),
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.railTrack,
@@ -77,8 +90,7 @@ export function RailNetwork() {
     return () => {
       cancelled = true;
     };
-     
-  }, [map, showRailNetwork]);
+  }, [map, railNetwork]);
 
   return null;
 }

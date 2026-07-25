@@ -17,6 +17,9 @@ export type OsmWay = {
   service?: string;
   /** km/h, if tagged */
   maxspeed?: number;
+  /** rail only: raw OSM tags used to categorise the network */
+  gauge?: string;
+  usage?: string;
 };
 
 export type TramTracks = {

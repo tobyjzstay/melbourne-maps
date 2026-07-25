@@ -6,6 +6,7 @@ import { StatusDot } from "./components/StatusDot";
 import { useIsOverflowing } from "./components/util";
 import { MODES } from "./lib/modes";
 import { FIT_PADDING } from "./constants";
+import { RAIL_CATEGORIES, RailCategory } from "./lib/rail";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, SelectedContext } from "./maps";
@@ -289,6 +290,8 @@ function ModeSection({
   onToggleAll,
   networkActive,
   onToggleNetwork,
+  trackActive,
+  onToggleTrack,
   expanded,
   onToggle,
   children,
@@ -300,6 +303,8 @@ function ModeSection({
   onToggleAll: () => void;
   networkActive?: boolean;
   onToggleNetwork?: () => void;
+  trackActive?: boolean;
+  onToggleTrack?: () => void;
   expanded: boolean;
   onToggle: () => void;
   children: React.ReactNode;
@@ -328,6 +333,19 @@ function ModeSection({
           <span className="text-sm font-semibold">{name}</span>
           <span className="text-xs tabular-nums opacity-80">{count}</span>
         </button>
+        {/* physical track layout overlay (trams only) */}
+        {onToggleTrack && (
+          <button
+            type="button"
+            onClick={onToggleTrack}
+            aria-pressed={trackActive}
+            title={`${trackActive ? "Hide" : "Show"} ${name.toLowerCase()} track layout`}
+            style={{ color: trackActive ? "#78be20" : undefined }}
+            className={`shrink-0 rounded p-1 transition ${trackActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"}`}
+          >
+            <TrainTrack className="size-4" />
+          </button>
+        )}
         {/* whole-network overlay toggle (ring in the header's own text colour when on) */}
         {onToggleNetwork && (
           <button
@@ -369,8 +387,8 @@ export function Filters() {
     setEnabledModes,
     showTracks,
     setShowTracks,
-    showRailNetwork,
-    setShowRailNetwork,
+    railNetwork,
+    setRailNetwork,
     showVehicleId,
     setShowVehicleId,
     showVehicleLabel,
@@ -546,29 +564,26 @@ export function Filters() {
             >
               <TramFront className="size-4" />
             </button>
-            <button
-              type="button"
-              onClick={() => setShowTracks((v) => !v)}
-              aria-pressed={showTracks}
-              title={`${showTracks ? "Hide" : "Show"} tram track layout`}
-              style={{ color: showTracks ? "#78be20" : undefined }}
-              className={`shrink-0 rounded p-1 transition ${showTracks ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
-            >
-              <TrainTrack className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRailNetwork((v) => !v)}
-              aria-pressed={showRailNetwork}
-              title={`${showRailNetwork ? "Hide" : "Show"} rail track layout`}
-              style={{ color: showRailNetwork ? "#0072ce" : undefined }}
-              className={`shrink-0 rounded p-1 transition ${showRailNetwork ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
-            >
-              <TrainTrack className="size-4" />
-            </button>
           </div>
         </div>
         <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
+        {/* Rail network overlay — one category at a time (sourced from OSM). */}
+        <label className="mt-2 flex items-center gap-2 text-xs">
+          <TrainTrack className="size-4 shrink-0" style={{ color: railNetwork ? "#0072ce" : undefined }} />
+          <span className="shrink-0 text-zinc-400">Rail network</span>
+          <select
+            value={railNetwork ?? ""}
+            onChange={(e) => setRailNetwork((e.target.value || null) as RailCategory | null)}
+            className="ml-auto rounded bg-white/10 px-1.5 py-1 text-xs outline-none"
+          >
+            <option value="">Off</option>
+            {RAIL_CATEGORIES.map((c) => (
+              <option key={c.value} value={c.value}>
+                {c.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
       <div className="flex-1 overflow-y-auto">
         {MODES.map((mode) => {
@@ -586,6 +601,8 @@ export function Filters() {
               onToggleAll={() => toggleEnabledMode(mode.feed, modeRoutes)}
               networkActive={networkModes.has(mode.feed)}
               onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
+              trackActive={mode.feed === String(RouteType.Tram) ? showTracks : undefined}
+              onToggleTrack={mode.feed === String(RouteType.Tram) ? () => setShowTracks((v) => !v) : undefined}
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >

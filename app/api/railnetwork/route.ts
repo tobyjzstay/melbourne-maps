@@ -1,12 +1,14 @@
 import { promisify } from "util";
 import zlib from "zlib";
+import { gaugeBucket } from "@/app/lib/rail";
 import { getRailNetwork } from "../osmrail";
 
 const gzip = promisify(zlib.gzip);
 
 // Victorian rail network as drawable GeoJSON geometry, sourced from OSM.
-// One LineString per way; service tracks (sidings, yards) are included for
-// visual fidelity but flagged so the renderer can style them differently.
+// One LineString per way; each carries the fields the client filters on to show a
+// single category at a time (gauge bucket, usage), plus `service` so sidings/yards
+// can be styled differently.
 export async function GET() {
   const tracks = await getRailNetwork();
 
@@ -20,7 +22,7 @@ export async function GET() {
       if (coords.length < 2) return null;
       return {
         type: "Feature" as const,
-        properties: { service: way.service ?? null },
+        properties: { service: way.service ?? null, gauge: gaugeBucket(way.gauge), usage: way.usage ?? "" },
         geometry: { type: "LineString" as const, coordinates: coords },
       };
     })

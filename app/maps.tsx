@@ -12,6 +12,7 @@ import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
+import { RailCategory } from "./lib/rail";
 import { RailNetwork } from "./railnetwork";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
@@ -59,8 +60,8 @@ export const MapContext = React.createContext<{
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   showTracks: boolean;
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
-  showRailNetwork: boolean;
-  setShowRailNetwork: React.Dispatch<React.SetStateAction<boolean>>;
+  railNetwork: RailCategory | null;
+  setRailNetwork: React.Dispatch<React.SetStateAction<RailCategory | null>>;
   showVehicleId: boolean;
   setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleLabel: boolean;
@@ -154,8 +155,8 @@ function Maps() {
   const mapContainer = React.useRef<HTMLDivElement>(null);
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
   const [selected, setSelected] = React.useState<Selected>({});
-  const [showTracks, setShowTracks] = React.useState(true);
-  const [showRailNetwork, setShowRailNetwork] = React.useState(true);
+  const [showTracks, setShowTracks] = React.useState(false);
+  const [railNetwork, setRailNetwork] = React.useState<RailCategory | null>(null);
   const [showVehicleId, setShowVehicleId] = React.useState(false);
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
   const [showVehicleType, setShowVehicleType] = React.useState(false);
@@ -589,8 +590,8 @@ function Maps() {
       setHiddenIds,
       showTracks,
       setShowTracks,
-      showRailNetwork,
-      setShowRailNetwork,
+      railNetwork,
+      setRailNetwork,
       showVehicleId,
       setShowVehicleId,
       showVehicleLabel,
@@ -606,7 +607,7 @@ function Maps() {
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
      
-    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, showVehicleId, showVehicleLabel, showVehicleType, liveShapeIds, variantKinds, networkModes, enabledModes],
+    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, railNetwork, showVehicleId, showVehicleLabel, showVehicleType, liveShapeIds, variantKinds, networkModes, enabledModes],
   );
 
   return (

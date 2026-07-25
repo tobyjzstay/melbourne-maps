@@ -69,6 +69,8 @@ function parse(json: {
         forward: true,
         backward: true,
         service: el.tags?.service,
+        gauge: el.tags?.gauge,
+        usage: el.tags?.usage,
       });
     }
   }
