@@ -448,6 +448,10 @@ function Maps() {
   React.useEffect(() => {
     if (!map) return;
     const handler = (e: maplibregl.MapLayerMouseEvent) => {
+      // A stop under the cursor takes precedence — let the stops layer's own click
+      // handler select it instead of selecting the route line beneath it.
+      if (map.getLayer("stops-circle") && map.queryRenderedFeatures(e.point, { layers: ["stops-circle"] }).length > 0)
+        return;
       const feature = e.features?.[0];
       if (!feature?.properties) return;
       const shapeId = feature.properties.shape_id as string;
@@ -476,7 +480,8 @@ function Maps() {
   React.useEffect(() => {
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
-      const features = map.queryRenderedFeatures(e.point, { layers: ["routes-line"] });
+      const layers = ["routes-line", "stops-circle"].filter((id) => map.getLayer(id));
+      const features = map.queryRenderedFeatures(e.point, { layers });
       if (features.length === 0) setSelected({});
     };
     map.on("click", handler);

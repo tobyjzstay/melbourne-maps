@@ -7,7 +7,45 @@ type IconSize = "sm" | "md" | "lg";
 
 const BOX = { width: 35, height: 19 } as const;
 const DEFAULT_SIZE: IconSize = "md";
-const NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
+const TRAM_NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
+const BUS_NIGHT_ROUTES = [
+  "150",
+  "180",
+  "207",
+  "250",
+  "357",
+  "386",
+  "406",
+  "410",
+  "420",
+  "490",
+  "630",
+  "670",
+  "693",
+  "703",
+  "703",
+  "788",
+  "833",
+  "900",
+  "900",
+  "901",
+  "905",
+  "907",
+  "908",
+  "941",
+  "943",
+  "947",
+  "949",
+  "951",
+  "953",
+  "959",
+  "965",
+  "967",
+  "978",
+  "979",
+  "981",
+  "982",
+];
 const ROUTE_ID_PREFIX = "aus:vic:vic-";
 const SIZES = {
   sm: 0.8,
@@ -41,7 +79,7 @@ export function Icon({
 
   const scale = SIZES[size];
 
-  const { route_short_name = "", route_type } = route;
+  const { route_type } = route;
   const { id: vehicleId } = vehicle || {};
 
   const routeCode = getRouteCode(route);
@@ -52,7 +90,7 @@ export function Icon({
     else if (showVehicleLabel) displayName = label || vehicle?.label || "N/A";
   }
 
-  const nightRoute = showNightRoute && NIGHT_ROUTES.includes(route_short_name);
+  const nightRoute = showNightRoute && isNightRoute(route);
 
   const lines = displayName.includes("\n") ? displayName.split("\n").slice(0, 2) : null;
   const longestLine = lines ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "") : displayName;
@@ -91,6 +129,18 @@ export function Icon({
       )}
     </div>
   );
+}
+
+function isNightRoute(route: Route): boolean {
+  const { route_short_name = "", route_type } = route;
+  switch (route_type) {
+    case RouteType.Tram:
+      return TRAM_NIGHT_ROUTES.includes(route_short_name);
+    case RouteType.Bus:
+      return BUS_NIGHT_ROUTES.includes(route_short_name);
+    default:
+      return false;
+  }
 }
 
 function getRouteCode(route: Route): typeof route.route_short_name {

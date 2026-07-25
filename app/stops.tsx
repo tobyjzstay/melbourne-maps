@@ -8,10 +8,12 @@ import { getRouteColors, getStopTimesForTrip, ZIndexLayer } from "./util";
 
 const MIN_ZOOM = 15;
 const LABEL_ZOOM = 15;
+const FOCUS_ZOOM = 16; // matches the info-panel stop focus
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
 const LABEL = "stops-label";
+const SELECTED_LABEL = "stops-selected-label";
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
@@ -31,7 +33,7 @@ const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
 
 export function Stops() {
   const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, enabledModes } = React.useContext(MapContext);
-  const { selected } = React.useContext(SelectedContext);
+  const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 
   // When a vehicle is selected without an explicit trip, resolve the shape/route
@@ -141,8 +143,61 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
+    // Selected-stop label: same style as LABEL but always available (not tied to a
+    // route selection), filtered to the currently-selected stop (see effect below).
+    map.addLayer(
+      {
+        id: SELECTED_LABEL,
+        type: "symbol",
+        source: SOURCE,
+        minzoom: MIN_ZOOM,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-size": 11,
+          "text-anchor": "top",
+          "text-offset": [0, 0.5],
+          "text-max-width": 8,
+        },
+        paint: {
+          "text-color": "#e4e4e7",
+          "text-halo-color": "#09090b",
+          "text-halo-width": 1,
+        },
+        filter: HIDDEN,
+      },
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
+    );
+
+    // Hover → native tooltip (title) with the stop name + pointer cursor.
+    // Click → select the stop and pan/zoom to it (like focusing it in the panel).
+    const onMove = (e: maplibregl.MapLayerMouseEvent) => {
+      map.getCanvas().style.cursor = "pointer";
+      map.getCanvas().title = (e.features?.[0]?.properties?.name as string | undefined) ?? "";
+    };
+    const onLeave = () => {
+      map.getCanvas().style.cursor = "";
+      map.getCanvas().title = "";
+    };
+    const onClick = (e: maplibregl.MapLayerMouseEvent) => {
+      const id = e.features?.[0]?.properties?.stop_id as string | undefined;
+      const s = id ? stopMap.get(id) : undefined;
+      if (!s) return;
+      setSelected({ stop: s });
+      if (s.stop_lat != null && s.stop_lon != null) {
+        if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
+        map.panTo([s.stop_lon, s.stop_lat]);
+      }
+    };
+    map.on("mousemove", CIRCLE, onMove);
+    map.on("mouseleave", CIRCLE, onLeave);
+    map.on("click", CIRCLE, onClick);
+
     return () => {
       try {
+        map.off("mousemove", CIRCLE, onMove);
+        map.off("mouseleave", CIRCLE, onLeave);
+        map.off("click", CIRCLE, onClick);
+        if (map.getLayer(SELECTED_LABEL)) map.removeLayer(SELECTED_LABEL);
         if (map.getLayer(LABEL)) map.removeLayer(LABEL);
         if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
         if (map.getSource(SOURCE)) map.removeSource(SOURCE);
@@ -150,7 +205,7 @@ export function Stops() {
         // Map was already removed (e.g. during HMR) — nothing to clean up.
       }
     };
-  }, [map, stopMap]);
+  }, [map, stopMap, setSelected]);
 
   // ─── Sync filters/appearance with current selection ──────────────────────────
   React.useEffect(() => {
@@ -180,6 +235,12 @@ export function Stops() {
       map.setLayerZoomRange(LABEL, 24, 24);
     }
   }, [map, stopMap, renderIds, routeColor, enabledModes, token]);
+
+  // ─── Selected stop → keep its label shown ────────────────────────────────────
+  React.useEffect(() => {
+    if (!map || !map.getLayer(SELECTED_LABEL)) return;
+    map.setFilter(SELECTED_LABEL, stop?.stop_id ? (["==", ["get", "stop_id"], stop.stop_id] as Filter) : HIDDEN);
+  }, [map, stop]);
 
   return null;
 }

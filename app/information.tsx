@@ -13,7 +13,7 @@ import {
   Shapes,
   Signpost,
   ThermometerSnowflake,
-  Train,
+  TrainFront,
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -366,9 +366,13 @@ export function Information({ selected }: { selected: Selected }) {
   // it runs. Resolved from the selected shape's meta for both trip and vehicle
   // selections.
   const selectedMeta = shape_id ? shapeMetaMap?.get(shape_id) : undefined;
-  const variantTrips = selectedMeta?.trips ?? 0;
-  const variantDays = formatDays(selectedMeta?.days ?? 0);
+  const variantTrips = !vehicle && selectedMeta?.trips;
+  const variantDays = !vehicle && formatDays(selectedMeta?.days ?? 0);
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
+  // A bare stop selection (no trip/vehicle) shows the stop's name as the title.
+  const isStopOnly = !!stop && !trip && !vehicle;
+  const headerTitle = trip_headsign ?? (isStopOnly ? (stop.stop_name ?? stop.stop_id) : undefined);
+  const headerSubtitle = route_long_name ?? (isStopOnly ? "Stop" : undefined);
   const iconSuffix = shape_id
     ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus)
     : "";
@@ -403,7 +407,7 @@ export function Information({ selected }: { selected: Selected }) {
     ref: headsignRef,
     overflowing: headsignOverflowing,
     animationKey: headsignKey,
-  } = useIsOverflowing<HTMLSpanElement>([trip?.trip_headsign]);
+  } = useIsOverflowing<HTMLSpanElement>([headerTitle]);
 
   const focusPosition = () => {
     if (!map) return;
@@ -524,7 +528,7 @@ export function Information({ selected }: { selected: Selected }) {
               className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-md font-semibold"
             >
               <span key={headsignKey} className={`marquee${headsignOverflowing ? " animate-auto" : ""}`}>
-                {trip_headsign}
+                {headerTitle}
               </span>
             </span>
             <span
@@ -532,7 +536,7 @@ export function Information({ selected }: { selected: Selected }) {
               className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-ptv-light-warm-grey"
             >
               <span key={animationKey} className={`marquee${overflowing ? " animate-auto" : ""}`}>
-                {route_long_name}
+                {headerSubtitle}
               </span>
             </span>
           </div>
@@ -549,10 +553,10 @@ export function Information({ selected }: { selected: Selected }) {
               {directionLabels[direction_id]}
             </div>
           )}
-          {variantTrips > 0 && (
+          {variantTrips && variantTrips > 0 && (
             <div className="flex items-center gap-1" title="Trips running this variant">
               <Repeat className="size-4 shrink-0" />
-              {variantTrips} {variantTrips === 1 ? "trip" : "trips"}
+              {variantTrips}
             </div>
           )}
           {variantDays && (
@@ -569,7 +573,7 @@ export function Information({ selected }: { selected: Selected }) {
           )}
           {units && (
             <div className="flex items-center gap-1">
-              <Train className="size-4 shrink-0" />
+              <TrainFront className="size-4 shrink-0" />
               {units}
             </div>
           )}
