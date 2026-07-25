@@ -10,9 +10,9 @@ import { Filters } from "./filters";
 import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
+import { RailCategory } from "./lib/rail";
 import { VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
-import { RailCategory } from "./lib/rail";
 import { RailNetwork } from "./railnetwork";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
@@ -159,7 +159,7 @@ function Maps() {
   const [railNetwork, setRailNetwork] = React.useState<RailCategory | null>(null);
   const [showVehicleId, setShowVehicleId] = React.useState(false);
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
-  const [showVehicleType, setShowVehicleType] = React.useState(false);
+  const [showVehicleType, setShowVehicleType] = React.useState(true);
   // Bus networks default to the service-network overlay (a single-colour map of
   // every route) rather than individual coloured lines — there are too many bus
   // routes for per-line rendering to be legible by default.
@@ -284,7 +284,9 @@ function Maps() {
   }, []);
 
   React.useEffect(() => {
-    getStopMap().then((stops) => { if (stops) setStopMap(stops); });
+    getStopMap().then((stops) => {
+      if (stops) setStopMap(stops);
+    });
   }, []);
 
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
@@ -302,9 +304,7 @@ function Maps() {
     if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
     const source = map.getSource("routes") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    source.setData(
-      buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap) as Parameters<typeof source.setData>[0],
-    );
+    source.setData(buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap) as Parameters<typeof source.setData>[0]);
   }, [map, routeMap, shapesMap, shapeMetaMap]);
 
   // Update the routes-line filter + colour whenever visibility/network state
@@ -322,11 +322,9 @@ function Maps() {
     map.setFilter("routes-line", filter);
 
     const networked = [...networkModes].filter((feed) => enabledModes.has(feed));
-    const colorExpr = (
-      networked.length > 0
-        ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
-        : ["get", "color"]
-    ) as unknown as maplibregl.ExpressionSpecification;
+    const colorExpr = (networked.length > 0
+      ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
+      : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
   }, [map, hiddenIds, enabledModes, networkModes]);
 
@@ -337,8 +335,7 @@ function Maps() {
     // vehicle's trip_id (same path as the on-demand shape fetch below), or the
     // highlight would only ever appear for route-line clicks, never vehicles.
     const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId =
-      selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ?? "";
+    const shapeId = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ?? "";
     map.setFilter("selected-route", ["==", ["get", "shape_id"], shapeId] as FilterExpr);
   }, [map, selected, tripShapeMap]);
 
@@ -366,9 +363,7 @@ function Maps() {
   React.useEffect(() => {
     const missing = [...liveShapeIds].filter(
       (id) =>
-        !shapesMapRef.current?.has(id) &&
-        !liveShapeGeomRef.current.has(id) &&
-        !loadingLiveShapesRef.current.has(id),
+        !shapesMapRef.current?.has(id) && !liveShapeGeomRef.current.has(id) && !loadingLiveShapesRef.current.has(id),
     );
     if (missing.length === 0) return;
     missing.forEach((id) => loadingLiveShapesRef.current.add(id));
@@ -417,7 +412,9 @@ function Maps() {
           });
         }
       });
-      return () => { cancelled = true; };
+      return () => {
+        cancelled = true;
+      };
     }
 
     if (
@@ -425,7 +422,8 @@ function Maps() {
       !shapesMapRef.current ||
       shapesMapRef.current.has(shapeId) ||
       loadingShapeIdsRef.current.has(shapeId)
-    ) return;
+    )
+      return;
 
     let cancelled = false;
     loadingShapeIdsRef.current.add(shapeId);
@@ -441,7 +439,9 @@ function Maps() {
       const bounds = shapeBounds(shapes);
       if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [selected, tripShapeMap, map]);
 
   // Click a route line → select it and highlight it.
@@ -497,7 +497,9 @@ function Maps() {
   // Ref so the poll callback always reads the latest tripShapeMap without being
   // a dependency (avoids restarting the interval on every trip resolution).
   const tripShapeMapRef = React.useRef(tripShapeMap);
-  React.useEffect(() => { tripShapeMapRef.current = tripShapeMap; }, [tripShapeMap]);
+  React.useEffect(() => {
+    tripShapeMapRef.current = tripShapeMap;
+  }, [tripShapeMap]);
 
   React.useEffect(() => {
     if (!routeMap || !shapesMap) return;
@@ -578,7 +580,7 @@ function Maps() {
   const selectedContextValue = React.useMemo(
     () => ({ selected, setSelected }),
     // setSelected is a stable React dispatcher; selected is the only real dep.
-     
+
     [selected],
   );
 
@@ -611,8 +613,26 @@ function Maps() {
       setEnabledModes,
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
-     
-    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, railNetwork, showVehicleId, showVehicleLabel, showVehicleType, liveShapeIds, variantKinds, networkModes, enabledModes],
+
+    [
+      map,
+      routeMap,
+      shapesMap,
+      shapeMetaMap,
+      tripShapeMap,
+      stopMap,
+      hiddenIds,
+      getVisibility,
+      showTracks,
+      railNetwork,
+      showVehicleId,
+      showVehicleLabel,
+      showVehicleType,
+      liveShapeIds,
+      variantKinds,
+      networkModes,
+      enabledModes,
+    ],
   );
 
   return (

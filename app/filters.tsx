@@ -1,11 +1,20 @@
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import { ChevronDown, ChevronRight, Hash, Route as RouteIcon, RouteOff, Tag, TrainTrack, TramFront } from "lucide-react";
+import {
+  Car,
+  ChevronDown,
+  ChevronRight,
+  Hash,
+  Route as RouteIcon,
+  RouteOff,
+  Tag,
+  TrainTrack
+} from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
 import { useIsOverflowing } from "./components/util";
-import { MODES } from "./lib/modes";
 import { FIT_PADDING } from "./constants";
+import { MODES } from "./lib/modes";
 import { RAIL_CATEGORIES, RailCategory } from "./lib/rail";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
@@ -562,7 +571,7 @@ export function Filters() {
               title={`${showVehicleType ? "Hide" : "Show"} vehicle type pictogram`}
               className={`shrink-0 rounded p-1 transition ${showVehicleType ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
             >
-              <TramFront className="size-4" />
+              <Car className="size-4" />
             </button>
           </div>
         </div>

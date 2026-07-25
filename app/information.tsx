@@ -2,6 +2,7 @@ import { Direction, RouteType, Stop, StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
 import {
   Accessibility,
+  Bug,
   Calendar1,
   CalendarArrowUp,
   CalendarRange,
@@ -344,6 +345,7 @@ export function Information({ selected }: { selected: Selected }) {
   const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle } = selected;
 
+  const stopId = stop?.stop_id;
   const tripId = trip?.trip_id || vehicle?.trip?.tripId;
 
   // When a vehicle is selected (no trip object), resolve direction/shape/headsign
@@ -367,7 +369,7 @@ export function Information({ selected }: { selected: Selected }) {
   // selections.
   const selectedMeta = shape_id ? shapeMetaMap?.get(shape_id) : undefined;
   const variantTrips = !vehicle && selectedMeta?.trips;
-  const variantDays = !vehicle && formatDays(selectedMeta?.days ?? 0);
+  const variantDays = formatDays(selectedMeta?.days ?? 0);
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
   // A bare stop selection (no trip/vehicle) shows the stop's name as the title.
   const isStopOnly = !!stop && !trip && !vehicle;
@@ -548,56 +550,97 @@ export function Information({ selected }: { selected: Selected }) {
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
           {direction_id != null && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" title="Direction">
               <Signpost className="size-4" />
               {directionLabels[direction_id]}
             </div>
           )}
           {variantTrips && variantTrips > 0 && (
-            <div className="flex items-center gap-1" title="Trips running this variant">
+            <div className="flex items-center gap-1" title="Weekly trips">
               <Repeat className="size-4 shrink-0" />
               {variantTrips}
             </div>
           )}
           {variantDays && (
-            <div className="flex items-center gap-1" title="Days this variant operates">
+            <div className="flex items-center gap-1" title="Trip days">
               <CalendarRange className="size-4 shrink-0" />
               {variantDays}
             </div>
           )}
           {ids && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" title={"ID" + (ids.includes(",") ? "s" : "")}>
               <IdCard className="size-4 shrink-0" />
               {ids}
             </div>
           )}
           {units && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" title={"Unit" + (units.includes(",") ? "s" : "")}>
               <TrainFront className="size-4 shrink-0" />
               {units}
             </div>
           )}
           {labelName && (
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1" title="Class">
               <Shapes className="size-4" />
               {labelName}
             </div>
           )}
-          {accessible && <Accessibility className="size-4" />}
-          {airConditioned && <ThermometerSnowflake className="size-4" />}
+          {accessible && (
+            <span title="Accessible">
+              <Accessibility className="size-4" />
+            </span>
+          )}
+          {airConditioned && (
+            <span title="Air Conditioned">
+              <ThermometerSnowflake className="size-4" />
+            </span>
+          )}
           {startDateTime && (
             <>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" title="Start date">
                 <Calendar1 className="size-4" />
                 {startDateTime.toLocaleDateString()}
               </div>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1" title="Start time">
                 <Clock1 className="size-4" />
                 {startDateTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
               </div>
             </>
           )}
-          <LastUpdated timestamp={timestamp} />
+          {timestamp && (
+            <span title="Last updated">
+              <LastUpdated timestamp={timestamp} />
+            </span>
+          )}
+
+          {process.env.NODE_ENV === "development" && (
+            <>
+              {routeId && (
+                <div className="flex items-center gap-1" title="Route ID">
+                  <Bug className="size-4" />
+                  {routeId}
+                </div>
+              )}
+               {stopId && (
+                <div className="flex items-center gap-1" title="Stop ID">
+                  <Bug className="size-4" />
+                  {stopId}
+                </div>
+              )}
+              {tripId && (
+                <div className="flex items-center gap-1" title="Trip ID">
+                  <Bug className="size-4" />
+                  {tripId}
+                </div>
+              )}
+              {vehicleId && (
+                <div className="flex items-center gap-1" title="Vehicle ID">
+                  <Bug className="size-4" />
+                  {vehicleId}
+                </div>
+              )}
+            </>
+          )}
         </div>
         {image && (
           <div className="flex w-fit items-center justify-center">
