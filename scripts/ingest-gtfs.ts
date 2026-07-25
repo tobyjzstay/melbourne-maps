@@ -119,6 +119,7 @@ function createSchema(db: DatabaseSync) {
       shape_id     TEXT,
       direction_id INTEGER,
       headsign     TEXT,
+      service_id   TEXT,   -- → calendar.service_id (drives per-variant operating days)
       feed         TEXT,   -- folder number (used to exclude bus from shape_stops)
       json         TEXT    -- pure GTFS Trip object, as sent to the client
     );
@@ -145,9 +146,11 @@ function createSchema(db: DatabaseSync) {
       direction INTEGER,
       kind      TEXT,      -- main | depot | other  (null if no trips)
       is_main   INTEGER,   -- 1 if the most-served shape for its route+direction
-      pattern   INTEGER    -- stop-pattern id: shapes with the same ordered stop
+      pattern   INTEGER,   -- stop-pattern id: shapes with the same ordered stop
                            -- sequence share it (PTV reissues one pattern under many
                            -- shape_ids); this is how the client groups variants
+      pat_trips INTEGER,   -- total trips across all shapes sharing this pattern
+      pat_days  INTEGER    -- weekday bitmask (bit0=Mon … bit6=Sun) the pattern runs
     );
     CREATE TABLE stops (
       stop_id        TEXT PRIMARY KEY,
@@ -223,15 +226,17 @@ async function ingest(archivePath: string) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insTrip = db.prepare(
-    `INSERT OR REPLACE INTO trips (trip_id, route_id, shape_id, direction_id, headsign, feed, json) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO trips (trip_id, route_id, shape_id, direction_id, headsign, service_id, feed, json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insRoute = db.prepare(
     `INSERT OR REPLACE INTO routes (route_id, route_type, short_name, json) VALUES (?, ?, ?, ?)`,
   );
   const insGeom = db.prepare(`INSERT INTO geometries (idx, coords) VALUES (?, ?)`);
   const insShape = db.prepare(
-    `INSERT OR REPLACE INTO shapes (shape_id, geom_idx, route_id, trip_id, headsign, direction, kind, is_main, pattern)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO shapes
+       (shape_id, geom_idx, route_id, trip_id, headsign, direction, kind, is_main, pattern, pat_trips, pat_days)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insStop = db.prepare(
     `INSERT OR REPLACE INTO stops (stop_id, stop_name, stop_lat, stop_lon, parent_station, location_type, feed, json)
@@ -307,6 +312,7 @@ async function ingest(archivePath: string) {
             NULLABLE(t.shape_id),
             NULLABLE(t.direction_id),
             NULLABLE(t.trip_headsign),
+            NULLABLE(t.service_id),
             folder,
             JSON.stringify(t),
           );
@@ -478,6 +484,8 @@ async function ingest(archivePath: string) {
       mm ? mm.kind : null,
       mainIds.has(shapeId) ? 1 : 0,
       mm ? mm.pattern : null,
+      mm ? mm.patternTrips : null,
+      mm ? mm.patternDays : null,
     );
   }
   db.exec("COMMIT");
@@ -572,7 +580,16 @@ function isTail(sub: string[], full: string[]): boolean {
   return true;
 }
 
-type ShapeMeta = { route_id: string; trip_id: string; headsign: string; direction: number; kind: ShapeKind; pattern: number };
+type ShapeMeta = {
+  route_id: string;
+  trip_id: string;
+  headsign: string;
+  direction: number;
+  kind: ShapeKind;
+  pattern: number;
+  patternTrips: number; // total trips across all shapes sharing this pattern
+  patternDays: number; // weekday bitmask (bit0=Mon … bit6=Sun) the pattern runs
+};
 
 // Per-shape variant classification, computed from trips + stop_times:
 //   meta    — { route_id, trip_id, headsign, direction, kind } for shapes with trips
@@ -648,8 +665,61 @@ function classifyShapes(
       direction: r.dir,
       kind,
       pattern: patternOf(r.shape_id, r.trip_id),
+      patternTrips: 0, // filled below once every shape's pattern is known
+      patternDays: 0,
     });
   }
+
+  // Per-pattern rollups for the info panel: total trips and the weekday mask.
+  // Trips per shape, and the weekday mask of each shape's service_ids (from
+  // calendar), then summed / OR-ed across the shapes that share a pattern.
+  const tripsByShape = new Map<string, number>();
+  for (const row of db
+    .prepare(`SELECT shape_id, COUNT(*) AS c FROM trips WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`)
+    .all() as Array<{ shape_id: string; c: number }>)
+    tripsByShape.set(row.shape_id, row.c);
+
+  // service_id repeats across feeds, so key by feed|service_id (trips.feed matches
+  // calendar.feed). bit0=Mon … bit6=Sun.
+  const daysByService = new Map<string, number>();
+  for (const r of db
+    .prepare(`SELECT feed, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday FROM calendar`)
+    .all() as Array<Record<string, number | string>>) {
+    const mask =
+      (r.monday ? 1 : 0) |
+      (r.tuesday ? 2 : 0) |
+      (r.wednesday ? 4 : 0) |
+      (r.thursday ? 8 : 0) |
+      (r.friday ? 16 : 0) |
+      (r.saturday ? 32 : 0) |
+      (r.sunday ? 64 : 0);
+    const key = `${r.feed}|${r.service_id}`;
+    daysByService.set(key, (daysByService.get(key) ?? 0) | mask);
+  }
+
+  const daysByShape = new Map<string, number>();
+  for (const r of db
+    .prepare(
+      `SELECT shape_id, feed, service_id FROM trips
+       WHERE shape_id IS NOT NULL AND shape_id != '' AND service_id IS NOT NULL
+       GROUP BY shape_id, feed, service_id`,
+    )
+    .all() as Array<{ shape_id: string; feed: string; service_id: string }>) {
+    const d = daysByService.get(`${r.feed}|${r.service_id}`) ?? 0;
+    daysByShape.set(r.shape_id, (daysByShape.get(r.shape_id) ?? 0) | d);
+  }
+
+  const patternTrips = new Map<number, number>();
+  const patternDays = new Map<number, number>();
+  for (const [shapeId, mm] of meta) {
+    patternTrips.set(mm.pattern, (patternTrips.get(mm.pattern) ?? 0) + (tripsByShape.get(shapeId) ?? 0));
+    patternDays.set(mm.pattern, (patternDays.get(mm.pattern) ?? 0) | (daysByShape.get(shapeId) ?? 0));
+  }
+  for (const mm of meta.values()) {
+    mm.patternTrips = patternTrips.get(mm.pattern) ?? 0;
+    mm.patternDays = patternDays.get(mm.pattern) ?? 0;
+  }
+
   return { meta, mainIds };
 }
 

@@ -208,6 +208,10 @@ export type ShapeMeta = {
   // it. The filter groups variants by this so every unique stopping pattern shows.
   // -1 when the server didn't supply one (older payload / shape without stop_times).
   pattern: number;
+  // Per-variant rollups (shared by every shape of the pattern): total trips and a
+  // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
+  trips: number;
+  days: number;
 };
 
 // Fetch stop-time rows for a single trip on demand.

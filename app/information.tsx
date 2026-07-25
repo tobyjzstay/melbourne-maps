@@ -4,10 +4,12 @@ import {
   Accessibility,
   Calendar1,
   CalendarArrowUp,
+  CalendarRange,
   Clock1,
   Focus,
   IdCard,
   Loader2,
+  Repeat,
   Shapes,
   Signpost,
   ThermometerSnowflake,
@@ -360,6 +362,12 @@ export function Information({ selected }: { selected: Selected }) {
 
   const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   const shape_id = trip?.shape_id ?? vehicleShapeId;
+  // Variant rollups (shared by every shape of the pattern): trip count + the days
+  // it runs. Resolved from the selected shape's meta for both trip and vehicle
+  // selections.
+  const selectedMeta = shape_id ? shapeMetaMap?.get(shape_id) : undefined;
+  const variantTrips = selectedMeta?.trips ?? 0;
+  const variantDays = formatDays(selectedMeta?.days ?? 0);
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
   const iconSuffix = shape_id
     ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus)
@@ -541,6 +549,18 @@ export function Information({ selected }: { selected: Selected }) {
               {directionLabels[direction_id]}
             </div>
           )}
+          {variantTrips > 0 && (
+            <div className="flex items-center gap-1" title="Trips running this variant">
+              <Repeat className="size-4 shrink-0" />
+              {variantTrips} {variantTrips === 1 ? "trip" : "trips"}
+            </div>
+          )}
+          {variantDays && (
+            <div className="flex items-center gap-1" title="Days this variant operates">
+              <CalendarRange className="size-4 shrink-0" />
+              {variantDays}
+            </div>
+          )}
           {ids && (
             <div className="flex items-center gap-1">
               <IdCard className="size-4 shrink-0" />
@@ -621,6 +641,30 @@ const directionLabels: Record<Direction, string> = {
   [Direction.Inbound]: "Inbound",
   [Direction.Outbound]: "Outbound",
 };
+
+const DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+// Render a weekday bitmask (bit0=Mon … bit6=Sun) as a compact label, collapsing
+// consecutive runs: 127→"Daily", 31→"Mon–Fri", 96→"Sat, Sun", 0→"".
+function formatDays(mask: number): string {
+  if (!mask) return "";
+  if ((mask & 0b1111111) === 0b1111111) return "Daily";
+  const days: number[] = [];
+  for (let i = 0; i < 7; i++) if (mask & (1 << i)) days.push(i);
+  const parts: string[] = [];
+  let start = days[0];
+  let prev = days[0];
+  for (let k = 1; k <= days.length; k++) {
+    const d = days[k];
+    if (d === prev + 1) {
+      prev = d;
+      continue;
+    }
+    parts.push(start === prev ? DAY_ABBR[start] : `${DAY_ABBR[start]}–${DAY_ABBR[prev]}`);
+    start = prev = d;
+  }
+  return parts.join(", ");
+}
 
 function parseDateTime(date?: string | null, time?: string | null): Date | null {
   if (!date && !time) return null;

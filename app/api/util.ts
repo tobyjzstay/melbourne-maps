@@ -137,10 +137,21 @@ export async function getMainShapesData(): Promise<Response> {
 
   const m: Record<
     string,
-    { route_id: string; trip_id: string; headsign: string; direction: number; kind: string; pattern: number }
+    {
+      route_id: string;
+      trip_id: string;
+      headsign: string;
+      direction: number;
+      kind: string;
+      pattern: number;
+      trips: number;
+      days: number;
+    }
   > = {};
   for (const row of db
-    .prepare("SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern FROM shapes WHERE kind IS NOT NULL")
+    .prepare(
+      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days FROM shapes WHERE kind IS NOT NULL",
+    )
     .iterate()) {
     const r = row as {
       shape_id: string;
@@ -150,6 +161,8 @@ export async function getMainShapesData(): Promise<Response> {
       direction: number | null;
       kind: string;
       pattern: number | null;
+      pat_trips: number | null;
+      pat_days: number | null;
     };
     m[r.shape_id] = {
       route_id: r.route_id ?? "",
@@ -158,6 +171,8 @@ export async function getMainShapesData(): Promise<Response> {
       direction: r.direction ?? 0,
       kind: r.kind,
       pattern: r.pattern ?? -1,
+      trips: r.pat_trips ?? 0,
+      days: r.pat_days ?? 0,
     };
   }
 
