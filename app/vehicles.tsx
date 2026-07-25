@@ -29,8 +29,13 @@ function preparePath(shapes: Shape[]): { lat: number; lon: number }[] {
   return path;
 }
 
-// The GTFS-R feed carries no bearing, so infer heading from route geometry:
-// project the live position onto the trip's shape and read off the tangent.
+// Heading resolution, in priority order:
+//  1. the feed's own position.bearing when provided — regional rail, metro and
+//     buses carry it (and it's the true heading, so no shape needed). Regional
+//     rail *only* has this: its live trip_ids reference a service period absent
+//     from the static GTFS, so its trip→shape lookup fails.
+//  2. otherwise infer from the trip's shape tangent — trams omit bearing from the
+//     feed, but their trips resolve to a shape so the tangent works.
 function resolveHeading(
   vehicle: transit_realtime.IVehiclePosition,
   tripShapeMap: Map<string, string>,
@@ -38,6 +43,11 @@ function resolveHeading(
 ): number | null {
   const pos = vehicle.position;
   if (!pos || (pos.latitude === 0 && pos.longitude === 0)) return null;
+  // Use the feed's bearing whenever the field is present — regional rail, metro
+  // and buses include it, and it's the true heading (0 is a valid due-north
+  // value, not "unset"). Trams omit the field entirely (undefined), so they fall
+  // through to shape-tangent inference below.
+  if (pos.bearing != null) return ((pos.bearing % 360) + 360) % 360;
   const tripId = vehicle.trip?.tripId;
   const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
   const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
@@ -68,6 +78,7 @@ type HeadingCacheEntry = {
   shapeId: string | undefined;
   lat: number | undefined;
   lon: number | undefined;
+  bearing: number | null | undefined;
   heading: number | null;
 };
 
@@ -108,13 +119,14 @@ export const Vehicles = React.memo(function Vehicles({
         const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
+        const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
         let heading: number | null;
-        if (cached && cached.shapeId === shapeId && cached.lat === lat && cached.lon === lon) {
+        if (cached && cached.shapeId === shapeId && cached.lat === lat && cached.lon === lon && cached.bearing === bearing) {
           heading = cached.heading;
         } else {
           heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
-          headingCache.current.set(vehicleId, { shapeId, lat, lon, heading });
+          headingCache.current.set(vehicleId, { shapeId, lat, lon, bearing, heading });
         }
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         const routeFeed = route.feed ?? String(route.route_type);
@@ -226,7 +238,12 @@ function Marker({
     renderBearingArrow(markerContent, heading, effectiveColor);
 
     if (!markerRef.current) {
-      markerRef.current = new maplibregl.Marker({ element: markerContent }).setLngLat([longitude, latitude]).addTo(map);
+      // subpixelPositioning keeps the marker at its exact projected position at all
+      // times. Without it, maplibre rounds the position to whole pixels on moveend,
+      // so every marker jumps up to ~1px the instant a pan/zoom stops.
+      markerRef.current = new maplibregl.Marker({ element: markerContent, subpixelPositioning: true })
+        .setLngLat([longitude, latitude])
+        .addTo(map);
       markerContent.addEventListener("click", (e) => {
         e.stopPropagation();
         onClickRef.current();
@@ -322,33 +339,65 @@ function renderMarkerColor(markerContent: HTMLElement, bgColor: string, fgColor:
   if (!iconEl) return;
   iconEl.style.backgroundColor = bgColor;
   iconEl.style.color = fgColor;
+  // The shared Icon carries an inline mr-1 (for use in text lists); on the map it
+  // must be zero so the flex wrapper is exactly the icon width and the bearing
+  // pieces centre on the marker's visual centre rather than 2px off.
+  iconEl.style.marginRight = "0";
 }
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────
 
-const ARROW_PAD = -0.1;
 const ARROW_ROTATION: Record<Cardinal, number> = { N: 0, E: 90, S: 180, W: 270 };
 const MARKER_BOX = iconBox();
+// Bearing arrow: a right-isosceles triangle whose right angle points in the travel
+// direction and whose hypotenuse (the base) sits on the marker edge. A right-
+// isosceles triangle's height is half its base, so with a base equal to the marker
+// height the apex protrudes marker-height/2 px.
+//
+// The base also carries a rectangular "overlap tab" reaching ARROW_OVERLAP px back
+// INTO the marker. The arrow is the same colour as the marker and painted over it,
+// so the tab is invisible — but it makes the arrow physically cover the marker's
+// edge, closing the sub-pixel seam that otherwise shows as a hairline gap between
+// the two separate (marker + arrow) elements. Widen it to be more forgiving of
+// sub-pixel rounding; it can't show, so it only ever helps.
+const ARROW_OVERLAP = 2;
 
-const arrowSvg = (color: string, h: number) => {
-  const r = h / 2;
+// Length of the arrow's base — the side flush against the marker (its vertical
+// extent when the arrow points left/right). This is THE knob for how wide the
+// junction with the marker is; raise it past the marker height to make the base
+// overhang the marker's edges. Because the apex is a right angle, protrusion is
+// half the base, so a wider base also makes the arrow stick out further.
+const ARROW_BASE = MARKER_BOX.height;
+
+// Square viewBox ARROW_BASE across; the element centre is placed on the marker edge
+// midpoint (see arrowOffset), so the base — drawn through the SVG centre line —
+// lands on the edge, the apex ARROW_BASE/2 px outside it, and the overlap tab
+// ARROW_OVERLAP px inside it. Authored pointing up (N), rotated per cardinal.
+const arrowSvg = (color: string) => {
+  const s = ARROW_BASE;
+  const c = s / 2; // base sits here (the edge); also the right-isosceles height
+  // apex → base-left → tab-bottom-left → tab-bottom-right → base-right (→ apex)
+  const points = `${c},0 0,${c} 0,${c + ARROW_OVERLAP} ${s},${c + ARROW_OVERLAP} ${s},${c}`;
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-r} ${-r} ${h} ${h}">` +
-    `<polygon points="0,${-r} ${-r},0 ${r},0" fill="${color}" /></svg>`
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${s} ${s}">` +
+    `<polygon points="${points}" fill="${color}" /></svg>`
   );
 };
 
+// The marker-edge midpoint for this cardinal, in px from the icon's top-left
+// (which sits at the flex wrapper's origin). Each arrow element's centre is placed
+// here via explicit top/left; the SVG rotation then swings it to point outward.
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   const { width, height } = MARKER_BOX;
   switch (cardinal) {
     case "N":
-      return { x: 0, y: -(height / 2 + ARROW_PAD) };
+      return { x: width / 2, y: 0 };
     case "S":
-      return { x: 0, y: height / 2 + ARROW_PAD };
+      return { x: width / 2, y: height };
     case "E":
-      return { x: width / 2 + ARROW_PAD, y: 0 };
+      return { x: width, y: height / 2 };
     case "W":
-      return { x: -(width / 2 + ARROW_PAD), y: 0 };
+      return { x: 0, y: height / 2 };
   }
 }
 
@@ -358,22 +407,27 @@ function renderBearingArrow(markerContent: HTMLElement, heading: number | null, 
     el?.remove();
     return;
   }
+  const h = ARROW_BASE; // element is a square ARROW_BASE across
+  // The arrow is a sibling of the icon (a child of markerContent) appended after it,
+  // so it paints over the icon — its inward overlap tab can therefore hide the seam.
   if (!el) {
-    const h = MARKER_BOX.height;
     el = document.createElement("div");
     el.className = "vehicle-bearing";
     el.style.width = `${h}px`;
     el.style.height = `${h}px`;
-    el.innerHTML = arrowSvg(color, h);
-    const iconEl = (markerContent.firstElementChild as HTMLElement | null) ?? markerContent;
-    iconEl.appendChild(el);
+    el.innerHTML = arrowSvg(color);
+    markerContent.appendChild(el);
   }
-  const polygon = el.querySelector("polygon");
-  if (polygon) polygon.setAttribute("fill", color);
 
   const cardinal = toCardinal(heading);
   const { x, y } = arrowOffset(cardinal);
-  el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+  // Place the square element's centre exactly on the edge midpoint (top/left is its
+  // top-left corner, hence the -h/2). No percentage transforms, so the wrapper's own
+  // height/width can't shift the arrow.
+  el.style.left = `${x - h / 2}px`;
+  el.style.top = `${y - h / 2}px`;
   const svg = el.querySelector("svg");
   if (svg) svg.style.transform = `rotate(${ARROW_ROTATION[cardinal]}deg)`;
+  const shape = svg?.firstElementChild;
+  if (shape) shape.setAttribute("fill", color);
 }

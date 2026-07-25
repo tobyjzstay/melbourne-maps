@@ -193,14 +193,17 @@ body {
 /* Live vehicle markers (content is built imperatively and queried by class). */
 .vehicle-marker {
   position: relative;
+  /* Flex so the wrapper tracks the icon box exactly (no line-box slack), giving
+     the absolutely-positioned bearing pieces a coordinate frame that matches the
+     icon — top/left:50% then lands on the icon centre. */
+  display: flex;
   transform: translateY(50%);
 }
 
 .vehicle-bearing {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  /* Sized in JS to the icon height (square); centred via translate(-50%). */
+  /* Sized and placed in JS via explicit top/left px (relative to the icon at the
+     wrapper origin), so positioning never depends on the wrapper's computed box. */
   pointer-events: none;
 }
 

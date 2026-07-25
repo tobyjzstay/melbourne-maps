@@ -64,7 +64,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
 
   const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
     {
-      regex: /^V?70(?:0[1-9]|1\d|2[012])$/,
+      regex: /^S?70(?:0[1-9]|1\d|2[012])$/,
       fleet: { label: "S", name: "Sprinter", airConditioned: true },
     },
     {

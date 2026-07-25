@@ -85,8 +85,8 @@ function buildVariants(
       }
       key = fp;
     } else {
-      // Shape not loaded yet — group by headsign+direction to avoid showing
-      // hundreds of service-period duplicates while still surfacing distinct variants.
+      // Shape not loaded yet — group by headsign+direction to collapse the many
+      // service-period shape_ids that PTV issues for the same geometric route.
       key = `unloaded:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
     }
     const group = byFp.get(key);
@@ -95,6 +95,21 @@ function buildVariants(
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
+    }
+  }
+
+  // Once a fingerprint group is established for a headsign+direction, absorb
+  // its matching unloaded group into it. Without this, loading one shape splits
+  // a single visible variant into a loaded entry + a leftover unloaded entry,
+  // making extra variants appear on click.
+  for (const [fp, group] of byFp) {
+    if (fp.startsWith("unloaded:")) continue;
+    const unloadedKey = `unloaded:${group.trip.direction_id ?? 0}:${group.trip.trip_headsign ?? ""}`;
+    const unloaded = byFp.get(unloadedKey);
+    if (unloaded) {
+      group.shapeIds.push(...unloaded.shapeIds);
+      group.tripCount += unloaded.tripCount;
+      byFp.delete(unloadedKey);
     }
   }
 
@@ -187,10 +202,12 @@ function RouteRow({
     `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type)}`;
   // Within a suffix tier, the most-served geometry (the standard full route)
   // sorts first, so a short-working tail never leads its direction.
+  // Use headsign (not label) as the final tiebreaker — label gains endpoint
+  // names as shapes load, which would silently reorder rows on click.
   const byIcon = (a: RouteVariant, b: RouteVariant) =>
     iconText(a).localeCompare(iconText(b), undefined, { numeric: true }) ||
     b.tripCount - a.tripCount ||
-    a.label.localeCompare(b.label);
+    a.headsign.localeCompare(b.headsign);
 
   const outbound = variants.filter((v) => v.direction === Direction.Outbound).sort(byIcon);
   const inbound = variants.filter((v) => v.direction === Direction.Inbound).sort(byIcon);
@@ -243,7 +260,7 @@ function RouteRow({
                 <p className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">{label}</p>
                 {items.map((variant, i) => (
                   <VariantButton
-                    key={i}
+                    key={variant.trip.shape_id ?? i}
                     route={route}
                     variant={variant}
                     suffix={variantSuffix(
