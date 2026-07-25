@@ -204,6 +204,10 @@ export type ShapeMeta = {
   headsign: string;
   direction: number;
   kind: VariantKind;
+  // Stop-pattern id (from ingest): shapes with the same ordered stop sequence share
+  // it. The filter groups variants by this so every unique stopping pattern shows.
+  // -1 when the server didn't supply one (older payload / shape without stop_times).
+  pattern: number;
 };
 
 // Fetch stop-time rows for a single trip on demand.

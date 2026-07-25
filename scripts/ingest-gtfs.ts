@@ -144,7 +144,10 @@ function createSchema(db: DatabaseSync) {
       headsign  TEXT,
       direction INTEGER,
       kind      TEXT,      -- main | depot | other  (null if no trips)
-      is_main   INTEGER    -- 1 if the most-served shape for its route+direction
+      is_main   INTEGER,   -- 1 if the most-served shape for its route+direction
+      pattern   INTEGER    -- stop-pattern id: shapes with the same ordered stop
+                           -- sequence share it (PTV reissues one pattern under many
+                           -- shape_ids); this is how the client groups variants
     );
     CREATE TABLE stops (
       stop_id        TEXT PRIMARY KEY,
@@ -227,8 +230,8 @@ async function ingest(archivePath: string) {
   );
   const insGeom = db.prepare(`INSERT INTO geometries (idx, coords) VALUES (?, ?)`);
   const insShape = db.prepare(
-    `INSERT OR REPLACE INTO shapes (shape_id, geom_idx, route_id, trip_id, headsign, direction, kind, is_main)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO shapes (shape_id, geom_idx, route_id, trip_id, headsign, direction, kind, is_main, pattern)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insStop = db.prepare(
     `INSERT OR REPLACE INTO stops (stop_id, stop_name, stop_lat, stop_lon, parent_station, location_type, feed, json)
@@ -474,6 +477,7 @@ async function ingest(archivePath: string) {
       mm ? mm.direction : null,
       mm ? mm.kind : null,
       mainIds.has(shapeId) ? 1 : 0,
+      mm ? mm.pattern : null,
     );
   }
   db.exec("COMMIT");
@@ -568,7 +572,7 @@ function isTail(sub: string[], full: string[]): boolean {
   return true;
 }
 
-type ShapeMeta = { route_id: string; trip_id: string; headsign: string; direction: number; kind: ShapeKind };
+type ShapeMeta = { route_id: string; trip_id: string; headsign: string; direction: number; kind: ShapeKind; pattern: number };
 
 // Per-shape variant classification, computed from trips + stop_times:
 //   meta    — { route_id, trip_id, headsign, direction, kind } for shapes with trips
@@ -607,6 +611,26 @@ function classifyShapes(
     )
     .all() as Array<{ shape_id: string; route_id: string; dir: number; trip_id: string; headsign: string | null }>;
 
+  // Stop-pattern id per shape: hash the representative trip's ordered stop_ids and
+  // intern each distinct sequence to a small integer. Shapes that stop at the same
+  // places in the same order (PTV's reissued-per-service-period shape_ids, or two
+  // shapes that merely differ in geometry) collapse to one id; genuinely different
+  // stopping patterns (expresses, short-workings) get distinct ids. This is what the
+  // client groups variants by, so every unique stop pattern surfaces as a variant.
+  const stopsOfTrip = db.prepare(`SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`);
+  const patternIds = new Map<string, number>();
+  const patternOf = (shapeId: string, tripId: string): number => {
+    // Reuse the non-bus stop lists already read for classification; query the rest
+    // (buses) on demand — indexed by trip_id, so cheap even across every bus shape.
+    const stops = shapeStops[shapeId] ?? (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map((r) => r.stop_id ?? "");
+    // Intern the ordered stop sequence. Ids are shared across routes, but the client
+    // groups variants per route, so cross-route id reuse is harmless.
+    const sig = stops.join(",");
+    let id = patternIds.get(sig);
+    if (id === undefined) patternIds.set(sig, (id = patternIds.size));
+    return id;
+  };
+
   const meta = new Map<string, ShapeMeta>();
   for (const r of reps) {
     const mainShapeId = mainByRouteDir.get(`${r.route_id}:${r.dir}`);
@@ -623,6 +647,7 @@ function classifyShapes(
       headsign: r.headsign ?? "",
       direction: r.dir,
       kind,
+      pattern: patternOf(r.shape_id, r.trip_id),
     });
   }
   return { meta, mainIds };

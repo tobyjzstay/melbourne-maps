@@ -9,7 +9,7 @@ import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
-import { shapeBounds } from "./util";
+import { shapeBounds, ShapeMeta } from "./util";
 
 const NO_NETWORK_FEEDS = new Set([
   String(RouteType.Rail),
@@ -20,8 +20,6 @@ const NO_NETWORK_FEEDS = new Set([
 
 type RouteVariant = {
   direction: Direction;
-  headsign: string;
-  label: string;
   trip: Trip;
   tripCount: number; // how many trips run this geometry — the standard route runs the most
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
@@ -65,74 +63,69 @@ function buildVariants(
   routeId: string,
   routeTrips: Trip[],
   shapesMap: Map<string, Shape[]>,
+  shapeMetaMap: Map<string, ShapeMeta>,
   stopMap: Map<string, Stop> | null,
 ): RouteVariant[] {
-  // Group trips by geometry fingerprint when coords are loaded, or by
-  // headsign+direction as a fallback for shapes not yet fetched. This ensures
-  // non-main variants still appear in the filter even before on-demand loading.
-  const byFp = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number }>();
+  // Group trips by stop-pattern id (from ingest). Every shape sharing an ordered
+  // stop sequence collapses to one variant — this catches the many service-period
+  // shape_ids PTV reissues for one pattern — while each genuinely distinct stopping
+  // pattern (express, short-working, …) stays a separate variant, so all of them
+  // surface. When a pattern id is missing (-1), fall back to geometry fingerprint
+  // (loaded shapes) or headsign+direction (unloaded), matching the old behaviour.
+  const groups = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number; hasMain: boolean }>();
   const fpCache = new Map<string, string>();
 
   for (const trip of routeTrips) {
     if (!trip.shape_id) continue;
-    const coords = shapesMap.get(trip.shape_id);
+    const meta = shapeMetaMap.get(trip.shape_id);
     let key: string;
-    if (coords) {
-      let fp = fpCache.get(trip.shape_id);
-      if (fp === undefined) {
-        fp = shapeFingerprint(coords);
-        fpCache.set(trip.shape_id, fp);
-      }
-      key = fp;
+    if (meta && meta.pattern >= 0) {
+      key = `p:${meta.pattern}`;
     } else {
-      // Shape not loaded yet — group by headsign+direction to collapse the many
-      // service-period shape_ids that PTV issues for the same geometric route.
-      key = `unloaded:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
+      const coords = shapesMap.get(trip.shape_id);
+      if (coords) {
+        let fp = fpCache.get(trip.shape_id);
+        if (fp === undefined) fpCache.set(trip.shape_id, (fp = shapeFingerprint(coords)));
+        key = `f:${fp}`;
+      } else {
+        key = `u:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
+      }
     }
-    const group = byFp.get(key);
+    const isMain = meta?.kind === "main";
+    const group = groups.get(key);
     if (!group) {
-      byFp.set(key, { trip, shapeIds: [trip.shape_id], tripCount: 1 });
+      groups.set(key, { trip, shapeIds: [trip.shape_id], tripCount: 1, hasMain: isMain });
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
-    }
-  }
-
-  // Once a fingerprint group is established for a headsign+direction, absorb
-  // its matching unloaded group into it. Without this, loading one shape splits
-  // a single visible variant into a loaded entry + a leftover unloaded entry,
-  // making extra variants appear on click.
-  for (const [fp, group] of byFp) {
-    if (fp.startsWith("unloaded:")) continue;
-    const unloadedKey = `unloaded:${group.trip.direction_id ?? 0}:${group.trip.trip_headsign ?? ""}`;
-    const unloaded = byFp.get(unloadedKey);
-    if (unloaded) {
-      group.shapeIds.push(...unloaded.shapeIds);
-      group.tripCount += unloaded.tripCount;
-      byFp.delete(unloadedKey);
+      // Prefer the main shape as the group's representative: its geometry is loaded,
+      // so the label can show endpoints and selecting needs no fetch.
+      if (isMain && !group.hasMain) {
+        group.trip = trip;
+        group.hasMain = true;
+      }
     }
   }
 
   const variants: RouteVariant[] = [];
-  for (const [, { trip, shapeIds, tripCount }] of byFp) {
-    const coords = shapesMap.get(trip.shape_id!);
-    const headsign = trip.trip_headsign ?? trip.shape_id ?? routeId;
-    let label = headsign;
-    if (coords && coords.length > 0 && stopMap) {
-      const { start, end } = shapeEndpointNames(coords, stopMap);
-      if (start && end) label = `${headsign} (${start} → ${end})`;
-    }
+  for (const [, { trip, shapeIds, tripCount }] of groups) {
     variants.push({
       direction: trip.direction_id ?? Direction.Outbound,
-      headsign,
-      label,
       trip,
       tripCount,
       shapeIds,
     });
   }
 
-  variants.sort((a, b) => a.direction - b.direction || a.label.localeCompare(b.label));
+  variants.sort((a, b) => {
+    const { trip_headsign: aHeadsign = "" } = a.trip;
+    const { trip_headsign: bHeadsign = "" } = b.trip;
+    return (
+      a.direction - b.direction ||
+      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
+      b.tripCount - a.tripCount
+    );
+  });
   return variants;
 }
 
@@ -163,7 +156,7 @@ function VariantButton({
         ref={ref}
         className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip"
       >
-        <span className={`marquee${overflowing ? " animate" : ""}`}>{variant.label}</span>
+        <span className={`marquee${overflowing ? " animate" : ""}`}>{variant.trip.trip_headsign}</span>
       </span>
       <StatusDot shapeIds={variant.shapeIds} liveShapeIds={liveShapeIds} />
     </button>
@@ -204,10 +197,17 @@ function RouteRow({
   // sorts first, so a short-working tail never leads its direction.
   // Use headsign (not label) as the final tiebreaker — label gains endpoint
   // names as shapes load, which would silently reorder rows on click.
-  const byIcon = (a: RouteVariant, b: RouteVariant) =>
-    iconText(a).localeCompare(iconText(b), undefined, { numeric: true }) ||
-    b.tripCount - a.tripCount ||
-    a.headsign.localeCompare(b.headsign);
+  const byIcon = (a: RouteVariant, b: RouteVariant) => {
+    const { trip_headsign: aHeadsign = "" } = a.trip;
+    const { trip_headsign: bHeadsign = "" } = b.trip;
+    const aText = iconText(a);
+    const bText = iconText(b);
+    return (
+      aText.localeCompare(bText, undefined, { numeric: true }) ||
+      b.tripCount - a.tripCount ||
+      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true })
+    );
+  };
 
   const outbound = variants.filter((v) => v.direction === Direction.Outbound).sort(byIcon);
   const inbound = variants.filter((v) => v.direction === Direction.Inbound).sort(byIcon);
@@ -450,7 +450,10 @@ export function Filters() {
       list.push(trip);
     }
     for (const route of routes) {
-      m.set(route.route_id, buildVariants(route.route_id, tripsByRoute.get(route.route_id) ?? [], shapesMap, stopMap));
+      m.set(
+        route.route_id,
+        buildVariants(route.route_id, tripsByRoute.get(route.route_id) ?? [], shapesMap, shapeMetaMap, stopMap),
+      );
     }
     return m;
   }, [routes, shapeMetaMap, shapesMap, stopMap]);

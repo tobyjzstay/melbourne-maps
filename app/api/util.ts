@@ -135,10 +135,12 @@ export async function getMainShapesData(): Promise<Response> {
   const s: Record<string, number> = {};
   for (const r of mainRows) s[r.shape_id] = remap.get(r.geom_idx)!;
 
-  const m: Record<string, { route_id: string; trip_id: string; headsign: string; direction: number; kind: string }> =
-    {};
+  const m: Record<
+    string,
+    { route_id: string; trip_id: string; headsign: string; direction: number; kind: string; pattern: number }
+  > = {};
   for (const row of db
-    .prepare("SELECT shape_id, route_id, trip_id, headsign, direction, kind FROM shapes WHERE kind IS NOT NULL")
+    .prepare("SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern FROM shapes WHERE kind IS NOT NULL")
     .iterate()) {
     const r = row as {
       shape_id: string;
@@ -147,6 +149,7 @@ export async function getMainShapesData(): Promise<Response> {
       headsign: string | null;
       direction: number | null;
       kind: string;
+      pattern: number | null;
     };
     m[r.shape_id] = {
       route_id: r.route_id ?? "",
@@ -154,6 +157,7 @@ export async function getMainShapesData(): Promise<Response> {
       headsign: r.headsign ?? "",
       direction: r.direction ?? 0,
       kind: r.kind,
+      pattern: r.pattern ?? -1,
     };
   }
 
