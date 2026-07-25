@@ -14,6 +14,18 @@ export const VEHICLES = {
   animationMs: 1000,
 } as const;
 
+/**
+ * Padding (px) for map.fitBounds so the fitted content isn't hidden behind the
+ * overlay panels. Left clears the filters panel (left-3 + w-72), right clears the
+ * information panel (right-3 + w-80); each includes a small breathing gap.
+ */
+export const FIT_PADDING = {
+  top: 80,
+  bottom: 80,
+  left: 12 + 288 + 16, // left-3 (12) + w-72 (288) + gap
+  right: 12 + 320 + 16, // right-3 (12) + w-80 (320) + gap
+} as const;
+
 /** Colours. GTFS route colours come without a leading "#"; these include it. */
 export const COLORS = {
   white: "#ffffff", // --color-white

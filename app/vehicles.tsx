@@ -3,7 +3,7 @@ import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { COLORS, VEHICLES } from "./constants";
+import { COLORS, FIT_PADDING, VEHICLES } from "./constants";
 import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
 import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
@@ -146,7 +146,7 @@ export const Vehicles = React.memo(function Vehicles({
               const shapes = sid ? shapesMap.get(sid) : undefined;
               const bounds = shapes ? shapeBounds(shapes) : null;
               setSelected({ vehicle });
-              if (bounds) map.fitBounds(bounds, { padding: 80 });
+              if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
             }}
             route={route}
             vehicle={vehicle}

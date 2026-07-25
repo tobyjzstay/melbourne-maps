@@ -3,7 +3,7 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
-import { COLORS, STROKE } from "./constants";
+import { COLORS, FIT_PADDING, STROKE } from "./constants";
 import { MapContext } from "./maps";
 
 const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
@@ -88,7 +88,7 @@ export function Navigation() {
         const lats = res.path.map((pt) => pt.lat);
         map.fitBounds(
           [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
-          { padding: 80 },
+          { padding: FIT_PADDING },
         );
       } catch {
         setError("Routing request failed.");

@@ -5,7 +5,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP, STROKE, VEHICLES } from "./constants";
+import { FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -438,7 +438,7 @@ function Maps() {
         return next;
       });
       const bounds = shapeBounds(shapes);
-      if (bounds && map) map.fitBounds(bounds, { padding: 80 });
+      if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
     });
     return () => { cancelled = true; };
   }, [selected, tripShapeMap, map]);
@@ -463,7 +463,7 @@ function Maps() {
       setSelected({ trip });
       const shapes = shapesMapRef.current?.get(shapeId);
       const bounds = shapes ? shapeBounds(shapes) : null;
-      if (bounds) map.fitBounds(bounds, { padding: 80 });
+      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
     };
     map.on("click", "routes-line", handler);
     return () => {

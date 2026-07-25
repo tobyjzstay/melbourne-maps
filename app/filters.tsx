@@ -5,6 +5,7 @@ import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
 import { useIsOverflowing } from "./components/util";
 import { MODES } from "./lib/modes";
+import { FIT_PADDING } from "./constants";
 import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, SelectedContext } from "./maps";
@@ -486,7 +487,7 @@ export function Filters() {
     const shapes = shapesMap.get(shape_id);
     if (shapes) {
       const bounds = shapeBounds(shapes);
-      if (bounds) map.fitBounds(bounds, { padding: 80 });
+      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
     }
     // If the shape isn't loaded, the on-demand effect in maps.tsx fetches it and
     // calls fitBounds once it arrives.
