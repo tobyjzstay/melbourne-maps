@@ -205,12 +205,25 @@ body {
   /* Sized and placed in JS via explicit top/left px (relative to the icon at the
      wrapper origin), so positioning never depends on the wrapper's computed box. */
   pointer-events: none;
+  /* Behind the icon: the icon box stays crisp on top and the arrow emerges from
+     under its edge. .vehicle-marker's transform makes it a stacking context, so
+     this stays above the map, just below the (positioned) icon. */
+  z-index: -1;
 }
 
 .vehicle-bearing svg {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Vehicle-type pictogram: mode roundel badge on the marker's bottom-right corner.
+   Square; size and top/left are all set in JS (PICTOGRAM_SIZE). */
+.vehicle-pictogram {
+  position: absolute;
+  border-radius: 50%;
+  background: var(--color-white);
+  pointer-events: none;
 }
 
 @keyframes marquee {

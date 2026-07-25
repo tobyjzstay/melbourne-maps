@@ -12,6 +12,8 @@ import { Icon, iconBox } from "./route-icon";
 import { getRouteColors, getZIndex, routeZOrder, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
+// feed → mode pictogram name (the same roundels the filter mode headers use).
+const MODE_IMAGES: Map<string, string | undefined> = new Map(MODES.map((m) => [m.feed, m.image]));
 
 // Sorted {lat,lon} path per shape geometry, cached so headings for hundreds of
 // live vehicles don't re-sort and re-allocate the full polyline every render.
@@ -173,7 +175,7 @@ function Marker({
   suffix: string;
   networkColor?: string;
 }) {
-  const { map, showVehicleId, showVehicleLabel } = React.useContext(MapContext);
+  const { map, showVehicleId, showVehicleLabel, showVehicleType } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
@@ -200,6 +202,11 @@ function Marker({
   const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
   const effectiveColor = stale ? COLORS.stale : (networkColor ?? polylineColor);
   const effectiveTextColor = stale ? COLORS.staleText : networkColor ? COLORS.white : textColor;
+
+  // Vehicle-type pictogram: the mode roundel (by route_type/feed) shown at the
+  // marker's bottom-left corner — the same pictograms the filter mode headers use.
+  const modeImage = MODE_IMAGES.get(route.feed ?? String(route.route_type));
+  const pictogram = showVehicleType && modeImage ? `/pictograms/${modeImage}.svg` : null;
 
   React.useEffect(() => {
     if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
@@ -236,6 +243,7 @@ function Marker({
 
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
     renderBearingArrow(markerContent, heading, effectiveColor);
+    renderVehicleType(markerContent, pictogram);
 
     if (!markerRef.current) {
       // subpixelPositioning keeps the marker at its exact projected position at all
@@ -266,6 +274,7 @@ function Marker({
     longitude,
     map,
     markersMap,
+    pictogram,
     showVehicleId,
     showVehicleLabel,
     suffix,
@@ -343,6 +352,37 @@ function renderMarkerColor(markerContent: HTMLElement, bgColor: string, fgColor:
   // must be zero so the flex wrapper is exactly the icon width and the bearing
   // pieces centre on the marker's visual centre rather than 2px off.
   iconEl.style.marginRight = "0";
+}
+
+// ─── Vehicle-type pictogram ────────────────────────────────────────────────
+
+const PICTOGRAM_SIZE = 16; // px, square (the roundels have a 1:1 viewBox)
+
+// Append/update/remove the mode pictogram <img>, straddling the marker's
+// bottom-right corner (its centre sits on the corner, so it reads as a badge).
+function renderVehicleType(markerContent: HTMLElement, src: string | null) {
+  let el = markerContent.querySelector(".vehicle-pictogram") as HTMLImageElement | null;
+  if (!src) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("img");
+    el.className = "vehicle-pictogram";
+    el.alt = "";
+    el.style.width = `${PICTOGRAM_SIZE}px`;
+    el.style.height = `${PICTOGRAM_SIZE}px`;
+    markerContent.appendChild(el);
+  }
+  if (el.dataset.src !== src) {
+    el.src = src;
+    el.dataset.src = src;
+  }
+  // Centre on the bottom-right corner (width, height): left/top are the element's
+  // top-left, hence the -SIZE/2 offsets. The element is exactly PICTOGRAM_SIZE, so
+  // the centre lands on the corner regardless of the value above.
+  el.style.left = `${MARKER_BOX.width - PICTOGRAM_SIZE / 2}px`;
+  el.style.top = `${MARKER_BOX.height - PICTOGRAM_SIZE / 2}px`;
 }
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────

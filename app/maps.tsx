@@ -65,6 +65,8 @@ export const MapContext = React.createContext<{
   setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleLabel: boolean;
   setShowVehicleLabel: React.Dispatch<React.SetStateAction<boolean>>;
+  showVehicleType: boolean;
+  setShowVehicleType: React.Dispatch<React.SetStateAction<boolean>>;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -156,6 +158,7 @@ function Maps() {
   const [showRailNetwork, setShowRailNetwork] = React.useState(true);
   const [showVehicleId, setShowVehicleId] = React.useState(false);
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
+  const [showVehicleType, setShowVehicleType] = React.useState(false);
   // Bus networks default to the service-network overlay (a single-colour map of
   // every route) rather than individual coloured lines — there are too many bus
   // routes for per-line rendering to be legible by default.
@@ -592,6 +595,8 @@ function Maps() {
       setShowVehicleId,
       showVehicleLabel,
       setShowVehicleLabel,
+      showVehicleType,
+      setShowVehicleType,
       liveShapeIds,
       variantKinds,
       networkModes,
@@ -601,7 +606,7 @@ function Maps() {
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
      
-    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, showVehicleId, showVehicleLabel, liveShapeIds, variantKinds, networkModes, enabledModes],
+    [map, routeMap, shapesMap, shapeMetaMap, tripShapeMap, stopMap, hiddenIds, getVisibility, showTracks, showRailNetwork, showVehicleId, showVehicleLabel, showVehicleType, liveShapeIds, variantKinds, networkModes, enabledModes],
   );
 
   return (
