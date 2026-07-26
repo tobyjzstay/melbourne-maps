@@ -22,6 +22,12 @@ export const MODES: Mode[] = [
     label: "Regional Train",
   },
   {
+    color: "#008746", // SRL brand green
+    feed: "srl",
+    image: "srl",
+    label: "Suburban Rail Loop",
+  },
+  {
     color: "#ff8200", // --color-bus
     feed: String(RouteType.Bus),
     image: "bus",

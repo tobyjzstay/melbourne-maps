@@ -23,17 +23,20 @@ export function gaugeBucket(gauge: string | undefined): "broad" | "standard" | "
 }
 
 // maplibre filter expression selecting the ways in a category, over feature
-// properties { gauge: <bucket>, usage: <raw|"">, service: <raw|null> }.
-// Tourist/heritage operations are excluded from every view.
+// properties { gauge: <bucket>, usage: <raw|"">, service: <raw|null>, status }.
+// Tourist/heritage operations are excluded from every view. The `status=existing`
+// guard keeps the future SRL ways (also present in the source, rendered instead by
+// the dedicated SRL mode) out of the operational rail overlay.
 export function railFilter(cat: RailCategory): unknown[] {
   const notTourist = ["!=", ["get", "usage"], "tourism"];
+  const existing = ["==", ["get", "status"], "existing"];
   switch (cat) {
     case "standard":
-      return ["all", ["match", ["get", "gauge"], ["standard", "dual"], true, false], notTourist];
+      return ["all", existing, ["match", ["get", "gauge"], ["standard", "dual"], true, false], notTourist];
     case "broad":
-      return ["all", ["match", ["get", "gauge"], ["broad", "dual"], true, false], notTourist];
+      return ["all", existing, ["match", ["get", "gauge"], ["broad", "dual"], true, false], notTourist];
     case "all":
     default:
-      return notTourist;
+      return ["all", existing, notTourist];
   }
 }

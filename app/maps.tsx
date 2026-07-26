@@ -22,6 +22,7 @@ import {
   getRouteMap,
   getShapeById,
   getShapesByIds,
+  getSrlData,
   getStopMap,
   getTripsByIds,
   routeZOrder,
@@ -31,7 +32,7 @@ import {
 } from "./util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
-const ZOOM: number = MAP.zoom;
+const ZOOM: number = MAP.zoom.default;
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
 // Extract the filter type from the setFilter signature.
@@ -55,6 +56,9 @@ export const MapContext = React.createContext<{
   shapeMetaMap: Map<string, ShapeMeta> | null;
   tripShapeMap: Map<string, string> | null;
   stopMap: Map<string, Stop> | null;
+  // SRL phase route_id → its stop_ids in order (SRL has no GTFS stop_times, so the
+  // stops layer uses this to highlight an SRL variant's stations on selection).
+  srlStopsByRoute: Map<string, string[]>;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -83,6 +87,14 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 
 // Mode (feed) → single overlay colour, for the "service network" view.
 const MODE_COLORS = new Map(MODES.map((m) => [m.feed, m.color]));
+
+// Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
+// first (trams on top … through to interstate), matching the marker/stop order,
+// then by route within a mode. Using MODES here — rather than routeZOrder alone —
+// is what lets the synthetic SRL routes (absent from the RouteId enum) slot into
+// their mode position (above buses, below regional rail) instead of the bottom.
+const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
+const MODE_RANK_SCALE = 100000; // > any within-mode routeZOrder, so mode dominates
 
 // [lon, lat] path per shape geometry, cached by reference. Shapes arrive already
 // ordered by shape_pt_sequence, so this just avoids re-allocating the coordinate
@@ -125,6 +137,7 @@ function buildRoutesGeoJSON(
 
     const { polylineColor } = getRouteColors(route);
     const isMain = meta.kind === "main";
+    const feed = route.feed ?? String(route.route_type);
 
     const coords = lineCoords(shapes);
 
@@ -135,13 +148,13 @@ function buildRoutesGeoJSON(
       properties: {
         shape_id: shapeId,
         route_id: meta.route_id,
-        feed: route.feed ?? String(route.route_type),
+        feed,
         color: polylineColor,
         trip_id: meta.trip_id,
         is_main: isMain,
-        // Stack lines by the same route order as the markers (trams on top, …).
-        // MapLibre draws higher line-sort-key on top, so negate the enum index.
-        sortKey: -routeZOrder(meta.route_id),
+        // Stack lines by mode first (matching the markers/stops), then by route
+        // within the mode. MapLibre draws higher line-sort-key on top, so negate.
+        sortKey: -((MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE + routeZOrder(meta.route_id)),
       },
       geometry: { type: "LineString", coordinates: coords },
     });
@@ -259,7 +272,11 @@ function Maps() {
   const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(null);
   const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<string, ShapeMeta> | null>(null);
   const [tripShapeMap, setTripShapeMap] = React.useState<Map<string, string> | null>(null);
-  const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  const [gtfsStopMap, setGtfsStopMap] = React.useState<Map<string, Stop> | null>(null);
+  // Synthetic SRL stations (merged into stopMap below) + the stop_ids each SRL
+  // phase serves in order (for highlighting when an SRL variant is selected).
+  const [srlStops, setSrlStops] = React.useState<Stop[]>([]);
+  const [srlStopsByRoute, setSrlStopsByRoute] = React.useState<Map<string, string[]>>(new Map());
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(new Set());
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent
   // from the main-shapes payload). Kept separate from shapesMap so it never
@@ -269,23 +286,47 @@ function Maps() {
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
   // heavier 960 KB payload doesn't delay the initial render.
   React.useEffect(() => {
-    Promise.all([getRouteMap(), getMainShapes()]).then(([routes, mainShapes]) => {
-      setRouteMap(routes);
+    // SRL is synthetic (built from OSM, not GTFS) — merge it into the same maps so
+    // it flows through the whole route/variant/render pipeline as a normal mode.
+    Promise.all([getRouteMap(), getMainShapes(), getSrlData()]).then(([routes, mainShapes, srl]) => {
+      const routeMap = routes ?? new Map();
+      if (srl) for (const route of srl.routes) routeMap.set(route.route_id, route);
+      setRouteMap(routeMap);
       if (mainShapes) {
-        setShapesMap(mainShapes.shapesMap);
-        setShapeMetaMap(mainShapes.metaMap);
+        const shapesMap = mainShapes.shapesMap;
+        const metaMap = mainShapes.metaMap;
+        if (srl) {
+          for (const [shapeId, shapes] of srl.shapesMap) shapesMap.set(shapeId, shapes);
+          for (const [shapeId, meta] of srl.metaMap) metaMap.set(shapeId, meta);
+        }
+        setShapesMap(shapesMap);
+        setShapeMetaMap(metaMap);
         // Build initial trip→shape index by inverting the metadata map.
         // Representative trip_id per shape — covers most live vehicles.
         const initial = new Map<string, string>();
-        for (const [shapeId, meta] of mainShapes.metaMap) initial.set(meta.trip_id, shapeId);
+        for (const [shapeId, meta] of metaMap) initial.set(meta.trip_id, shapeId);
         setTripShapeMap(initial);
+      }
+      if (srl) {
+        setSrlStops(srl.stops);
+        setSrlStopsByRoute(srl.stopsByRoute);
       }
     });
   }, []);
 
+  // Merge the SRL stations into the GTFS stop map so they render like any other
+  // stops. Separate source states, merged here, so neither load races the other.
+  const stopMap = React.useMemo(() => {
+    if (!gtfsStopMap) return srlStops.length ? new Map(srlStops.map((s) => [s.stop_id, s])) : null;
+    if (srlStops.length === 0) return gtfsStopMap;
+    const merged = new Map(gtfsStopMap);
+    for (const s of srlStops) merged.set(s.stop_id, s);
+    return merged;
+  }, [gtfsStopMap, srlStops]);
+
   React.useEffect(() => {
     getStopMap().then((stops) => {
-      if (stops) setStopMap(stops);
+      if (stops) setGtfsStopMap(stops);
     });
   }, []);
 
@@ -592,6 +633,7 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      srlStopsByRoute,
       hiddenIds,
       getVisibility,
       setHiddenIds,
@@ -621,6 +663,7 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      srlStopsByRoute,
       hiddenIds,
       getVisibility,
       showTracks,

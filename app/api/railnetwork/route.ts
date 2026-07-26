@@ -20,9 +20,19 @@ export async function GET() {
         if (node) coords.push([node.lon, node.lat]); // GeoJSON: [lng, lat]
       }
       if (coords.length < 2) return null;
+      // "existing" for operational rail; otherwise the raw railway tag
+      // ("construction"/"proposed") so the client can isolate the future SRL.
+      const railway = way.railway ?? "rail";
+      const status = railway === "rail" ? "existing" : railway;
       return {
         type: "Feature" as const,
-        properties: { service: way.service ?? null, gauge: gaugeBucket(way.gauge), usage: way.usage ?? "" },
+        properties: {
+          service: way.service ?? null,
+          gauge: gaugeBucket(way.gauge),
+          usage: way.usage ?? "",
+          status,
+          name: way.name ?? "",
+        },
         geometry: { type: "LineString" as const, coordinates: coords },
       };
     })

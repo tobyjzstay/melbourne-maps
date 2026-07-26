@@ -32,7 +32,8 @@ const MODE_COLOR_EXPR = [
 const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
 
 export function Stops() {
-  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, enabledModes } = React.useContext(MapContext);
+  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, enabledModes, srlStopsByRoute } =
+    React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 
@@ -45,6 +46,10 @@ export function Stops() {
   const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id;
   const resolvedTripId = trip?.trip_id ?? vehicleMeta?.trip_id;
 
+  // SRL phases have no GTFS stop_times; their served stations come from the
+  // curated per-phase list instead of a stop-times fetch.
+  const srlIds = resolvedRouteId ? srlStopsByRoute?.get(resolvedRouteId) : undefined;
+
   const token = resolvedTripId ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}` : null;
 
   const routeColor = React.useMemo(() => {
@@ -56,7 +61,7 @@ export function Stops() {
   // times on demand (GTFS stop_times, ordered by sequence) — no upfront map.
   const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
   React.useEffect(() => {
-    if (!token || !resolvedTripId) return;
+    if (!token || !resolvedTripId || srlIds) return; // SRL uses its curated list, no fetch
     let cancelled = false;
     getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
       if (cancelled || !stopTimes) return;
@@ -69,9 +74,12 @@ export function Stops() {
     return () => {
       cancelled = true;
     };
-  }, [token, resolvedTripId]);
+  }, [token, resolvedTripId, srlIds]);
 
-  const renderIds = stored && stored.token === token ? stored.ids : null;
+  const renderIds = React.useMemo(
+    () => (srlIds ? new Set(srlIds) : stored && stored.token === token ? stored.ids : null),
+    [srlIds, stored, token],
+  );
 
   // ─── Add stops source + layers once when stopMap loads ───────────────────────
   React.useEffect(() => {

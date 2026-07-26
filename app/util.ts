@@ -123,6 +123,49 @@ export async function getMainShapes(): Promise<{
   }
 }
 
+// Suburban Rail Loop synthetic routes + shapes + metadata (from /api/srl, built
+// out of OpenStreetMap construction/proposed ways). Shaped like the main-shapes
+// payload so it decodes with the same helper; the caller merges it into the GTFS
+// route/shape/meta maps so the SRL renders and behaves like any other mode.
+export async function getSrlData(): Promise<{
+  routes: Route[];
+  shapesMap: Map<string, Shape[]>;
+  metaMap: Map<string, ShapeMeta>;
+  stops: Stop[];
+  stopsByRoute: Map<string, string[]>;
+} | null> {
+  const response = await fetch("/api/srl");
+  if (!response.ok) return null;
+  try {
+    const payload = (await response.json()) as {
+      routes?: Route[];
+      g?: number[][];
+      s?: Record<string, number>;
+      m?: Record<string, ShapeMeta>;
+      stops?: { stop_id: string; stop_name: string; lat: number; lon: number }[];
+      stopsByRoute?: Record<string, string[]>;
+    };
+    const shapesMap = decodeCompactShapes(payload);
+    const metaMap = new Map<string, ShapeMeta>();
+    if (payload.m) for (const [shapeId, meta] of Object.entries(payload.m)) metaMap.set(shapeId, meta);
+    // SRL stations → GTFS-shaped Stop records tagged with the SRL feed so they
+    // render (green) whenever the mode is enabled.
+    const stops: Stop[] = (payload.stops ?? []).map((s) => ({
+      stop_id: s.stop_id,
+      stop_name: s.stop_name,
+      stop_lat: s.lat,
+      stop_lon: s.lon,
+      feed: "srl",
+      modes: ["srl"],
+    }));
+    const stopsByRoute = new Map<string, string[]>(Object.entries(payload.stopsByRoute ?? {}));
+    return { routes: payload.routes ?? [], shapesMap, metaMap, stops, stopsByRoute };
+  } catch (error) {
+    console.error("Unable to parse SRL data.", error);
+    return null;
+  }
+}
+
 export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
   const response = await fetch(`/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`);
   if (!response.ok) return null;

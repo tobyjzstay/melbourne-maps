@@ -25,6 +25,32 @@ function getDb(): DatabaseSync {
   return dbHolder.__gtfsDb;
 }
 
+// Rail-station list (name + coordinates) for reverse-labelling synthetic lines
+// (e.g. naming the SRL phases' termini). location_type=1 is the GTFS parent-station
+// record — actual railway stations, not the bus stops that merely have "Station St"
+// in their name — and the "… Railway Station" suffix is trimmed to the suburb name.
+// Cached — the scan parses the whole stops table.
+export function getRailStations(): { name: string; lat: number; lon: number }[] {
+  const key = "rail-stations:v2"; // bump when the selection/cleaning below changes
+  const hit = cache.get(key) as { name: string; lat: number; lon: number }[] | null;
+  if (hit) return hit;
+  const out: { name: string; lat: number; lon: number }[] = [];
+  for (const row of getDb().prepare("SELECT json FROM stops").iterate()) {
+    const s = JSON.parse((row as { json: string }).json) as {
+      stop_name?: string;
+      stop_lat?: number;
+      stop_lon?: number;
+      location_type?: number | string;
+    };
+    if (!s.stop_name || s.stop_lat == null || s.stop_lon == null) continue;
+    if (String(s.location_type) !== "1") continue;
+    const name = s.stop_name.replace(/\s+Railway Station.*$/i, "").trim();
+    out.push({ name: name || s.stop_name, lat: s.stop_lat, lon: s.stop_lon });
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 const gzipResponse = (body: BodyInit | Buffer) =>
   new Response(body as BodyInit, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
 

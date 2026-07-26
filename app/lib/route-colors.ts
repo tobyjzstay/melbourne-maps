@@ -27,6 +27,7 @@ const M = "#0071bc"; // medium blue
 const N = "#003865"; // SmartBus navy
 
 export function routeColorOverride(routeId: string): string | undefined {
+  return undefined;
   switch (routeId as RouteId) {
 
     // ── SmartBus routes ───────────────────────────────────────────────────────

@@ -19,17 +19,15 @@ import {
 import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
-import { COLORS } from "./constants";
+import { COLORS, MAP } from "./constants";
 import { getFleet } from "./lib/fleet";
 import { variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
 import { getStopTimesForTrip, num } from "./util";
+import { gtfsLocalToUtcIso } from "./util/gtfs";
 
-// Zoom to at least this level when focusing a stop, so its marker is visible
-// (the Stops layer only renders at/above its own minimum zoom).
-const FOCUS_ZOOM = 16;
-const PASSED_STOP_COLOR = "#707372"; // --color-ptv-mid-grey
+const PASSED_STOP_COLOR = COLORS.ptvMidGrey;
 
 type LatLng = { lat: number; lng: number };
 
@@ -50,55 +48,6 @@ type TimelineStop = {
 
 const stopPosition = (stop: Stop | undefined): LatLng | null =>
   stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
-
-// Convert a GTFS "HH:MM:SS" local Melbourne time (may exceed 24h) + YYYYMMDD
-// service date to a UTC ISO string, so it can be compared to Date.now().
-function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | null {
-  const parts = timeStr.split(":");
-  if (parts.length < 2) return null;
-  const hh = parseInt(parts[0], 10);
-  const mm = parseInt(parts[1], 10);
-  const ss = parseInt(parts[2] ?? "0", 10);
-  if (isNaN(hh) || isNaN(mm)) return null;
-  const extraDays = Math.floor(hh / 24);
-  const h = hh % 24;
-  const y = parseInt(dateStr.slice(0, 4), 10);
-  const mo = parseInt(dateStr.slice(4, 6), 10);
-  const d = parseInt(dateStr.slice(6, 8), 10);
-  // Guess: treat the wall-clock time as UTC, then find the Melbourne offset at
-  // that instant to correct it (same approach as runpattern.ts on the server).
-  const guess = Date.UTC(y, mo - 1, d + extraDays, h, mm, ss);
-  const dtf = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Australia/Melbourne",
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  const p = Object.fromEntries(dtf.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
-  return new Date(guess - (asUtc - guess)).toISOString();
-}
-
-// Melbourne's current service date as YYYYMMDD. Runs start ~3am so midnight–3am
-// Melbourne local time belongs to the previous calendar day's service.
-function melbServiceDate(): string {
-  const dtf = new Intl.DateTimeFormat("en-AU", {
-    timeZone: "Australia/Melbourne",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hour12: false,
-  });
-  const p = Object.fromEntries(dtf.formatToParts(new Date()).map((x) => [x.type, x.value]));
-  let d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day));
-  if (+p.hour < 3) d = new Date(d.getTime() - 86_400_000);
-  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
-}
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
 // Calls /api/ptv/run which resolves the GTFS→PTV bridge server-side.
@@ -373,7 +322,7 @@ export function Information({ selected }: { selected: Selected }) {
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
   // A bare stop selection (no trip/vehicle) shows the stop's name as the title.
   const isStopOnly = !!stop && !trip && !vehicle;
-  const headerTitle = trip_headsign ?? (isStopOnly ? (stop.stop_name ?? stop.stop_id) : undefined);
+  const headerTitle = trip_headsign ?? (isStopOnly ? stop.stop_name : undefined);
   const headerSubtitle = route_long_name ?? (isStopOnly ? "Stop" : undefined);
   const iconSuffix = shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "";
 
@@ -409,18 +358,17 @@ export function Information({ selected }: { selected: Selected }) {
     animationKey: headsignKey,
   } = useIsOverflowing<HTMLSpanElement>([headerTitle]);
 
-  const focusPosition = () => {
-    if (!map) return;
-    if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
-
-    if (!latLng) return;
+  const focusPosition = React.useCallback(() => {
+    if (!map || !latLng) return;
+    const minZoom = stop ? MAP.zoom.stop : MAP.zoom.vehicle;
+    if ((map.getZoom() ?? 0) < minZoom) map.setZoom(minZoom);
     map.panTo([latLng.lng, latLng.lat]);
-  };
+  }, [map, latLng, stop]);
 
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
-      if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
+      if ((map.getZoom() ?? 0) < MAP.zoom.stop) map.setZoom(MAP.zoom.stop);
       map.panTo([lng, lat]);
     },
     [map],
@@ -468,7 +416,6 @@ export function Information({ selected }: { selected: Selected }) {
   // Merged timeline: GTFS stops as the base (with map positions and local
   // scheduled times), overlaid with PTV real-time estimates by stop index.
   // Falls back to PTV-only if GTFS stop-times haven't loaded yet.
-  const destination = trip_headsign ?? "";
   const timelineStops: TimelineStop[] = React.useMemo(() => {
     const gtfsSorted = [...(gtfsData ?? [])].sort((a, b) => a.stop_sequence - b.stop_sequence);
     if (gtfsSorted.length === 0) {
@@ -511,6 +458,8 @@ export function Information({ selected }: { selected: Selected }) {
   // GTFS scheduled times + service date.
   const hasTimes = timelineStops.some((s) => s.utcAnchor !== null);
   const timelineLoading = patternLoading || gtfsLoading;
+
+  if (!Object.values(selected).some(Boolean)) return null;
 
   return (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-2">

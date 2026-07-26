@@ -1,8 +1,7 @@
-import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, STROKE } from "./constants";
-import { MapContext } from "./maps";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import { MapContext } from "./maps";
 import { ZIndexLayer } from "./util";
 
 type Layout = {
@@ -61,7 +60,7 @@ export function TrackLayout() {
             source: SOURCE,
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
-              "line-color": COLORS.track,
+              "line-color": COLORS.track.tram,
               "line-width": STROKE.track,
             },
           },
@@ -72,8 +71,10 @@ export function TrackLayout() {
         if (!cancelled) setLoading(false);
       }
     })();
-    return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => {
+      cancelled = true;
+    };
+     
   }, [map, showTracks]);
 
   if (!map) return null;

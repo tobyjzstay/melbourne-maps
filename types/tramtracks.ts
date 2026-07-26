@@ -20,6 +20,10 @@ export type OsmWay = {
   /** rail only: raw OSM tags used to categorise the network */
   gauge?: string;
   usage?: string;
+  /** raw `railway` tag ("rail" for existing; "construction"/"proposed" for future lines like the SRL) */
+  railway?: string;
+  /** OSM `name` tag, kept for future lines so SRL segments can be identified */
+  name?: string;
 };
 
 export type TramTracks = {

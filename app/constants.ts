@@ -4,8 +4,11 @@
 /** Map view + polling/animation timing. */
 export const MAP = {
   center: { lat: -37.8136, lng: 144.9631 }, // Melbourne CBD
-  zoom: 13,
-  zoomDebounceMs: 350,
+  zoom: {
+    default: 14,
+    stop: 15,
+    vehicle: 15,
+  },
 } as const;
 
 export const VEHICLES = {
@@ -29,9 +32,13 @@ export const FIT_PADDING = {
 /** Colours. GTFS route colours come without a leading "#"; these include it. */
 export const COLORS = {
   white: "#ffffff", // --color-white
-  unknownRoute: "#9e9e9e", // unmatched live vehicle
-  track: "#333434", // OSM tram track-network overlay
-  railTrack: "#2c3550", // OSM rail network overlay
+  ptvMidGrey: "#707372", // --color-ptv-mid-grey
+  unknownRoute: "#d92b26", // --color-ptv-red
+  track: {
+    tram: "#333434", // --color-ptv-network-grey
+    rail: "#333434", // --color-ptv-network-grey
+    srl: "#008746",
+  },
   navRoute: "#22d3ee", // A→B routing line
   pinStart: "#22c55e",
   pinEnd: "#ef4444",

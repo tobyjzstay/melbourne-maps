@@ -17,6 +17,7 @@ const NO_NETWORK_FEEDS = new Set([
   String(RouteType.RegionalCoach),
   String(RouteType.LongDistanceRail),
   "skybus",
+  "srl",
 ]);
 
 type RouteVariant = {
@@ -26,9 +27,26 @@ type RouteVariant = {
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
 };
 
+// Melbourne reissues one real bus route under several dataset partitions, so the
+// same service appears as multiple route_ids sharing both route_short_name and
+// route_long_name (e.g. "200 Bulleen - City" under route_id prefixes 14/17/33).
+// Collapse those into a single row. long_name is part of the key because regional
+// towns reuse bare numbers ("5" is a different route in Bendigo, Torquay, Moe, …),
+// so keying on the number alone would wrongly merge unrelated services.
+type RouteGroup = {
+  key: string;
+  route: Route; // representative — every member shares name/colour/type
+  memberIds: Route["route_id"][]; // every route_id collapsed into this row
+};
+
+function groupKey(route: Route): string {
+  const feed = route.feed ?? String(route.route_type);
+  return [feed, route.route_short_name ?? "", route.route_long_name ?? ""].join("\x1f");
+}
+
 // A shape's endpoint stop names, cached by geometry reference. nearestStopName
 // scans every stop, so without this the ~2000 loaded variants would each trigger
-// two full stop scans on every variantsByRoute recompute (e.g. each selection,
+// two full stop scans on every variantsByGroup recompute (e.g. each selection,
 // which grows shapesMap) — the main cause of the on-click freeze.
 const endpointNamesCache = new WeakMap<Shape[], { start: string; end: string }>();
 function shapeEndpointNames(coords: Shape[], stopMap: Map<string, Stop>): { start: string; end: string } {
@@ -418,14 +436,23 @@ export function Filters() {
     [routeMap],
   );
 
-  // Group routes by feed key (route.feed if set, else route_type string).
-  const routesByFeed = React.useMemo(() => {
-    const m = new Map<string, Route[]>();
+  // Group routes by feed key (route.feed if set, else route_type string), and
+  // within each feed collapse duplicate route_ids into one RouteGroup (see
+  // groupKey). `routes` is already sorted, so first-seen order is preserved.
+  const groupsByFeed = React.useMemo(() => {
+    const m = new Map<string, RouteGroup[]>();
+    const byKey = new Map<string, RouteGroup>();
     for (const route of routes) {
       const feed = route.feed ?? String(route.route_type);
-      let list = m.get(feed);
-      if (!list) m.set(feed, (list = []));
-      list.push(route);
+      const key = groupKey(route);
+      let group = byKey.get(key);
+      if (!group) {
+        byKey.set(key, (group = { key, route, memberIds: [] }));
+        let list = m.get(feed);
+        if (!list) m.set(feed, (list = []));
+        list.push(group);
+      }
+      group.memberIds.push(route.route_id);
     }
     return m;
   }, [routes]);
@@ -447,7 +474,7 @@ export function Filters() {
       else next.add(id);
       return next;
     });
-  const toggleEnabledMode = (feed: string, modeRoutes: Route[]) =>
+  const toggleEnabledMode = (feed: string, modeRouteIds: string[]) =>
     setEnabledModes((prev) => {
       const next = new Set(prev);
       if (next.has(feed)) {
@@ -457,20 +484,27 @@ export function Filters() {
         // Clear any per-route overrides when re-enabling so the whole mode shows.
         setHiddenIds((h) => {
           const hn = new Set(h);
-          modeRoutes.forEach((r) => hn.delete(r.route_id));
+          modeRouteIds.forEach((id) => hn.delete(id));
           return hn;
         });
       }
       return next;
     });
 
-  const variantsByRoute = React.useMemo(() => {
+  const variantsByGroup = React.useMemo(() => {
     const m = new Map<string, RouteVariant[]>();
     if (!shapeMetaMap || !shapesMap) return m;
-    // One synthetic trip per shape_id (the representative trip stored in shape-meta).
-    // Group by route in one pass, then build each route's variants.
-    const tripsByRoute = new Map<string, Trip[]>();
+    // route_id → its group key, so each shape's trips land in the merged group.
+    const routeToGroup = new Map<string, string>();
+    for (const groups of groupsByFeed.values())
+      for (const group of groups) for (const id of group.memberIds) routeToGroup.set(id, group.key);
+    // One synthetic trip per shape_id (the representative trip stored in shape-meta),
+    // bucketed by group so duplicate route_ids' variants merge. buildVariants then
+    // re-collapses identical stop patterns/geometries shared across the duplicates.
+    const tripsByGroup = new Map<string, Trip[]>();
     for (const [shapeId, meta] of shapeMetaMap) {
+      const key = routeToGroup.get(meta.route_id);
+      if (!key) continue;
       const trip: Trip = {
         trip_id: meta.trip_id,
         route_id: meta.route_id as Trip["route_id"],
@@ -479,26 +513,26 @@ export function Filters() {
         direction_id: meta.direction as Direction,
         service_id: "",
       };
-      let list = tripsByRoute.get(meta.route_id);
-      if (!list) tripsByRoute.set(meta.route_id, (list = []));
+      let list = tripsByGroup.get(key);
+      if (!list) tripsByGroup.set(key, (list = []));
       list.push(trip);
     }
-    for (const route of routes) {
-      m.set(
-        route.route_id,
-        buildVariants(route.route_id, tripsByRoute.get(route.route_id) ?? [], shapesMap, shapeMetaMap, stopMap),
-      );
-    }
+    for (const groups of groupsByFeed.values())
+      for (const group of groups)
+        m.set(group.key, buildVariants(group.key, tripsByGroup.get(group.key) ?? [], shapesMap, shapeMetaMap, stopMap));
     return m;
-  }, [routes, shapeMetaMap, shapesMap, stopMap]);
+  }, [groupsByFeed, shapeMetaMap, shapesMap, stopMap]);
 
   if (!map || routes.length === 0) return null;
 
-  const toggle = (routeId: string) =>
+  // Toggle a whole group at once: if every member is currently shown, hide them
+  // all; otherwise show them all (so a partially-hidden group snaps back to on).
+  const toggleGroup = (memberIds: string[]) =>
     setHiddenIds((prev) => {
       const next = new Set(prev);
-      if (next.has(routeId)) next.delete(routeId);
-      else next.add(routeId);
+      const allShown = memberIds.every((id) => !next.has(id));
+      if (allShown) memberIds.forEach((id) => next.add(id));
+      else memberIds.forEach((id) => next.delete(id));
       return next;
     });
 
@@ -524,21 +558,22 @@ export function Filters() {
     // calls fitBounds once it arrives.
   };
 
-  // Same rich rows for every mode: route icon, variants, per-route toggle, click.
-  const routeRows = (list: Route[]) => (
+  // Same rich rows for every mode: route icon, variants, group toggle, click.
+  // One row per RouteGroup — its checkbox drives every collapsed member route_id.
+  const routeRows = (groups: RouteGroup[]) => (
     <ul className="py-1">
-      {list.map((route) => (
+      {groups.map((group) => (
         <RouteRow
-          key={route.route_id}
-          route={route}
-          checked={!hiddenIds.has(route.route_id)}
-          expanded={expandedIds.has(route.route_id)}
-          variants={variantsByRoute.get(route.route_id) ?? []}
+          key={group.key}
+          route={group.route}
+          checked={group.memberIds.every((id) => !hiddenIds.has(id))}
+          expanded={expandedIds.has(group.route.route_id)}
+          variants={variantsByGroup.get(group.key) ?? []}
           liveShapeIds={liveShapeIds}
           variantKinds={variantKinds}
-          onToggle={() => toggle(route.route_id)}
-          onToggleExpanded={() => toggleExpanded(route.route_id)}
-          onSelectVariant={(variant) => selectVariant(variant, route)}
+          onToggle={() => toggleGroup(group.memberIds)}
+          onToggleExpanded={() => toggleExpanded(group.route.route_id)}
+          onSelectVariant={(variant) => selectVariant(variant, group.route)}
         />
       ))}
     </ul>
@@ -617,18 +652,19 @@ export function Filters() {
       </div>
       <div className="flex-1 overflow-y-auto">
         {MODES.map((mode) => {
-          const modeRoutes = routesByFeed.get(mode.feed) ?? [];
+          const modeGroups = groupsByFeed.get(mode.feed) ?? [];
+          const modeRouteIds = modeGroups.flatMap((g) => g.memberIds);
           const enabled = enabledModes.has(mode.feed);
-          const allShown = modeRoutes.every((r) => !hiddenIds.has(r.route_id));
-          const someShown = modeRoutes.some((r) => !hiddenIds.has(r.route_id));
+          const allShown = modeRouteIds.every((id) => !hiddenIds.has(id));
+          const someShown = modeRouteIds.some((id) => !hiddenIds.has(id));
           return (
             <ModeSection
               key={mode.feed}
               name={mode.label}
-              count={modeRoutes.length}
+              count={modeGroups.length}
               checked={enabled && allShown}
               indeterminate={enabled && someShown && !allShown}
-              onToggleAll={() => toggleEnabledMode(mode.feed, modeRoutes)}
+              onToggleAll={() => toggleEnabledMode(mode.feed, modeRouteIds)}
               networkActive={networkModes.has(mode.feed)}
               onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
               trackActive={mode.feed === String(RouteType.Tram) ? showTracks : undefined}
@@ -636,8 +672,8 @@ export function Filters() {
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >
-              {modeRoutes.length > 0 ? (
-                routeRows(modeRoutes)
+              {modeGroups.length > 0 ? (
+                routeRows(modeGroups)
               ) : (
                 <p className="px-4 py-2 text-xs text-zinc-500">
                   {enabled ? "Loading…" : "Turn on to load its routes."}
@@ -660,7 +696,7 @@ function compareIconText(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-function getName(route_type: RouteType, name: string | undefined): string {
+export function getName(route_type: RouteType, name: string | undefined): string {
   switch (route_type) {
     case RouteType.Tram:
       name = name?.replace(/ - Stop D?\d+[A-Z]?$/, "");
