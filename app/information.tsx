@@ -363,11 +363,11 @@ export function Information({ selected }: { selected: Selected }) {
   const { route_long_name, route_type } = route || {};
 
   const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
-  const shape_id = trip?.shape_id ?? vehicleShapeId;
+  const shapeId = trip?.shape_id ?? vehicleShapeId;
   // Variant rollups (shared by every shape of the pattern): trip count + the days
   // it runs. Resolved from the selected shape's meta for both trip and vehicle
   // selections.
-  const selectedMeta = shape_id ? shapeMetaMap?.get(shape_id) : undefined;
+  const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
   const variantTrips = !vehicle && selectedMeta?.trips;
   const variantDays = formatDays(selectedMeta?.days ?? 0);
   const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
@@ -375,9 +375,7 @@ export function Information({ selected }: { selected: Selected }) {
   const isStopOnly = !!stop && !trip && !vehicle;
   const headerTitle = trip_headsign ?? (isStopOnly ? (stop.stop_name ?? stop.stop_id) : undefined);
   const headerSubtitle = route_long_name ?? (isStopOnly ? "Stop" : undefined);
-  const iconSuffix = shape_id
-    ? variantSuffix(variantKinds.get(shape_id), route ? route.route_type : RouteType.Bus)
-    : "";
+  const iconSuffix = shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "";
 
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
@@ -621,7 +619,13 @@ export function Information({ selected }: { selected: Selected }) {
                   {routeId}
                 </div>
               )}
-               {stopId && (
+              {shapeId && (
+                <div className="flex items-center gap-1" title="Shape ID">
+                  <Bug className="size-4" />
+                  {shapeId}
+                </div>
+              )}
+              {stopId && (
                 <div className="flex items-center gap-1" title="Stop ID">
                   <Bug className="size-4" />
                   {stopId}

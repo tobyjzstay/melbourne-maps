@@ -19,6 +19,7 @@
  */
 import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
+import { DELETE_SEGMENTS, deleteFlaggedSegments, type LL } from "@/app/lib/shape-fixes";
 import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
@@ -490,6 +491,8 @@ async function ingest(archivePath: string) {
   }
   db.exec("COMMIT");
 
+  correctShapes(db);
+
   const tables = [
     "agency",
     "calendar",
@@ -721,6 +724,34 @@ function classifyShapes(
   }
 
   return { meta, mainIds };
+}
+
+// ─── Targeted geometry corrections ─────────────────────────────────────────────
+// Delete known-bad segments the feed provides. Flag them in app/lib/shape-fixes.ts.
+
+// Delete flagged bad segments (Nicholson St spur, etc.) from EVERY geometry that
+// contains them — not just Route 30 — since PTV reuses the same broken run across
+// variants. Segments are matched as a contiguous sub-sequence; neighbours join.
+function correctShapes(db: DatabaseSync) {
+  if (!DELETE_SEGMENTS.some((s) => s.length >= 2)) return;
+  const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{ idx: number; coords: string }>;
+  const upd = db.prepare(`UPDATE geometries SET coords = ? WHERE idx = ?`);
+  let changed = 0;
+  let removed = 0;
+  db.exec("BEGIN");
+  for (const row of rows) {
+    const flat = JSON.parse(row.coords) as number[];
+    const pts: LL[] = [];
+    for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
+    const fixed = deleteFlaggedSegments(pts);
+    if (fixed.length !== pts.length) {
+      upd.run(JSON.stringify(fixed.flatMap(([la, lo]) => [la, lo])), row.idx);
+      changed++;
+      removed += pts.length - fixed.length;
+    }
+  }
+  db.exec("COMMIT");
+  if (changed) log(`  deleted flagged segment(s) from ${changed} geometr${changed === 1 ? "y" : "ies"} (${removed} points)`);
 }
 
 async function main() {

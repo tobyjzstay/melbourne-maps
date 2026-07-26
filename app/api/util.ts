@@ -16,10 +16,13 @@ const gzip = promisify(zlib.gzip);
 const ONE_DAY = 86_400_000;
 
 // ─── SQLite (lazy, read-only singleton) ────────────────────────────────────────
-let db: DatabaseSync | null = null;
+// Cached on globalThis so it survives Next dev's module hot-reloads — otherwise
+// editing this file re-evaluates the module, re-opens the handle, and leaks/breaks
+// the native node:sqlite connection (every DB route then 500s until a restart).
+const dbHolder = globalThis as unknown as { __gtfsDb?: DatabaseSync };
 function getDb(): DatabaseSync {
-  if (!db) db = new DatabaseSync(DB_PATH, { readOnly: true });
-  return db;
+  if (!dbHolder.__gtfsDb) dbHolder.__gtfsDb = new DatabaseSync(DB_PATH, { readOnly: true });
+  return dbHolder.__gtfsDb;
 }
 
 const gzipResponse = (body: BodyInit | Buffer) =>
