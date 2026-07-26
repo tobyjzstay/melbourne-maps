@@ -541,8 +541,8 @@ export function Information({ selected }: { selected: Selected }) {
             </span>
           </div>
           {latLng && (
-            <button className="focus:bg-focus hover:bg-hover rounded p-1" onClick={focusPosition}>
-              <Focus />
+            <button className="hover:bg-hover rounded p-1" onClick={focusPosition}>
+              <Focus className="size-4" />
             </button>
           )}
         </div>

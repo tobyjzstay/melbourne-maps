@@ -220,7 +220,6 @@ body {
 /* Vehicle-type pictogram: mode roundel badge on the marker's bottom-right corner.
    Square; size and top/left are all set in JS (PICTOGRAM_SIZE). */
 .vehicle-pictogram {
-  position: absolute;
   border-radius: 50%;
   background: var(--color-white);
   pointer-events: none;

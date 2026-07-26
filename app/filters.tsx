@@ -1,14 +1,5 @@
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import {
-  Car,
-  ChevronDown,
-  ChevronRight,
-  Hash,
-  Route as RouteIcon,
-  RouteOff,
-  Tag,
-  TrainTrack
-} from "lucide-react";
+import { Car, ChevronRight, IdCard, ListCollapse, Route as RouteIcon, Shapes, TrainTrack } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
@@ -16,10 +7,9 @@ import { useIsOverflowing } from "./components/util";
 import { FIT_PADDING } from "./constants";
 import { MODES } from "./lib/modes";
 import { RAIL_CATEGORIES, RailCategory } from "./lib/rail";
-import { compareRouteNumber } from "./lib/routes";
 import { shapeFingerprint, VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, SelectedContext } from "./maps";
-import { Icon } from "./route-icon";
+import { getRouteCode, Icon } from "./route-icon";
 import { shapeBounds, ShapeMeta } from "./util";
 
 const NO_NETWORK_FEEDS = new Set([
@@ -131,10 +121,10 @@ function buildVariants(
   variants.sort((a, b) => {
     const { trip_headsign: aHeadsign = "" } = a.trip;
     const { trip_headsign: bHeadsign = "" } = b.trip;
+    const aTrips = shapeMetaMap.get(a.trip.shape_id ?? "")?.trips ?? a.tripCount;
+    const bTrips = shapeMetaMap.get(b.trip.shape_id ?? "")?.trips ?? b.tripCount;
     return (
-      a.direction - b.direction ||
-      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
-      b.tripCount - a.tripCount
+      a.direction - b.direction || aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) || bTrips - aTrips
     );
   });
   return variants;
@@ -156,6 +146,13 @@ function VariantButton({
   onSelect: () => void;
 }) {
   const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
+
+  const { trip } = variant;
+  const { trip_headsign } = trip;
+  const { route_type } = route;
+
+  const name = getName(route_type, trip_headsign);
+
   return (
     <button
       type="button"
@@ -167,7 +164,7 @@ function VariantButton({
         ref={ref}
         className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip"
       >
-        <span className={`marquee${overflowing ? " animate" : ""}`}>{variant.trip.trip_headsign}</span>
+        <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
       </span>
       <StatusDot shapeIds={variant.shapeIds} liveShapeIds={liveShapeIds} />
     </button>
@@ -200,23 +197,25 @@ function RouteRow({
   // Must be called here (not in a parent loop) so each row gets its own ref/state.
   const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
 
-  // Order variants by the icon text (route number + d/a suffix), then by the
-  // long name when those match.
-  const iconText = (v: RouteVariant) =>
-    `${route.route_short_name ?? ""}${variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type)}`;
-  // Within a suffix tier, the most-served geometry (the standard full route)
-  // sorts first, so a short-working tail never leads its direction.
-  // Use headsign (not label) as the final tiebreaker — label gains endpoint
-  // names as shapes load, which would silently reorder rows on click.
+  const { route_short_name, route_long_name } = route;
+
+  const name = getName(route.route_type, route_long_name ?? route_short_name);
+
+  const iconText = (v: RouteVariant) => {
+    const routeCode = getRouteCode(route);
+    const suffix = variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type);
+    return routeCode + suffix;
+  };
+
   const byIcon = (a: RouteVariant, b: RouteVariant) => {
     const { trip_headsign: aHeadsign = "" } = a.trip;
     const { trip_headsign: bHeadsign = "" } = b.trip;
     const aText = iconText(a);
     const bText = iconText(b);
     return (
-      aText.localeCompare(bText, undefined, { numeric: true }) ||
-      b.tripCount - a.tripCount ||
-      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true })
+      compareIconText(aText, bText) ||
+      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
+      b.tripCount - a.tripCount
     );
   };
 
@@ -226,11 +225,14 @@ function RouteRow({
 
   return (
     <li>
-      <div className="flex items-center gap-2 px-2 py-1.5 hover:bg-white/5" style={{ opacity: checked ? 1 : 0.45 }}>
+      <div className="flex items-center gap-2 px-3 py-1 hover:bg-white/5" style={{ opacity: checked ? 1 : 0.45 }}>
         <input
           type="checkbox"
           checked={checked}
-          onChange={onToggle}
+          onChange={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
           className="h-4 w-4 shrink-0 accent-emerald-500"
           onClick={(e) => e.stopPropagation()}
         />
@@ -245,20 +247,19 @@ function RouteRow({
             ref={ref}
             className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300"
           >
-            <span className={`marquee${overflowing ? " animate" : ""}`}>{route.route_long_name}</span>
+            <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
           </span>
-          <div className="flex items-center gap-1">
-            {variants.length > 0 &&
-              (expanded ? (
-                <ChevronDown className="size-3 shrink-0 text-zinc-500" />
-              ) : (
-                <ChevronRight className="size-3 shrink-0 text-zinc-500" />
-              ))}
-            <StatusDot shapeIds={allShapeIds} liveShapeIds={liveShapeIds} />
-          </div>
+          {variants.length > 0 && (
+            <div className="flex items-center gap-1">
+              <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
+                <ChevronRight className={`size-4 transition ${expanded ? "rotate-90" : ""}`} />
+              </span>
+              <StatusDot shapeIds={allShapeIds} liveShapeIds={liveShapeIds} />
+            </div>
+          )}
         </button>
       </div>
-      {expanded && (
+      {expanded && variants.length > 0 && (
         <div className="pb-1">
           {(
             [
@@ -327,52 +328,54 @@ function ModeSection({
 
   return (
     <div>
-      <div className="flex w-full items-center gap-2 px-4 py-2.5">
+      <div className="flex w-full items-center gap-2 px-2 py-2" onClick={onToggle}>
         <input
           ref={checkboxRef}
           type="checkbox"
           checked={checked}
-          onChange={onToggleAll}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() => onToggleAll()}
           aria-label={`Show or hide all ${name}`}
           className="h-4 w-4 shrink-0 accent-emerald-600"
         />
-        {/* label + chevron toggle the accordion */}
-        <button type="button" onClick={onToggle} className="flex flex-1 items-center gap-2 text-left">
-          {image && <img src={`/pictograms/${image}.svg`} alt="" className="size-8 shrink-0" />}
+        <span className="flex flex-1 items-center gap-2 text-left">
+          {image && <img src={`/pictograms/${image}.svg`} alt="" className="vehicle-pictogram size-8 shrink-0" />}
           <span className="text-sm font-semibold">{name}</span>
           <span className="text-xs tabular-nums opacity-80">{count}</span>
-        </button>
-        {/* physical track layout overlay (trams only) */}
+        </span>
         {onToggleTrack && (
           <button
-            type="button"
-            onClick={onToggleTrack}
+            aria-label={`${trackActive ? "Hide" : "Show"} tracks`}
             aria-pressed={trackActive}
-            title={`${trackActive ? "Hide" : "Show"} ${name.toLowerCase()} track layout`}
-            style={{ color: trackActive ? "#78be20" : undefined }}
-            className={`shrink-0 rounded p-1 transition ${trackActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"}`}
+            className={`shrink-0 rounded p-1 transition hover:bg-hover ${trackActive ? "" : "opacity-50"}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTrack();
+            }}
+            title={`${trackActive ? "Hide" : "Show"} tracks`}
+            type="button"
           >
             <TrainTrack className="size-4" />
           </button>
         )}
-        {/* whole-network overlay toggle (ring in the header's own text colour when on) */}
         {onToggleNetwork && (
           <button
-            type="button"
-            onClick={onToggleNetwork}
-            aria-label={`${networkActive ? "Hide" : "Show"} service network`}
+            aria-label={`${networkActive ? "Hide" : "Show"} network`}
             aria-pressed={networkActive}
-            title={`${networkActive ? "Hide" : "Show"} service network`}
-            className={`shrink-0 rounded p-1 transition ${
-              networkActive ? "ring-1 ring-current" : "opacity-60 hover:opacity-100"
-            }`}
+            className={`shrink-0 rounded p-1 transition hover:bg-hover ${networkActive ? "" : "opacity-50"}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleNetwork();
+            }}
+            title={`${networkActive ? "Hide" : "Show"} network`}
+            type="button"
           >
-            {networkActive ? <RouteOff className="size-4" /> : <RouteIcon className="size-4" />}
+            <RouteIcon className="size-4" />
           </button>
         )}
-        <button type="button" onClick={onToggle} aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
-          {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-        </button>
+        <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
+          <ChevronRight className={`size-4 transition ${expanded ? "rotate-90" : ""}`} />
+        </span>
       </div>
       {expanded && children}
     </div>
@@ -408,7 +411,10 @@ export function Filters() {
   const { setSelected } = React.useContext(SelectedContext);
 
   const routes = React.useMemo(
-    () => (routeMap ? Array.from(routeMap.values()).sort(compareRouteNumber) : []),
+    () =>
+      routeMap
+        ? Array.from(routeMap.values()).sort((a, b) => compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""))
+        : [],
     [routeMap],
   );
 
@@ -426,9 +432,7 @@ export function Filters() {
 
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   // Which mode sections are open. First mode starts expanded.
-  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(
-    () => new Set(MODES.length > 0 ? [MODES[0].feed] : []),
-  );
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(() => new Set());
   const toggleMode = (id: string) =>
     setExpandedModes((prev) => {
       const next = new Set(prev);
@@ -544,55 +548,72 @@ export function Filters() {
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
       <div className="border-b border-white/10 px-4 py-3">
         <div className="flex items-center justify-between">
-          <h1 className="text-sm font-semibold">Melbourne Network</h1>
+          <h1 className="text-sm font-semibold">Melbourne Maps</h1>
           <div className="flex gap-1">
             <button
               type="button"
-              onClick={() => setShowVehicleId((v) => !v)}
+              onClick={() => {
+                setShowVehicleLabel(false);
+                setShowVehicleId((v) => !v);
+              }}
               aria-pressed={showVehicleId}
-              title={`${showVehicleId ? "Hide" : "Show"} vehicle ID`}
-              className={`shrink-0 rounded p-1 transition ${showVehicleId ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+              title={`${showVehicleId ? "Hide" : "Show"} IDs`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleId ? "" : "opacity-50"}`}
             >
-              <Hash className="size-4" />
+              <IdCard className="size-4" />
             </button>
             <button
               type="button"
-              onClick={() => setShowVehicleLabel((v) => !v)}
+              onClick={() => {
+                setShowVehicleId(false);
+                setShowVehicleLabel((v) => !v);
+              }}
               aria-pressed={showVehicleLabel}
-              title={`${showVehicleLabel ? "Hide" : "Show"} vehicle class`}
-              className={`shrink-0 rounded p-1 transition ${showVehicleLabel ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+              title={`${showVehicleLabel ? "Hide" : "Show"} classes`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleLabel ? "" : "opacity-50"}`}
             >
-              <Tag className="size-4" />
+              <Shapes className="size-4" />
             </button>
             <button
               type="button"
               onClick={() => setShowVehicleType((v) => !v)}
               aria-pressed={showVehicleType}
-              title={`${showVehicleType ? "Hide" : "Show"} vehicle type pictogram`}
-              className={`shrink-0 rounded p-1 transition ${showVehicleType ? "ring-1 ring-current" : "opacity-50 hover:opacity-100"}`}
+              title={`${showVehicleType ? "Hide" : "Show"} types`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleType ? "" : "opacity-50"}`}
             >
               <Car className="size-4" />
             </button>
           </div>
         </div>
-        <p className="text-xs text-zinc-400">{routes.length} routes · live</p>
-        {/* Rail network overlay — one category at a time (sourced from OSM). */}
-        <label className="mt-2 flex items-center gap-2 text-xs">
-          <TrainTrack className="size-4 shrink-0" style={{ color: railNetwork ? "#0072ce" : undefined }} />
-          <span className="shrink-0 text-zinc-400">Rail network</span>
-          <select
-            value={railNetwork ?? ""}
-            onChange={(e) => setRailNetwork((e.target.value || null) as RailCategory | null)}
-            className="ml-auto rounded bg-white/10 px-1.5 py-1 text-xs outline-none"
+        <div className="flex align-center justify-between gap-2 mt-2">
+          <label className="flex items-center gap-2 text-xs">
+            <TrainTrack className={`shrink-0 rounded p-1 transition ${railNetwork ? "" : "opacity-50"}`} />
+            <select
+              value={railNetwork ?? ""}
+              onChange={(e) => setRailNetwork((e.target.value || null) as RailCategory | null)}
+              className="rounded bg-white/10 px-1.5 py-1 text-xs outline-none"
+            >
+              <option value="">Off</option>
+              {RAIL_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setExpandedIds(new Set());
+              setExpandedModes(new Set());
+              setHiddenIds(new Set());
+            }}
+            title="Collapse all"
+            className={`shrink-0 rounded p-1 transition hover:bg-hover`}
           >
-            <option value="">Off</option>
-            {RAIL_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            <ListCollapse className="size-4" />
+          </button>
+        </div>
       </div>
       <div className="flex-1 overflow-y-auto">
         {MODES.map((mode) => {
@@ -628,4 +649,24 @@ export function Filters() {
       </div>
     </Panel>
   );
+}
+
+function compareIconText(a: string, b: string): number {
+  const am = a.match(/^(\d+)(.*)/);
+  const bm = b.match(/^(\d+)(.*)/);
+  if (am && bm) return parseInt(am[1], 10) - parseInt(bm[1], 10) || am[2].localeCompare(bm[2]);
+  if (am) return -1;
+  if (bm) return 1;
+  return a.localeCompare(b);
+}
+
+function getName(route_type: RouteType, name: string | undefined): string {
+  switch (route_type) {
+    case RouteType.Tram:
+      name = name?.replace(/ - Stop D?\d+[A-Z]?$/, "");
+      break;
+    default:
+      break;
+  }
+  return name ?? "N/A";
 }

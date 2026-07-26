@@ -368,7 +368,7 @@ function renderVehicleType(markerContent: HTMLElement, src: string | null) {
   }
   if (!el) {
     el = document.createElement("img");
-    el.className = "vehicle-pictogram";
+    el.className = "vehicle-pictogram absolute";
     el.alt = "";
     el.style.width = `${PICTOGRAM_SIZE}px`;
     el.style.height = `${PICTOGRAM_SIZE}px`;

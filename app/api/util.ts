@@ -43,17 +43,46 @@ const SEGMENT_TO_TABLE: Record<string, string> = {
   transfers: "transfers",
 };
 
+// Per-table id column for filtering. When the request carries this query param, the
+// endpoint returns only the matching rows (and [] for unknown ids) instead of the
+// whole table. transfers is omitted — it has no single id (composite from/to stop).
+// Values are a fixed whitelist, so they're safe to interpolate into SQL.
+const TABLE_ID_COLUMN: Record<string, string> = {
+  routes: "route_id",
+  stops: "stop_id",
+  calendar: "service_id",
+  calendar_dates: "service_id",
+  agency: "agency_id",
+  levels: "level_id",
+  pathways: "pathway_id",
+};
+
 // Whole-table endpoints. Plain tables are assembled from SQLite — each table's
-// `json` column already holds the exact row shape the client expects. (The shapes
+// `json` column already holds the exact row shape the client expects. An id query
+// param (named after the table's id column) filters to those rows. (The shapes
 // endpoints are derived structures and handled by their own functions below.)
 export async function getData(request: Request): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { pathname, searchParams } = new URL(request.url);
   const segment = pathname.split("/").filter(Boolean).pop() ?? "";
   const table = SEGMENT_TO_TABLE[segment];
   if (!table) {
     console.warn(getTimestamp(), request.method, 404, request.url, "(unknown table)");
     return gzipResponse(await gzip("[]"));
   }
+
+  // Filter by id when the param is present — never fall through to the whole table.
+  const idCol = TABLE_ID_COLUMN[table];
+  const idParam = idCol ? searchParams.get(idCol) : null;
+  if (idParam != null) {
+    const ids = idParam.split(",").map((s) => s.trim()).filter(Boolean);
+    if (ids.length === 0) return gzipResponse(await gzip("[]"));
+    const rows = getDb()
+      .prepare(`SELECT json FROM ${table} WHERE ${idCol} IN (${ids.map(() => "?").join(",")})`)
+      .all(...ids) as Array<{ json: string }>;
+    console.info(getTimestamp(), request.method, 200, request.url, `(${rows.length} by ${idCol})`);
+    return gzipResponse(await gzip("[" + rows.map((r) => r.json).join(",") + "]"));
+  }
+
   const body = await gzippedTable(table);
   console.info(getTimestamp(), request.method, 200, request.url);
   return gzipResponse(body);

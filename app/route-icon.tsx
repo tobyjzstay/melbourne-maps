@@ -83,17 +83,17 @@ export function Icon({
   const { id: vehicleId } = vehicle || {};
 
   const routeCode = getRouteCode(route);
-  let displayName = routeCode + suffix;
+  let name = routeCode + suffix;
   if (vehicle) {
     const { ids: units, label } = getFleet(route_type, vehicleId || "") || {};
-    if (showVehicleId) displayName = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
-    else if (showVehicleLabel) displayName = label || vehicle?.label || "N/A";
+    if (showVehicleId) name = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
+    else if (showVehicleLabel) name = label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && isNightRoute(route);
 
-  const lines = displayName.includes("\n") ? displayName.split("\n").slice(0, 2) : null;
-  const longestLine = lines ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "") : displayName;
+  const lines = name.includes("\n") ? name.split("\n").slice(0, 2) : null;
+  const longestLine = lines ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "") : name;
 
   return (
     <div
@@ -107,11 +107,11 @@ export function Icon({
         height: BOX.height * scale,
         justifyContent: nightRoute ? "left" : "center",
         lineHeight: lines ? `${(BOX.height / 2) * scale}px` : undefined,
-        paddingLeft: nightRoute ? 15 - displayName.length * 4 + "px" : 0,
+        paddingLeft: nightRoute ? 15 - name.length * 4 + "px" : 0,
         width: BOX.width * scale,
       }}
     >
-      {lines ? lines.map((line, i) => <span key={i}>{line}</span>) : displayName}
+      {lines ? lines.map((line, i) => <span key={i}>{line}</span>) : name}
       {nightRoute && (
         <span
           aria-hidden
@@ -120,7 +120,7 @@ export function Icon({
             fontFamily: "var(--font-yarra-trams)",
             fontSize: 22 * scale,
             lineHeight: 18 * scale + "px",
-            right: (19 - displayName.length * 3) * scale,
+            right: (19 - name.length * 3) * scale,
             width: 6 * scale,
           }}
         >
@@ -143,7 +143,7 @@ function isNightRoute(route: Route): boolean {
   }
 }
 
-function getRouteCode(route: Route): typeof route.route_short_name {
+export function getRouteCode(route: Route): typeof route.route_short_name {
   const { route_short_name, route_type } = route;
   let routeCode = route_short_name;
   switch (route_type) {
@@ -156,6 +156,7 @@ function getRouteCode(route: Route): typeof route.route_short_name {
       break;
     case RouteType.Bus:
     case RouteType.RegionalBus:
+      if (route_short_name && route_short_name.length <= 3) routeCode = route_short_name;
       routeCode = route.route_id.split("-")[1];
       break;
   }

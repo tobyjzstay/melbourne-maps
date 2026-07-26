@@ -2,12 +2,12 @@
 // selector in the filter panel); each maps to a maplibre filter over the GeoJSON
 // the /api/railnetwork endpoint emits (properties: gauge, usage, service).
 
-export type RailCategory = "whole" | "standard" | "broad";
+export type RailCategory = "all" | "standard" | "broad";
 
 export const RAIL_CATEGORIES: { value: RailCategory; label: string }[] = [
-  { value: "whole", label: "Whole rail network" },
-  { value: "standard", label: "Standard gauge" },
-  { value: "broad", label: "Broad gauge" },
+  { value: "all", label: "All" },
+  { value: "standard", label: "Standard" },
+  { value: "broad", label: "Broad" },
 ];
 
 // Normalise an OSM `gauge` tag (mm, may be a `;`-joined dual value) to a bucket.
@@ -32,7 +32,7 @@ export function railFilter(cat: RailCategory): unknown[] {
       return ["all", ["match", ["get", "gauge"], ["standard", "dual"], true, false], notTourist];
     case "broad":
       return ["all", ["match", ["get", "gauge"], ["broad", "dual"], true, false], notTourist];
-    case "whole":
+    case "all":
     default:
       return notTourist;
   }
