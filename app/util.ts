@@ -127,14 +127,21 @@ export async function getMainShapes(): Promise<{
 // out of OpenStreetMap construction/proposed ways). Shaped like the main-shapes
 // payload so it decodes with the same helper; the caller merges it into the GTFS
 // route/shape/meta maps so the SRL renders and behaves like any other mode.
-export async function getSrlData(): Promise<{
+// Synthetic future-rail lines (SRL, Melbourne Airport Rail) built server-side from
+// OpenStreetMap. Shaped like the main-shapes payload so it decodes with the same
+// helper; the caller merges it into the GTFS route/shape/meta/stop maps so the line
+// renders and behaves like any other mode. `feed` tags its stations for the mode.
+async function getFutureRailData(
+  url: string,
+  feed: string,
+): Promise<{
   routes: Route[];
   shapesMap: Map<string, Shape[]>;
   metaMap: Map<string, ShapeMeta>;
   stops: Stop[];
   stopsByRoute: Map<string, string[]>;
 } | null> {
-  const response = await fetch("/api/srl");
+  const response = await fetch(url);
   if (!response.ok) return null;
   try {
     const payload = (await response.json()) as {
@@ -148,23 +155,26 @@ export async function getSrlData(): Promise<{
     const shapesMap = decodeCompactShapes(payload);
     const metaMap = new Map<string, ShapeMeta>();
     if (payload.m) for (const [shapeId, meta] of Object.entries(payload.m)) metaMap.set(shapeId, meta);
-    // SRL stations → GTFS-shaped Stop records tagged with the SRL feed so they
-    // render (green) whenever the mode is enabled.
+    // Stations → GTFS-shaped Stop records tagged with the mode's feed so they
+    // render (in the mode colour) whenever it's enabled.
     const stops: Stop[] = (payload.stops ?? []).map((s) => ({
       stop_id: s.stop_id,
       stop_name: s.stop_name,
       stop_lat: s.lat,
       stop_lon: s.lon,
-      feed: "srl",
-      modes: ["srl"],
+      feed,
+      modes: [feed],
     }));
     const stopsByRoute = new Map<string, string[]>(Object.entries(payload.stopsByRoute ?? {}));
     return { routes: payload.routes ?? [], shapesMap, metaMap, stops, stopsByRoute };
   } catch (error) {
-    console.error("Unable to parse SRL data.", error);
+    console.error(`Unable to parse future-rail data (${url}).`, error);
     return null;
   }
 }
+
+export const getSrlData = () => getFutureRailData("/api/srl", "srl");
+export const getMarData = () => getFutureRailData("/api/mar", "mar");
 
 export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
   const response = await fetch(`/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`);

@@ -6,15 +6,18 @@ import { getTimestamp } from "../util";
 // Uses the same node/way structure as tram tracks — reuses TramTracks type.
 const OVERPASS = "https://overpass-api.de/api/interpreter";
 const BBOX = "-39.2,140.9,-34.0,150.2"; // Victoria state bounds
-// Metropolitan Melbourne — scope for the not-yet-built SRL corridor. Tight enough
-// that the name filter stays cheap; the `railway` key is indexed so it's fast.
+// Metropolitan Melbourne — scope for the not-yet-built future corridors. Tight
+// enough that the name filter stays cheap; the `railway` key is indexed so fast.
 const BBOX_METRO = "-38.2,144.4,-37.4,145.6";
-// Existing heavy rail across Victoria, plus the future Suburban Rail Loop
-// (railway=construction|proposed named "SRL": East + North stages, stabling).
+// Existing heavy rail across Victoria, plus the future lines the app renders as
+// their own modes (railway=construction|proposed): the Suburban Rail Loop ("SRL"
+// East + North stages) and Melbourne Airport Rail ("Airport Line" / "Melbourne
+// Airport Rail" — the Sunshine–Airport section).
+const FUTURE_NAME = "SRL|Airport Line|Melbourne Airport Rail";
 const QUERY =
   `[out:json][timeout:240];(` +
   `way["railway"="rail"](${BBOX});` +
-  `way["railway"~"^(construction|proposed)$"]["name"~"SRL",i](${BBOX_METRO});` +
+  `way["railway"~"^(construction|proposed)$"]["name"~"${FUTURE_NAME}",i](${BBOX_METRO});` +
   `);(._;>;);out;`;
 const CACHE_KEY = "rail-network";
 const CACHE_MS = 7 * 86400000;

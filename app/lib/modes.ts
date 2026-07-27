@@ -28,6 +28,12 @@ export const MODES: Mode[] = [
     label: "Suburban Rail Loop",
   },
   {
+    color: "#f05123", // Melbourne Airport Rail — brand orange
+    feed: "mar",
+    image: "mar",
+    label: "Melbourne Airport Rail",
+  },
+  {
     color: "#ff8200", // --color-bus
     feed: String(RouteType.Bus),
     image: "bus",

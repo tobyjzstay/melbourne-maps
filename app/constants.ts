@@ -37,7 +37,8 @@ export const COLORS = {
   track: {
     tram: "#333434", // --color-ptv-network-grey
     rail: "#333434", // --color-ptv-network-grey
-    srl: "#008746",
+    srl: "#008746", // SRL brand green
+    mar: "#f05123", // Melbourne Airport Rail — brand orange
   },
   navRoute: "#22d3ee", // A→B routing line
   pinStart: "#22c55e",

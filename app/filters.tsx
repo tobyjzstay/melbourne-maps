@@ -18,6 +18,7 @@ const NO_NETWORK_FEEDS = new Set([
   String(RouteType.LongDistanceRail),
   "skybus",
   "srl",
+  "mar",
 ]);
 
 type RouteVariant = {
