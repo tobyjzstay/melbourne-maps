@@ -40,6 +40,12 @@ type RouteGroup = {
   memberIds: Route["route_id"][]; // every route_id collapsed into this row
 };
 
+// PTV lists rail-replacement buses as their own routes within the train feed,
+// tagged with this short name (route_ids end in "-R"). Most carry no shapes (so no
+// variants), but they're still real routes — surface them in a separate section
+// rather than mixed among the real lines.
+const isReplacementBus = (route: Route): boolean => route.route_short_name === "Replacement Bus";
+
 function groupKey(route: Route): string {
   const feed = route.feed ?? String(route.route_type);
   return [feed, route.route_short_name ?? "", route.route_long_name ?? ""].join("\x1f");
@@ -427,13 +433,25 @@ export function Filters() {
   } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
-  const routes = React.useMemo(
-    () =>
-      routeMap
-        ? Array.from(routeMap.values()).sort((a, b) => compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""))
-        : [],
-    [routeMap],
-  );
+  // Routes that have at least one classified shape — i.e. something to render and
+  // expand. Some GTFS routes carry no shapes (empty/defunct routes): they'd show as
+  // dead rows with no variants and draw nothing, so drop them from the panel.
+  // Replacement buses are exempt — most have no shape_id, but they're real services
+  // we want listed (in their own section).
+  const routeIdsWithShapes = React.useMemo(() => {
+    if (!shapeMetaMap) return null; // shapes not loaded yet — don't filter prematurely
+    const ids = new Set<string>();
+    for (const meta of shapeMetaMap.values()) ids.add(meta.route_id);
+    return ids;
+  }, [shapeMetaMap]);
+
+  const routes = React.useMemo(() => {
+    if (!routeMap) return [];
+    const list = Array.from(routeMap.values()).filter(
+      (r) => !routeIdsWithShapes || routeIdsWithShapes.has(r.route_id) || isReplacementBus(r),
+    );
+    return list.sort((a, b) => compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""));
+  }, [routeMap, routeIdsWithShapes]);
 
   // Group routes by feed key (route.feed if set, else route_type string), and
   // within each feed collapse duplicate route_ids into one RouteGroup (see
@@ -553,24 +571,41 @@ export function Filters() {
 
   // Same rich rows for every mode: route icon, variants, group toggle, click.
   // One row per RouteGroup — its checkbox drives every collapsed member route_id.
-  const routeRows = (groups: RouteGroup[]) => (
-    <ul className="py-1">
-      {groups.map((group) => (
-        <RouteRow
-          key={group.key}
-          route={group.route}
-          checked={group.memberIds.every((id) => !hiddenIds.has(id))}
-          expanded={expandedIds.has(group.route.route_id)}
-          variants={variantsByGroup.get(group.key) ?? []}
-          liveShapeIds={liveShapeIds}
-          variantKinds={variantKinds}
-          onToggle={() => toggleGroup(group.memberIds)}
-          onToggleExpanded={() => toggleExpanded(group.route.route_id)}
-          onSelectVariant={(variant) => selectVariant(variant, group.route)}
-        />
-      ))}
-    </ul>
+  // Rows render whether or not the route has variants.
+  const renderRow = (group: RouteGroup) => (
+    <RouteRow
+      key={group.key}
+      route={group.route}
+      checked={group.memberIds.every((id) => !hiddenIds.has(id))}
+      expanded={expandedIds.has(group.route.route_id)}
+      variants={variantsByGroup.get(group.key) ?? []}
+      liveShapeIds={liveShapeIds}
+      variantKinds={variantKinds}
+      onToggle={() => toggleGroup(group.memberIds)}
+      onToggleExpanded={() => toggleExpanded(group.route.route_id)}
+      onSelectVariant={(variant) => selectVariant(variant, group.route)}
+    />
   );
+
+  // Rail-replacement-bus routes sort in with the train lines by icon code; pull
+  // them into their own section at the bottom rather than interleaved.
+  const routeRows = (groups: RouteGroup[]) => {
+    const lines = groups.filter((g) => !isReplacementBus(g.route));
+    const buses = groups.filter((g) => isReplacementBus(g.route));
+    return (
+      <ul className="py-1">
+        {lines.map(renderRow)}
+        {buses.length > 0 && (
+          <li>
+            <p className="px-3 pt-2 pb-0.5 text-[10px] font-medium uppercase tracking-wide text-zinc-500">
+              Replacement buses
+            </p>
+            <ul>{buses.map(renderRow)}</ul>
+          </li>
+        )}
+      </ul>
+    );
+  };
 
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
