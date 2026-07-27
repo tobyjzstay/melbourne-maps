@@ -79,9 +79,9 @@ export const MapContext = React.createContext<{
   // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
-  // Which route_type strings are currently enabled (drive per-mode line visibility).
-  enabledModes: Set<string>;
-  setEnabledModes: React.Dispatch<React.SetStateAction<Set<string>>>;
+  // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
+  // visibility by mode.
+  activeFeeds: Set<string>;
 }>(Object.create(null));
 
 export const MarkersMapContext = React.createContext<React.RefObject<Map<string, maplibregl.Marker[]>> | null>(null);
@@ -243,7 +243,6 @@ function Maps() {
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(
     () => new Set([String(RouteType.Bus), String(RouteType.RegionalBus)]),
   );
-  const [enabledModes, setEnabledModes] = React.useState<Set<string>>(() => new Set(MODES.map((m) => m.feed)));
 
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
@@ -427,6 +426,19 @@ function Maps() {
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback((id: string) => !hiddenIds.has(id), [hiddenIds]);
 
+  // Feeds with at least one visible route — a mode is "on" iff a route of it shows.
+  // Derived from hiddenIds (the single source of truth for selection), it drives
+  // stop/vehicle visibility by mode so hiding a whole mode hides its stops too.
+  const activeFeeds = React.useMemo(() => {
+    const feeds = new Set<string>();
+    if (routeMap) {
+      for (const route of routeMap.values()) {
+        if (!hiddenIds.has(route.route_id)) feeds.add(route.feed ?? String(route.route_type));
+      }
+    }
+    return feeds;
+  }, [routeMap, hiddenIds]);
+
   const variantKinds = React.useMemo(() => {
     if (!shapeMetaMap) return new Map<string, VariantKind>();
     const kinds = new Map<string, VariantKind>();
@@ -451,23 +463,24 @@ function Maps() {
   // keeps every route line (networked or not) in one consistent mode z-order.
   React.useEffect(() => {
     if (!map || !map.getLayer("routes-line")) return;
+    // Visibility is driven solely by hiddenIds now (a hidden mode = all its routes
+    // hidden), so there's no separate per-mode enabled flag to AND in here.
     const filter: FilterExpr = [
       "all",
       ["==", ["get", "is_main"], true],
       ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
-      ["in", ["get", "feed"], ["literal", [...enabledModes]]],
     ] as FilterExpr;
     map.setFilter("routes-line", filter);
     if (map.getLayer("routes-terminus")) map.setFilter("routes-terminus", filter);
 
-    const networked = [...networkModes].filter((feed) => enabledModes.has(feed));
+    const networked = [...networkModes];
     const colorExpr = (networked.length > 0
       ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
       : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
     // Ticks share the lines' colour (incl. the service-network single-colour override).
     if (map.getLayer("routes-terminus")) map.setPaintProperty("routes-terminus", "icon-color", colorExpr);
-  }, [map, hiddenIds, enabledModes, networkModes]);
+  }, [map, hiddenIds, networkModes]);
 
   // Keep the selected-route highlight in sync with the current selection.
   React.useEffect(() => {
@@ -751,8 +764,7 @@ function Maps() {
       variantKinds,
       networkModes,
       setNetworkModes,
-      enabledModes,
-      setEnabledModes,
+      activeFeeds,
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
 
@@ -774,7 +786,7 @@ function Maps() {
       liveShapeIds,
       variantKinds,
       networkModes,
-      enabledModes,
+      activeFeeds,
     ],
   );
 

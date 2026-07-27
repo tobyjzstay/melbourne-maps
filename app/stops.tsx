@@ -32,7 +32,7 @@ const MODE_COLOR_EXPR = [
 const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
 
 export function Stops() {
-  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, enabledModes, futureStopsByRoute } =
+  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, activeFeeds, futureStopsByRoute } =
     React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
@@ -232,17 +232,17 @@ export function Stops() {
       // current filter rather than flashing every stop back on during the switch.
       return;
     } else {
-      // No selection: show stops whose mode is enabled, coloured by mode. A stop
-      // shared across modes has one feature per mode, so it stays visible as long
-      // as any of its modes is enabled.
-      const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...enabledModes]]];
+      // No selection: show stops whose mode still has a visible route, coloured by
+      // mode. A stop shared across modes has one feature per mode, so it stays
+      // visible as long as any of its modes is active.
+      const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...activeFeeds]]];
       map.setFilter(CIRCLE, modeFilter);
       map.setFilter(LABEL, HIDDEN);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", MODE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
     }
-  }, [map, stopMap, renderIds, routeColor, enabledModes, token]);
+  }, [map, stopMap, renderIds, routeColor, activeFeeds, token]);
 
   // ─── Selected stop → keep its label shown ────────────────────────────────────
   React.useEffect(() => {

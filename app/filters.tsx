@@ -414,8 +414,6 @@ export function Filters() {
     variantKinds,
     networkModes,
     setNetworkModes,
-    enabledModes,
-    setEnabledModes,
     showTracks,
     setShowTracks,
     railNetwork,
@@ -475,20 +473,14 @@ export function Filters() {
       else next.add(id);
       return next;
     });
-  const toggleEnabledMode = (feed: string, modeRouteIds: string[]) =>
-    setEnabledModes((prev) => {
+  // Show/hide a whole mode by toggling every child route's hidden state — the mode
+  // checkbox is a true parent of its route checkboxes (all/some/none), so there's
+  // one source of truth (hiddenIds) and no separate enabled/hidden split to drift.
+  const setRoutesShown = (routeIds: string[], shown: boolean) =>
+    setHiddenIds((prev) => {
       const next = new Set(prev);
-      if (next.has(feed)) {
-        next.delete(feed);
-      } else {
-        next.add(feed);
-        // Clear any per-route overrides when re-enabling so the whole mode shows.
-        setHiddenIds((h) => {
-          const hn = new Set(h);
-          modeRouteIds.forEach((id) => hn.delete(id));
-          return hn;
-        });
-      }
+      if (shown) routeIds.forEach((id) => next.delete(id));
+      else routeIds.forEach((id) => next.add(id));
       return next;
     });
 
@@ -655,17 +647,19 @@ export function Filters() {
         {MODES.map((mode) => {
           const modeGroups = groupsByFeed.get(mode.feed) ?? [];
           const modeRouteIds = modeGroups.flatMap((g) => g.memberIds);
-          const enabled = enabledModes.has(mode.feed);
-          const allShown = modeRouteIds.every((id) => !hiddenIds.has(id));
+          // Parent checkbox reflects its children: all shown → checked, some →
+          // indeterminate, none → unchecked. Toggling it shows all (unless already
+          // fully shown, then hides all).
+          const allShown = modeRouteIds.length > 0 && modeRouteIds.every((id) => !hiddenIds.has(id));
           const someShown = modeRouteIds.some((id) => !hiddenIds.has(id));
           return (
             <ModeSection
               key={mode.feed}
               name={mode.label}
               count={modeGroups.length}
-              checked={enabled && allShown}
-              indeterminate={enabled && someShown && !allShown}
-              onToggleAll={() => toggleEnabledMode(mode.feed, modeRouteIds)}
+              checked={allShown}
+              indeterminate={someShown && !allShown}
+              onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
               networkActive={networkModes.has(mode.feed)}
               onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
               trackActive={mode.feed === String(RouteType.Tram) ? showTracks : undefined}
@@ -676,9 +670,7 @@ export function Filters() {
               {modeGroups.length > 0 ? (
                 routeRows(modeGroups)
               ) : (
-                <p className="px-4 py-2 text-xs text-zinc-500">
-                  {enabled ? "Loading…" : "Turn on to load its routes."}
-                </p>
+                <p className="px-4 py-2 text-xs text-zinc-500">Loading…</p>
               )}
             </ModeSection>
           );

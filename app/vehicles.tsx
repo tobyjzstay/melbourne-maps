@@ -105,7 +105,7 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, enabledModes } = React.useContext(MapContext);
+  const { networkModes, activeFeeds } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   return (
@@ -132,7 +132,8 @@ export const Vehicles = React.memo(function Vehicles({
         }
         const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
         const routeFeed = route.feed ?? String(route.route_type);
-        if (!enabledModes.has(routeFeed)) return null;
+        // Hide vehicles whose mode has no visible routes (mode fully unchecked).
+        if (!activeFeeds.has(routeFeed)) return null;
         const networkColor = networkModes.has(routeFeed) ? MODE_COLORS.get(routeFeed) : undefined;
         return (
           <Marker
