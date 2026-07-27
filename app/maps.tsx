@@ -97,6 +97,17 @@ const MODE_COLORS = new Map(MODES.map((m) => [m.feed, m.color]));
 const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
 const MODE_RANK_SCALE = 100000; // > any within-mode routeZOrder, so mode dominates
 
+// Modes that get transit-map "T" terminus ticks: trams and rail (metro, regional,
+// interstate, and the future SRL/MAR lines). Buses, coaches and SkyBus are excluded.
+const TICK_FEEDS = new Set([
+  String(RouteType.Tram),
+  String(RouteType.UrbanRail),
+  String(RouteType.Rail),
+  String(RouteType.LongDistanceRail),
+  "srl",
+  "mar",
+]);
+
 // [lon, lat] path per shape geometry, cached by reference. Shapes arrive already
 // ordered by shape_pt_sequence, so this just avoids re-allocating the coordinate
 // array every time the routes source is rebuilt (e.g. on each selection).
@@ -110,18 +121,31 @@ function lineCoords(shapes: Shape[]): [number, number][] {
   return c;
 }
 
-// Build the GeoJSON FeatureCollection for all route lines.
-// One feature per unique (route, geometry) pair — deduplicated via the shared
-// array reference that the server sends in compact dedup format.
+// Compass bearing (degrees clockwise from north) of the segment a→b. Longitude is
+// scaled by cos(lat) so the angle is correct in ground metres. Used to orient the
+// perpendicular terminus tick.
+function bearingDeg(a: [number, number], b: [number, number]): number {
+  const rad = Math.PI / 180;
+  const dEast = (b[0] - a[0]) * Math.cos((((a[1] + b[1]) / 2) as number) * rad);
+  const dNorth = b[1] - a[1];
+  return (Math.atan2(dEast, dNorth) * 180) / Math.PI;
+}
+
+// Build the GeoJSON for all route lines, plus a matching set of terminus points.
+// One line feature per unique (route, geometry) pair — deduplicated via the shared
+// array reference that the server sends in compact dedup format. Each main line
+// also contributes two terminus points (its ends), carrying the line's bearing so
+// a perpendicular "tick" can be drawn there (transit-map style flat T ends).
 function buildRoutesGeoJSON(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
-): { type: "FeatureCollection"; features: object[] } {
+): { routes: { type: "FeatureCollection"; features: object[] }; termini: { type: "FeatureCollection"; features: object[] } } {
   // Dedup: skip shape_ids whose route already has this geometry.
   const seenRouteGeom = new Map<string, Set<Shape[]>>();
 
   const features: object[] = [];
+  const termini: object[] = [];
   for (const [shapeId, shapes] of shapesMap) {
     const meta = shapeMetaMap.get(shapeId);
     if (!meta) continue;
@@ -144,26 +168,65 @@ function buildRoutesGeoJSON(
 
     if (coords.length < 2) continue;
 
+    const sortKey = -((MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE + routeZOrder(meta.route_id));
+    const props = { shape_id: shapeId, route_id: meta.route_id, feed, color: polylineColor, is_main: isMain };
+
     features.push({
       type: "Feature",
-      properties: {
-        shape_id: shapeId,
-        route_id: meta.route_id,
-        feed,
-        color: polylineColor,
-        trip_id: meta.trip_id,
-        is_main: isMain,
-        // Stack lines by mode first (matching the markers/stops), then by route
-        // within the mode. MapLibre draws higher line-sort-key on top, so negate.
-        sortKey: -((MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE + routeZOrder(meta.route_id)),
-      },
+      // Stack lines by mode first (matching the markers/stops), then by route
+      // within the mode. MapLibre draws higher line-sort-key on top, so negate.
+      properties: { ...props, trip_id: meta.trip_id, sortKey },
       geometry: { type: "LineString", coordinates: coords },
     });
+
+    // Terminus ticks — main lines only (what routes-line draws), and only for
+    // rail/tram modes; buses etc. would be far too dense.
+    if (isMain && TICK_FEEDS.has(feed)) {
+      const n = coords.length;
+      const ends: [[number, number], number][] = [
+        [coords[0], bearingDeg(coords[0], coords[1])],
+        [coords[n - 1], bearingDeg(coords[n - 2], coords[n - 1])],
+      ];
+      for (const [point, bearing] of ends) {
+        termini.push({
+          type: "Feature",
+          properties: { ...props, bearing },
+          geometry: { type: "Point", coordinates: point },
+        });
+      }
+    }
   }
-  return { type: "FeatureCollection", features };
+  return {
+    routes: { type: "FeatureCollection", features },
+    termini: { type: "FeatureCollection", features: termini },
+  };
 }
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
+
+// A small horizontal bar as an SDF image, so it can be tinted per-route
+// (icon-color) and rotated to sit perpendicular to each route at its terminus —
+// the crossbar of the "T". pixelRatio 2 → renders ~20×6 px at icon-size 1.
+const TICK_IMAGE_ID = "route-terminus-tick";
+function makeTickImage(): { width: number; height: number; data: Uint8Array } {
+  const width = 48;
+  const height = 20;
+  const marginX = 4; // leave a transparent border so the SDF has clean edges
+  const barTop = 5; // 10px @2x → ~5px thick, matching the route stroke
+  const barBottom = 15;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const inside = x >= marginX && x < width - marginX && y >= barTop && y < barBottom;
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+      data[i + 3] = inside ? 255 : 0;
+    }
+  }
+  return { width, height, data };
+}
 
 function Maps() {
   const mapContainer = React.useRef<HTMLDivElement>(null);
@@ -221,7 +284,8 @@ function Maps() {
           id: "routes-line",
           type: "line",
           source: "routes",
-          layout: { "line-join": "round", "line-cap": "butt", "line-sort-key": ["get", "sortKey"] },
+          // "square" = flat, squared-off termini (London Underground / tram-map style).
+          layout: { "line-join": "round", "line-cap": "square", "line-sort-key": ["get", "sortKey"] },
           paint: {
             "line-color": ["get", "color"],
             "line-width": STROKE.route,
@@ -236,7 +300,7 @@ function Maps() {
           id: "selected-route",
           type: "line",
           source: "routes",
-          layout: { "line-join": "round", "line-cap": "butt" },
+          layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": ["get", "color"],
             "line-width": STROKE.selected,
@@ -244,6 +308,30 @@ function Maps() {
           filter: ["==", ["get", "shape_id"], ""],
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+      );
+
+      // Terminus ticks: a perpendicular crossbar at each route end, forming the
+      // "T" flat-end seen on transit maps. Constant screen size (rotated SDF icon),
+      // tinted per route, always shown (no collision), drawn above the lines.
+      if (!m.hasImage(TICK_IMAGE_ID)) m.addImage(TICK_IMAGE_ID, makeTickImage(), { sdf: true, pixelRatio: 2 });
+      m.addSource("routes-termini", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addLayer(
+        {
+          id: "routes-terminus",
+          type: "symbol",
+          source: "routes-termini",
+          layout: {
+            "icon-image": TICK_IMAGE_ID,
+            "icon-rotate": ["get", "bearing"], // bar starts horizontal → rotate to perpendicular
+            "icon-rotation-alignment": "map",
+            "icon-allow-overlap": true,
+            "icon-ignore-placement": true,
+            "icon-size": 1,
+          },
+          paint: { "icon-color": ["get", "color"] },
+          filter: ["==", ["get", "is_main"], true],
+        },
+        insertMapLayerBefore(m, ZIndexLayer.STOP),
       );
       setMap(m);
     });
@@ -346,12 +434,15 @@ function Maps() {
     return kinds;
   }, [shapeMetaMap]);
 
-  // Populate (or refresh) the routes GeoJSON source whenever data changes.
+  // Populate (or refresh) the routes + terminus-tick GeoJSON sources on data change.
   React.useEffect(() => {
     if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
     const source = map.getSource("routes") as maplibregl.GeoJSONSource | undefined;
+    const terminiSource = map.getSource("routes-termini") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    source.setData(buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap) as Parameters<typeof source.setData>[0]);
+    const { routes, termini } = buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap);
+    source.setData(routes as Parameters<typeof source.setData>[0]);
+    terminiSource?.setData(termini as Parameters<typeof source.setData>[0]);
   }, [map, routeMap, shapesMap, shapeMetaMap]);
 
   // Update the routes-line filter + colour whenever visibility/network state
@@ -367,12 +458,15 @@ function Maps() {
       ["in", ["get", "feed"], ["literal", [...enabledModes]]],
     ] as FilterExpr;
     map.setFilter("routes-line", filter);
+    if (map.getLayer("routes-terminus")) map.setFilter("routes-terminus", filter);
 
     const networked = [...networkModes].filter((feed) => enabledModes.has(feed));
     const colorExpr = (networked.length > 0
       ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
       : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
+    // Ticks share the lines' colour (incl. the service-network single-colour override).
+    if (map.getLayer("routes-terminus")) map.setPaintProperty("routes-terminus", "icon-color", colorExpr);
   }, [map, hiddenIds, enabledModes, networkModes]);
 
   // Keep the selected-route highlight in sync with the current selection.
