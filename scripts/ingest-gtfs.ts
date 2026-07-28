@@ -27,6 +27,7 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { reclassifyRailStopModes } from "./reclassify-rail-stops";
 
 const GTFS_URL = process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const BATCH = 20_000; // rows per SQLite transaction during bulk insert
@@ -460,6 +461,13 @@ async function ingest(archivePath: string) {
 
   log("Creating indexes…");
   createIndexes(db);
+
+  // Rail stop modes come from folder membership above (coarse); refine them to the
+  // route_types actually serving each stop so metro/regional/interstate platforms
+  // colour correctly at interchanges. Needs the trip index just created.
+  log("Reclassifying rail stop modes by service…");
+  const rc = reclassifyRailStopModes(db);
+  log(`  rail-served stops=${rc.served}, stops updated=${rc.changed}`);
 
   // ─── shape tables (geometries + per-shape classification) ───────────────────
   // The client's {g,s} and {g,s,m} shape payloads are assembled from these at

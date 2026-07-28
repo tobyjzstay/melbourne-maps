@@ -111,7 +111,12 @@ export function Stops() {
       // vic:rail accessibility feed, which is all of these, is already excluded from
       // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
       if (Number(stop.location_type ?? 0) !== 0) return;
-      const modes = stop.modes && stop.modes.length > 0 ? stop.modes : stop.feed ? [stop.feed] : [""];
+      // `modes` is authoritative (rail modes are reclassified from actual service at
+      // ingest — see scripts/reclassify-rail-stops.ts). An explicitly-empty modes list
+      // means nothing serves this stop (e.g. an unused duplicate station platform), so
+      // skip it; only fall back to feed for stops that never had modes computed.
+      const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
+      if (modes.length === 0) return;
       for (const mode of modes) {
         features.push({
           type: "Feature",
