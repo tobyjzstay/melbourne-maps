@@ -92,7 +92,12 @@ export function Stops() {
     const features: object[] = [];
     stopMap.forEach((stop, id) => {
       if (stop.stop_lat == null || stop.stop_lon == null) return;
-      if (stop.location_type === 1) return; // skip parent stations
+      // Boardable stops only. location_type 1/2/3/4 are parent stations, entrances,
+      // generic nodes (lifts, taxi ranks, drop-offs, park & ride, concourses) and
+      // boarding areas — none are boarded, so they'd just clutter every station. (The
+      // vic:rail accessibility feed, which is all of these, is already excluded from
+      // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
+      if (Number(stop.location_type ?? 0) !== 0) return;
       const modes = stop.modes && stop.modes.length > 0 ? stop.modes : stop.feed ? [stop.feed] : [""];
       for (const mode of modes) {
         features.push({

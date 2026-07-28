@@ -114,6 +114,14 @@ export async function getData(request: Request): Promise<Response> {
   return gzipResponse(body);
 }
 
+// Optional WHERE for whole-table dumps (fixed constants — safe to interpolate).
+// The vic:rail feed is station accessibility infrastructure (entrances, lifts, taxi
+// ranks, drop-offs, …) that's never boarded and never in stop_times, so it's excluded
+// from the stops payload entirely rather than filtered on the client.
+const TABLE_WHERE: Record<string, string> = {
+  stops: "stop_id NOT LIKE 'vic:rail:%'",
+};
+
 // A whole table as a gzipped JSON array, cached after first build. Rows are
 // streamed from SQLite through gzip so even the 313k-row trips table never
 // materialises fully in memory. `table` is only ever a fixed whitelist value.
@@ -130,7 +138,8 @@ async function gzippedTable(table: string): Promise<Buffer> {
   });
   gz.write("[");
   let first = true;
-  for (const row of getDb().prepare(`SELECT json FROM ${table}`).iterate()) {
+  const where = TABLE_WHERE[table] ? ` WHERE ${TABLE_WHERE[table]}` : "";
+  for (const row of getDb().prepare(`SELECT json FROM ${table}${where}`).iterate()) {
     if (!gz.write((first ? "" : ",") + (row as { json: string }).json)) {
       await new Promise((r) => gz.once("drain", r));
     }
