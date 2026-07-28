@@ -5,7 +5,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { FIT_PADDING, MAP, MAP_BASE_COLORS, STROKE, VEHICLES } from "./constants";
+import { FIT_PADDING, MAP, MAP_BASE_COLORS, MAP_FONT, MAP_GLYPHS_URL, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -348,6 +348,13 @@ function applyPTVBaseStyle(m: maplibregl.Map) {
   }
   for (const id of HIDDEN_LAYERS) {
     if (layerIds.has(id)) m.setLayoutProperty(id, "visibility", "none");
+  }
+  // Map labels → NetworkSans (locally-hosted SDF glyphs). Point the glyph source at
+  // our PBFs and switch every text layer's font stack; layers our app adds later set
+  // MAP_FONT directly (e.g. the stop labels in stops.tsx).
+  m.setGlyphs(MAP_GLYPHS_URL);
+  for (const layer of m.getStyle().layers) {
+    if (layer.type === "symbol") m.setLayoutProperty(layer.id, "text-font", MAP_FONT);
   }
   // Wetlands/swamps → PTV "Swamp" striped fill (replacing Liberty's grass icons).
   if (!m.hasImage(SWAMP_IMAGE_ID)) m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });

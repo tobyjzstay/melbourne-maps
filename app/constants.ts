@@ -47,6 +47,14 @@ export const COLORS = {
   staleText: "#000000", // --color-black
 } as const;
 
+/**
+ * Map label font. NetworkSans SDF glyphs are pre-generated into
+ * public/fonts/glyphs/<fontstack>/<range>.pbf (see scripts/build-glyphs.mjs); the
+ * font stack name must match that directory. MAP_GLYPHS_URL points MapLibre at them.
+ */
+export const MAP_FONT = ["NetworkSans"];
+export const MAP_GLYPHS_URL = "/fonts/glyphs/{fontstack}/{range}.pbf";
+
 /** PTV Mapping Base Palette 2.0.31 — CMYK → hex (no official hex published). */
 export const MAP_BASE_COLORS = {
   pavement: "#d4d4cd",
