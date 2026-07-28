@@ -5,7 +5,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
+import { FIT_PADDING, MAP, MAP_BASE_COLORS, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -18,9 +18,9 @@ import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import {
   getMainShapes,
+  getMarData,
   getRouteColors,
   getRouteMap,
-  getMarData,
   getShapeById,
   getShapesByIds,
   getSrlData,
@@ -143,7 +143,10 @@ function buildRoutesGeoJSON(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
-): { routes: { type: "FeatureCollection"; features: object[] }; termini: { type: "FeatureCollection"; features: object[] } } {
+): {
+  routes: { type: "FeatureCollection"; features: object[] };
+  termini: { type: "FeatureCollection"; features: object[] };
+} {
   // Dedup: skip shape_ids whose route already has this geometry.
   const seenRouteGeom = new Map<string, Set<Shape[]>>();
 
@@ -207,6 +210,153 @@ function buildRoutesGeoJSON(
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 
+// Liberty omits fills for landuse class="park" and class="grass" (urban parks like
+// Flagstaff Gardens). Inject them beneath the building layer so they render.
+const INJECTED_LANDUSE_LAYERS: { id: string; filter: unknown }[] = [
+  { id: "landuse_park",  filter: ["==", ["get", "class"], "park"]  },
+  { id: "landuse_grass", filter: ["==", ["get", "class"], "grass"] },
+];
+
+// PTV Mapping Base Palette 2.0.31 → Liberty layer IDs.
+// [layer-id, paint-property, MAP_BASE_COLORS key]
+const PTV_STYLE_OVERRIDES: [string, string, keyof typeof MAP_BASE_COLORS][] = [
+  // Land base (everything composites over this)
+  ["background",         "background-color", "noAccess"],
+  // Water
+  ["water",              "fill-color", "water1"],
+  ["waterway_tunnel",    "line-color", "water2"],
+  ["waterway_river",     "line-color", "water2"],
+  ["waterway_other",     "line-color", "water2"],
+  // Open land — light → dark
+  ["park",               "fill-color", "openLand1"],
+  ["park_outline",       "line-color", "openLand2"],
+  ["landcover_grass",    "fill-color", "openLand1"],
+  ["landuse_park",       "fill-color", "openLand1"],   // injected
+  ["landuse_grass",      "fill-color", "openLand1"],   // injected
+  ["landuse_pitch",      "fill-color", "openLand2"],
+  ["landuse_track",      "fill-color", "openLand2"],
+  ["landcover_wood",     "fill-color", "openLand3"],
+  // No-access / built environment
+  ["landuse_residential", "fill-color", "noAccess"],
+  ["landuse_cemetery",    "fill-color", "noAccess"],
+  ["landuse_hospital",    "fill-color", "noAccess"],
+  ["landuse_school",      "fill-color", "noAccess"],
+  ["building",            "fill-color", "building"],
+];
+
+// Liberty uses low fill-opacity on these layers so they composite over each other.
+// We replace the colors outright, so reset opacity to 1.
+const OPACITY_RESETS = ["park", "landcover_grass", "landcover_wood"];
+
+// Place / road / POI labels recoloured to the palette text colour with a white
+// halo (Liberty ships black/#666 labels tuned for its warm base).
+const TEXT_LABEL_LAYERS = [
+  "label_city",
+  "label_city_capital",
+  "label_town",
+  "label_village",
+  "label_other",
+  "label_state",
+  "highway-name-major",
+  "highway-name-minor",
+  "highway-name-path",
+];
+
+// Layers hidden outright: all POIs (shops, amenities, transit, parking, airports —
+// the map focuses on the transit network the app draws itself) and the road route-
+// number shields (e.g. "A60", "M1"). Place/road/water names stay.
+const HIDDEN_LAYERS = [
+  "poi_r1",
+  "poi_r7",
+  "poi_r20",
+  "poi_transit",
+  "airport",
+  "highway-shield-non-us",
+  "highway-shield-us-interstate",
+  "road_shield_us",
+];
+
+// Liberty colours car roads by class (motorways orange, primaries yellow, minor
+// white) with orange casings. PTV base maps draw all roads as flat white ribbons,
+// so recolour every car-road line's fill to `road` and neutralise its casing to
+// `pavement` (making the casing blend into the land). Rail/hatching lines are left
+// alone — the transit network is drawn by our own layers. Matched by id pattern so
+// this stays correct as Liberty adds/renames its many road sub-layers.
+function applyRoadColors(m: maplibregl.Map) {
+  for (const layer of m.getStyle().layers) {
+    if (layer.type !== "line") continue;
+    const id = layer.id;
+    if (!/^(road|bridge|tunnel)_/.test(id)) continue;
+    if (/(rail|hatching)/.test(id)) continue; // leave rail/tram base lines to our overlays
+    const isCasing = id.endsWith("_casing");
+    m.setPaintProperty(id, "line-color", isCasing ? MAP_BASE_COLORS.pavement : MAP_BASE_COLORS.road);
+    // Liberty draws pedestrian footpaths ("pavements") as a dashed line, which reads
+    // as dotted against the flat pavement base — make them solid.
+    if (/path_pedestrian/.test(id) && !isCasing) m.setPaintProperty(id, "line-dasharray", [1, 0]);
+  }
+}
+
+// PTV "Swamp" fill: a staggered grid of open-land green dots on a light-green base,
+// generated as a small tileable raster and applied to the landcover_wetland layer
+// (e.g. Skeleton Creek), replacing Liberty's wetland_bg_11 grass-icon fill-pattern.
+const SWAMP_IMAGE_ID = "ptv-swamp";
+function makeSwampPattern(): { width: number; height: number; data: Uint8Array } {
+  const size = 16; // @pixelRatio 2 → an 8px tile → a fine, even dot grid when repeated
+  const base = [215, 247, 176]; // openLand1 #d7f7b0
+  const dot = [148, 235, 124]; // openLand3 #94eb7c
+  const r = 2.3;
+  const centers: [number, number][] = [
+    [4, 4],
+    [12, 12],
+  ]; // staggered so the repeat reads as a regular dot field
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = (y * size + x) * 4;
+      const isDot = centers.some(([cx, cy]) => Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r);
+      const c = isDot ? dot : base;
+      data[i] = c[0];
+      data[i + 1] = c[1];
+      data[i + 2] = c[2];
+      data[i + 3] = 255;
+    }
+  }
+  return { width: size, height: size, data };
+}
+
+function applyPTVBaseStyle(m: maplibregl.Map) {
+  for (const { id, filter } of INJECTED_LANDUSE_LAYERS) {
+    if (!m.getLayer(id)) {
+      m.addLayer(
+        { id, type: "fill", source: "openmaptiles", "source-layer": "landuse", filter } as maplibregl.AddLayerObject,
+        "building",
+      );
+    }
+  }
+  const layerIds = new Set(m.getStyle().layers.map((l) => l.id));
+  for (const [id, prop, key] of PTV_STYLE_OVERRIDES) {
+    if (layerIds.has(id)) m.setPaintProperty(id, prop, MAP_BASE_COLORS[key]);
+  }
+  for (const id of OPACITY_RESETS) {
+    if (layerIds.has(id)) m.setPaintProperty(id, "fill-opacity", 1);
+  }
+  applyRoadColors(m);
+  for (const id of TEXT_LABEL_LAYERS) {
+    if (!layerIds.has(id)) continue;
+    m.setPaintProperty(id, "text-color", MAP_BASE_COLORS.text);
+    m.setPaintProperty(id, "text-halo-color", MAP_BASE_COLORS.road);
+  }
+  for (const id of HIDDEN_LAYERS) {
+    if (layerIds.has(id)) m.setLayoutProperty(id, "visibility", "none");
+  }
+  // Wetlands/swamps → PTV "Swamp" striped fill (replacing Liberty's grass icons).
+  if (!m.hasImage(SWAMP_IMAGE_ID)) m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
+  if (layerIds.has("landcover_wetland")) {
+    m.setPaintProperty("landcover_wetland", "fill-pattern", SWAMP_IMAGE_ID);
+    m.setPaintProperty("landcover_wetland", "fill-opacity", 1);
+  }
+}
+
 // A small horizontal bar as an SDF image, so it can be tinted per-route
 // (icon-color) and rotated to sit perpendicular to each route at its terminus —
 // the crossbar of the "T". pixelRatio 2 → renders ~20×6 px at icon-size 1.
@@ -252,12 +402,18 @@ function Maps() {
     if (!mapContainer.current) return;
     const m = new maplibregl.Map({
       container: mapContainer.current,
-      style: "https://tiles.openfreemap.org/styles/positron",
+      style: "https://tiles.openfreemap.org/styles/liberty",
       center: [CENTER.lng, CENTER.lat],
       zoom: ZOOM,
     });
     m.on("error", (e) => console.error("[maplibre]", e.error));
     m.on("load", () => {
+      applyPTVBaseStyle(m);
+
+      // Liberty ships its own "building-3d" extrusion — remove it so ours is the
+      // only one (we control the colour and opacity via MAP_BASE_COLORS).
+      if (m.getLayer("building-3d")) m.removeLayer("building-3d");
+
       // 3D buildings — inserted before the first symbol layer so place/road
       // labels from the base style remain above the extrusions.
       const firstSymbolId = m.getStyle().layers.find((l) => l.type === "symbol")?.id;
@@ -269,7 +425,7 @@ function Maps() {
           type: "fill-extrusion",
           minzoom: 14,
           paint: {
-            "fill-extrusion-color": "#d4cfc9",
+            "fill-extrusion-color": MAP_BASE_COLORS.building,
             "fill-extrusion-height": ["get", "render_height"],
             "fill-extrusion-base": ["get", "render_min_height"],
             "fill-extrusion-opacity": 0.7,
@@ -381,33 +537,31 @@ function Maps() {
     // Future-rail lines (SRL, Melbourne Airport Rail) are synthetic (built from OSM,
     // not GTFS) — merge them into the same maps so they flow through the whole
     // route/variant/render pipeline as normal modes.
-    Promise.all([getRouteMap(), getMainShapes(), getSrlData(), getMarData()]).then(
-      ([routes, mainShapes, srl, mar]) => {
-        const future = [srl, mar].filter((f) => f != null);
-        const routeMap = routes ?? new Map();
-        for (const f of future) for (const route of f.routes) routeMap.set(route.route_id, route);
-        setRouteMap(routeMap);
-        if (mainShapes) {
-          const shapesMap = mainShapes.shapesMap;
-          const metaMap = mainShapes.metaMap;
-          for (const f of future) {
-            for (const [shapeId, shapes] of f.shapesMap) shapesMap.set(shapeId, shapes);
-            for (const [shapeId, meta] of f.metaMap) metaMap.set(shapeId, meta);
-          }
-          setShapesMap(shapesMap);
-          setShapeMetaMap(metaMap);
-          // Build initial trip→shape index by inverting the metadata map.
-          // Representative trip_id per shape — covers most live vehicles.
-          const initial = new Map<string, string>();
-          for (const [shapeId, meta] of metaMap) initial.set(meta.trip_id, shapeId);
-          setTripShapeMap(initial);
+    Promise.all([getRouteMap(), getMainShapes(), getSrlData(), getMarData()]).then(([routes, mainShapes, srl, mar]) => {
+      const future = [srl, mar].filter((f) => f != null);
+      const routeMap = routes ?? new Map();
+      for (const f of future) for (const route of f.routes) routeMap.set(route.route_id, route);
+      setRouteMap(routeMap);
+      if (mainShapes) {
+        const shapesMap = mainShapes.shapesMap;
+        const metaMap = mainShapes.metaMap;
+        for (const f of future) {
+          for (const [shapeId, shapes] of f.shapesMap) shapesMap.set(shapeId, shapes);
+          for (const [shapeId, meta] of f.metaMap) metaMap.set(shapeId, meta);
         }
-        if (future.length) {
-          setFutureStops(future.flatMap((f) => f.stops));
-          setFutureStopsByRoute(new Map(future.flatMap((f) => [...f.stopsByRoute])));
-        }
-      },
-    );
+        setShapesMap(shapesMap);
+        setShapeMetaMap(metaMap);
+        // Build initial trip→shape index by inverting the metadata map.
+        // Representative trip_id per shape — covers most live vehicles.
+        const initial = new Map<string, string>();
+        for (const [shapeId, meta] of metaMap) initial.set(meta.trip_id, shapeId);
+        setTripShapeMap(initial);
+      }
+      if (future.length) {
+        setFutureStops(future.flatMap((f) => f.stops));
+        setFutureStopsByRoute(new Map(future.flatMap((f) => [...f.stopsByRoute])));
+      }
+    });
   }, []);
 
   // Merge the SRL stations into the GTFS stop map so they render like any other

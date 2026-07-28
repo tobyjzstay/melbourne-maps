@@ -47,6 +47,24 @@ export const COLORS = {
   staleText: "#000000", // --color-black
 } as const;
 
+/** PTV Mapping Base Palette 2.0.31 — CMYK → hex (no official hex published). */
+export const MAP_BASE_COLORS = {
+  pavement: "#d4d4cd",
+  text: "#333434",
+  building: "#b1bdbd",
+  noAccess: "#ebebe6",
+  road: "#ffffff",
+
+  buildingHighlight1: "#ffe600",
+  buildingHighlight2: "#ffbf00",
+  openLand1: "#d7f7b0",
+  openLand2: "#c3f788",
+  openLand3: "#94eb7c",
+
+  water1: "#b9e8ed",
+  water2: "#a7e3e8",
+} as const;
+
 /** Polyline stroke widths (px) + opacities. */
 export const STROKE = {
   route: 5,
