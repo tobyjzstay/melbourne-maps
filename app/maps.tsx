@@ -57,6 +57,9 @@ export const MapContext = React.createContext<{
   shapeMetaMap: Map<string, ShapeMeta> | null;
   tripShapeMap: Map<string, string> | null;
   stopMap: Map<string, Stop> | null;
+  // Live vehicles, keyed by vehicle id (values carry trip.tripId) — lets the stop
+  // departures board jump to the vehicle running a listed service.
+  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   // Future-line phase route_id → its stop_ids in order (SRL/MAR have no GTFS
   // stop_times, so the stops layer uses this to highlight a variant's stations).
   futureStopsByRoute: Map<string, string[]>;
@@ -746,6 +749,7 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      vehicleMap,
       futureStopsByRoute,
       hiddenIds,
       getVisibility,
@@ -775,6 +779,7 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      vehicleMap,
       futureStopsByRoute,
       hiddenIds,
       getVisibility,

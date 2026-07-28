@@ -274,6 +274,15 @@ export async function getStopTimesForTrip(tripId: string): Promise<import("@/typ
   return res.json();
 }
 
+// Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
+export async function getStopDepartures(
+  stopId: string,
+): Promise<import("@/types/departures").StopDeparturesResponse | null> {
+  const res = await fetch(`/api/departures?stop_id=${encodeURIComponent(stopId)}`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
 // Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Bridges
 // the PTV Timetable run pattern's (Timetable) stop_ids onto the GTFS stops the
 // map renders. Purely an id-to-id bridge.

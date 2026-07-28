@@ -306,6 +306,196 @@ export async function getStopTimeData(request: Request): Promise<Response> {
   return new Response(JSON.stringify(rows), { headers: { "Content-Type": "application/json" } });
 }
 
+// ─── Next departures at a stop (schedule) ───────────────────────────────────────
+// GTFS "service day" arithmetic for a TramTracker-style board: list the next
+// departures at a stop from the static timetable. Two things make this fiddly —
+// (1) whether a service_id runs on a given date (calendar weekday mask + validity
+// window, overridden by calendar_dates exceptions), and (2) GTFS times can exceed
+// 24:00, meaning an after-midnight trip belongs to the *previous* service date. We
+// therefore consider today's services plus yesterday's ≥24:00 tail.
+
+const MELB_TZ = "Australia/Melbourne";
+const DAY_SECS = 86_400;
+const WEEKDAY_COL = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+
+type MelbParts = { dateStr: string; sec: number; weekday: (typeof WEEKDAY_COL)[number] };
+
+// Melbourne wall-clock parts for an instant: YYYYMMDD, seconds-since-midnight, and
+// the calendar weekday column name.
+function melbParts(d: Date): MelbParts {
+  const f = new Intl.DateTimeFormat("en-GB", {
+    timeZone: MELB_TZ,
+    hour12: false,
+    weekday: "short",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  const hour = p.hour === "24" ? 0 : Number(p.hour);
+  const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[p.weekday as string] ?? 0;
+  return {
+    dateStr: `${p.year}${p.month}${p.day}`,
+    sec: hour * 3600 + Number(p.minute) * 60 + Number(p.second),
+    weekday: WEEKDAY_COL[wd],
+  };
+}
+
+// Melbourne minutes-ahead-of-UTC at an instant (for local → UTC without a lib).
+function melbOffsetMin(d: Date): number {
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone: MELB_TZ,
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
+  return (asUtc - d.getTime()) / 60_000;
+}
+
+// (service date YYYYMMDD, seconds-since-service-midnight, possibly ≥86400) → UTC ISO.
+function melbServiceTimeToUtc(dateStr: string, sec: number): string {
+  const y = +dateStr.slice(0, 4);
+  const mo = +dateStr.slice(4, 6);
+  const d = +dateStr.slice(6, 8);
+  const guess = Date.UTC(y, mo - 1, d, 0, 0, sec); // Date.UTC normalises seconds ≥ 86400 into later days
+  const off = melbOffsetMin(new Date(guess));
+  return new Date(guess - off * 60_000).toISOString();
+}
+
+// "HH:MM:SS" (HH may be ≥ 24) → seconds since service midnight, or null.
+function gtfsTimeToSec(t: string | null | undefined): number | null {
+  if (!t) return null;
+  const m = /^(\d+):(\d{2}):(\d{2})$/.exec(t.trim());
+  if (!m) return null;
+  return +m[1] * 3600 + +m[2] * 60 + +m[3];
+}
+
+// service_ids active on a given date, keyed `feed|service_id` (service_ids repeat
+// across feeds, so the feed disambiguates — matching trips.feed). Calendar weekday
+// + validity window, then calendar_dates: type 1 adds, type 2 removes.
+function activeServices(dateStr: string, weekday: string): Set<string> {
+  const db = getDb();
+  const active = new Set<string>();
+  for (const r of db
+    .prepare(
+      `SELECT feed, service_id FROM calendar
+       WHERE ${weekday} = 1 AND start_date <= ? AND end_date >= ?`,
+    )
+    .all(dateStr, dateStr) as Array<{ feed: string; service_id: string }>) {
+    active.add(`${r.feed}|${r.service_id}`);
+  }
+  for (const r of db
+    .prepare(`SELECT feed, service_id, exception_type FROM calendar_dates WHERE date = ?`)
+    .all(dateStr) as Array<{ feed: string; service_id: string; exception_type: number }>) {
+    const key = `${r.feed}|${r.service_id}`;
+    if (r.exception_type === 1) active.add(key);
+    else if (r.exception_type === 2) active.delete(key);
+  }
+  return active;
+}
+
+type StopTimeRow = {
+  trip_id: string;
+  dep: string | null;
+  arr: string | null;
+  sh: string | null;
+  route_id: string;
+  th: string | null;
+  service_id: string | null;
+  feed: string;
+  direction_id: number | null;
+  shape_id: string | null;
+  route_type: number | null;
+  short_name: string | null;
+};
+
+/**
+ * Next scheduled departures at a stop, from the GTFS static timetable, as ISO-UTC
+ * `StopDeparture`s (estimated left null — the PTV layer fills it). Considers the
+ * current Melbourne service day plus yesterday's after-midnight tail.
+ */
+export function getStopDepartures(
+  stopId: string,
+  opts: { now?: Date; windowMin?: number; limit?: number } = {},
+): import("@/types/departures").StopDeparture[] {
+  const now = opts.now ?? new Date();
+  const windowSec = (opts.windowMin ?? 120) * 60;
+  const limit = opts.limit ?? 10;
+
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+  const nowSec = today.sec;
+
+  // Every trip that ever calls at this stop (indexed by stop_id) with the trip +
+  // route context needed to render and to match against PTV later.
+  const rows = getDb()
+    .prepare(
+      `SELECT st.trip_id AS trip_id, st.departure_time AS dep, st.arrival_time AS arr, st.stop_headsign AS sh,
+              t.route_id AS route_id, t.headsign AS th, t.service_id AS service_id, t.feed AS feed,
+              t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, r.short_name AS short_name
+       FROM stop_times st
+       JOIN trips t ON t.trip_id = st.trip_id
+       JOIN routes r ON r.route_id = t.route_id
+       WHERE st.stop_id = ?`,
+    )
+    .all(stopId) as StopTimeRow[];
+
+  // Two service-day frames: today (offset 0) and yesterday's ≥24:00 tail (offset a
+  // day back, so those trips land in this morning). A trip belongs to exactly one.
+  const frames: Array<{ dateStr: string; services: Set<string>; offsetSec: number }> = [
+    { dateStr: today.dateStr, services: activeServices(today.dateStr, today.weekday), offsetSec: 0 },
+    { dateStr: yesterday.dateStr, services: activeServices(yesterday.dateStr, yesterday.weekday), offsetSec: DAY_SECS },
+  ];
+
+  const out: import("@/types/departures").StopDeparture[] = [];
+  for (const row of rows) {
+    if (row.service_id == null) continue;
+    const key = `${row.feed}|${row.service_id}`;
+    const sec = gtfsTimeToSec(row.dep) ?? gtfsTimeToSec(row.arr);
+    if (sec == null) continue;
+    for (const frame of frames) {
+      if (!frame.services.has(key)) continue;
+      const localSec = sec - frame.offsetSec; // seconds-since-midnight of *today*
+      if (localSec < nowSec || localSec > nowSec + windowSec) continue;
+      out.push({
+        tripId: row.trip_id,
+        routeId: row.route_id,
+        routeType: row.route_type ?? -1,
+        routeNumber: row.short_name ? String(row.short_name) : "",
+        destination: (row.th || row.sh || "").trim(),
+        directionId: row.direction_id ?? null,
+        shapeId: row.shape_id ?? null,
+        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        estimated: null,
+      });
+      break; // matched its frame
+    }
+  }
+
+  out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  return out.slice(0, limit);
+}
+
+// A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).
+// This is the static id bridge the departures board uses to fetch live estimates;
+// null when the stop carries no PTV url (→ schedule-only for that stop).
+export function getStopPtvId(stopId: string): number | null {
+  const row = getDb().prepare("SELECT json FROM stops WHERE stop_id = ?").get(stopId) as { json: string } | undefined;
+  if (!row) return null;
+  const url = String((JSON.parse(row.json) as { stop_url?: string }).stop_url ?? "");
+  const m = /\/stop\/(\d+)\//.exec(url);
+  return m ? Number(m[1]) : null;
+}
+
 // Resolves a GTFS trip_id to the params resolveRunPattern needs (PTV bridge).
 export async function getGtfsTripContext(tripId: string): Promise<{
   routeNumber: string;

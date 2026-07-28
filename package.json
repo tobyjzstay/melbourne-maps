@@ -9,7 +9,8 @@
     "lint": "eslint",
     "generate": "pnpm run \"/^generate:/\"",
     "generate:route-ids": "tsx scripts/generate-route-ids.js",
-    "ingest": "tsx scripts/ingest-gtfs.ts"
+    "ingest": "tsx scripts/ingest-gtfs.ts",
+    "migrate:stop-index": "tsx scripts/add-stop-index.ts"
   },
   "dependencies": {
     "gtfs-realtime-bindings": "^1.1.1",

@@ -207,6 +207,7 @@ function createSchema(db: DatabaseSync) {
 function createIndexes(db: DatabaseSync) {
   db.exec(`
     CREATE INDEX idx_stop_times_trip ON stop_times(trip_id);
+    CREATE INDEX idx_stop_times_stop ON stop_times(stop_id);
     CREATE INDEX idx_trips_shape ON trips(shape_id);
     CREATE INDEX idx_trips_route_dir ON trips(route_id, direction_id);
     CREATE INDEX idx_calendar_service ON calendar(service_id);
