@@ -27,6 +27,19 @@ const MODE_COLOR_EXPR = [
   "#71717a",
 ] as unknown as maplibregl.ExpressionSpecification;
 
+// Browse-mode stroke colour: rail-replacement bus stops use the replacement colour
+// (matching their route lines) instead of the metro blue their mode would give.
+const STROKE_COLOR_EXPR = [
+  "case",
+  ["==", ["get", "rr"], true],
+  COLORS.railReplacement,
+  MODE_COLOR_EXPR,
+] as unknown as maplibregl.ExpressionSpecification;
+
+// Rail-replacement bus stops are dedicated stops (served only by the "-R" routes),
+// named "… Rail Replacement Bus Stop"; tag them so they colour distinctly.
+const isRailReplacementStop = (name: string | undefined): boolean => /rail replacement bus stop/i.test(name ?? "");
+
 // Mode stacking order (same source of truth as routes/markers): each mode's
 // index in MODES. Used to sort stop circles so higher-priority modes sit on top.
 const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
@@ -105,7 +118,13 @@ export function Stops() {
           // Stack stops by mode (trams on top, …) — negated rank because MapLibre
           // draws higher circle-sort-key on top. Keeps stops consistent with the
           // route lines and vehicle markers.
-          properties: { stop_id: id, name: stop.stop_name ?? "", mode, sortKey: -(MODE_RANK.get(mode) ?? MODES.length) },
+          properties: {
+            stop_id: id,
+            name: stop.stop_name ?? "",
+            mode,
+            rr: isRailReplacementStop(stop.stop_name),
+            sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
+          },
           geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
         });
       }
@@ -126,7 +145,7 @@ export function Stops() {
         paint: {
           "circle-color": COLORS.white,
           "circle-stroke-width": 2,
-          "circle-stroke-color": MODE_COLOR_EXPR,
+          "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
       },
@@ -245,7 +264,7 @@ export function Stops() {
       const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...activeFeeds]]];
       map.setFilter(CIRCLE, modeFilter);
       map.setFilter(LABEL, HIDDEN);
-      map.setPaintProperty(CIRCLE, "circle-stroke-color", MODE_COLOR_EXPR);
+      map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
     }

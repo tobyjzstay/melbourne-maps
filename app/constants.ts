@@ -40,6 +40,7 @@ export const COLORS = {
     srl: "#008746", // SRL brand green
     mar: "#f05123", // Melbourne Airport Rail — brand orange
   },
+  railReplacement: "#fe5000", // PTV rail-replacement-bus colour (route_color of the -R routes)
   navRoute: "#22d3ee", // A→B routing line
   pinStart: "#22c55e",
   pinEnd: "#ef4444",
