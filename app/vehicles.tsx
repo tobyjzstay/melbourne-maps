@@ -11,7 +11,7 @@ import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
 import { getRouteColors, getZIndex, routeZOrder, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
-const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
+const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.networkColor ?? m.color]));
 // feed → mode pictogram name (the same roundels the filter mode headers use).
 const MODE_IMAGES: Map<string, string | undefined> = new Map(MODES.map((m) => [m.feed, m.image]));
 

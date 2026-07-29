@@ -92,7 +92,7 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 // Mode (feed) → single overlay colour, for the "service network" view. Keyed by
 // string (not Feed) — lookups come from runtime feed tags (route.feed, route_type
 // strings) whose values are feeds but whose static type is string.
-const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
+const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.networkColor ?? m.color]));
 
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
 // first (trams on top … through to interstate), matching the marker/stop order,

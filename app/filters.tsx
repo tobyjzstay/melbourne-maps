@@ -13,7 +13,7 @@ import { MapContext, SelectedContext } from "./maps";
 import { getRouteCode, Icon } from "./route-icon";
 import { shapeBounds, ShapeMeta } from "./util";
 
-const NO_NETWORK_FEEDS: Set<Feed> = new Set([Feed.Train, Feed.Coach, Feed.Interstate, Feed.SkyBus, Feed.SRL, Feed.MAR]);
+const NO_NETWORK_FEEDS: Set<Feed> = new Set([Feed.Coach, Feed.Interstate, Feed.SkyBus, Feed.SRL, Feed.MAR]);
 
 type RouteVariant = {
   direction: Direction;

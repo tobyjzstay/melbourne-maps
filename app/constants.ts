@@ -33,6 +33,12 @@ export const COLORS = {
     srl: "#008746", // --color-srl
     mar: "#f05123", // --color-mar
   },
+  // Single-colour "service network" overlay colours (whole mode drawn as one line
+  // colour). Distinct from the per-mode `mode` colours above where PTV specifies one.
+  line: {
+    regionalTrain: "#7f0d82", // --color-regional-train-line
+    regionalCoach: "#a57fb2", // --color-regional-coach-line
+  },
   alert: {
     disruption: "#fe5000", // --color-alert-disruption
     specialEvent: "#ce0058", // --color-alert-special-event
@@ -67,6 +73,7 @@ export const COLORS = {
 } as const;
 
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
+export type LineColor = (typeof COLORS)["line"][keyof (typeof COLORS)["line"]];
 
 export const STROKE = {
   route: 5,
