@@ -1,4 +1,5 @@
 import { RouteId } from "@/generated/route-ids";
+import { Feed } from "@/types/feed";
 import type { Agency } from "@/types/gtfs/agency";
 import type { Color, Text } from "@/types/gtfs/common";
 
@@ -13,7 +14,7 @@ export type Route = {
   // Synthetic mode key assigned server-side per feed folder. Matches the `feed`
   // field in MODES so routes from the same folder group together even when their
   // route_type is shared with another mode (e.g. SkyBus vs metropolitan buses).
-  feed?: string;
+  feed?: Feed;
 };
 
 export enum RouteType {

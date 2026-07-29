@@ -1,3 +1,4 @@
+import { Feed } from "@/types/feed";
 import { COLORS } from "../constants";
 import { buildFutureRail, FutureRailConfig } from "./future-rail";
 
@@ -8,8 +9,8 @@ import { buildFutureRail, FutureRailConfig } from "./future-rail";
 // new airport station are stops — the section is otherwise non-stop.
 const MAR_NAME = /Airport Line|Melbourne Airport Rail/i;
 const MAR_CONFIG: FutureRailConfig = {
-  feed: "mar",
-  color: COLORS.track.mar,
+  feed: Feed.MAR,
+  color: COLORS.mode.mar,
   shortName: "MAR",
   phaseOf: (way) =>
     way.railway && way.railway !== "rail" && way.name && MAR_NAME.test(way.name) ? "Melbourne Airport Rail" : null,

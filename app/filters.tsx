@@ -1,3 +1,4 @@
+import { Feed } from "@/types/feed";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { Car, ChevronRight, IdCard, ListCollapse, Route as RouteIcon, Shapes, TrainTrack } from "lucide-react";
 import React from "react";
@@ -12,14 +13,7 @@ import { MapContext, SelectedContext } from "./maps";
 import { getRouteCode, Icon } from "./route-icon";
 import { shapeBounds, ShapeMeta } from "./util";
 
-const NO_NETWORK_FEEDS = new Set([
-  String(RouteType.Rail),
-  String(RouteType.RegionalCoach),
-  String(RouteType.LongDistanceRail),
-  "skybus",
-  "srl",
-  "mar",
-]);
+const NO_NETWORK_FEEDS: Set<Feed> = new Set([Feed.Train, Feed.Coach, Feed.Interstate, Feed.SkyBus, Feed.SRL, Feed.MAR]);
 
 type RouteVariant = {
   direction: Direction;
@@ -608,7 +602,7 @@ export function Filters() {
   };
 
   return (
-    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-72 flex-col overflow-hidden">
+    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
       <div className="border-b border-white/10 px-4 py-3">
         <div className="flex items-center justify-between">
           <h1 className="text-sm font-semibold">Melbourne Maps</h1>

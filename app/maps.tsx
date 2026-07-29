@@ -5,7 +5,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { FIT_PADDING, MAP, MAP_BASE_COLORS, MAP_FONT, MAP_GLYPHS_URL, STROKE, VEHICLES } from "./constants";
+import { COLORS, FIT_PADDING, MAP, MAP_FONT, MAP_GLYPHS_URL, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -89,15 +89,17 @@ export const MapContext = React.createContext<{
 
 export const MarkersMapContext = React.createContext<React.RefObject<Map<string, maplibregl.Marker[]>> | null>(null);
 
-// Mode (feed) → single overlay colour, for the "service network" view.
-const MODE_COLORS = new Map(MODES.map((m) => [m.feed, m.color]));
+// Mode (feed) → single overlay colour, for the "service network" view. Keyed by
+// string (not Feed) — lookups come from runtime feed tags (route.feed, route_type
+// strings) whose values are feeds but whose static type is string.
+const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
 
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
 // first (trams on top … through to interstate), matching the marker/stop order,
 // then by route within a mode. Using MODES here — rather than routeZOrder alone —
 // is what lets the synthetic SRL routes (absent from the RouteId enum) slot into
 // their mode position (above buses, below regional rail) instead of the bottom.
-const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
+const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 const MODE_RANK_SCALE = 100000; // > any within-mode routeZOrder, so mode dominates
 
 // Modes that get transit-map "T" terminus ticks: trams and rail (metro, regional,
@@ -213,35 +215,35 @@ const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 // Liberty omits fills for landuse class="park" and class="grass" (urban parks like
 // Flagstaff Gardens). Inject them beneath the building layer so they render.
 const INJECTED_LANDUSE_LAYERS: { id: string; filter: unknown }[] = [
-  { id: "landuse_park",  filter: ["==", ["get", "class"], "park"]  },
+  { id: "landuse_park", filter: ["==", ["get", "class"], "park"] },
   { id: "landuse_grass", filter: ["==", ["get", "class"], "grass"] },
 ];
 
 // PTV Mapping Base Palette 2.0.31 → Liberty layer IDs.
-// [layer-id, paint-property, MAP_BASE_COLORS key]
-const PTV_STYLE_OVERRIDES: [string, string, keyof typeof MAP_BASE_COLORS][] = [
+// [layer-id, paint-property, COLORS.map key]
+const PTV_STYLE_OVERRIDES: [string, string, keyof typeof COLORS.map][] = [
   // Land base (everything composites over this)
-  ["background",         "background-color", "noAccess"],
+  ["background", "background-color", "noAccess"],
   // Water
-  ["water",              "fill-color", "water1"],
-  ["waterway_tunnel",    "line-color", "water2"],
-  ["waterway_river",     "line-color", "water2"],
-  ["waterway_other",     "line-color", "water2"],
+  ["water", "fill-color", "water1"],
+  ["waterway_tunnel", "line-color", "water2"],
+  ["waterway_river", "line-color", "water2"],
+  ["waterway_other", "line-color", "water2"],
   // Open land — light → dark
-  ["park",               "fill-color", "openLand1"],
-  ["park_outline",       "line-color", "openLand2"],
-  ["landcover_grass",    "fill-color", "openLand1"],
-  ["landuse_park",       "fill-color", "openLand1"],   // injected
-  ["landuse_grass",      "fill-color", "openLand1"],   // injected
-  ["landuse_pitch",      "fill-color", "openLand2"],
-  ["landuse_track",      "fill-color", "openLand2"],
-  ["landcover_wood",     "fill-color", "openLand3"],
+  ["park", "fill-color", "openLand1"],
+  ["park_outline", "line-color", "openLand2"],
+  ["landcover_grass", "fill-color", "openLand1"],
+  ["landuse_park", "fill-color", "openLand1"], // injected
+  ["landuse_grass", "fill-color", "openLand1"], // injected
+  ["landuse_pitch", "fill-color", "openLand2"],
+  ["landuse_track", "fill-color", "openLand2"],
+  ["landcover_wood", "fill-color", "openLand3"],
   // No-access / built environment
   ["landuse_residential", "fill-color", "noAccess"],
-  ["landuse_cemetery",    "fill-color", "noAccess"],
-  ["landuse_hospital",    "fill-color", "noAccess"],
-  ["landuse_school",      "fill-color", "noAccess"],
-  ["building",            "fill-color", "building"],
+  ["landuse_cemetery", "fill-color", "noAccess"],
+  ["landuse_hospital", "fill-color", "noAccess"],
+  ["landuse_school", "fill-color", "noAccess"],
+  ["building", "fill-color", "building"],
 ];
 
 // Liberty uses low fill-opacity on these layers so they composite over each other.
@@ -289,7 +291,7 @@ function applyRoadColors(m: maplibregl.Map) {
     if (!/^(road|bridge|tunnel)_/.test(id)) continue;
     if (/(rail|hatching)/.test(id)) continue; // leave rail/tram base lines to our overlays
     const isCasing = id.endsWith("_casing");
-    m.setPaintProperty(id, "line-color", isCasing ? MAP_BASE_COLORS.pavement : MAP_BASE_COLORS.road);
+    m.setPaintProperty(id, "line-color", isCasing ? COLORS.map.pavement : COLORS.map.road);
     // Liberty draws pedestrian footpaths ("pavements") as a dashed line, which reads
     // as dotted against the flat pavement base — make them solid.
     if (/path_pedestrian/.test(id) && !isCasing) m.setPaintProperty(id, "line-dasharray", [1, 0]);
@@ -335,7 +337,7 @@ function applyPTVBaseStyle(m: maplibregl.Map) {
   }
   const layerIds = new Set(m.getStyle().layers.map((l) => l.id));
   for (const [id, prop, key] of PTV_STYLE_OVERRIDES) {
-    if (layerIds.has(id)) m.setPaintProperty(id, prop, MAP_BASE_COLORS[key]);
+    if (layerIds.has(id)) m.setPaintProperty(id, prop, COLORS.map[key]);
   }
   for (const id of OPACITY_RESETS) {
     if (layerIds.has(id)) m.setPaintProperty(id, "fill-opacity", 1);
@@ -343,8 +345,8 @@ function applyPTVBaseStyle(m: maplibregl.Map) {
   applyRoadColors(m);
   for (const id of TEXT_LABEL_LAYERS) {
     if (!layerIds.has(id)) continue;
-    m.setPaintProperty(id, "text-color", MAP_BASE_COLORS.text);
-    m.setPaintProperty(id, "text-halo-color", MAP_BASE_COLORS.road);
+    m.setPaintProperty(id, "text-color", COLORS.map.text);
+    m.setPaintProperty(id, "text-halo-color", COLORS.map.road);
   }
   for (const id of HIDDEN_LAYERS) {
     if (layerIds.has(id)) m.setLayoutProperty(id, "visibility", "none");
@@ -418,7 +420,7 @@ function Maps() {
       applyPTVBaseStyle(m);
 
       // Liberty ships its own "building-3d" extrusion — remove it so ours is the
-      // only one (we control the colour and opacity via MAP_BASE_COLORS).
+      // only one (we control the colour and opacity via COLORS.map).
       if (m.getLayer("building-3d")) m.removeLayer("building-3d");
 
       // 3D buildings — inserted before the first symbol layer so place/road
@@ -432,7 +434,7 @@ function Maps() {
           type: "fill-extrusion",
           minzoom: 14,
           paint: {
-            "fill-extrusion-color": MAP_BASE_COLORS.building,
+            "fill-extrusion-color": COLORS.map.building,
             "fill-extrusion-height": ["get", "render_height"],
             "fill-extrusion-base": ["get", "render_min_height"],
             "fill-extrusion-opacity": 0.7,

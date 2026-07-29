@@ -1,3 +1,4 @@
+import { Feed } from "@/types/feed";
 import { COLORS } from "../constants";
 import { buildFutureRail, FutureRailConfig } from "./future-rail";
 
@@ -5,8 +6,8 @@ import { buildFutureRail, FutureRailConfig } from "./future-rail";
 // ways named "SRL" — one phase per name (SRL East, North Stage 1/2/2A/2B). The
 // stabling facility is a yard, not a running line, so it's excluded.
 const SRL_CONFIG: FutureRailConfig = {
-  feed: "srl",
-  color: COLORS.track.srl,
+  feed: Feed.SRL,
+  color: COLORS.mode.srl,
   shortName: "SRL",
   phaseOf: (way) =>
     way.railway && way.railway !== "rail" && way.name && /^SRL/i.test(way.name) && !/stabling/i.test(way.name)

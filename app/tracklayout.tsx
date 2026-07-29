@@ -61,7 +61,7 @@ export function TrackLayout() {
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.track.tram,
-              "line-width": STROKE.track,
+              "line-width": STROKE.track.tram,
             },
           },
           insertMapLayerBefore(map, ZIndexLayer.TRACK),
@@ -74,7 +74,6 @@ export function TrackLayout() {
     return () => {
       cancelled = true;
     };
-     
   }, [map, showTracks]);
 
   if (!map) return null;

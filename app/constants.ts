@@ -1,9 +1,5 @@
-// Central place for the values that were previously hardcoded across the map
-// components. Tune look-and-feel here rather than hunting through files.
-
-/** Map view + polling/animation timing. */
 export const MAP = {
-  center: { lat: -37.8136, lng: 144.9631 }, // Melbourne CBD
+  center: { lat: -37.8136, lng: 144.9631 },
   zoom: {
     default: 14,
     stop: 15,
@@ -13,39 +9,73 @@ export const MAP = {
 
 export const VEHICLES = {
   pollIntervalMs: 5000,
-  staleSeconds: 120, // tram feed refreshes ~every 60s
+  staleSeconds: 120,
   animationMs: 1000,
 } as const;
 
-/**
- * Padding (px) for map.fitBounds so the fitted content isn't hidden behind the
- * overlay panels. Left clears the filters panel (left-3 + w-72), right clears the
- * information panel (right-3 + w-80); each includes a small breathing gap.
- */
 export const FIT_PADDING = {
   top: 80,
   bottom: 80,
-  left: 12 + 288 + 16, // left-3 (12) + w-72 (288) + gap
-  right: 12 + 320 + 16, // right-3 (12) + w-80 (320) + gap
+  left: 12 + 320 + 16,
+  right: 12 + 320 + 16,
 } as const;
 
-/** Colours. GTFS route colours come without a leading "#"; these include it. */
 export const COLORS = {
-  white: "#ffffff", // --color-white
-  ptvMidGrey: "#707372", // --color-ptv-mid-grey
-  unknownRoute: "#d92b26", // --color-ptv-red
+  mode: {
+    tram: "#78be20", // --color-tram
+    train: "#0072ce", // --color-metro-train
+    regionalTrain: "#8f1a95", // --color-regional-train
+    bus: "#ff8200", // --color-bus
+    regionalBus: "#ff8200", // --color-bus
+    coach: "#a57fb2", // --color-regional-coach
+    skybus: "#ed1c24", // --color-skybus
+    interstate: "#000000", // --color-interstate
+    srl: "#008746", // --color-srl
+    mar: "#f05123", // --color-mar
+  },
+  alert: {
+    disruption: "#fe5000", // --color-alert-disruption
+    specialEvent: "#ce0058", // --color-alert-special-event
+  },
   track: {
     tram: "#333434", // --color-ptv-network-grey
     rail: "#333434", // --color-ptv-network-grey
-    srl: "#008746", // SRL brand green
-    mar: "#f05123", // Melbourne Airport Rail — brand orange
+    service: "#333434", // --color-ptv-network-grey
   },
-  railReplacement: "#fe5000", // PTV rail-replacement-bus colour (route_color of the -R routes)
-  navRoute: "#22d3ee", // A→B routing line
+  map: {
+    pavement: "#d4d4cd", // --color-map-pavement
+    text: "#333434", // --color-map-text
+    building: "#b1bdbd", // --color-map-building
+    noAccess: "#ebebe6", // --color-map-no-access
+    road: "#ffffff", // --color-map-road
+    buildingHighlight1: "#ffe600", // --color-map-building-highlight-1
+    buildingHighlight2: "#ffbf00", // --color-map-building-highlight-2
+    openLand1: "#d7f7b0", // --color-map-open-land-1
+    openLand2: "#c3f788", // --color-map-open-land-2
+    openLand3: "#94eb7c", // --color-map-open-land-3
+    water1: "#b9e8ed", // --color-map-water-1
+    water2: "#a7e3e8", // --color-map-water-2
+  },
+  white: "#ffffff", // --color-ptv-white
+  ptvMidGrey: "#707372", // --color-ptv-mid-grey
+  unknownRoute: "#d92b26", // --color-ptv-red
+  navRoute: "#22d3ee",
   pinStart: "#22c55e",
   pinEnd: "#ef4444",
   stale: "#d7d2cb", // --color-ptv-light-warm-grey
   staleText: "#000000", // --color-black
+} as const;
+
+export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
+
+export const STROKE = {
+  route: 5,
+  selected: 9,
+  track: {
+    tram: 5,
+    rail: 5,
+    service: 5,
+  },
 } as const;
 
 /**
@@ -56,29 +86,4 @@ export const COLORS = {
 export const MAP_FONT = ["NetworkSans"];
 export const MAP_GLYPHS_URL = "/fonts/glyphs/{fontstack}/{range}.pbf";
 
-/** PTV Mapping Base Palette 2.0.31 — CMYK → hex (no official hex published). */
-export const MAP_BASE_COLORS = {
-  pavement: "#d4d4cd",
-  text: "#333434",
-  building: "#b1bdbd",
-  noAccess: "#ebebe6",
-  road: "#ffffff",
-
-  buildingHighlight1: "#ffe600",
-  buildingHighlight2: "#ffbf00",
-  openLand1: "#d7f7b0",
-  openLand2: "#c3f788",
-  openLand3: "#94eb7c",
-
-  water1: "#b9e8ed",
-  water2: "#a7e3e8",
-} as const;
-
 /** Polyline stroke widths (px) + opacities. */
-export const STROKE = {
-  route: 5,
-  selected: 7,
-  track: 5,
-  rail: 5,
-  railService: 5,
-} as const;

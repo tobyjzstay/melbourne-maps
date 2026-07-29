@@ -19,7 +19,9 @@ export function Navigation() {
   const [error, setError] = React.useState<string | null>(null);
 
   const pointsRef = React.useRef<LatLng[]>([]);
-  React.useEffect(() => { pointsRef.current = points; }, [points]);
+  React.useEffect(() => {
+    pointsRef.current = points;
+  }, [points]);
 
   const markersRef = React.useRef<maplibregl.Marker[]>([]);
   const navSourceRef = React.useRef<maplibregl.GeoJSONSource | null>(null);
@@ -75,19 +77,24 @@ export function Navigation() {
         // Update GeoJSON source with the route path.
         navSourceRef.current?.setData({
           type: "FeatureCollection",
-          features: [{
-            type: "Feature",
-            properties: {},
-            geometry: {
-              type: "LineString",
-              coordinates: res.path.map((pt) => [pt.lng, pt.lat]),
+          features: [
+            {
+              type: "Feature",
+              properties: {},
+              geometry: {
+                type: "LineString",
+                coordinates: res.path.map((pt) => [pt.lng, pt.lat]),
+              },
             },
-          }],
+          ],
         });
         const lngs = res.path.map((pt) => pt.lng);
         const lats = res.path.map((pt) => pt.lat);
         map.fitBounds(
-          [[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
+          [
+            [Math.min(...lngs), Math.min(...lats)],
+            [Math.max(...lngs), Math.max(...lats)],
+          ],
           { padding: FIT_PADDING },
         );
       } catch {
@@ -118,7 +125,9 @@ export function Navigation() {
       if (next.length === 2) runRoute(next[0], next[1]);
     };
     map.on("click", handler);
-    return () => { map.off("click", handler); };
+    return () => {
+      map.off("click", handler);
+    };
   }, [map, active, clearPath, runRoute]);
 
   // A/B pin markers.
@@ -142,9 +151,7 @@ export function Navigation() {
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
         cursor: "default",
       } satisfies Partial<CSSStyleDeclaration>);
-      return new maplibregl.Marker({ element: pin })
-        .setLngLat([point.lng, point.lat])
-        .addTo(map);
+      return new maplibregl.Marker({ element: pin }).setLngLat([point.lng, point.lat]).addTo(map);
     });
   }, [map, points]);
 

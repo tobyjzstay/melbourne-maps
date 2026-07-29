@@ -1,66 +1,73 @@
-import { RouteType } from "@/types/gtfs";
+import { Feed } from "@/types/feed";
+import { COLORS, ModeColor } from "../constants";
 
-type Mode = { color: string; feed: string; image?: string; label: string };
+type Mode = {
+  color: ModeColor;
+  feed: Feed;
+  image?: string;
+  label: string;
+};
 
 export const MODES: Mode[] = [
   {
-    color: "#78be20", // --color-tram
-    feed: String(RouteType.Tram),
+    color: COLORS.mode.tram,
+    feed: Feed.Tram,
     image: "tram",
     label: "Trams",
   },
   {
-    color: "#0072ce", // --color-metro-train
-    feed: String(RouteType.UrbanRail),
+    color: COLORS.mode.train,
+    feed: Feed.Train,
     image: "train",
     label: "Metro Train",
   },
   {
-    color: "#8f1a95", // --color-regional-train
-    feed: String(RouteType.Rail),
+    color: COLORS.mode.regionalTrain,
+    feed: Feed.RegionalTrain,
     image: "regional-train",
     label: "Regional Train",
   },
+
   {
-    color: "#008746", // SRL brand green
-    feed: "srl",
-    image: "srl",
-    label: "Suburban Rail Loop",
-  },
-  {
-    color: "#f05123", // Melbourne Airport Rail — brand orange
-    feed: "mar",
-    image: "mar",
-    label: "Melbourne Airport Rail",
-  },
-  {
-    color: "#ff8200", // --color-bus
-    feed: String(RouteType.Bus),
+    color: COLORS.mode.bus,
+    feed: Feed.Bus,
     image: "bus",
     label: "Bus",
   },
   {
-    color: "#ff8200", // --color-bus
-    feed: String(RouteType.RegionalBus),
+    color: COLORS.mode.regionalBus,
+    feed: Feed.RegionalBus,
     image: "bus",
     label: "Regional Bus",
   },
   {
-    color: "#a57fb2", // --color-regional-coach
-    feed: String(RouteType.RegionalCoach),
+    color: COLORS.mode.coach,
+    feed: Feed.Coach,
     image: "coach",
     label: "Regional Coach",
   },
   {
-    color: "#ed1c24",
-    feed: "skybus",
+    color: COLORS.mode.skybus,
+    feed: Feed.SkyBus,
     image: "skybus",
     label: "SkyBus",
   },
   {
-    color: "#000000",
-    feed: String(RouteType.LongDistanceRail),
+    color: COLORS.mode.interstate,
+    feed: Feed.Interstate,
     image: "interstate",
     label: "Interstate",
+  },
+  {
+    color: COLORS.mode.srl,
+    feed: Feed.SRL,
+    image: "srl",
+    label: "Suburban Rail Loop",
+  },
+  {
+    color: COLORS.mode.mar,
+    feed: Feed.MAR,
+    image: "mar",
+    label: "Melbourne Airport Rail",
   },
 ];

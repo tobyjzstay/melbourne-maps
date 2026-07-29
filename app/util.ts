@@ -1,4 +1,5 @@
 import { RouteId } from "@/generated/route-ids";
+import { Feed } from "@/types/feed";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { COLORS } from "./constants";
 import { routeColorOverride } from "./lib/route-colors";
@@ -133,7 +134,7 @@ export async function getMainShapes(): Promise<{
 // renders and behaves like any other mode. `feed` tags its stations for the mode.
 async function getFutureRailData(
   url: string,
-  feed: string,
+  feed: Feed,
 ): Promise<{
   routes: Route[];
   shapesMap: Map<string, Shape[]>;

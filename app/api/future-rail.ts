@@ -1,4 +1,5 @@
 import type { RouteId } from "@/generated/route-ids";
+import { Feed } from "@/types/feed";
 import { Route } from "@/types/gtfs";
 import { OsmNode, OsmWay } from "@/types/tramtracks";
 import { getRailNetwork } from "./osmrail";
@@ -16,7 +17,7 @@ import { getRailStations } from "./util";
 export const FUTURE_ROUTE_TYPE = 900;
 
 export type FutureRailConfig = {
-  feed: string; // mode key (matches MODES + the client feed tag)
+  feed: Feed; // mode key (matches MODES + the client feed tag)
   color: string; // route colour, "#" optional
   shortName: string; // icon text
   // A way's phase name (its own "route"), or null to exclude it. Called for every

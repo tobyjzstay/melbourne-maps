@@ -1,7 +1,7 @@
+import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
-import cache from "memory-cache";
 import { getTimestamp } from "../util";
 import { DB_PATH } from "./gtfs-data";
 
@@ -100,7 +100,10 @@ export async function getData(request: Request): Promise<Response> {
   const idCol = TABLE_ID_COLUMN[table];
   const idParam = idCol ? searchParams.get(idCol) : null;
   if (idParam != null) {
-    const ids = idParam.split(",").map((s) => s.trim()).filter(Boolean);
+    const ids = idParam
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     if (ids.length === 0) return gzipResponse(await gzip("[]"));
     const rows = getDb()
       .prepare(`SELECT json FROM ${table} WHERE ${idCol} IN (${ids.map(() => "?").join(",")})`)
@@ -420,7 +423,7 @@ type StopTimeRow = {
   route_id: string;
   th: string | null;
   service_id: string | null;
-  feed: string;
+  feed: string; // GTFS feed-folder id (disambiguates service_ids across feeds) — NOT a mode Feed
   direction_id: number | null;
   shape_id: string | null;
   route_type: number | null;

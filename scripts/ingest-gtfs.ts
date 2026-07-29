@@ -20,6 +20,7 @@
 import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
 import { DELETE_SEGMENTS, deleteFlaggedSegments, type LL } from "@/app/lib/shape-fixes";
+import { Feed } from "@/types/feed";
 import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
@@ -295,7 +296,7 @@ async function ingest(archivePath: string) {
       folderMode = folder === SKYBUS_FOLDER ? "skybus" : modalRouteType(routes);
       db.exec("BEGIN");
       for (const r of routes) {
-        r.feed = folderMode;
+        r.feed = folderMode as Feed; // folderMode is a route_type string or "skybus" — all valid Feed values
         insRoute.run(r.route_id, r.route_type, NULLABLE(r.route_short_name), JSON.stringify(r));
       }
       db.exec("COMMIT");
@@ -651,7 +652,8 @@ function classifyShapes(
   const patternOf = (shapeId: string, tripId: string): number => {
     // Reuse the non-bus stop lists already read for classification; query the rest
     // (buses) on demand — indexed by trip_id, so cheap even across every bus shape.
-    const stops = shapeStops[shapeId] ?? (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map((r) => r.stop_id ?? "");
+    const stops =
+      shapeStops[shapeId] ?? (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map((r) => r.stop_id ?? "");
     // Intern the ordered stop sequence. Ids are shared across routes, but the client
     // groups variants per route, so cross-route id reuse is harmless.
     const sig = stops.join(",");
@@ -687,7 +689,9 @@ function classifyShapes(
   // calendar), then summed / OR-ed across the shapes that share a pattern.
   const tripsByShape = new Map<string, number>();
   for (const row of db
-    .prepare(`SELECT shape_id, COUNT(*) AS c FROM trips WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`)
+    .prepare(
+      `SELECT shape_id, COUNT(*) AS c FROM trips WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`,
+    )
     .all() as Array<{ shape_id: string; c: number }>)
     tripsByShape.set(row.shape_id, row.c);
 
@@ -760,7 +764,8 @@ function correctShapes(db: DatabaseSync) {
     }
   }
   db.exec("COMMIT");
-  if (changed) log(`  deleted flagged segment(s) from ${changed} geometr${changed === 1 ? "y" : "ies"} (${removed} points)`);
+  if (changed)
+    log(`  deleted flagged segment(s) from ${changed} geometr${changed === 1 ? "y" : "ies"} (${removed} points)`);
 }
 
 async function main() {

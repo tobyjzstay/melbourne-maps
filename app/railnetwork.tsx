@@ -58,8 +58,8 @@ export function RailNetwork() {
             filter: serviceFilter(railNetwork),
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
-              "line-color": COLORS.track.rail,
-              "line-width": STROKE.railService,
+              "line-color": COLORS.track.service,
+              "line-width": STROKE.track.service,
             },
           },
           beforeId,
@@ -75,7 +75,7 @@ export function RailNetwork() {
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.track.rail,
-              "line-width": STROKE.rail,
+              "line-width": STROKE.track.rail,
             },
           },
           beforeId,

@@ -32,7 +32,7 @@ const MODE_COLOR_EXPR = [
 const STROKE_COLOR_EXPR = [
   "case",
   ["==", ["get", "rr"], true],
-  COLORS.railReplacement,
+  COLORS.alert.disruption,
   MODE_COLOR_EXPR,
 ] as unknown as maplibregl.ExpressionSpecification;
 
@@ -42,7 +42,7 @@ const isRailReplacementStop = (name: string | undefined): boolean => /rail repla
 
 // Mode stacking order (same source of truth as routes/markers): each mode's
 // index in MODES. Used to sort stop circles so higher-priority modes sit on top.
-const MODE_RANK = new Map(MODES.map((m, i) => [m.feed, i]));
+const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 
 export function Stops() {
   const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, activeFeeds, futureStopsByRoute } =
