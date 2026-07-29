@@ -593,15 +593,26 @@ function Maps() {
   // Feeds with at least one visible route — a mode is "on" iff a route of it shows.
   // Derived from hiddenIds (the single source of truth for selection), it drives
   // stop/vehicle visibility by mode so hiding a whole mode hides its stops too.
+  // Route_ids that actually appear in the filter (they have a shape). Shapeless
+  // routes can't be unchecked, so they must not keep a feed permanently "active" —
+  // otherwise unchecking every zone never empties activeFeeds and the fast paths
+  // (idle vehicle poll, no stops) never trigger.
+  const shapedRouteIds = React.useMemo(() => {
+    const s = new Set<string>();
+    if (shapeMetaMap) for (const m of shapeMetaMap.values()) if (m.route_id) s.add(m.route_id);
+    return s;
+  }, [shapeMetaMap]);
+
   const activeFeeds = React.useMemo(() => {
     const feeds = new Set<string>();
     if (routeMap) {
       for (const route of routeMap.values()) {
+        if (!shapedRouteIds.has(route.route_id)) continue; // only toggleable routes gate visibility
         if (!hiddenIds.has(route.route_id)) feeds.add(route.feed ?? String(route.route_type));
       }
     }
     return feeds;
-  }, [routeMap, hiddenIds]);
+  }, [routeMap, hiddenIds, shapedRouteIds]);
 
   const variantKinds = React.useMemo(() => {
     if (!shapeMetaMap) return new Map<string, VariantKind>();
@@ -819,10 +830,21 @@ function Maps() {
     tripShapeMapRef.current = tripShapeMap;
   }, [tripShapeMap]);
 
+  // Ref so the poll can early-out when nothing is visible without restarting the
+  // interval on every mode toggle.
+  const activeFeedsRef = React.useRef(activeFeeds);
+  React.useEffect(() => {
+    activeFeedsRef.current = activeFeeds;
+  }, [activeFeeds]);
+  const updateRef = React.useRef<(() => void) | null>(null);
+
   React.useEffect(() => {
     if (!routeMap || !shapesMap) return;
 
     const update = async () => {
+      // All modes/zones unchecked → nothing to show. Skip the fetch and the heavy
+      // per-vehicle resolution entirely (the Vehicles layer unmounts its markers).
+      if (activeFeedsRef.current.size === 0) return;
       try {
         const response = await fetch("/api/gtfs/vehiclepositions");
         const feed: transit_realtime.IFeedMessage = await response.json();
@@ -890,10 +912,20 @@ function Maps() {
       }
     };
 
+    updateRef.current = update;
     update();
     const interval = setInterval(update, UPDATE_INTERVAL);
     return () => clearInterval(interval);
   }, [routeMap, shapesMap]);
+
+  // Refresh immediately when zones go from all-off to something visible, so vehicles
+  // reappear at once rather than after the next poll tick.
+  const wasEmptyRef = React.useRef(activeFeeds.size === 0);
+  React.useEffect(() => {
+    const nowEmpty = activeFeeds.size === 0;
+    if (wasEmptyRef.current && !nowEmpty) updateRef.current?.();
+    wasEmptyRef.current = nowEmpty;
+  }, [activeFeeds]);
 
   const selectedContextValue = React.useMemo(
     () => ({ selected, setSelected }),
