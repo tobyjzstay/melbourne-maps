@@ -124,7 +124,16 @@ export async function resolveRunPattern(params: {
 }): Promise<RunPattern | null> {
   const { routeNumber, headsign, startDate, startTime, ptvRouteType = PTV_TRAM_ROUTE_TYPE } = params;
 
-  const route = (await getRoutesForMode(ptvRouteType)).find((r) => r.route_number === routeNumber);
+  // Trams/buses match on route_number ("19", "109"); V/Line lines have no number in
+  // the PTV feed, so their GTFS short_name (the line name, e.g. "Geelong") matches
+  // the PTV route_name instead. Try number first, then name (exact → prefix).
+  const routes = await getRoutesForMode(ptvRouteType);
+  const want = routeNumber.trim().toLowerCase();
+  const byName = (pred: (name: string) => boolean) => routes.find((r) => pred((r.route_name ?? "").trim().toLowerCase()));
+  const route =
+    routes.find((r) => r.route_number === routeNumber) ??
+    byName((n) => n === want) ??
+    byName((n) => n.startsWith(want));
   if (!route) return null;
 
   const directions = await getDirections(route.route_id);

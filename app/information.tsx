@@ -56,6 +56,10 @@ function useRunPattern(
   tripId: string | null | undefined,
   startDate: string | null | undefined,
   vehicleId: string | null | undefined,
+  // Fallback bridge keys for live trips absent from the static feed (V/Line): the
+  // route_id and run start time straight from the realtime feed.
+  routeId?: string | null,
+  startTime?: string | null,
 ) {
   const [pattern, setPattern] = React.useState<RunPattern | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -83,6 +87,8 @@ function useRunPattern(
       }
       try {
         const q = new URLSearchParams({ trip_id: tid, date });
+        if (routeId) q.set("route_id", routeId);
+        if (startTime) q.set("start_time", startTime);
         const res = await fetch(`/api/ptv/run?${q}`);
         const data = await res.json();
         if (!cancelled) setPattern(data.pattern ?? null);
@@ -100,7 +106,7 @@ function useRunPattern(
       clearInterval(id);
     };
     // vehicleId changes when a different tram is picked (same route/time reuse).
-  }, [tripId, startDate, vehicleId]);
+  }, [tripId, startDate, vehicleId, routeId, startTime]);
 
   return { pattern, loading };
 }
@@ -479,6 +485,28 @@ export function Information({ selected }: { selected: Selected }) {
   const route = routeId ? routeMap?.get(routeId) : undefined;
   const { route_long_name, route_type } = route || {};
 
+  // route_id → a representative static trip (the most-served "main" pattern). V/Line
+  // (regional) live trip_ids reference a service period absent from the static feed,
+  // so getStopTimesForTrip on the live id returns nothing; fall back to this so the
+  // stop timeline still populates from the route's stopping pattern.
+  const routeRepTrip = React.useMemo(() => {
+    const best = new Map<string, { trip: string; score: number }>();
+    if (shapeMetaMap)
+      for (const m of shapeMetaMap.values()) {
+        if (!m.route_id || !m.trip_id) continue;
+        const score = (m.kind === "main" ? 1e6 : 0) + (m.trips ?? 0);
+        const cur = best.get(m.route_id);
+        if (!cur || score > cur.score) best.set(m.route_id, { trip: m.trip_id, score });
+      }
+    const out = new Map<string, string>();
+    for (const [rid, v] of best) out.set(rid, v.trip);
+    return out;
+  }, [shapeMetaMap]);
+
+  // The trip whose static stop_times drive the timeline: an explicit selection, the
+  // live trip when it resolves (metro/tram), else the route's representative trip.
+  const gtfsTripId = trip?.trip_id ?? (vehicleMeta ? tripId : routeId ? routeRepTrip.get(routeId) : undefined);
+
   const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   const shapeId = trip?.shape_id ?? vehicleShapeId;
   // Variant rollups (shared by every shape of the pattern): trip count + the days
@@ -487,13 +515,6 @@ export function Information({ selected }: { selected: Selected }) {
   const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
   const variantTrips = !vehicle && selectedMeta?.trips;
   const variantDays = formatDays(selectedMeta?.days ?? 0);
-  const trip_headsign = trip?.trip_headsign ?? vehicleMeta?.headsign;
-  // A bare stop selection (no trip/vehicle) shows the stop's name as the title.
-  const isStopOnly = !!stop && !trip && !vehicle;
-  const headerTitle = trip_headsign ?? (isStopOnly ? stop.stop_name : undefined);
-  const headerSubtitle = route_long_name;
-  const iconSuffix = shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "";
-
   const { position, timestamp } = vehicle || {};
   const { startDate, startTime } = vehicle?.trip || {};
 
@@ -507,6 +528,19 @@ export function Information({ selected }: { selected: Selected }) {
   const labelName = name && label ? `${name} (${label})` : label;
   const ids = _ids?.map((id) => id.id).join(", ") || vehicle?.vehicle?.id;
   const units = _ids?.map((id) => id.unit).join(", ");
+
+  // Live run pattern (needs trip_id + service date). Resolved before the header so a
+  // V/Line run's destination can supply the headsign when the live trip isn't static.
+  const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null, routeId, startTime);
+
+  // Header: destination (headsign) + route name. Regional live trips carry no static
+  // headsign, so fall back to the resolved PTV run's destination.
+  const trip_headsign =
+    trip?.trip_headsign ?? vehicleMeta?.headsign ?? pattern?.destination?.replace(/\s+Railway Station$/i, "");
+  const isStopOnly = !!stop && !trip && !vehicle;
+  const headerTitle = trip_headsign ?? (isStopOnly ? stop.stop_name : undefined);
+  const headerSubtitle = route_long_name;
+  const iconSuffix = shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "";
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -546,13 +580,13 @@ export function Information({ selected }: { selected: Selected }) {
   const [gtfsData, setGtfsData] = React.useState<StopTime[] | null>(null);
   const [gtfsLoading, setGtfsLoading] = React.useState(false);
   React.useEffect(() => {
-    if (!tripId) {
+    if (!gtfsTripId) {
       setGtfsData(null);
       return;
     }
     let cancelled = false;
     setGtfsLoading(true);
-    getStopTimesForTrip(tripId)
+    getStopTimesForTrip(gtfsTripId)
       .then((d) => {
         if (!cancelled) {
           setGtfsData(d);
@@ -568,10 +602,7 @@ export function Information({ selected }: { selected: Selected }) {
     return () => {
       cancelled = true;
     };
-  }, [tripId]);
-
-  // Live run pattern — needs a trip_id and service date from a live vehicle.
-  const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null);
+  }, [gtfsTripId]);
 
   // PTV stops sorted by departure sequence, used for the estimated-time overlay.
   const ptvSorted = React.useMemo(() => [...(pattern?.stops ?? [])].sort((a, b) => a.sequence - b.sequence), [pattern]);

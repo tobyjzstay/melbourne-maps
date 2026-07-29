@@ -1,4 +1,4 @@
-import { getGtfsTripContext } from "@/app/api/util";
+import { getGtfsTripContext, getRouteRunContext } from "@/app/api/util";
 import { getTimestamp } from "@/app/util";
 import { RunPattern } from "@/types/runpattern";
 import cache from "memory-cache";
@@ -18,6 +18,10 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const tripId = url.searchParams.get("trip_id");
   const date = url.searchParams.get("date"); // YYYYMMDD service date from GTFS-R
+  // Fallback context for live trips absent from the static feed (V/Line regional):
+  // the realtime feed's route_id + run start time are enough to bridge to PTV.
+  const routeId = url.searchParams.get("route_id");
+  const startTime = url.searchParams.get("start_time");
 
   if (!tripId || !date) {
     return json(JSON.stringify({ error: "trip_id and date are required" }), 400);
@@ -31,7 +35,8 @@ export async function GET(request: Request) {
   if (cached) return json(cached);
 
   try {
-    const ctx = await getGtfsTripContext(tripId);
+    const ctx =
+      (await getGtfsTripContext(tripId)) ?? (routeId && startTime ? getRouteRunContext(routeId, startTime) : null);
     if (!ctx) return json(JSON.stringify({ pattern: null }));
 
     const pattern: RunPattern | null = await resolveRunPattern({

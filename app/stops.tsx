@@ -50,14 +50,40 @@ export function Stops() {
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 
+  // route_id → a representative trip_id (prefer the "main" shape), so a vehicle we
+  // can't resolve to a specific static trip can still fall back to its route's
+  // stopping pattern.
+  const routeRepTrip = React.useMemo(() => {
+    const best = new Map<string, { trip: string; score: number }>();
+    if (shapeMetaMap)
+      for (const meta of shapeMetaMap.values()) {
+        if (!meta.route_id || !meta.trip_id) continue;
+        // Prefer a "main" shape, then the most-served pattern (pat_trips) — avoids
+        // picking a sparse short-working as the route's representative.
+        const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+        const cur = best.get(meta.route_id);
+        if (!cur || score > cur.score) best.set(meta.route_id, { trip: meta.trip_id, score });
+      }
+    const m = new Map<string, string>();
+    for (const [rid, v] of best) m.set(rid, v.trip);
+    return m;
+  }, [shapeMetaMap]);
+
   // When a vehicle is selected without an explicit trip, resolve the shape/route
   // via tripShapeMap → shapeMetaMap so stops highlight correctly.
   const vehicleTripId = !trip ? vehicle?.trip?.tripId : undefined;
   const vehicleShapeId = vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined;
   const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
 
-  const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id;
-  const resolvedTripId = trip?.trip_id ?? vehicleMeta?.trip_id;
+  // V/Line (regional) live trip_ids reference a service period absent from the static
+  // feed, so they never resolve to a static trip/shape. The feed still carries a real
+  // route_id for rail, so fall back to it and to that route's representative trip.
+  const feedRouteId = vehicle?.trip?.routeId ?? undefined;
+  const knownFeedRoute = feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined;
+
+  const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id ?? knownFeedRoute;
+  const resolvedTripId =
+    trip?.trip_id ?? vehicleMeta?.trip_id ?? (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
 
   // Future lines (SRL, MAR) have no GTFS stop_times; their served stations come
   // from the curated per-phase list instead of a stop-times fetch.

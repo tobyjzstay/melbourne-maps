@@ -528,3 +528,20 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   if (!startTime) return null;
   return { routeNumber, headsign: trip.headsign ?? "", startTime, routeType: route?.route_type ?? 3 };
 }
+
+// Fallback PTV-run context from a route_id + run start time, for live trips absent
+// from the static feed (V/Line regional). The realtime feed supplies both, so we
+// only need the route's number/type here; headsign is optional (resolveRunPattern
+// scans all directions and matches on the origin departure time when it's blank).
+export function getRouteRunContext(
+  routeId: string,
+  startTime: string,
+  headsign = "",
+): { routeNumber: string; headsign: string; startTime: string; routeType: number } | null {
+  const route = getDb().prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?").get(routeId) as
+    | { route_type: number | null; short_name: string | null }
+    | undefined;
+  const routeNumber = route?.short_name ? String(route.short_name) : "";
+  if (!routeNumber || !startTime) return null;
+  return { routeNumber, headsign, startTime, routeType: route?.route_type ?? 3 };
+}
