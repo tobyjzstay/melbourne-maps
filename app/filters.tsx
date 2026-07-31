@@ -1,6 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import { Car, ChevronRight, IdCard, ListCollapse, Route as RouteIcon, Shapes, TrainTrack } from "lucide-react";
+import { Car, ChevronRight, IdCard, ListCollapse, Moon, Route as RouteIcon, Shapes, TrainTrack } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
@@ -424,6 +424,8 @@ export function Filters() {
     setShowVehicleLabel,
     showVehicleType,
     setShowVehicleType,
+    nightMode,
+    setNightMode,
   } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
@@ -639,6 +641,15 @@ export function Filters() {
               className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleType ? "" : "opacity-50"}`}
             >
               <Car className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setNightMode((v) => !v)}
+              aria-pressed={nightMode}
+              title={`${nightMode ? "Hide" : "Show"} Night Network`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${nightMode ? "" : "opacity-50"}`}
+            >
+              <Moon className="size-4" />
             </button>
           </div>
         </div>

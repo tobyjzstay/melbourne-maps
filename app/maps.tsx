@@ -1,6 +1,7 @@
 // @refresh reset
 "use client";
 
+import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
@@ -82,6 +83,9 @@ export const MapContext = React.createContext<{
   // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
+  // Night Network view: show only night routes, all drawn in the night colour.
+  nightMode: boolean;
+  setNightMode: React.Dispatch<React.SetStateAction<boolean>>;
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
   // visibility by mode.
   activeFeeds: Set<string>;
@@ -405,6 +409,7 @@ function Maps() {
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(
     () => new Set([String(RouteType.Bus), String(RouteType.RegionalBus)]),
   );
+  const [nightMode, setNightMode] = React.useState(false);
 
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
@@ -646,18 +651,24 @@ function Maps() {
       "all",
       ["==", ["get", "is_main"], true],
       ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
-    ] as FilterExpr;
+      // Night Network view: keep only routes that run all-night services.
+      ...(nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : []),
+    ] as unknown as FilterExpr;
     map.setFilter("routes-line", filter);
     if (map.getLayer("routes-terminus")) map.setFilter("routes-terminus", filter);
 
     const networked = [...networkModes];
-    const colorExpr = (networked.length > 0
-      ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
-      : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
+    // Night view overrides everything with the single night colour; otherwise the
+    // service-network single-colour override, else each route's own colour.
+    const colorExpr = (nightMode
+      ? COLORS.night
+      : networked.length > 0
+        ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
+        : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
     // Ticks share the lines' colour (incl. the service-network single-colour override).
     if (map.getLayer("routes-terminus")) map.setPaintProperty("routes-terminus", "icon-color", colorExpr);
-  }, [map, hiddenIds, networkModes]);
+  }, [map, hiddenIds, networkModes, nightMode]);
 
   // Keep the selected-route highlight in sync with the current selection.
   React.useEffect(() => {
@@ -963,6 +974,8 @@ function Maps() {
       variantKinds,
       networkModes,
       setNetworkModes,
+      nightMode,
+      setNightMode,
       activeFeeds,
     }),
     // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
@@ -986,6 +999,7 @@ function Maps() {
       liveShapeIds,
       variantKinds,
       networkModes,
+      nightMode,
       activeFeeds,
     ],
   );

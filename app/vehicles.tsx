@@ -1,3 +1,4 @@
+import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { Route, Shape } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
@@ -105,7 +106,7 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, activeFeeds } = React.useContext(MapContext);
+  const { networkModes, activeFeeds, nightMode } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Nothing visible (all modes/zones unchecked) → render no markers at all. This
@@ -123,6 +124,8 @@ export const Vehicles = React.memo(function Vehicles({
         // moment later; the rest are live trips absent from the static GTFS.
         const route = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
         if (!route) return null;
+        // Night Network view: only vehicles on night routes, and drawn night-colour.
+        if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
         const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
@@ -139,7 +142,7 @@ export const Vehicles = React.memo(function Vehicles({
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked).
         if (!activeFeeds.has(routeFeed)) return null;
-        const networkColor = networkModes.has(routeFeed) ? MODE_COLORS.get(routeFeed) : undefined;
+        const networkColor = nightMode ? COLORS.night : networkModes.has(routeFeed) ? MODE_COLORS.get(routeFeed) : undefined;
         return (
           <Marker
             key={vehicleId}

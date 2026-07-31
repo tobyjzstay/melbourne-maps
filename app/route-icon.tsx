@@ -1,3 +1,4 @@
+import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { Route, RouteType } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { getFleet } from "./lib/fleet";
@@ -7,45 +8,6 @@ type IconSize = "sm" | "md" | "lg";
 
 const BOX = { width: 35, height: 19 } as const;
 const DEFAULT_SIZE: IconSize = "md";
-const TRAM_NIGHT_ROUTES = ["19", "67", "75", "86", "96", "109"];
-const BUS_NIGHT_ROUTES = [
-  "150",
-  "180",
-  "207",
-  "250",
-  "357",
-  "386",
-  "406",
-  "410",
-  "420",
-  "490",
-  "630",
-  "670",
-  "693",
-  "703",
-  "703",
-  "788",
-  "833",
-  "900",
-  "900",
-  "901",
-  "905",
-  "907",
-  "908",
-  "941",
-  "943",
-  "947",
-  "949",
-  "951",
-  "953",
-  "959",
-  "965",
-  "967",
-  "978",
-  "979",
-  "981",
-  "982",
-];
 const ROUTE_ID_PREFIX = "aus:vic:vic-";
 const SIZES = {
   sm: 0.8,
@@ -132,15 +94,10 @@ export function Icon({
 }
 
 function isNightRoute(route: Route): boolean {
-  const { route_short_name = "", route_type } = route;
-  switch (route_type) {
-    case RouteType.Tram:
-      return TRAM_NIGHT_ROUTES.includes(route_short_name);
-    case RouteType.Bus:
-      return BUS_NIGHT_ROUTES.includes(route_short_name);
-    default:
-      return false;
-  }
+  // Only trams and buses carry the night-route icon — the official Night Network
+  // branding is applied to those modes only.
+  if (route.route_type !== RouteType.Tram && route.route_type !== RouteType.Bus) return false;
+  return NIGHT_ROUTE_IDS.has(route.route_id);
 }
 
 export function getRouteCode(route: Route): typeof route.route_short_name {
