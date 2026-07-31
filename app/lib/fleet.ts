@@ -43,7 +43,7 @@ function getTramFleet(vehicleId: string): Fleet | null {
   if (n >= 3501 && n <= 3538) return { label: "D1", image: "d1", accessible: true, airConditioned: true };
   if (n >= 5001 && n <= 5021) return { label: "D2", image: "d2", accessible: true, airConditioned: true };
   if (n >= 6001 && n <= 6050) {
-    if ([6018, 6019, 6023, 6029, 6030, 6043].includes(n))
+    if ([6018, 6019, 6020, 6023, 6029, 6030, 6043].includes(n))
       return { label: "E1.5", name: "E1", image: "e", accessible: true, airConditioned: true };
     return { label: "E1", image: "e", accessible: true, airConditioned: true };
   }
@@ -51,7 +51,7 @@ function getTramFleet(vehicleId: string): Fleet | null {
     if ([6059].includes(n)) return { label: "E1.5", name: "E2", image: "e", accessible: true, airConditioned: true };
     return { label: "E2", image: "e", accessible: true, airConditioned: true };
   }
-  if (n >= 7001 && n <= 7100) return { label: "G", accessible: true, airConditioned: true };
+  if (n >= 7001 && n <= 7100) return { label: "G1", image: "g1", accessible: true, airConditioned: true };
 
   return null;
 }
