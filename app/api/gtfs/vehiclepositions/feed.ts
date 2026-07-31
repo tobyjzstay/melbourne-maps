@@ -1,3 +1,4 @@
+import { bearing as computeBearing, haversine } from "@/app/lib/geo";
 import { getTimestamp } from "@/app/util";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
@@ -9,6 +10,10 @@ import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 const CACHE_MS = 5000;
 const FORGET_MS = 15 * 60_000;
 const POLL_MS = Number(process.env.PTV_GTFSR_POLL_MS) || CACHE_MS;
+
+// Minimum travel between polls (metres) before we trust the displacement as a real
+// heading rather than GPS jitter. Below this we keep the vehicle's last heading.
+const MIN_MOVE_METERS = 10;
 
 const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
   entity: [],
@@ -145,8 +150,62 @@ export function startPolling(): void {
   tick();
 }
 
+/**
+ * Fill in `position.bearing` for fresh entities that arrive without one, derived
+ * from the displacement since the vehicle's last known position. An upstream
+ * bearing is always kept (0 is a valid due-north value, not "unset"). When the
+ * vehicle has barely moved we carry forward its previous heading instead of
+ * snapping to a jittery one.
+ */
+/**
+ * Whether the feed actually carries a bearing for this position.
+ *
+ * `FeedMessage.decode` returns protobuf.js Message instances where an unset
+ * proto3 scalar reads as its default (0) via the prototype — so a plain
+ * `bearing != null` check treats "no heading" as due-north. Only a bearing that
+ * is an *own* property was genuinely present on the wire.
+ */
+function providedBearing(pos: transit_realtime.IPosition): number | null {
+  if (!Object.prototype.hasOwnProperty.call(pos, "bearing")) return null;
+  return pos.bearing ?? null;
+}
+
+function deriveBearings(
+  fresh: transit_realtime.IFeedEntity[],
+  prevById: Map<string, transit_realtime.IFeedEntity>,
+): void {
+  for (const entity of fresh) {
+    const pos = entity.vehicle?.position;
+    if (!pos || providedBearing(pos) != null) continue;
+    const { latitude: lat, longitude: lon } = pos;
+    if (lat == null || lon == null || (lat === 0 && lon === 0)) continue;
+
+    const vehicleId = entity.vehicle ? getVehicleId(entity.vehicle) : "";
+    const prevPos = vehicleId ? prevById.get(vehicleId)?.vehicle?.position : undefined;
+    if (!prevPos || prevPos.latitude == null || prevPos.longitude == null) continue;
+
+    const moved = haversine(prevPos.latitude, prevPos.longitude, lat, lon);
+    if (moved >= MIN_MOVE_METERS) {
+      const deg = computeBearing({ lat: prevPos.latitude, lon: prevPos.longitude }, { lat, lon });
+      pos.bearing = ((deg % 360) + 360) % 360;
+    } else {
+      // ~Stationary: keep the last derived heading rather than snapping to jitter.
+      const prev = providedBearing(prevPos);
+      if (prev != null) pos.bearing = prev;
+    }
+  }
+}
+
 function merge(feedMessage: transit_realtime.IFeedMessage): transit_realtime.IFeedMessage {
   const nowSec = Math.floor(Date.now() / 1000);
+
+  const prevById = new Map<string, transit_realtime.IFeedEntity>();
+  for (const entity of lastMerged?.entity ?? []) {
+    const { vehicle } = entity;
+    const vehicleId = vehicle ? getVehicleId(vehicle) : "";
+    if (vehicleId) prevById.set(vehicleId, entity);
+  }
+  deriveBearings(feedMessage.entity ?? [], prevById);
 
   const byVehicleId = new Map<string, transit_realtime.IFeedEntity>();
   for (const entity of [...(lastMerged?.entity ?? []), ...(feedMessage.entity ?? [])]) {
