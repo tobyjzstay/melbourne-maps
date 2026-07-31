@@ -1,5 +1,5 @@
-import { bearing, haversine, headingDiff } from "@/app/lib/geo";
-import { LatLng, OsmNode, RouteResult, TramTracks } from "@/types/tramtracks";
+import { bearing, bearingDiff, haversine, Point } from "@/app/lib/geo";
+import { OsmNode, RouteResult, TramTracks } from "@/types/tramtracks";
 import { getTramTracks } from "./osmtracks";
 
 // Beyond this turn deviation (degrees from straight-through) a move counts as a
@@ -40,7 +40,7 @@ async function getGraph(): Promise<Graph> {
         const a = tracks.nodes.get(way.nodes[i]);
         const b = tracks.nodes.get(way.nodes[i + 1]);
         if (!a || !b) continue;
-        const len = haversine(a.lat, a.lon, b.lat, b.lon);
+        const len = haversine(a.point, b.point);
         if (way.forward) add(a.id, b.id, len, mps, way.id);
         if (way.backward) add(b.id, a.id, len, mps, way.id);
       }
@@ -60,20 +60,15 @@ async function getGraph(): Promise<Graph> {
 // even when the click is well off the network.
 const SNAP_RADIUS_M = 40;
 
-export async function findRoute(from: LatLng, to: LatLng): Promise<RouteResult> {
+export async function findRoute(from: Point, to: Point): Promise<RouteResult> {
   const graph = await getGraph();
   const startNodes = nodesNear(graph.tracks, from, SNAP_RADIUS_M);
   const endNodes = nodesNear(graph.tracks, to, SNAP_RADIUS_M);
-  if (!startNodes.length || !endNodes.length)
-    return { found: false, path: [], distance_m: 0, duration_s: 0 };
+  if (!startNodes.length || !endNodes.length) return { found: false, path: [], distance_m: 0, duration_s: 0 };
   return dijkstra(graph, startNodes, new Set(endNodes));
 }
 
-function dijkstra(
-  graph: Graph,
-  startNodes: number[],
-  endSet: Set<number>,
-): RouteResult {
+function dijkstra(graph: Graph, startNodes: number[], endSet: Set<number>): RouteResult {
   const { adj, tracks } = graph;
   const coord = (id: number) => tracks.nodes.get(id)!;
 
@@ -82,7 +77,7 @@ function dijkstra(
     const n = coord(trivial);
     return {
       found: true,
-      path: [{ lat: n.lat, lng: n.lon }],
+      path: [n.point],
       distance_m: 0,
       duration_s: 0,
     };
@@ -117,15 +112,14 @@ function dijkstra(
       break;
     }
 
-    const headingIn = bearing(coord(u), coord(v));
+    const headingIn = bearing(coord(u).point, coord(v).point);
     const vIsSwitch = tracks.nodes.get(v)?.isSwitch ?? false;
     for (const e of adj.get(v) ?? []) {
       if (e.to === u) continue; // straight back down the same segment
-      const deviation = headingDiff(headingIn, bearing(coord(v), coord(e.to)));
+      const deviation = bearingDiff(headingIn, bearing(coord(v).point, coord(e.to).point));
       // A track-change (different way) is only physical at a switch, or when the
       // ways are near-collinear (one track split across several OSM ways).
-      if (e.way !== wayIn && !vIsSwitch && deviation > STRAIGHT_THRESHOLD_DEG)
-        continue;
+      if (e.way !== wayIn && !vIsSwitch && deviation > STRAIGHT_THRESHOLD_DEG) continue;
       const penalty = deviation > REVERSAL_THRESHOLD_DEG ? REVERSAL_PENALTY_M : 0;
       const nk = `${v}:${e.to}:${e.way}`;
       const nc = cost + e.len + penalty;
@@ -147,18 +141,16 @@ function dijkstra(
   const nodeIds = [Number(keys[0].split(":")[0])];
   for (const k of keys) nodeIds.push(Number(k.split(":")[1]));
 
-  const path: LatLng[] = [];
+  const path: Point[] = [];
   let distance = 0;
   let duration = 0;
   for (let i = 0; i < nodeIds.length; i++) {
     const n = coord(nodeIds[i]);
-    path.push({ lat: n.lat, lng: n.lon });
+    path.push(n.point);
     if (i > 0) {
       const prevId = nodeIds[i - 1];
       const edge = adj.get(prevId)?.find((e) => e.to === nodeIds[i]);
-      const segLen = edge
-        ? edge.len
-        : haversine(coord(prevId).lat, coord(prevId).lon, n.lat, n.lon);
+      const segLen = edge ? edge.len : haversine(coord(prevId).point, n.point);
       distance += segLen;
       duration += segLen / (edge?.mps ?? (DEFAULT_SPEED_KMH * 1000) / 3600);
     }
@@ -172,12 +164,12 @@ function dijkstra(
   };
 }
 
-function nodesNear(tracks: TramTracks, point: LatLng, radius: number): number[] {
+function nodesNear(tracks: TramTracks, point: Point, radius: number): number[] {
   // 1. nearest node to the click
   let nearest: OsmNode | null = null;
   let nearestD = Infinity;
   tracks.nodes.forEach((node) => {
-    const d = haversine(point.lat, point.lng, node.lat, node.lon);
+    const d = haversine(point, node.point);
     if (d < nearestD) {
       nearestD = d;
       nearest = node;
@@ -188,8 +180,7 @@ function nodesNear(tracks: TramTracks, point: LatLng, radius: number): number[] 
   const anchor: OsmNode = nearest;
   const cluster: number[] = [];
   tracks.nodes.forEach((node) => {
-    if (haversine(anchor.lat, anchor.lon, node.lat, node.lon) <= radius)
-      cluster.push(node.id);
+    if (haversine(anchor.point, node.point) <= radius) cluster.push(node.id);
   });
   return cluster;
 }

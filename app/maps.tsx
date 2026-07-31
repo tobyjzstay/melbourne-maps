@@ -96,7 +96,7 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 // Mode (feed) → single overlay colour, for the "service network" view. Keyed by
 // string (not Feed) — lookups come from runtime feed tags (route.feed, route_type
 // strings) whose values are feeds but whose static type is string.
-const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.networkColor ?? m.color]));
+const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
 
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
 // first (trams on top … through to interstate), matching the marker/stop order,
@@ -466,18 +466,21 @@ function Maps() {
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
       );
-      // Selected route is drawn above regular lines.
+      // Selected route highlight, drawn above regular lines. It has its own source
+      // (not "routes") so it can draw *any* selected shape — including the variant
+      // shapes vehicles run on, which have no shape metadata and so never become
+      // features in the routes source. Populated on selection.
+      m.addSource("selected-route", { type: "geojson", data: EMPTY_GEOJSON });
       m.addLayer(
         {
           id: "selected-route",
           type: "line",
-          source: "routes",
+          source: "selected-route",
           layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": ["get", "color"],
             "line-width": STROKE.selected,
           },
-          filter: ["==", ["get", "shape_id"], ""],
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
@@ -663,23 +666,17 @@ function Maps() {
     const colorExpr = (nightMode
       ? COLORS.night
       : networked.length > 0
-        ? ["match", ["get", "feed"], ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]), ["get", "color"]]
+        ? [
+            "match",
+            ["get", "feed"],
+            ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]),
+            ["get", "color"],
+          ]
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
     // Ticks share the lines' colour (incl. the service-network single-colour override).
     if (map.getLayer("routes-terminus")) map.setPaintProperty("routes-terminus", "icon-color", colorExpr);
   }, [map, hiddenIds, networkModes, nightMode]);
-
-  // Keep the selected-route highlight in sync with the current selection.
-  React.useEffect(() => {
-    if (!map || !map.getLayer("selected-route")) return;
-    // A selected vehicle carries no trip object — resolve its shape via the
-    // vehicle's trip_id (same path as the on-demand shape fetch below), or the
-    // highlight would only ever appear for route-line clicks, never vehicles.
-    const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ?? "";
-    map.setFilter("selected-route", ["==", ["get", "shape_id"], shapeId] as FilterExpr);
-  }, [map, selected, tripShapeMap]);
 
   // Refs so click handlers always see the latest data without re-registering.
   const shapeMetaMapRef = React.useRef(shapeMetaMap);
@@ -732,6 +729,67 @@ function Maps() {
     for (const [id, shapes] of liveShapeGeom) if (!merged.has(id)) merged.set(id, shapes);
     return merged;
   }, [shapesMap, liveShapeGeom]);
+
+  // route_id → its main shape_ids, for highlighting a selected vehicle whose exact
+  // shape can't be resolved (trams/trains have live trip_ids absent from the static
+  // GTFS, so their trip→shape lookup fails — fall back to the route's line).
+  const mainShapesByRoute = React.useMemo(() => {
+    const byRoute = new Map<string, string[]>();
+    if (shapeMetaMap) {
+      for (const [shapeId, meta] of shapeMetaMap) {
+        if (meta.kind !== "main" || !meta.route_id) continue;
+        const list = byRoute.get(meta.route_id) ?? [];
+        list.push(shapeId);
+        byRoute.set(meta.route_id, list);
+      }
+    }
+    return byRoute;
+  }, [shapeMetaMap]);
+
+  // Draw the selected-route highlight for the current selection. A selected vehicle
+  // carries no trip object, so resolve its route/shape from the vehicle's trip. The
+  // geometry lives in `vehicleShapesMap` (main shapes + live variants), which the
+  // routes source can't render because variant shapes have no metadata.
+  React.useEffect(() => {
+    const source = map?.getSource("selected-route") as maplibregl.GeoJSONSource | undefined;
+    if (!source) return;
+    const clear = () => {
+      source.setData(EMPTY_GEOJSON);
+    };
+
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const feedRouteId = selected.vehicle?.trip?.routeId ?? undefined;
+    // Exact shape when known (route clicks; buses, whose trip_ids are in the GTFS).
+    const directShape = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+    // route_id: from the clicked trip, the exact shape's metadata, or the feed's
+    // trip.routeId (a real route_id for trams/trains; a number for buses — only
+    // trusted when it's a known route_id).
+    const routeId =
+      selected.trip?.route_id ??
+      (directShape ? shapeMetaMap?.get(directShape)?.route_id : undefined) ??
+      (feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined);
+
+    // Shape(s) to draw: the exact shape if resolved, else the route's main line(s).
+    const shapeIds = directShape ? [directShape] : routeId ? (mainShapesByRoute.get(routeId) ?? []) : [];
+
+    const route = routeId ? routeMap?.get(routeId) : undefined;
+    const color = route ? getRouteColors(route).polylineColor : COLORS.unknownRoute;
+
+    const features = [];
+    for (const sid of shapeIds) {
+      const shapes = vehicleShapesMap?.get(sid);
+      if (!shapes) continue;
+      const coordinates = lineCoords(shapes);
+      if (coordinates.length < 2) continue;
+      features.push({ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates } });
+    }
+
+    if (features.length === 0) {
+      clear();
+      return;
+    }
+    source.setData({ type: "FeatureCollection", features } as Parameters<typeof source.setData>[0]);
+  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap, mainShapesByRoute]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand
   // and fit the map to it once it arrives. If the selected vehicle's trip_id is

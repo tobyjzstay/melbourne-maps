@@ -5,28 +5,28 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, FIT_PADDING, VEHICLES } from "./constants";
-import { bearingAlongShape, Cardinal, toCardinal } from "./lib/geo";
+import { Bearing, bearingAlongShape, Cardinal, Point, toCardinal } from "./lib/geo";
 import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
 import { getRouteColors, getZIndex, routeZOrder, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
 
-const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.networkColor ?? m.color]));
+const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 // feed → mode pictogram name (the same roundels the filter mode headers use).
 const MODE_IMAGES: Map<string, string | undefined> = new Map(MODES.map((m) => [m.feed, m.image]));
 
 // Sorted {lat,lon} path per shape geometry, cached so headings for hundreds of
 // live vehicles don't re-sort and re-allocate the full polyline every render.
 // Keyed by the Shape[] reference (stable per shape in the shape maps).
-const pathCache = new WeakMap<Shape[], { lat: number; lon: number }[]>();
-function preparePath(shapes: Shape[]): { lat: number; lon: number }[] {
+const pathCache = new WeakMap<Shape[], Point[]>();
+function preparePath(shapes: Shape[]): Point[] {
   let path = pathCache.get(shapes);
   if (!path) {
     path = shapes
       .slice()
       .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-      .map((s) => ({ lat: s.shape_pt_lat, lon: s.shape_pt_lon }));
+      .map((s) => ({ latitude: s.shape_pt_lat, longitude: s.shape_pt_lon }));
     pathCache.set(shapes, path);
   }
   return path;
@@ -55,7 +55,7 @@ function resolveHeading(
   const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
   const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
   if (!shapes || shapes.length < 2) return null;
-  return bearingAlongShape({ lat: pos.latitude, lon: pos.longitude }, preparePath(shapes));
+  return bearingAlongShape(pos, preparePath(shapes));
 }
 
 function resolveRoute(
@@ -132,7 +132,13 @@ export const Vehicles = React.memo(function Vehicles({
         const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
         let heading: number | null;
-        if (cached && cached.shapeId === shapeId && cached.lat === lat && cached.lon === lon && cached.bearing === bearing) {
+        if (
+          cached &&
+          cached.shapeId === shapeId &&
+          cached.lat === lat &&
+          cached.lon === lon &&
+          cached.bearing === bearing
+        ) {
           heading = cached.heading;
         } else {
           heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
@@ -142,7 +148,11 @@ export const Vehicles = React.memo(function Vehicles({
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked).
         if (!activeFeeds.has(routeFeed)) return null;
-        const networkColor = nightMode ? COLORS.night : networkModes.has(routeFeed) ? MODE_COLORS.get(routeFeed) : undefined;
+        const networkColor = nightMode
+          ? COLORS.night
+          : networkModes.has(routeFeed)
+            ? MODE_COLORS.get(routeFeed)
+            : undefined;
         return (
           <Marker
             key={vehicleId}
@@ -231,7 +241,14 @@ function Marker({
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} showVehicleId={showVehicleId} showVehicleLabel={showVehicleLabel} />,
+        <Icon
+          route={route}
+          size="md"
+          suffix={suffix}
+          vehicle={vehicle.vehicle}
+          showVehicleId={showVehicleId}
+          showVehicleLabel={showVehicleLabel}
+        />,
       );
       markerContent.style.cursor = "pointer";
       if (route_long_name) markerContent.title = route_long_name;
@@ -241,7 +258,14 @@ function Marker({
       // Suffix resolved after initial render, or display toggle changed — rebuild inner HTML.
       // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon route={route} size="md" suffix={suffix} vehicle={vehicle.vehicle} showVehicleId={showVehicleId} showVehicleLabel={showVehicleLabel} />,
+        <Icon
+          route={route}
+          size="md"
+          suffix={suffix}
+          vehicle={vehicle.vehicle}
+          showVehicleId={showVehicleId}
+          showVehicleLabel={showVehicleLabel}
+        />,
       );
       renderedSuffixRef.current = suffix;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
@@ -396,7 +420,7 @@ function renderVehicleType(markerContent: HTMLElement, src: string | null) {
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────
 
-const ARROW_ROTATION: Record<Cardinal, number> = { N: 0, E: 90, S: 180, W: 270 };
+const ARROW_ROTATION: Record<Cardinal, number> = { North: 0, East: 90, South: 180, West: 270 };
 const MARKER_BOX = iconBox();
 // Bearing arrow: a right-isosceles triangle whose right angle points in the travel
 // direction and whose hypotenuse (the base) sits on the marker edge. A right-
@@ -439,33 +463,33 @@ const arrowSvg = (color: string) => {
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   const { width, height } = MARKER_BOX;
   switch (cardinal) {
-    case "N":
+    case Bearing.North:
       return { x: width / 2, y: 0 };
-    case "S":
+    case Bearing.South:
       return { x: width / 2, y: height };
-    case "E":
+    case Bearing.East:
       return { x: width, y: height / 2 };
-    case "W":
+    case Bearing.West:
       return { x: 0, y: height / 2 };
   }
 }
 
 function renderBearingArrow(markerContent: HTMLElement, heading: number | null, color: string) {
-  let el = markerContent.querySelector(".vehicle-bearing") as HTMLDivElement | null;
+  let div = markerContent.querySelector(".vehicle-bearing") as HTMLDivElement | null;
   if (heading === null) {
-    el?.remove();
+    div?.remove();
     return;
   }
   const h = ARROW_BASE; // element is a square ARROW_BASE across
   // The arrow is a sibling of the icon (a child of markerContent) appended after it,
   // so it paints over the icon — its inward overlap tab can therefore hide the seam.
-  if (!el) {
-    el = document.createElement("div");
-    el.className = "vehicle-bearing";
-    el.style.width = `${h}px`;
-    el.style.height = `${h}px`;
-    el.innerHTML = arrowSvg(color);
-    markerContent.appendChild(el);
+  if (!div) {
+    div = document.createElement("div");
+    div.className = "vehicle-bearing";
+    div.style.width = `${h}px`;
+    div.style.height = `${h}px`;
+    div.innerHTML = arrowSvg(color);
+    markerContent.appendChild(div);
   }
 
   const cardinal = toCardinal(heading);
@@ -473,9 +497,9 @@ function renderBearingArrow(markerContent: HTMLElement, heading: number | null, 
   // Place the square element's centre exactly on the edge midpoint (top/left is its
   // top-left corner, hence the -h/2). No percentage transforms, so the wrapper's own
   // height/width can't shift the arrow.
-  el.style.left = `${x - h / 2}px`;
-  el.style.top = `${y - h / 2}px`;
-  const svg = el.querySelector("svg");
+  div.style.left = `${x - h / 2}px`;
+  div.style.top = `${y - h / 2}px`;
+  const svg = div.querySelector("svg");
   if (svg) svg.style.transform = `rotate(${ARROW_ROTATION[cardinal]}deg)`;
   const shape = svg?.firstElementChild;
   if (shape) shape.setAttribute("fill", color);

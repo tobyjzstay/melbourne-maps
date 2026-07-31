@@ -70,8 +70,7 @@ function parse(json: {
     if (el.type === "node" && el.lat != null && el.lon != null) {
       nodes.set(el.id, {
         id: el.id,
-        lat: el.lat,
-        lon: el.lon,
+        point: { latitude: el.lat, longitude: el.lon },
         isSwitch: el.tags?.railway === "switch",
       });
     } else if (el.type === "way" && Array.isArray(el.nodes)) {

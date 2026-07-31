@@ -1,9 +1,10 @@
-import { LatLng, RouteResult } from "@/types/tramtracks";
+import { RouteResult } from "@/types/tramtracks";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { COLORS, FIT_PADDING, STROKE } from "./constants";
+import { Point } from "./lib/geo";
 import { MapContext } from "./maps";
 
 const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
@@ -13,12 +14,12 @@ const LAYER = "nav-route-line";
 export function Navigation() {
   const { map } = React.useContext(MapContext);
   const [active, setActive] = React.useState(false);
-  const [points, setPoints] = React.useState<LatLng[]>([]);
+  const [points, setPoints] = React.useState<Point[]>([]);
   const [result, setResult] = React.useState<RouteResult | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const pointsRef = React.useRef<LatLng[]>([]);
+  const pointsRef = React.useRef<Point[]>([]);
   React.useEffect(() => {
     pointsRef.current = points;
   }, [points]);
@@ -60,12 +61,14 @@ export function Navigation() {
   }, [clearPath]);
 
   const runRoute = React.useCallback(
-    async (a: LatLng, b: LatLng) => {
+    async (a: Point, b: Point) => {
       if (!map) return;
       setLoading(true);
       setError(null);
       try {
-        const response = await fetch(`/api/tramroute?from=${a.lat},${a.lng}&to=${b.lat},${b.lng}`);
+        const response = await fetch(
+          `/api/tramroute?from=${a.latitude},${a.longitude}&to=${b.latitude},${b.longitude}`,
+        );
         const res: RouteResult = await response.json();
         clearPath();
         if (!res.found || !res.path.length) {
@@ -83,13 +86,13 @@ export function Navigation() {
               properties: {},
               geometry: {
                 type: "LineString",
-                coordinates: res.path.map((pt) => [pt.lng, pt.lat]),
+                coordinates: res.path.map((pt) => [pt.longitude, pt.latitude]),
               },
             },
           ],
         });
-        const lngs = res.path.map((pt) => pt.lng);
-        const lats = res.path.map((pt) => pt.lat);
+        const lngs = res.path.map((pt) => pt.longitude);
+        const lats = res.path.map((pt) => pt.latitude);
         map.fitBounds(
           [
             [Math.min(...lngs), Math.min(...lats)],
@@ -110,9 +113,9 @@ export function Navigation() {
   React.useEffect(() => {
     if (!map || !active) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
-      const ll: LatLng = { lat: e.lngLat.lat, lng: e.lngLat.lng };
+      const ll: Point = { latitude: e.lngLat.lat, longitude: e.lngLat.lng };
       const prev = pointsRef.current;
-      let next: LatLng[];
+      let next: Point[];
       if (prev.length >= 2) {
         clearPath();
         setResult(null);
@@ -151,7 +154,7 @@ export function Navigation() {
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
         cursor: "default",
       } satisfies Partial<CSSStyleDeclaration>);
-      return new maplibregl.Marker({ element: pin }).setLngLat([point.lng, point.lat]).addTo(map);
+      return new maplibregl.Marker({ element: pin }).setLngLat([point.longitude, point.latitude]).addTo(map);
     });
   }, [map, points]);
 

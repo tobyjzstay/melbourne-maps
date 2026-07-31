@@ -42,10 +42,8 @@ export async function getTramTracks(): Promise<TramTracks> {
 }
 
 function parseOneway(value?: string): { forward: boolean; backward: boolean } {
-  if (value === "yes" || value === "true" || value === "1")
-    return { forward: true, backward: false };
-  if (value === "-1" || value === "reverse")
-    return { forward: false, backward: true };
+  if (value === "yes" || value === "true" || value === "1") return { forward: true, backward: false };
+  if (value === "-1" || value === "reverse") return { forward: false, backward: true };
   // absent, "no", "alternating" (single-track shared section) → bidirectional
   return { forward: true, backward: true };
 }
@@ -73,8 +71,7 @@ function parse(json: {
     if (el.type === "node" && el.lat != null && el.lon != null) {
       nodes.set(el.id, {
         id: el.id,
-        lat: el.lat,
-        lon: el.lon,
+        point: { latitude: el.lat, longitude: el.lon },
         isSwitch: el.tags?.railway === "switch",
       });
     } else if (el.type === "way" && Array.isArray(el.nodes)) {

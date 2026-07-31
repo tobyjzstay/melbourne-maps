@@ -14,7 +14,7 @@ export async function GET() {
       const coords: [number, number][] = [];
       for (const id of way.nodes) {
         const node = tracks.nodes.get(id);
-        if (node) coords.push([node.lat, node.lon]);
+        if (node) coords.push([node.point.latitude, node.point.longitude]);
       }
       return {
         oneway: !(way.forward && way.backward),
@@ -26,7 +26,7 @@ export async function GET() {
 
   const switches: [number, number][] = [];
   tracks.nodes.forEach((node) => {
-    if (node.isSwitch) switches.push([node.lat, node.lon]);
+    if (node.isSwitch) switches.push([node.point.latitude, node.point.longitude]);
   });
 
   const body = await gzip(JSON.stringify({ ways, switches }));

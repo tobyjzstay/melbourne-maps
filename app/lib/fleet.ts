@@ -1,15 +1,16 @@
 import { RouteType } from "@/types/gtfs";
-
-export type FleetId = { id: string; unit: string };
+import { once } from "../util";
 
 export type Fleet = {
-  label: string;
-  name?: string;
-  ids?: FleetId[];
-  image?: string;
   accessible?: boolean;
   airConditioned?: boolean;
+  ids?: FleetId[];
+  image?: string;
+  label: string;
+  name?: string;
 };
+
+export type FleetId = { id: string; unit: string };
 
 export function getFleet(routeType: RouteType | undefined, vehicleId: string): Fleet | null {
   switch (routeType) {
@@ -25,7 +26,7 @@ export function getFleet(routeType: RouteType | undefined, vehicleId: string): F
 }
 
 /**
- * @see {@link https://yarratrams.com.au/our-fleet-today|Yarra Trams}
+ * @see {@link https://yarratrams.com.au/melbournes-tram-fleet|Yarra Trams}
  * @see {@link https://vicsig.net/index.php?page=trams&section=rollingstock|Vicsig }
  */
 function getTramFleet(vehicleId: string): Fleet | null {
@@ -90,6 +91,12 @@ function getRailFleet(vehicleId: string): Fleet | null {
   return null;
 }
 
+const xt1Maps = once(buildXt1Maps);
+const comengMaps = once(buildComengMaps);
+const siemensMaps = once(buildSiemensMaps);
+const xt2Maps = once(buildXt2Maps);
+const hcmtMaps = once(buildHcmtMaps);
+
 /**
  * @see {@link https://vicsig.net/suburban/fleet|Vicsig }
  */
@@ -142,11 +149,11 @@ function getUrbanRailFleet(vehicleId: string): Fleet | null {
 
   type UnitMaps = { carMap: Map<string, string>; unitMap: Map<string, string[]>; strip: (c: string) => string };
   let maps: UnitMaps | null = null;
-  if (matched === fleetMap.CE) maps = { ...buildComengMaps(), strip: (c) => c };
-  if (matched === fleetMap.SM) maps = { ...buildSiemensMaps(), strip: (c) => c };
-  if (matched === fleetMap.XT1) maps = { ...buildXt1Maps(), strip: (c) => c };
-  if (matched === fleetMap.XT2) maps = { ...buildXt2Maps(), strip: (c) => c };
-  if (matched === fleetMap.HCMT) maps = { ...buildHcmtMaps(), strip: (c) => c.replace(/M$/, "") };
+  if (matched === fleetMap.CE) maps = { ...comengMaps(), strip: (c) => c };
+  if (matched === fleetMap.SM) maps = { ...siemensMaps(), strip: (c) => c };
+  if (matched === fleetMap.XT1) maps = { ...xt1Maps(), strip: (c) => c };
+  if (matched === fleetMap.XT2) maps = { ...xt2Maps(), strip: (c) => c };
+  if (matched === fleetMap.HCMT) maps = { ...hcmtMaps(), strip: (c) => c.replace(/M$/, "") };
 
   if (maps) {
     const { carMap, unitMap, strip } = maps;

@@ -1,11 +1,8 @@
 import { Feed } from "@/types/feed";
-import { COLORS, LineColor, ModeColor } from "../constants";
+import { COLORS, NetworkColor } from "../constants";
 
 type Mode = {
-  color: ModeColor;
-  // Single colour for the "service network" overlay, when it differs from `color`
-  // (e.g. regional train uses its darker "line" colour). Defaults to `color`.
-  networkColor?: ModeColor | LineColor;
+  color: NetworkColor;
   feed: Feed;
   image?: string;
   label: string;
@@ -25,8 +22,7 @@ export const MODES: Mode[] = [
     label: "Metro Train",
   },
   {
-    color: COLORS.mode.regionalTrain,
-    networkColor: COLORS.line.regionalTrain,
+    color: COLORS.line.regionalTrain,
     feed: Feed.RegionalTrain,
     image: "regional-train",
     label: "Regional Train",

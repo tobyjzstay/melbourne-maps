@@ -19,7 +19,8 @@
  */
 import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
-import { DELETE_SEGMENTS, deleteFlaggedSegments, type LL } from "@/app/lib/shape-fixes";
+import { type Point } from "@/app/lib/geo";
+import { DELETE_SEGMENTS, deleteFlaggedSegments } from "@/app/lib/shape-fixes";
 import { Feed } from "@/types/feed";
 import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
 import JSZip from "jszip";
@@ -754,11 +755,11 @@ function correctShapes(db: DatabaseSync) {
   db.exec("BEGIN");
   for (const row of rows) {
     const flat = JSON.parse(row.coords) as number[];
-    const pts: LL[] = [];
-    for (let i = 0; i < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
+    const pts: Point[] = [];
+    for (let i = 0; i < flat.length; i += 2) pts.push({ latitude: flat[i], longitude: flat[i + 1] });
     const fixed = deleteFlaggedSegments(pts);
     if (fixed.length !== pts.length) {
-      upd.run(JSON.stringify(fixed.flatMap(([la, lo]) => [la, lo])), row.idx);
+      upd.run(JSON.stringify(fixed.flatMap((p) => [p.latitude, p.longitude])), row.idx);
       changed++;
       removed += pts.length - fixed.length;
     }

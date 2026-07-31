@@ -1,6 +1,6 @@
+import { gaugeBucket } from "@/app/lib/rail";
 import { promisify } from "util";
 import zlib from "zlib";
-import { gaugeBucket } from "@/app/lib/rail";
 import { getRailNetwork } from "../osmrail";
 
 const gzip = promisify(zlib.gzip);
@@ -17,7 +17,7 @@ export async function GET() {
       const coords: [number, number][] = [];
       for (const id of way.nodes) {
         const node = tracks.nodes.get(id);
-        if (node) coords.push([node.lon, node.lat]); // GeoJSON: [lng, lat]
+        if (node) coords.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
       }
       if (coords.length < 2) return null;
       // "existing" for operational rail; otherwise the raw railway tag

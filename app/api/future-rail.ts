@@ -157,7 +157,7 @@ function toCoords(chain: number[], nodes: Map<number, OsmNode>): [number, number
   const out: [number, number][] = [];
   for (const id of chain) {
     const node = nodes.get(id);
-    if (node) out.push([node.lat, node.lon]);
+    if (node) out.push([node.point.latitude, node.point.longitude]);
   }
   return out;
 }

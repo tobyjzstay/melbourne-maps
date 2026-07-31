@@ -1,9 +1,8 @@
-export type LatLng = { lat: number; lng: number };
+import { Point } from "@/app/lib/geo";
 
 export type OsmNode = {
   id: number;
-  lat: number;
-  lon: number;
+  point: Point;
   isSwitch: boolean;
 };
 
@@ -33,7 +32,7 @@ export type TramTracks = {
 
 export type RouteResult = {
   found: boolean;
-  path: LatLng[];
+  path: Point[];
   distance_m: number;
   duration_s: number;
 };

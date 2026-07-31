@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Montserrat } from "next/font/google";
 import "./globals.css";
+
 import "maplibre-gl/dist/maplibre-gl.css";
 
 const montserrat = Montserrat({
@@ -9,8 +10,7 @@ const montserrat = Montserrat({
 });
 
 export const metadata: Metadata = {
-  title: "Melbourne Trams",
-  description: "Live Melbourne tram map",
+  title: "Melbourne Maps",
   icons: [
     { url: "/icons/icon-16.png", sizes: "16x16", type: "image/png" },
     { url: "/icons/icon-24.png", sizes: "24x24", type: "image/png" },

@@ -1,93 +1,108 @@
-// Pure geo helpers, shared by the server router and any client geometry needs.
+export type Point = { latitude: number; longitude: number };
 
-export const toRad = (deg: number) => (deg * Math.PI) / 180;
-
-/** Great-circle distance in metres. */
-export function haversine(
-  lat1: number,
-  lon1: number,
-  lat2: number,
-  lon2: number,
-) {
-  const R = 6371000;
-  const dLat = toRad(lat2 - lat1);
-  const dLon = toRad(lon2 - lon1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+export enum Bearing {
+  North = "North",
+  East = "East",
+  South = "South",
+  West = "West",
+  NorthEast = "Northeast",
+  SouthEast = "Southeast",
+  SouthWest = "Southwest",
+  NorthWest = "Northwest",
 }
 
-/** Initial bearing (degrees) from a to b. */
-export function bearing(
-  a: { lat: number; lon: number },
-  b: { lat: number; lon: number },
-) {
-  const dLon = toRad(b.lon - a.lon);
-  const y = Math.sin(dLon) * Math.cos(toRad(b.lat));
+export type Cardinal = (typeof CARDINAL)[number];
+export type Intercardinal = (typeof INTERCARDINAL)[number];
+
+const CARDINAL = [Bearing.North, Bearing.East, Bearing.South, Bearing.West] as const;
+const INTERCARDINAL = [Bearing.NorthEast, Bearing.SouthEast, Bearing.SouthWest, Bearing.NorthWest] as const;
+
+const EARTH_RADIUS_METERS = 6371000;
+
+export function bearing(pointA: Point, pointB: Point) {
+  const dLon = toRadians(pointB.longitude - pointA.longitude);
+  const y = Math.sin(dLon) * Math.cos(toRadians(pointB.latitude));
   const x =
-    Math.cos(toRad(a.lat)) * Math.sin(toRad(b.lat)) -
-    Math.sin(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.cos(dLon);
+    Math.cos(toRadians(pointA.latitude)) * Math.sin(toRadians(pointB.latitude)) -
+    Math.sin(toRadians(pointA.latitude)) * Math.cos(toRadians(pointB.latitude)) * Math.cos(dLon);
   return (Math.atan2(y, x) * 180) / Math.PI;
 }
 
-/** Smallest angle between two headings, 0 (straight) … 180 (full reversal). */
-export function headingDiff(a: number, b: number) {
-  const d = Math.abs(a - b) % 360;
+export function bearingDiff(bearingA: number, bearingB: number) {
+  const d = Math.abs(bearingA - bearingB) % 360;
   return d > 180 ? 360 - d : d;
 }
 
-/**
- * Heading (deg, 0–360) of the shape's tangent nearest to `point`, taken in the
- * direction of increasing sequence — i.e. the direction the tram travels.
- *
- * The GTFS-R feed carries no bearing, so we infer it from route geometry:
- * find the polyline segment the vehicle sits closest to and return that
- * segment's bearing. `path` must be ordered by shape_pt_sequence.
- *
- * Distances use a local equirectangular approximation (longitude scaled by
- * cos(lat)) — accurate at city scale and far cheaper than haversine per segment.
- */
-export function bearingAlongShape(
-  point: { lat: number; lon: number },
-  path: { lat: number; lon: number }[],
-): number | null {
+export function bearingAlongShape(point: Point, path: Point[]): number | null {
   if (path.length < 2) return null;
-  const cosLat = Math.cos(toRad(point.lat));
-  const px = point.lon * cosLat;
-  const py = point.lat;
 
-  let best = Infinity;
-  let bestIdx = 0;
-  for (let i = 0; i < path.length - 1; i++) {
-    const ax = path[i].lon * cosLat;
-    const ay = path[i].lat;
-    const bx = path[i + 1].lon * cosLat;
-    const by = path[i + 1].lat;
-    const dx = bx - ax;
-    const dy = by - ay;
-    const len2 = dx * dx + dy * dy;
-    let t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
-    t = Math.max(0, Math.min(1, t));
-    const cx = ax + t * dx;
-    const cy = ay + t * dy;
-    const d = (px - cx) ** 2 + (py - cy) ** 2;
-    if (d < best) {
-      best = d;
-      bestIdx = i;
+  const { latitude, longitude } = point;
+  const latitudeScale = Math.cos(toRadians(latitude));
+
+  const projectedPointX = longitude * latitudeScale;
+  const projectedPointY = latitude;
+
+  let closestDistanceSquared = Infinity;
+  let closestSegmentIndex = 0;
+
+  for (let index = 0; index < path.length - 1; index++) {
+    const startPointX = path[index].longitude * latitudeScale;
+    const startPointY = path[index].latitude;
+
+    const endPointX = path[index + 1].longitude * latitudeScale;
+    const endPointY = path[index + 1].latitude;
+
+    const segmentDeltaX = endPointX - startPointX;
+    const segmentDeltaY = endPointY - startPointY;
+
+    const segmentLengthSquared = segmentDeltaX * segmentDeltaX + segmentDeltaY * segmentDeltaY;
+
+    let projectionRatio =
+      segmentLengthSquared === 0
+        ? 0
+        : ((projectedPointX - startPointX) * segmentDeltaX + (projectedPointY - startPointY) * segmentDeltaY) /
+          segmentLengthSquared;
+
+    projectionRatio = Math.max(0, Math.min(1, projectionRatio));
+
+    const closestPointX = startPointX + projectionRatio * segmentDeltaX;
+    const closestPointY = startPointY + projectionRatio * segmentDeltaY;
+
+    const distanceSquared = (projectedPointX - closestPointX) ** 2 + (projectedPointY - closestPointY) ** 2;
+
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared;
+      closestSegmentIndex = index;
     }
   }
-  return (bearing(path[bestIdx], path[bestIdx + 1]) + 360) % 360;
+
+  return (bearing(path[closestSegmentIndex], path[closestSegmentIndex + 1]) + 360) % 360;
 }
 
+export function haversine(pointA: Point, pointB: Point) {
+  const { latitude: latitudeA, longitude: longitudeA } = pointA;
+  const { latitude: latitudeB, longitude: longitudeB } = pointB;
 
-export type Cardinal = "N" | "E" | "S" | "W";
+  const latitudeDelta = toRadians(latitudeB - latitudeA);
+  const longitudeDelta = toRadians(longitudeB - longitudeA);
 
-/** Snap a 0–360 heading to the nearest cardinal direction. */
-export function toCardinal(heading: number): Cardinal {
-  const h = ((heading % 360) + 360) % 360;
-  if (h >= 315 || h < 45) return "N";
-  if (h < 135) return "E";
-  if (h < 225) return "S";
-  return "W";
+  const haversineValue =
+    Math.sin(latitudeDelta / 2) ** 2 +
+    Math.cos(toRadians(latitudeA)) * Math.cos(toRadians(latitudeB)) * Math.sin(longitudeDelta / 2) ** 2;
+
+  const angularDistance = 2 * Math.atan2(Math.sqrt(haversineValue), Math.sqrt(1 - haversineValue));
+
+  return EARTH_RADIUS_METERS * angularDistance;
+}
+
+export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
+
+export function toCardinal(bearing: number): Cardinal;
+export function toCardinal(bearing: number, intercardinal: true): Cardinal | Intercardinal;
+export function toCardinal(bearing: number, intercardinal = false): Cardinal | Intercardinal {
+  const normalizedBearing = ((bearing % 360) + 360) % 360;
+
+  return intercardinal
+    ? INTERCARDINAL[Math.floor((normalizedBearing + 22.5) / 45) % 8]
+    : CARDINAL[Math.floor((normalizedBearing + 45) / 90) % 4];
 }

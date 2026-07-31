@@ -184,9 +184,12 @@ function deriveBearings(
     const prevPos = vehicleId ? prevById.get(vehicleId)?.vehicle?.position : undefined;
     if (!prevPos || prevPos.latitude == null || prevPos.longitude == null) continue;
 
-    const moved = haversine(prevPos.latitude, prevPos.longitude, lat, lon);
+    const moved = haversine(prevPos, pos);
     if (moved >= MIN_MOVE_METERS) {
-      const deg = computeBearing({ lat: prevPos.latitude, lon: prevPos.longitude }, { lat, lon });
+      const deg = computeBearing(
+        { latitude: prevPos.latitude, longitude: prevPos.longitude },
+        { latitude: lat, longitude: lon },
+      );
       pos.bearing = ((deg % 360) + 360) % 360;
     } else {
       // ~Stationary: keep the last derived heading rather than snapping to jitter.
