@@ -638,6 +638,11 @@ function Maps() {
   const loadingShapeIdsRef = React.useRef(new Set<string>());
   const loadingLiveShapesRef = React.useRef(new Set<string>());
 
+  // The `selected` we last fit the map to. The on-demand fit effect re-runs whenever
+  // tripShapeMap grows (every vehicle poll), so we fit only when this differs — i.e.
+  // on a genuine new selection — never on a routine position update.
+  const fittedSelectionRef = React.useRef<Selected | null>(null);
+
   // Batch-load geometry for live vehicles' shapes that aren't already available
   // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
   // variants — most trams and trains — have no geometry to infer a heading from.
@@ -734,6 +739,10 @@ function Maps() {
     const vehicleTripId = selected.vehicle?.trip?.tripId;
     const shapeId = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
 
+    // Fit the map at most once per selection. This effect also re-runs on every poll
+    // (tripShapeMap grows as vehicles come and go), and we must not re-pan/zoom then.
+    const isNewSelection = fittedSelectionRef.current !== selected;
+
     // trip_id known but shape not resolved yet — fetch the trip to get shape_id
     if (!shapeId && vehicleTripId && tripShapeMap && !tripShapeMap.has(vehicleTripId)) {
       let cancelled = false;
@@ -765,8 +774,11 @@ function Maps() {
     // runs a non-main shape (trams/buses run main shapes, so they never hit this).
     const live = liveShapeGeomRef.current?.get(shapeId);
     if (live) {
-      const bounds = shapeBounds(live);
-      if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      if (isNewSelection) {
+        fittedSelectionRef.current = selected;
+        const bounds = shapeBounds(live);
+        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      }
       return;
     }
 
@@ -783,8 +795,11 @@ function Maps() {
         next.set(shapeId, shapes);
         return next;
       });
-      const bounds = shapeBounds(shapes);
-      if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      if (isNewSelection) {
+        fittedSelectionRef.current = selected;
+        const bounds = shapeBounds(shapes);
+        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      }
     });
     return () => {
       cancelled = true;

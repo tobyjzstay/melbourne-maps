@@ -25,7 +25,7 @@ import { getFleet } from "./lib/fleet";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
-import { getStopDepartures, getStopTimesForTrip, num } from "./util";
+import { getStopDepartures, getStopTimesForTrip, getTripStopDelays, num } from "./util";
 import { gtfsLocalToUtcIso } from "./util/gtfs";
 
 const PASSED_STOP_COLOR = COLORS.ptvMidGrey;
@@ -144,6 +144,35 @@ function useStopDepartures(stopId: string) {
   return { data, loading };
 }
 
+// Live per-stop delays (GTFS-R TripUpdates) for the selected trip, refreshed while
+// open. These fill in estimated times where the PTV run pattern has none — most
+// importantly trams, for which PTV exposes no real-time in the pattern endpoint.
+function useTripStopDelays(tripId: string | null | undefined) {
+  const [delays, setDelays] = React.useState<{ stopSequence: number; delay: number | null }[]>([]);
+  React.useEffect(() => {
+    if (!tripId) {
+      setDelays([]);
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const d = await getTripStopDelays(tripId);
+        if (!cancelled) setDelays(d);
+      } catch {
+        if (!cancelled) setDelays([]);
+      }
+    };
+    load();
+    const id = setInterval(load, 20_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [tripId]);
+  return delays;
+}
+
 // TramTracker-style board for a bare stop selection: the next services, each with
 // a route badge, destination and a live-updating countdown. Estimated times (when
 // PTV matched the trip) show in green with the scheduled time struck through if the
@@ -227,11 +256,19 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
                 <span className="flex shrink-0 text-right text-[11px] leading-none tabular-nums gap-1 items-center">
                   {isDelayed && (
                     <span className="text-zinc-500 line-through">
-                      {new Date(d.scheduled).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: false })}
+                      {new Date(d.scheduled).toLocaleTimeString(undefined, {
+                        hour: "numeric",
+                        minute: "2-digit",
+                        hour12: false,
+                      })}
                     </span>
                   )}
                   <span className={d.estimated ? "text-emerald-300" : "text-zinc-300"}>
-                    {new Date(shownIso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: false })}
+                    {new Date(shownIso).toLocaleTimeString(undefined, {
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
                   </span>
                 </span>
               </li>
@@ -324,11 +361,9 @@ function StopRow({
                 {scheduledTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
               </span>
             )}
-            {estimatedTime && (
-              <span className={estimatedTime ? "text-emerald-300" : "text-zinc-300"}>
-                {estimatedTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
-              </span>
-            )}
+            <span className={estimatedTime ? "text-emerald-300" : "text-zinc-300"}>
+              {(estimatedTime ?? scheduledTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
+            </span>
           </span>
         )}
       </div>
@@ -434,7 +469,15 @@ export function Information({ selected }: { selected: Selected }) {
   const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
-  const { stop, trip, vehicle } = selected;
+  const { stop, trip } = selected;
+
+  // Keep the selected vehicle live. `selected.vehicle` is a click-time snapshot, but
+  // the poll refreshes vehicleMap every few seconds; re-read the latest entry by the
+  // same id key so position, bearing, and timestamp ("last updated") stay current
+  // while it's selected. Falls back to the snapshot if the vehicle left the feed
+  // (so the panel persists — with an ever-growing "last updated", correctly stale).
+  const selectedVehicleId = selected.vehicle?.vehicle?.id ?? selected.vehicle?.trip?.tripId;
+  const vehicle = (selectedVehicleId ? vehicleMap?.get(selectedVehicleId) : undefined) ?? selected.vehicle;
 
   // Live vehicles indexed by the trip they're running, so a departures-board row
   // can jump to the vehicle serving that trip (like clicking a stop on a run).
@@ -534,6 +577,10 @@ export function Information({ selected }: { selected: Selected }) {
   // V/Line run's destination can supply the headsign when the live trip isn't static.
   const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null, routeId, startTime);
 
+  // Live per-stop delays for the selected vehicle's trip — fills estimated times the
+  // PTV run pattern lacks (trams have none). Only meaningful for a live vehicle.
+  const tripStopDelays = useTripStopDelays(vehicle ? tripId : null);
+
   // Header: destination (headsign) + route name. Regional live trips carry no static
   // headsign, so fall back to the resolved PTV run's destination.
   const trip_headsign =
@@ -631,6 +678,18 @@ export function Information({ selected }: { selected: Selected }) {
         }),
       );
     }
+    // Applicable delay for a stop = the last TripUpdate at or before its sequence
+    // (GTFS-RT propagates a delay forward until the next update). Sorted once here.
+    const sortedDelays = [...tripStopDelays].sort((a, b) => a.stopSequence - b.stopSequence);
+    const delayForSeq = (seq: number): number | null => {
+      let applicable: (typeof sortedDelays)[number] | null = null;
+      for (const u of sortedDelays) {
+        if (u.stopSequence <= seq) applicable = u;
+        else break;
+      }
+      return applicable?.delay ?? null;
+    };
+
     return gtfsSorted.map((st, i): TimelineStop => {
       const s = stopMap?.get(st.stop_id ?? "");
       const ptv = ptvSorted[i];
@@ -642,16 +701,21 @@ export function Information({ selected }: { selected: Selected }) {
       // misleading without a known date.
       const scheduledUtc =
         ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
+      // Estimated: prefer the PTV pattern's, else derive from the TripUpdates delay
+      // applied to the scheduled time (this is what surfaces tram estimates).
+      const delay = delayForSeq(st.stop_sequence);
+      const estimated =
+        ptv?.estimated ?? (scheduledUtc && delay != null ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString() : null);
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",
         scheduled: scheduledUtc,
-        estimated: ptv?.estimated ?? null,
+        estimated,
         utcAnchor: scheduledUtc,
         position: stopPosition(s),
       };
     });
-  }, [gtfsData, ptvSorted, stopMap, serviceDate]);
+  }, [gtfsData, ptvSorted, stopMap, serviceDate, tripStopDelays]);
 
   // hasTimes drives progress tracking (passed/current stop highlight).
   // True whenever any stop has a UTC anchor — either from PTV or derived from

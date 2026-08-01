@@ -275,6 +275,17 @@ export async function getStopTimesForTrip(tripId: string): Promise<import("@/typ
   return res.json();
 }
 
+// Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.
+// See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
+export async function getTripStopDelays(
+  tripId: string,
+): Promise<{ stopSequence: number; delay: number | null }[]> {
+  const res = await fetch(`/api/gtfs/tripupdates?trip_id=${encodeURIComponent(tripId)}`);
+  if (!res.ok) return [];
+  const data = (await res.json()) as { updates?: { stopSequence: number; delay: number | null }[] };
+  return data.updates ?? [];
+}
+
 // Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
 export async function getStopDepartures(
   stopId: string,
