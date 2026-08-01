@@ -43,6 +43,32 @@ export const DELETE_SEGMENTS: Point[][] = [
   ],
 ];
 
+// A "rogue" point is a spike: it sits further than this from both its neighbours
+// while the neighbours themselves are within this of each other (an out-and-back GPS
+// glitch). Tunable — raise to only catch gross spikes, lower to catch tighter ones.
+export const ROGUE_JUMP_METERS = 1000;
+
+// Drop rogue spike points, joining the neighbours directly. A point is only removed
+// when it's > `maxJumpMeters` from BOTH the previous (last-kept) and next point AND
+// those two are within `maxJumpMeters` of each other — so a genuinely sparse straight
+// run (where consecutive points are legitimately far apart) is never collapsed.
+export function removeRoguePoints(pts: Point[], maxJumpMeters: number = ROGUE_JUMP_METERS): Point[] {
+  if (pts.length < 3) return pts;
+  const out: Point[] = [pts[0]];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const prev = out[out.length - 1];
+    const cur = pts[i];
+    const next = pts[i + 1];
+    const rogue =
+      haversine(prev, cur) > maxJumpMeters &&
+      haversine(cur, next) > maxJumpMeters &&
+      haversine(prev, next) <= maxJumpMeters;
+    if (!rogue) out.push(cur);
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
 const SEG_MATCH_M = 2; // metres tolerance when matching a flagged segment point
 
 // Remove every DELETE_SEGMENTS run from a point list, joining the neighbours.
