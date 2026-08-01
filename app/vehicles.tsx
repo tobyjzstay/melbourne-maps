@@ -85,6 +85,20 @@ type HeadingCacheEntry = {
   heading: number | null;
 };
 
+// Viewport culling: only mount markers inside the visible bounds, padded by this
+// fraction of the viewport on each side so a small pan reveals neighbours without
+// waiting for the next recull (which happens on moveend).
+const VIEWPORT_MARGIN = 0.25;
+function inViewport(lon: number, lat: number, b: maplibregl.LngLatBounds): boolean {
+  const w = b.getWest();
+  const e = b.getEast();
+  const s = b.getSouth();
+  const n = b.getNorth();
+  const padX = (e - w) * VIEWPORT_MARGIN;
+  const padY = (n - s) * VIEWPORT_MARGIN;
+  return lon >= w - padX && lon <= e + padX && lat >= s - padY && lat <= n + padY;
+}
+
 export const Vehicles = React.memo(function Vehicles({
   map,
   routeMap,
@@ -109,6 +123,18 @@ export const Vehicles = React.memo(function Vehicles({
   const { networkModes, activeFeeds, nightMode, showVehicles } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
+  // Recomputed on moveend so we only render markers inside the current viewport.
+  const [viewport, setViewport] = React.useState<maplibregl.LngLatBounds | null>(null);
+  React.useEffect(() => {
+    if (!map) return;
+    const update = () => setViewport(map.getBounds());
+    update();
+    map.on("moveend", update);
+    return () => {
+      map.off("moveend", update);
+    };
+  }, [map]);
+
   // Vehicle markers toggled off, or nothing visible (all modes/zones unchecked) →
   // render no markers at all. This unmounts every Marker (removing its MapLibre
   // marker) and skips the per-vehicle resolve work that otherwise runs on every 5s
@@ -119,6 +145,13 @@ export const Vehicles = React.memo(function Vehicles({
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
         if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap) return null;
+        const lat = vehicle.position?.latitude;
+        const lon = vehicle.position?.longitude;
+        if (lat == null || lon == null) return null;
+        // Viewport culling FIRST — off-screen vehicles skip route/heading resolution
+        // and never mount a MapLibre marker, so only on-screen markers are positioned
+        // each frame. This is the main lever against pan/zoom lag with ~1000 vehicles.
+        if (viewport && !inViewport(lon, lat, viewport)) return null;
         // Only render vehicles we can attribute to a real GTFS route — never a
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
@@ -128,8 +161,6 @@ export const Vehicles = React.memo(function Vehicles({
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
         const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
-        const lat = vehicle.position?.latitude;
-        const lon = vehicle.position?.longitude;
         const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
         let heading: number | null;
