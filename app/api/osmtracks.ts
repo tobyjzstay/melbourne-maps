@@ -2,6 +2,41 @@ import { OsmNode, OsmWay, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
 import { getTimestamp } from "../util";
 
+// The drawable tram track layout: one coordinate list per OSM way (flagged one-way
+// vs bidirectional), plus switch (point) locations. This is the exact payload the
+// /api/tracklayout endpoint returns; the offline builder writes the same shape so
+// the two never drift. Coords are [lat, lon].
+export type TrackLayout = {
+  ways: { oneway: boolean; service: string | null; coords: [number, number][] }[];
+  switches: [number, number][];
+};
+
+// Resolve node ids to coordinates and split switches out — shared by the runtime
+// endpoint and the offline pre-builder.
+export function buildTrackLayout(tracks: TramTracks): TrackLayout {
+  const ways = tracks.ways
+    .map((way) => {
+      const coords: [number, number][] = [];
+      for (const id of way.nodes) {
+        const node = tracks.nodes.get(id);
+        if (node) coords.push([node.point.latitude, node.point.longitude]);
+      }
+      return {
+        oneway: !(way.forward && way.backward),
+        service: way.service ?? null,
+        coords,
+      };
+    })
+    .filter((way) => way.coords.length >= 2);
+
+  const switches: [number, number][] = [];
+  tracks.nodes.forEach((node) => {
+    if (node.isSwitch) switches.push([node.point.latitude, node.point.longitude]);
+  });
+
+  return { ways, switches };
+}
+
 // Physical tram track network from OpenStreetMap (geometry + topology: switches,
 // crossovers, and per-track direction). This is what GTFS shapes can't provide.
 const OVERPASS = "https://overpass-api.de/api/interpreter";

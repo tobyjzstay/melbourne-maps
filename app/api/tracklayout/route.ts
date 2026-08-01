@@ -1,36 +1,32 @@
+import { TRACKLAYOUT_PATH } from "@/app/api/gtfs-data";
+import cache from "memory-cache";
+import { readFile } from "node:fs/promises";
 import { promisify } from "util";
 import zlib from "zlib";
-import { getTramTracks } from "../osmtracks";
+import { buildTrackLayout, getTramTracks } from "../osmtracks";
 
 const gzip = promisify(zlib.gzip);
+const CACHE_KEY = "tracklayout";
+const CACHE_MS = 7 * 86400000; // the tram track network barely changes
 
-// The complete physical tram network as drawable geometry: one coordinate list
-// per OSM way (flagged one-way vs bidirectional), plus switch (point) locations.
+// The complete physical tram network as drawable geometry. Served from the
+// pre-built gzipped blob (offline `pnpm run generate:tracks`) so the first request
+// is instant — no runtime Overpass call. If the blob hasn't been generated yet it
+// falls back to a live Overpass fetch (slow, but keeps the endpoint working).
 export async function GET() {
-  const tracks = await getTramTracks();
+  let body = cache.get(CACHE_KEY) as Buffer | null;
+  if (!body) {
+    try {
+      body = await readFile(TRACKLAYOUT_PATH);
+    } catch {
+      // Not pre-built — fetch live and build the same payload.
+      const layout = buildTrackLayout(await getTramTracks());
+      body = await gzip(JSON.stringify(layout));
+    }
+    cache.put(CACHE_KEY, body, CACHE_MS);
+  }
 
-  const ways = tracks.ways
-    .map((way) => {
-      const coords: [number, number][] = [];
-      for (const id of way.nodes) {
-        const node = tracks.nodes.get(id);
-        if (node) coords.push([node.point.latitude, node.point.longitude]);
-      }
-      return {
-        oneway: !(way.forward && way.backward),
-        service: way.service ?? null,
-        coords,
-      };
-    })
-    .filter((way) => way.coords.length >= 2);
-
-  const switches: [number, number][] = [];
-  tracks.nodes.forEach((node) => {
-    if (node.isSwitch) switches.push([node.point.latitude, node.point.longitude]);
-  });
-
-  const body = await gzip(JSON.stringify({ ways, switches }));
-  return new Response(body, {
+  return new Response(body as BodyInit, {
     headers: {
       "Content-Type": "application/json",
       "Content-Encoding": "gzip",

@@ -10,6 +10,11 @@ export const DATA_DIR = process.env.GTFS_DATA_DIR ?? join(process.cwd(), "data")
 export const DB_PATH = join(DATA_DIR, "gtfs.sqlite");
 export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
 
+// Pre-built OSM tram track layout, gzipped. Generated offline by
+// scripts/build-tram-tracks.ts so /api/tracklayout serves it instantly instead of
+// hitting Overpass at runtime (which is slow and often busy). Missing → live fetch.
+export const TRACKLAYOUT_PATH = join(DATA_DIR, "tracklayout.json.gz");
+
 // Feed folders inside the outer zip-of-zips. Folder 4 is metropolitan+regional
 // bus (its stop_times.txt alone is ~565 MB); folder 11 is SkyBus, which shares
 // route_type 3 with regular buses so it gets a synthetic feed key.

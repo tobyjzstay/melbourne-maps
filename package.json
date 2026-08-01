@@ -9,6 +9,7 @@
     "lint": "eslint",
     "generate": "pnpm run \"/^generate:/\"",
     "generate:route-ids": "tsx scripts/generate-route-ids.js",
+    "generate:tracks": "tsx scripts/build-tram-tracks.ts",
     "ingest": "tsx scripts/ingest-gtfs.ts",
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
     "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts"
