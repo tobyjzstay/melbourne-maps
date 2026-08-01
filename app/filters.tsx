@@ -1,6 +1,16 @@
 import { Feed } from "@/types/feed";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import { Car, ChevronRight, IdCard, ListCollapse, Moon, Route as RouteIcon, Shapes, TrainTrack } from "lucide-react";
+import {
+  Car,
+  ChevronRight,
+  IdCard,
+  ListCollapse,
+  Moon,
+  Route as RouteIcon,
+  Shapes,
+  Tag,
+  TrainTrack,
+} from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { StatusDot } from "./components/StatusDot";
@@ -418,6 +428,8 @@ export function Filters() {
     setShowTracks,
     railNetwork,
     setRailNetwork,
+    showVehicles,
+    setShowVehicles,
     showVehicleId,
     setShowVehicleId,
     showVehicleLabel,
@@ -611,6 +623,15 @@ export function Filters() {
           <div className="flex gap-1">
             <button
               type="button"
+              onClick={() => setShowVehicles((v) => !v)}
+              aria-pressed={showVehicles}
+              title={`${showVehicles ? "Hide" : "Show"} vehicles`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicles ? "" : "opacity-50"}`}
+            >
+              <Car className="size-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setShowVehicleLabel(false);
                 setShowVehicleId((v) => !v);
@@ -640,7 +661,7 @@ export function Filters() {
               title={`${showVehicleType ? "Hide" : "Show"} types`}
               className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleType ? "" : "opacity-50"}`}
             >
-              <Car className="size-4" />
+              <Tag className="size-4" />
             </button>
             <button
               type="button"

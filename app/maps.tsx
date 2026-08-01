@@ -71,6 +71,9 @@ export const MapContext = React.createContext<{
   setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
   railNetwork: RailCategory | null;
   setRailNetwork: React.Dispatch<React.SetStateAction<RailCategory | null>>;
+  // Master toggle for all live vehicle markers.
+  showVehicles: boolean;
+  setShowVehicles: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleId: boolean;
   setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleLabel: boolean;
@@ -329,6 +332,7 @@ function Maps() {
   const [selected, setSelected] = React.useState<Selected>({});
   const [showTracks, setShowTracks] = React.useState(false);
   const [railNetwork, setRailNetwork] = React.useState<RailCategory | null>(null);
+  const [showVehicles, setShowVehicles] = React.useState(true);
   const [showVehicleId, setShowVehicleId] = React.useState(false);
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
   const [showVehicleType, setShowVehicleType] = React.useState(true);
@@ -922,6 +926,8 @@ function Maps() {
       setShowTracks,
       railNetwork,
       setRailNetwork,
+      showVehicles,
+      setShowVehicles,
       showVehicleId,
       setShowVehicleId,
       showVehicleLabel,
@@ -951,6 +957,7 @@ function Maps() {
       getVisibility,
       showTracks,
       railNetwork,
+      showVehicles,
       showVehicleId,
       showVehicleLabel,
       showVehicleType,

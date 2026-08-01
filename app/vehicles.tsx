@@ -106,13 +106,14 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, activeFeeds, nightMode } = React.useContext(MapContext);
+  const { networkModes, activeFeeds, nightMode, showVehicles } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
-  // Nothing visible (all modes/zones unchecked) → render no markers at all. This
-  // unmounts every Marker (removing its MapLibre marker) and skips the per-vehicle
-  // resolve work that otherwise runs on every 5s poll even with all vehicles hidden.
-  if (activeFeeds.size === 0) return null;
+  // Vehicle markers toggled off, or nothing visible (all modes/zones unchecked) →
+  // render no markers at all. This unmounts every Marker (removing its MapLibre
+  // marker) and skips the per-vehicle resolve work that otherwise runs on every 5s
+  // poll even with all vehicles hidden.
+  if (!showVehicles || activeFeeds.size === 0) return null;
 
   return (
     <>
