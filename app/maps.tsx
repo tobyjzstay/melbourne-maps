@@ -83,6 +83,10 @@ export const MapContext = React.createContext<{
   // The per-marker "last updated" (age) badge.
   showVehicleUpdated: boolean;
   setShowVehicleUpdated: React.Dispatch<React.SetStateAction<boolean>>;
+  // Debug mode (development only): overlays the selected shape's numbered vertices
+  // on the map and shows raw ID fields in the information panel.
+  debugMode: boolean;
+  setDebugMode: React.Dispatch<React.SetStateAction<boolean>>;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -340,6 +344,7 @@ function Maps() {
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
   const [showVehicleType, setShowVehicleType] = React.useState(true);
   const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
+  const [debugMode, setDebugMode] = React.useState(false);
   // Bus networks default to the service-network overlay (a single-colour map of
   // every route) rather than individual coloured lines — there are too many bus
   // routes for per-line rendering to be legible by default.
@@ -421,6 +426,35 @@ function Maps() {
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
+
+      // Debug overlay: a numbered dot at every vertex of the selected shape. Empty
+      // unless the debug toggle is on and a shape is selected. Added last so it sits
+      // on top. Labels declutter (text-allow-overlap false) — zoom in to see more.
+      m.addSource("debug-points", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addLayer({
+        id: "debug-points-circle",
+        type: "circle",
+        source: "debug-points",
+        paint: {
+          "circle-radius": 3,
+          "circle-color": "#ff2d55",
+          "circle-stroke-width": 1,
+          "circle-stroke-color": "#ffffff",
+        },
+      });
+      m.addLayer({
+        id: "debug-points-label",
+        type: "symbol",
+        source: "debug-points",
+        layout: {
+          "text-field": ["to-string", ["get", "index"]],
+          "text-font": MAP_FONT,
+          "text-size": 10,
+          "text-offset": [0, -0.9],
+          "text-allow-overlap": false,
+        },
+        paint: { "text-color": "#ff2d55", "text-halo-color": "#ffffff", "text-halo-width": 1.5 },
+      });
       setMap(m);
     });
     return () => {
@@ -645,8 +679,10 @@ function Maps() {
   React.useEffect(() => {
     const source = map?.getSource("selected-route") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
+    const debugSource = map?.getSource("debug-points") as maplibregl.GeoJSONSource | undefined;
     const clear = () => {
       source.setData(EMPTY_GEOJSON);
+      debugSource?.setData(EMPTY_GEOJSON);
     };
 
     const vehicleTripId = selected.vehicle?.trip?.tripId;
@@ -671,7 +707,22 @@ function Maps() {
       type: "FeatureCollection",
       features: [{ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates } }],
     } as Parameters<typeof source.setData>[0]);
-  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap]);
+
+    // Debug: one numbered dot per shape vertex (index = position in the ordered
+    // point list). Opt-in — otherwise the layer stays empty.
+    debugSource?.setData(
+      debugMode
+        ? {
+            type: "FeatureCollection",
+            features: coordinates.map((coord, index) => ({
+              type: "Feature",
+              properties: { index },
+              geometry: { type: "Point", coordinates: coord },
+            })),
+          }
+        : EMPTY_GEOJSON,
+    );
+  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap, debugMode]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand
   // and fit the map to it once it arrives. If the selected vehicle's trip_id is
@@ -925,6 +976,8 @@ function Maps() {
       setShowVehicleType,
       showVehicleUpdated,
       setShowVehicleUpdated,
+      debugMode,
+      setDebugMode,
       liveShapeIds,
       variantKinds,
       networkModes,
@@ -953,6 +1006,7 @@ function Maps() {
       showVehicleLabel,
       showVehicleType,
       showVehicleUpdated,
+      debugMode,
       liveShapeIds,
       variantKinds,
       networkModes,

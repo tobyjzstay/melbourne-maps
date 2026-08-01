@@ -431,7 +431,8 @@ const StopTimeline = React.memo(function StopTimeline({
 });
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap } = React.useContext(MapContext);
+  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
+    React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle } = selected;
 
@@ -759,7 +760,7 @@ export function Information({ selected }: { selected: Selected }) {
             </span>
           )}
 
-          {process.env.NODE_ENV === "development" && (
+          {process.env.NODE_ENV === "development" && debugMode && (
             <>
               {routeId && (
                 <div className="flex items-center gap-1" title="Route ID">

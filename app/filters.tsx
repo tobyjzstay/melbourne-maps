@@ -3,6 +3,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import {
   CalendarArrowUp,
   Car,
+  Bug,
   ChevronRight,
   IdCard,
   ListCollapse,
@@ -439,6 +440,8 @@ export function Filters() {
     setShowVehicleType,
     showVehicleUpdated,
     setShowVehicleUpdated,
+    debugMode,
+    setDebugMode,
     nightMode,
     setNightMode,
   } = React.useContext(MapContext);
@@ -684,6 +687,18 @@ export function Filters() {
             >
               <Moon className="size-4" />
             </button>
+            {/* Debug mode is a development-only affordance. */}
+            {process.env.NODE_ENV === "development" && (
+              <button
+                type="button"
+                onClick={() => setDebugMode((v) => !v)}
+                aria-pressed={debugMode}
+                title={`${debugMode ? "Disable" : "Enable"} debug mode`}
+                className={`shrink-0 rounded p-1 transition hover:bg-hover ${debugMode ? "" : "opacity-50"}`}
+              >
+                <Bug className="size-4" />
+              </button>
+            )}
           </div>
         </div>
         <div className="flex align-center justify-between gap-2 mt-2">
