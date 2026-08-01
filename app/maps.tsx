@@ -638,26 +638,10 @@ function Maps() {
     return merged;
   }, [shapesMap, liveShapeGeom]);
 
-  // route_id → its main shape_ids, for highlighting a selected vehicle whose exact
-  // shape can't be resolved (trams/trains have live trip_ids absent from the static
-  // GTFS, so their trip→shape lookup fails — fall back to the route's line).
-  const mainShapesByRoute = React.useMemo(() => {
-    const byRoute = new Map<string, string[]>();
-    if (shapeMetaMap) {
-      for (const [shapeId, meta] of shapeMetaMap) {
-        if (meta.kind !== "main" || !meta.route_id) continue;
-        const list = byRoute.get(meta.route_id) ?? [];
-        list.push(shapeId);
-        byRoute.set(meta.route_id, list);
-      }
-    }
-    return byRoute;
-  }, [shapeMetaMap]);
-
-  // Draw the selected-route highlight for the current selection. A selected vehicle
-  // carries no trip object, so resolve its route/shape from the vehicle's trip. The
-  // geometry lives in `vehicleShapesMap` (main shapes + live variants), which the
-  // routes source can't render because variant shapes have no metadata.
+  // Draw the selected-route highlight — the selected trip's exact shape. A selected
+  // vehicle carries no trip object, so resolve its shape via the vehicle's trip_id
+  // (same as buses). If the trip_id isn't in the static GTFS (an out-of-date feed),
+  // it simply doesn't highlight — we never guess or fall back to the whole route.
   React.useEffect(() => {
     const source = map?.getSource("selected-route") as maplibregl.GeoJSONSource | undefined;
     if (!source) return;
@@ -666,38 +650,28 @@ function Maps() {
     };
 
     const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const feedRouteId = selected.vehicle?.trip?.routeId ?? undefined;
-    // Exact shape when known (route clicks; buses, whose trip_ids are in the GTFS).
-    const directShape = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
-    // route_id: from the clicked trip, the exact shape's metadata, or the feed's
-    // trip.routeId (a real route_id for trams/trains; a number for buses — only
-    // trusted when it's a known route_id).
-    const routeId =
-      selected.trip?.route_id ??
-      (directShape ? shapeMetaMap?.get(directShape)?.route_id : undefined) ??
-      (feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined);
-
-    // Shape(s) to draw: the exact shape if resolved, else the route's main line(s).
-    const shapeIds = directShape ? [directShape] : routeId ? (mainShapesByRoute.get(routeId) ?? []) : [];
-
-    const route = routeId ? routeMap?.get(routeId) : undefined;
-    const color = route ? getRouteColors(route).polylineColor : COLORS.unknownRoute;
-
-    const features = [];
-    for (const sid of shapeIds) {
-      const shapes = vehicleShapesMap?.get(sid);
-      if (!shapes) continue;
-      const coordinates = lineCoords(shapes);
-      if (coordinates.length < 2) continue;
-      features.push({ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates } });
-    }
-
-    if (features.length === 0) {
+    const shapeId = selected.trip?.shape_id ?? (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+    const shapes = shapeId ? vehicleShapesMap?.get(shapeId) : undefined;
+    if (!shapeId || !shapes) {
       clear();
       return;
     }
-    source.setData({ type: "FeatureCollection", features } as Parameters<typeof source.setData>[0]);
-  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap, mainShapesByRoute]);
+
+    const coordinates = lineCoords(shapes);
+    if (coordinates.length < 2) {
+      clear();
+      return;
+    }
+
+    const routeId = selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
+    const route = routeId ? routeMap?.get(routeId) : undefined;
+    const color = route ? getRouteColors(route).polylineColor : COLORS.unknownRoute;
+
+    source.setData({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates } }],
+    } as Parameters<typeof source.setData>[0]);
+  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand
   // and fit the map to it once it arrives. If the selected vehicle's trip_id is
@@ -725,14 +699,25 @@ function Maps() {
       };
     }
 
-    if (
-      !shapeId ||
-      !shapesMapRef.current ||
-      shapesMapRef.current.has(shapeId) ||
-      loadingShapeIdsRef.current.has(shapeId)
-    )
-      return;
+    if (!shapeId || !shapesMapRef.current) return;
+    // Preloaded main shape — the marker's onClick already fit to it.
+    if (shapesMapRef.current.has(shapeId)) return;
 
+    // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
+    // heading). Fit to it — onClick couldn't, it only sees shapesMap — but do NOT
+    // refetch it into shapesMap: that rebuilds the entire routes source (setData over
+    // every shape) for a variant that routes-line doesn't even draw (is_main only).
+    // This is the main extra cost of selecting a metro/regional vehicle, which often
+    // runs a non-main shape (trams/buses run main shapes, so they never hit this).
+    const live = liveShapeGeomRef.current?.get(shapeId);
+    if (live) {
+      const bounds = shapeBounds(live);
+      if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      return;
+    }
+
+    // Cold shape (e.g. a route-line click on an unloaded, non-live shape) — fetch it.
+    if (loadingShapeIdsRef.current.has(shapeId)) return;
     let cancelled = false;
     loadingShapeIdsRef.current.add(shapeId);
     getShapeById(shapeId).then((shapes) => {
