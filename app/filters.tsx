@@ -1,6 +1,7 @@
 import { Feed } from "@/types/feed";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import {
+  CalendarArrowUp,
   Car,
   ChevronRight,
   IdCard,
@@ -9,7 +10,7 @@ import {
   Route as RouteIcon,
   Shapes,
   Tag,
-  TrainTrack,
+  TrainTrack
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -436,6 +437,8 @@ export function Filters() {
     setShowVehicleLabel,
     showVehicleType,
     setShowVehicleType,
+    showVehicleUpdated,
+    setShowVehicleUpdated,
     nightMode,
     setNightMode,
   } = React.useContext(MapContext);
@@ -662,6 +665,15 @@ export function Filters() {
               className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleType ? "" : "opacity-50"}`}
             >
               <Tag className="size-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVehicleUpdated((v) => !v)}
+              aria-pressed={showVehicleUpdated}
+              title={`${showVehicleUpdated ? "Hide" : "Show"} last updated`}
+              className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleUpdated ? "" : "opacity-50"}`}
+            >
+              <CalendarArrowUp className="size-4" />
             </button>
             <button
               type="button"

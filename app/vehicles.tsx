@@ -120,7 +120,7 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, activeFeeds, nightMode, showVehicles } = React.useContext(MapContext);
+  const { networkModes, activeFeeds, nightMode, showVehicles, showVehicleUpdated } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Recomputed on moveend so we only render markers inside the current viewport.
@@ -134,6 +134,26 @@ export const Vehicles = React.memo(function Vehicles({
       map.off("moveend", update);
     };
   }, [map]);
+
+  // Tick the "last updated" badges without re-rendering React — a single shared
+  // interval over just the on-screen markers. The tick fires every second, but each
+  // badge's text is only *written* when its formatted value changes, so a badge
+  // under a minute updates every second and one at/over a minute updates only when
+  // the minute rolls over (the per-second check is a near-free string compare). The
+  // interval only exists while the badge is enabled — turning it off clears it.
+  React.useEffect(() => {
+    if (!showVehicleUpdated) return;
+    const id = setInterval(() => {
+      const now = Math.floor(Date.now() / 1000);
+      document.querySelectorAll<HTMLElement>(".vehicle-updated").forEach((el) => {
+        const ts = Number(el.dataset.ts);
+        if (!ts) return;
+        const text = formatAge(now - ts);
+        if (el.textContent !== text) el.textContent = text;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [showVehicleUpdated]);
 
   // Vehicle markers toggled off, or nothing visible (all modes/zones unchecked) →
   // render no markers at all. This unmounts every Marker (removing its MapLibre
@@ -226,7 +246,7 @@ function Marker({
   suffix: string;
   networkColor?: string;
 }) {
-  const { map, showVehicleId, showVehicleLabel, showVehicleType } = React.useContext(MapContext);
+  const { map, showVehicleId, showVehicleLabel, showVehicleType, showVehicleUpdated } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
@@ -309,6 +329,7 @@ function Marker({
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
     renderBearingArrow(markerContent, heading, effectiveColor);
     renderVehicleType(markerContent, pictogram);
+    renderLastUpdated(markerContent, showVehicleUpdated ? Number(timestamp ?? 0) : 0);
 
     if (!markerRef.current) {
       // subpixelPositioning keeps the marker at its exact projected position at all
@@ -342,6 +363,7 @@ function Marker({
     pictogram,
     showVehicleId,
     showVehicleLabel,
+    showVehicleUpdated,
     suffix,
     timestamp,
     vehicleId,
@@ -448,6 +470,46 @@ function renderVehicleType(markerContent: HTMLElement, src: string | null) {
   // the centre lands on the corner regardless of the value above.
   el.style.left = `${MARKER_BOX.width - PICTOGRAM_SIZE / 2}px`;
   el.style.top = `${MARKER_BOX.height - PICTOGRAM_SIZE / 2}px`;
+}
+
+// ─── Last-updated badge ─────────────────────────────────────────────────────
+
+// Seconds under a minute, else whole minutes ("5s", "45s", "2m").
+function formatAge(seconds: number): string {
+  const s = Math.max(0, seconds);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
+}
+
+// A small pill showing how long since the vehicle's last report, straddling the
+// marker's bottom-LEFT corner (mirrors the vehicle-type pictogram at bottom-right).
+// `data-ts` lets the shared 1s interval tick the text without a React re-render.
+function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
+  let el = markerContent.querySelector(".vehicle-updated") as HTMLDivElement | null;
+  if (!timestamp) {
+    el?.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "vehicle-updated absolute";
+    // Centre on the bottom-left corner (0, height) regardless of text width.
+    el.style.left = "0px";
+    el.style.top = `${MARKER_BOX.height}px`;
+    el.style.transform = "translate(-50%, -50%)";
+    el.style.padding = "0 3px";
+    el.style.borderRadius = "6px";
+    el.style.background = "rgba(0, 0, 0, 0.80)";
+    el.style.color = "#fff";
+    el.style.fontFamily = "var(--font-network-sans)";
+    el.style.fontSize = "8px";
+    el.style.lineHeight = "12px";
+    el.style.whiteSpace = "nowrap";
+    el.style.pointerEvents = "none";
+    markerContent.appendChild(el);
+  }
+  el.dataset.ts = String(timestamp);
+  const text = formatAge(Math.floor(Date.now() / 1000) - timestamp);
+  if (el.textContent !== text) el.textContent = text;
 }
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────

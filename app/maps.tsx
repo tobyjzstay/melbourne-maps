@@ -80,6 +80,9 @@ export const MapContext = React.createContext<{
   setShowVehicleLabel: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleType: boolean;
   setShowVehicleType: React.Dispatch<React.SetStateAction<boolean>>;
+  // The per-marker "last updated" (age) badge.
+  showVehicleUpdated: boolean;
+  setShowVehicleUpdated: React.Dispatch<React.SetStateAction<boolean>>;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -336,6 +339,7 @@ function Maps() {
   const [showVehicleId, setShowVehicleId] = React.useState(false);
   const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
   const [showVehicleType, setShowVehicleType] = React.useState(true);
+  const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
   // Bus networks default to the service-network overlay (a single-colour map of
   // every route) rather than individual coloured lines — there are too many bus
   // routes for per-line rendering to be legible by default.
@@ -934,6 +938,8 @@ function Maps() {
       setShowVehicleLabel,
       showVehicleType,
       setShowVehicleType,
+      showVehicleUpdated,
+      setShowVehicleUpdated,
       liveShapeIds,
       variantKinds,
       networkModes,
@@ -961,6 +967,7 @@ function Maps() {
       showVehicleId,
       showVehicleLabel,
       showVehicleType,
+      showVehicleUpdated,
       liveShapeIds,
       variantKinds,
       networkModes,

@@ -8,7 +8,7 @@ import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 // giving downstream data transformation an always-fresh snapshot to read.
 
 const CACHE_MS = 5000;
-const FORGET_MS = 15 * 60_000;
+const FORGET_MS = 60 * 60_000;
 const POLL_MS = Number(process.env.PTV_GTFSR_POLL_MS) || CACHE_MS;
 
 // Minimum travel between polls (metres) before we trust the displacement as a real
