@@ -699,6 +699,9 @@ function Maps() {
       return;
     }
 
+    // Log the selected shape's points for debugging.
+    console.log(`selected shape ${shapeId} (${coordinates.length} points)`, coordinates);
+
     const routeId = selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
     const route = routeId ? routeMap?.get(routeId) : undefined;
     const color = route ? getRouteColors(route).polylineColor : COLORS.unknownRoute;

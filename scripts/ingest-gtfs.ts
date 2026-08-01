@@ -20,7 +20,7 @@
 import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
 import { type Point } from "@/app/lib/geo";
-import { deleteFlaggedSegments, removeRoguePoints, ROGUE_JUMP_METERS } from "@/app/lib/shape-fixes";
+import { removeRoguePoints, replaceFlaggedSegments, ROGUE_JUMP_METERS } from "@/app/lib/shape-fixes";
 import { Feed } from "@/types/feed";
 import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
 import JSZip from "jszip";
@@ -743,32 +743,38 @@ function classifyShapes(
 // ─── Targeted geometry corrections ─────────────────────────────────────────────
 // Delete known-bad segments the feed provides. Flag them in app/lib/shape-fixes.ts.
 
-// Clean up every geometry: delete flagged bad segments (Nicholson St spur, etc. —
-// PTV reuses the same broken run across variants, matched as a contiguous
-// sub-sequence with neighbours joined) and drop rogue spike points.
+// Clean up every geometry: apply flagged segment replacements (Nicholson St spur,
+// route 96 depot detour, etc. — PTV reuses the same broken run across variants,
+// matched as a contiguous sub-sequence and swapped for a correction or deleted) and
+// drop rogue spike points.
 function correctShapes(db: DatabaseSync) {
   const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{ idx: number; coords: string }>;
   const upd = db.prepare(`UPDATE geometries SET coords = ? WHERE idx = ?`);
+  const samePts = (a: Point[], b: Point[]) =>
+    a.length === b.length && a.every((p, i) => p.latitude === b[i].latitude && p.longitude === b[i].longitude);
   let changed = 0;
-  let removedSegments = 0;
+  let replacedGeoms = 0;
   let removedRogue = 0;
   db.exec("BEGIN");
   for (const row of rows) {
     const flat = JSON.parse(row.coords) as number[];
     const pts: Point[] = [];
     for (let i = 0; i < flat.length; i += 2) pts.push({ latitude: flat[i], longitude: flat[i + 1] });
-    const afterSegments = deleteFlaggedSegments(pts);
+    const afterSegments = replaceFlaggedSegments(pts);
     const fixed = removeRoguePoints(afterSegments, ROGUE_JUMP_METERS);
-    if (fixed.length !== pts.length) {
+    // A replacement can keep the point count, so compare by content, not length.
+    const segmentChanged = !samePts(afterSegments, pts);
+    const rogueRemoved = afterSegments.length - fixed.length;
+    if (segmentChanged || rogueRemoved > 0) {
       upd.run(JSON.stringify(fixed.flatMap((p) => [p.latitude, p.longitude])), row.idx);
       changed++;
-      removedSegments += pts.length - afterSegments.length;
-      removedRogue += afterSegments.length - fixed.length;
+      if (segmentChanged) replacedGeoms++;
+      removedRogue += rogueRemoved;
     }
   }
   db.exec("COMMIT");
   if (changed)
-    log(`  corrected ${changed} geometr${changed === 1 ? "y" : "ies"} (${removedSegments} segment pts, ${removedRogue} rogue pts)`);
+    log(`  corrected ${changed} geometr${changed === 1 ? "y" : "ies"} (${replacedGeoms} via segment replace, ${removedRogue} rogue pts)`);
 }
 
 async function main() {
