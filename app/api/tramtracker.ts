@@ -1,7 +1,5 @@
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/util";
-import { readFile } from "node:fs/promises";
-import zlib from "node:zlib";
-import { TRAM_STOPS_PATH } from "./gtfs-data";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -76,28 +74,41 @@ export function parseDotNetDate(value: string | null | undefined): string | null
   return m ? new Date(Number(m[1])).toISOString() : null;
 }
 
-// ─── Stop ↔ StopNo bridge (built offline) ──────────────────────────────────────
-type TramStopBridge = { byGtfs: Record<string, number>; byStopNo: Record<string, string> };
-let bridgeCache: TramStopBridge | null | undefined;
+// ─── Stop ↔ StopNo bridge ───────────────────────────────────────────────────────
+type TramStopBridge = {
+  // GTFS stop_id → TramTracker StopNo(s). Usually one, but a single-platform stop can
+  // have several TramTracker StopNos (a 2:1 mapping) — all are queried and merged.
+  byGtfs: Record<string, number[]>;
+  byStopNo: Record<string, string>; // TramTracker StopNo → GTFS stop_id
+};
+let bridgeCache: TramStopBridge | undefined;
 
-async function loadBridge(): Promise<TramStopBridge | null> {
+// The StopNo ↔ GTFS mapping is authoritative from the hand-edited TRAM_STOP_MAP.
+async function loadBridge(): Promise<TramStopBridge> {
   if (bridgeCache !== undefined) return bridgeCache;
-  try {
-    const buf = await readFile(TRAM_STOPS_PATH);
-    bridgeCache = JSON.parse(zlib.gunzipSync(buf).toString()) as TramStopBridge;
-  } catch {
-    bridgeCache = null; // not built yet → TramTracker features fall back to PTV
+
+  // Build both lookup directions from the mapping file. byGtfs collects every StopNo
+  // that maps to a GTFS stop (so 2:1 mappings resolve to all their StopNos).
+  const byStopNo: Record<string, string> = {};
+  const byGtfs: Record<string, number[]> = {};
+  for (const [key, gtfsStopId] of Object.entries(TRAM_STOP_MAP)) {
+    if (gtfsStopId == null) continue;
+    const stopNo = Number(key);
+    byStopNo[String(stopNo)] = gtfsStopId;
+    (byGtfs[gtfsStopId] ??= []).push(stopNo);
   }
+
+  bridgeCache = { byGtfs, byStopNo };
   return bridgeCache;
 }
 
 // ─── High-level API used by the routes ─────────────────────────────────────────
 
-// The TramTracker StopNo mapped to a GTFS stop_id (or null when unmapped). Used by
-// the debug panel to surface the bridge.
-export async function getTramTrackerStopNo(gtfsStopId: string): Promise<number | null> {
+// The TramTracker StopNo(s) mapped to a GTFS stop_id (may be >1 for a 2:1 mapping;
+// empty when unmapped). Used by the debug panel to surface the bridge.
+export async function getTramTrackerStopNos(gtfsStopId: string): Promise<number[]> {
   const bridge = await loadBridge();
-  return bridge?.byGtfs[gtfsStopId] ?? null;
+  return bridge.byGtfs[gtfsStopId] ?? [];
 }
 
 export type TtStopPrediction = {
@@ -109,25 +120,42 @@ export type TtStopPrediction = {
   airConditioned: boolean;
 };
 
-// Predicted next trams at a GTFS stop (via its TramTracker StopNo). Returns null
-// when the stop has no TramTracker mapping or the service is unavailable — the
-// caller then falls back to PTV.
+// Predicted next trams for a single TramTracker StopNo.
+async function fetchStopPredictions(stopNo: number): Promise<TtStopPrediction[]> {
+  const rows = await ttGet<Record<string, unknown>[]>(`GetNextPredictedRoutesCollection/${stopNo}/0/false`);
+  return (rows ?? []).map((x) => ({
+    // HeadBoardRouteNo is the displayed number and carries the variant suffix
+    // ("67a" for a short-working); RouteNo is the bare base ("67"). Prefer the former.
+    routeNo: String(x.HeadBoardRouteNo ?? x.RouteNo ?? ""),
+    destination: String(x.Destination ?? ""),
+    predicted: parseDotNetDate(x.PredictedArrivalDateTime as string),
+    vehicleNo: Number(x.VehicleNo ?? 0),
+    isLowFloor: Boolean(x.IsLowFloorTram),
+    airConditioned: Boolean(x.AirConditioned),
+  }));
+}
+
+// Merge predictions from several StopNos of the same physical stop, dropping the
+// duplicates the two StopNos share (same tram/route/arrival), sorted by time.
+function mergePredictions(lists: TtStopPrediction[][]): TtStopPrediction[] {
+  const seen = new Map<string, TtStopPrediction>();
+  for (const p of lists.flat()) {
+    const key = p.vehicleNo ? `v:${p.vehicleNo}:${p.routeNo}` : `t:${p.routeNo}:${p.predicted}`;
+    if (!seen.has(key)) seen.set(key, p);
+  }
+  return [...seen.values()].sort((a, b) => (a.predicted ?? "").localeCompare(b.predicted ?? ""));
+}
+
+// Predicted next trams at a GTFS stop. A single-platform stop can carry several
+// TramTracker StopNos (2:1) — query them all and merge. Returns null when the stop
+// has no TramTracker mapping or the service is unavailable → the caller falls back to PTV.
 export async function getTramTrackerStopBoard(gtfsStopId: string): Promise<TtStopPrediction[] | null> {
   const bridge = await loadBridge();
-  const stopNo = bridge?.byGtfs[gtfsStopId];
-  if (stopNo == null) return null;
+  const stopNos = bridge.byGtfs[gtfsStopId];
+  if (!stopNos || stopNos.length === 0) return null;
   try {
-    const rows = await ttGet<Record<string, unknown>[]>(`GetNextPredictedRoutesCollection/${stopNo}/0/false`);
-    return (rows ?? []).map((x) => ({
-      // HeadBoardRouteNo is the displayed number and carries the variant suffix
-      // ("67a" for a short-working); RouteNo is the bare base ("67"). Prefer the former.
-      routeNo: String(x.HeadBoardRouteNo ?? x.RouteNo ?? ""),
-      destination: String(x.Destination ?? ""),
-      predicted: parseDotNetDate(x.PredictedArrivalDateTime as string),
-      vehicleNo: Number(x.VehicleNo ?? 0),
-      isLowFloor: Boolean(x.IsLowFloorTram),
-      airConditioned: Boolean(x.AirConditioned),
-    }));
+    const lists = await Promise.all(stopNos.map(fetchStopPredictions));
+    return mergePredictions(lists);
   } catch (error) {
     console.error(getTimestamp(), "TramTracker stop board failed for", gtfsStopId, error);
     return null;

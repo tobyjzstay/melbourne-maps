@@ -19,8 +19,13 @@ export type StopDeparture = {
   /** Scheduled departure, ISO UTC. For a TramTracker-sourced row (no schedule) this
    *  equals the prediction so the countdown still renders. */
   scheduled: string;
-  /** Real-time predicted departure, ISO UTC, or null when no live estimate. */
+  /** Primary real-time predicted departure (TramTracker preferred, else PTV), ISO
+   *  UTC, or null when no live estimate. */
   estimated: string | null;
+  /** TramTracker predicted departure, ISO UTC (null when none). */
+  estimatedTt?: string | null;
+  /** PTV predicted departure, ISO UTC (null when none). */
+  estimatedPtv?: string | null;
   /** Physical tram fleet number (TramTracker rows) — lets a row locate the live tram. */
   vehicleNo?: number | null;
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the

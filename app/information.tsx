@@ -29,7 +29,7 @@ import {
   getStopDepartures,
   getStopTimesForTrip,
   getTramTrackerRun,
-  getTramTrackerStopNo,
+  getTramTrackerStopNos,
   getTripStopDelays,
   num,
 } from "./util";
@@ -46,7 +46,12 @@ type TimelineStop = {
   key: string;
   name: string;
   scheduled: string | null;
+  /** Primary estimate (TramTracker preferred, else PTV) — drives progress tracking. */
   estimated: string | null;
+  /** TramTracker estimate for this stop, if any. */
+  estimatedTt: string | null;
+  /** PTV estimate (run pattern or GTFS-R delay) for this stop, if any. */
+  estimatedPtv: string | null;
   /** UTC ISO used for progress tracking (past/current/next highlight).
    *  From PTV scheduled_departure_utc when available, otherwise derived from
    *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
@@ -56,6 +61,40 @@ type TimelineStop = {
 
 const stopPosition = (stop: Stop | undefined): LatLng | null =>
   stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
+
+const hhmm = (iso: string) =>
+  new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: false });
+
+// Renders a schedule + its live estimate for one row. A single estimate is shown —
+// TramTracker when available, otherwise PTV — with no visual distinction between the
+// two sources (the title says which). The scheduled time is struck through beside it
+// whenever it differs by a minute; when there's no estimate at all, the plain
+// scheduled time is shown.
+function EstimateTimes({
+  scheduled,
+  estimatedTt,
+  estimatedPtv,
+}: {
+  scheduled: string | null;
+  estimatedTt: string | null | undefined;
+  estimatedPtv: string | null | undefined;
+}) {
+  const estimated = estimatedTt ?? estimatedPtv ?? null; // TramTracker preferred, else PTV
+  if (!scheduled && !estimated) return null;
+  const min = (iso: string) => Math.round(new Date(iso).getTime() / 60_000);
+  const isDelayed = estimated != null && scheduled != null && min(estimated) !== min(scheduled);
+  return (
+    <span className="flex shrink-0 items-center gap-1 text-right text-[11px] leading-none tabular-nums">
+      {isDelayed && scheduled != null && <span className="text-zinc-500 line-through">{hhmm(scheduled)}</span>}
+      <span
+        className={estimated ? "text-emerald-300" : "text-zinc-300"}
+        title={estimated ? (estimatedTt ? "tramTRACKER" : "PTV") : undefined}
+      >
+        {hhmm(estimated ?? scheduled!)}
+      </span>
+    </span>
+  );
+}
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
 // Calls /api/ptv/run which resolves the GTFS→PTV bridge server-side.
@@ -213,23 +252,23 @@ function useTramTrackerRun(tramNo: string | null | undefined) {
   return run;
 }
 
-// The TramTracker StopNo for a GTFS stop_id — resolved on demand for the debug panel.
-function useTramTrackerStopNo(stopId: string | null | undefined) {
-  const [stopNo, setStopNo] = React.useState<number | null>(null);
+// The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.
+function useTramTrackerStopNos(stopId: string | null | undefined) {
+  const [stopNos, setStopNos] = React.useState<number[]>([]);
   React.useEffect(() => {
     if (!stopId) {
-      setStopNo(null);
+      setStopNos([]);
       return;
     }
     let cancelled = false;
-    getTramTrackerStopNo(stopId)
-      .then((n) => !cancelled && setStopNo(n))
-      .catch(() => !cancelled && setStopNo(null));
+    getTramTrackerStopNos(stopId)
+      .then((n) => !cancelled && setStopNos(n))
+      .catch(() => !cancelled && setStopNos([]));
     return () => {
       cancelled = true;
     };
   }, [stopId]);
-  return stopNo;
+  return stopNos;
 }
 
 // TramTracker-style board for a bare stop selection: the next services, each with
@@ -240,7 +279,6 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
   stopId,
   routeMap,
   variantKinds,
-  liveTripIds,
   onSelectDeparture,
 }: {
   stopId: string;
@@ -248,17 +286,9 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
   // shape_id → variant role, so each departure's icon shows its route variant
   // (e.g. tram "a"/"d" suffix) rather than the bare route.
   variantKinds: Map<string, VariantKind> | null | undefined;
-  // Trips with a live vehicle right now → row shows a "locate" affordance.
-  liveTripIds: ReadonlyMap<string, unknown>;
   onSelectDeparture: (departure: StopDeparture) => void;
 }) {
   const { data, loading } = useStopDepartures(stopId);
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(id);
-  }, []);
-
   const departures = data?.departures ?? [];
 
   return (
@@ -285,14 +315,6 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
         <ol className="max-h-64 w-full overflow-y-auto pr-1">
           {departures.map((d, i) => {
             const route = routeMap?.get(d.routeId);
-            const scheduledMs = new Date(d.scheduled).getTime();
-            const estimatedMs = d.estimated ? new Date(d.estimated).getTime() : null;
-            const isDelayed =
-              estimatedMs != null && Math.floor(estimatedMs / 60_000) !== Math.round(scheduledMs / 60_000); // TODO: floor vs round
-            const shownIso = d.estimated ?? d.scheduled;
-            // A live vehicle is running this trip right now → row locates it (green
-            // affordance); otherwise the row opens the trip's stopping pattern.
-            const isTracked = liveTripIds.has(d.tripId);
             // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix
             // (TramTracker RouteNo) when present, else derive it from the trip's shape.
             const suffix = route
@@ -315,24 +337,7 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
               >
                 {route && <Icon route={route} suffix={suffix} />}
                 <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
-                <span className="flex shrink-0 text-right text-[11px] leading-none tabular-nums gap-1 items-center">
-                  {isDelayed && (
-                    <span className="text-zinc-500 line-through">
-                      {new Date(d.scheduled).toLocaleTimeString(undefined, {
-                        hour: "numeric",
-                        minute: "2-digit",
-                        hour12: false,
-                      })}
-                    </span>
-                  )}
-                  <span className={d.estimated ? "text-emerald-300" : "text-zinc-300"}>
-                    {new Date(shownIso).toLocaleTimeString(undefined, {
-                      hour: "numeric",
-                      minute: "2-digit",
-                      hour12: false,
-                    })}
-                  </span>
-                </span>
+                <EstimateTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
               </li>
             );
           })}
@@ -361,17 +366,6 @@ function StopRow({
   onSelect: () => void;
   rowRef?: React.Ref<HTMLLIElement>;
 }) {
-  const { estimated, scheduled } = stop;
-  // scheduled/estimated are UTC ISO strings — parse with Date, not the GTFS
-  // "HH:MM:SS" parser (which turns an ISO string into 12:XX AM).
-  const estimatedTime = estimated ? new Date(estimated) : null;
-  const scheduledTime = scheduled ? new Date(scheduled) : null;
-  // Delayed = the real-time estimate lands in a different minute than scheduled.
-  const isDelayed =
-    estimatedTime != null &&
-    (scheduledTime == null ||
-      Math.round(estimatedTime.getTime() / 60000) !== Math.round(scheduledTime.getTime() / 60000));
-
   // The segment above the dot is travelled once the tram is at/past this stop;
   // the segment below is travelled only once this stop itself is behind it.
   const lineColor = passed ? PASSED_STOP_COLOR : color;
@@ -416,18 +410,7 @@ function StopRow({
         >
           {stop.name}
         </span>
-        {scheduledTime && (
-          <span className="shrink-0 text-right text-[11px] tabular-nums">
-            {isDelayed && (
-              <span className="mr-1 text-zinc-500 line-through">
-                {scheduledTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
-              </span>
-            )}
-            <span className={estimatedTime ? "text-emerald-300" : "text-zinc-300"}>
-              {(estimatedTime ?? scheduledTime).toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
-            </span>
-          </span>
-        )}
+        <EstimateTimes scheduled={stop.scheduled} estimatedTt={stop.estimatedTt} estimatedPtv={stop.estimatedPtv} />
       </div>
     </li>
   );
@@ -664,7 +647,7 @@ export function Information({ selected }: { selected: Selected }) {
   );
 
   // TramTracker StopNo for the selected stop — debug-only.
-  const tramTrackerStopNo = useTramTrackerStopNo(debugMode ? stopId : null);
+  const tramTrackerStopNos = useTramTrackerStopNos(stopId);
 
   // Header: destination (headsign) + route name. Regional live trips carry no static
   // headsign, so fall back to the resolved PTV run's destination.
@@ -762,6 +745,8 @@ export function Information({ selected }: { selected: Selected }) {
           name: ps.stopName,
           scheduled: ps.scheduled,
           estimated: ps.estimated,
+          estimatedTt: null,
+          estimatedPtv: ps.estimated,
           utcAnchor: ps.scheduled,
           position: null,
         }),
@@ -790,18 +775,24 @@ export function Information({ selected }: { selected: Selected }) {
       // misleading without a known date.
       const scheduledUtc =
         ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
-      // Estimated, in preference order: TramTracker (trams' default source, keyed by
-      // stop_id) → PTV pattern → GTFS-R TripUpdates delay applied to the schedule.
+      // Two live sources, shown side by side: TramTracker (trams' default, keyed by
+      // stop_id) and PTV (run pattern, else GTFS-R TripUpdates delay on the schedule).
       const delay = delayForSeq(st.stop_sequence);
-      const estimated =
-        tramTrackerByStop.get(st.stop_id ?? "") ??
+      const estimatedTt = tramTrackerByStop.get(st.stop_id ?? "") ?? null;
+      const estimatedPtv =
         ptv?.estimated ??
-        (scheduledUtc && delay != null ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString() : null);
+        (scheduledUtc && delay != null
+          ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString()
+          : null);
+      // Primary (progress tracking): TramTracker preferred, else PTV.
+      const estimated = estimatedTt ?? estimatedPtv;
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",
         scheduled: scheduledUtc,
         estimated,
+        estimatedTt,
+        estimatedPtv,
         utcAnchor: scheduledUtc,
         position: stopPosition(s),
       };
@@ -879,6 +870,12 @@ export function Information({ selected }: { selected: Selected }) {
               {ids}
             </div>
           )}
+          {tramTrackerStopNos.length > 0 && (
+            <div className="flex items-center gap-1" title="TramTracker StopNo(s)">
+              <IdCard className="size-4" />
+              {tramTrackerStopNos.join(", ")}
+            </div>
+          )}
           {units && (
             <div className="flex items-center gap-1" title={"Unit" + (units.includes(",") ? "s" : "")}>
               <TrainFront className="size-4 shrink-0" />
@@ -939,12 +936,6 @@ export function Information({ selected }: { selected: Selected }) {
                   {stopId}
                 </div>
               )}
-              {tramTrackerStopNo != null && (
-                <div className="flex items-center gap-1" title="TramTracker StopNo">
-                  <Bug className="size-4" />
-                  TT {tramTrackerStopNo}
-                </div>
-              )}
               {tripId && (
                 <div className="flex items-center gap-1" title="Trip ID">
                   <Bug className="size-4" />
@@ -996,7 +987,6 @@ export function Information({ selected }: { selected: Selected }) {
           stopId={stopId}
           routeMap={routeMap}
           variantKinds={variantKinds}
-          liveTripIds={vehicleByTrip}
           onSelectDeparture={onSelectDeparture}
         />
       )}

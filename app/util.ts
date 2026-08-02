@@ -298,13 +298,13 @@ export async function getTramTrackerRun(
   return { stops: data.stops ?? [], suffix: data.suffix ?? "" };
 }
 
-// The TramTracker StopNo for a GTFS stop_id (null when unmapped). See the debug
-// panel. Lightweight lookup into the offline-built stop bridge.
-export async function getTramTrackerStopNo(stopId: string): Promise<number | null> {
+// The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when
+// unmapped). See the debug panel. Lightweight lookup into the offline-built bridge.
+export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
   const res = await fetch(`/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`);
-  if (!res.ok) return null;
-  const data = (await res.json()) as { stopNo: number | null };
-  return data.stopNo;
+  if (!res.ok) return [];
+  const data = (await res.json()) as { stopNos?: number[] };
+  return data.stopNos ?? [];
 }
 
 // Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
