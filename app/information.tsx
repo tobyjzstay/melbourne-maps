@@ -16,6 +16,7 @@ import {
   Signpost,
   ThermometerSnowflake,
   TrainFront,
+  TramFront,
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -337,6 +338,9 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
               >
                 {route && <Icon route={route} suffix={suffix} />}
                 <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
+                {d.estimatedTt != null && (
+                  <TramFront className="size-3.5 shrink-0 text-emerald-300" aria-label="Live via TramTracker" />
+                )}
                 <EstimateTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
               </li>
             );

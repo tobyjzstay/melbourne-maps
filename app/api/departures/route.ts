@@ -112,31 +112,36 @@ async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null>
   return rows;
 }
 
-// Attach the real GTFS scheduled time (and PTV estimate) to each TramTracker row from
-// the matching GTFS departure. TramTracker gives no schedule, so without this a row's
-// scheduled == its prediction and never shows a delay. Matched ordinally within the
-// SAME route number (the i-th upcoming "58" tram gets the i-th GTFS "58" departure);
-// a short-working "3a" has no GTFS departure at its terminating stop, so it matches
-// nothing and keeps the prediction as its scheduled (no known timetable to compare).
-function attachGtfsSchedule(ttRows: StopDeparture[], gtfsRows: StopDeparture[]): void {
-  const byRoute = new Map<string, { scheduled: string; estimated: string | null }[]>();
-  for (const d of gtfsRows) {
-    if (d.routeType !== RouteType.Tram) continue;
-    const list = byRoute.get(d.routeNumber) ?? [];
-    list.push({ scheduled: d.scheduled, estimated: d.estimated ?? null });
-    byRoute.set(d.routeNumber, list);
-  }
+// Merge the TramTracker board with the PTV/GTFS tram departures into one list, so both
+// sources show — TramTracker taking priority per trip:
+//   • a TramTracker prediction matched to a PTV departure (paired ordinally within the
+//     SAME route number, by time) renders the TramTracker estimate but takes the PTV
+//     row's real scheduled time, trip_id (for click-through) and PTV estimate;
+//   • a PTV departure with no TramTracker prediction stays as a PTV-only row;
+//   • a TramTracker prediction with no PTV departure (e.g. a short-working "3a" that
+//     terminates here) stays as a TramTracker-only row.
+function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): StopDeparture[] {
+  const byRoute = new Map<string, StopDeparture[]>();
+  for (const d of ptvTram) (byRoute.get(d.routeNumber) ?? byRoute.set(d.routeNumber, []).get(d.routeNumber)!).push(d);
   for (const list of byRoute.values()) list.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
   const cursor = new Map<string, number>();
-  for (const row of ttRows) {
-    const list = byRoute.get(row.routeNumber);
-    if (!list) continue;
-    const i = cursor.get(row.routeNumber) ?? 0;
-    if (i >= list.length) continue;
-    row.scheduled = list[i].scheduled; // the actual timetabled time
-    row.estimatedPtv = list[i].estimated;
-    cursor.set(row.routeNumber, i + 1);
+  const usedPtv = new Set<StopDeparture>();
+  const merged: StopDeparture[] = [];
+  for (const tt of ttRows) {
+    const list = byRoute.get(tt.routeNumber);
+    const i = list ? (cursor.get(tt.routeNumber) ?? 0) : 0;
+    if (list && i < list.length) {
+      const p = list[i];
+      cursor.set(tt.routeNumber, i + 1);
+      usedPtv.add(p);
+      // Render TramTracker's prediction, but carry PTV's real schedule + trip context.
+      merged.push({ ...tt, scheduled: p.scheduled, tripId: p.tripId, directionId: p.directionId, shapeId: p.shapeId, estimatedPtv: p.estimated ?? null });
+    } else {
+      merged.push(tt); // TramTracker-only
+    }
   }
+  for (const p of ptvTram) if (!usedPtv.has(p)) merged.push(p); // PTV-only departures
+  return merged;
 }
 
 export async function GET(request: Request) {
@@ -156,17 +161,15 @@ export async function GET(request: Request) {
     // PTV covers every mode from the GTFS schedule. Tag each row's estimate as PTV.
     const ptv = await withEstimates(stopId, scheduled);
     const ptvRows = ptv.rows.map((d) => ({ ...d, estimatedPtv: d.estimated ?? null, estimatedTt: null }));
-    // TramTracker is preferred for trams: its board is the real list of arriving
-    // trams (including short-workings the GTFS schedule omits). Replace the
-    // GTFS-derived tram rows with it, keep other modes from PTV, sort by time.
+    // TramTracker is preferred for trams. Merge it with the PTV tram departures so both
+    // show (TramTracker wins per matched trip); other modes stay PTV. Sort by time.
     const ttTram = await tramTrackerBoard(stopId);
     let rows: StopDeparture[] = ptvRows;
     let source: StopDeparturesResponse["source"] = ptv.live ? "ptv" : "schedule";
     if (ttTram) {
-      // Give each TramTracker row its real GTFS scheduled time (and PTV estimate).
-      attachGtfsSchedule(ttTram, ptvRows);
-      const others = ptvRows.filter((d) => d.routeType !== RouteType.Tram);
-      rows = [...ttTram, ...others]
+      const ptvTram = ptvRows.filter((d) => d.routeType === RouteType.Tram);
+      const nonTram = ptvRows.filter((d) => d.routeType !== RouteType.Tram);
+      rows = [...mergeTramBoard(ttTram, ptvTram), ...nonTram]
         .sort((a, b) => (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled))
         .slice(0, limit);
       source = "tramtracker";
