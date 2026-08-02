@@ -25,7 +25,14 @@ import { getFleet } from "./lib/fleet";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
-import { getStopDepartures, getStopTimesForTrip, getTripStopDelays, num } from "./util";
+import {
+  getStopDepartures,
+  getStopTimesForTrip,
+  getTramTrackerRun,
+  getTramTrackerStopNo,
+  getTripStopDelays,
+  num,
+} from "./util";
 import { gtfsLocalToUtcIso } from "./util/gtfs";
 
 const PASSED_STOP_COLOR = COLORS.ptvMidGrey;
@@ -173,6 +180,58 @@ function useTripStopDelays(tripId: string | null | undefined) {
   return delays;
 }
 
+// TramTracker per-stop predicted arrivals for a physical tram (its fleet number),
+// keyed by GTFS stop_id, plus the running route-variant suffix. The default real-time
+// source for trams — preferred over PTV and the GTFS-R delay overlay. Refreshed every
+// 20s while a tram is selected.
+function useTramTrackerRun(tramNo: string | null | undefined) {
+  const [run, setRun] = React.useState<{ byStop: Map<string, string>; suffix: string }>(() => ({
+    byStop: new Map(),
+    suffix: "",
+  }));
+  React.useEffect(() => {
+    if (!tramNo) {
+      setRun({ byStop: new Map(), suffix: "" });
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const { stops, suffix } = await getTramTrackerRun(tramNo);
+        if (!cancelled) setRun({ byStop: new Map(stops.map((s) => [s.stopId, s.estimated])), suffix });
+      } catch {
+        if (!cancelled) setRun({ byStop: new Map(), suffix: "" });
+      }
+    };
+    load();
+    const id = setInterval(load, 20_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [tramNo]);
+  return run;
+}
+
+// The TramTracker StopNo for a GTFS stop_id — resolved on demand for the debug panel.
+function useTramTrackerStopNo(stopId: string | null | undefined) {
+  const [stopNo, setStopNo] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (!stopId) {
+      setStopNo(null);
+      return;
+    }
+    let cancelled = false;
+    getTramTrackerStopNo(stopId)
+      .then((n) => !cancelled && setStopNo(n))
+      .catch(() => !cancelled && setStopNo(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [stopId]);
+  return stopNo;
+}
+
 // TramTracker-style board for a bare stop selection: the next services, each with
 // a route badge, destination and a live-updating countdown. Estimated times (when
 // PTV matched the trip) show in green with the scheduled time struck through if the
@@ -207,9 +266,12 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
       <div className="flex items-center justify-between px-2 text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
         <span>Departures</span>
         {data?.live && (
-          <span className="flex items-center gap-1 text-emerald-300" title="Real-time estimates">
+          <span
+            className="flex items-center gap-1 text-emerald-300"
+            title={`Real-time estimates via ${data.source === "tramtracker" ? "TramTracker" : "PTV"}`}
+          >
             <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
-            Live
+            {data.source === "tramtracker" ? "TramTracker" : "Live"}
           </span>
         )}
       </div>
@@ -231,10 +293,10 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
             // A live vehicle is running this trip right now → row locates it (green
             // affordance); otherwise the row opens the trip's stopping pattern.
             const isTracked = liveTripIds.has(d.tripId);
-            // Variant suffix (e.g. tram "a"/"d") from the trip's shape, same as the
-            // panel header — so the departure icon reflects the route variant.
+            // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix
+            // (TramTracker RouteNo) when present, else derive it from the trip's shape.
             const suffix = route
-              ? variantSuffix(d.shapeId ? variantKinds?.get(d.shapeId) : undefined, route.route_type)
+              ? (d.suffix ?? variantSuffix(d.shapeId ? variantKinds?.get(d.shapeId) : undefined, route.route_type))
               : "";
             const select = () => onSelectDeparture(d);
             return (
@@ -494,11 +556,23 @@ export function Information({ selected }: { selected: Selected }) {
   // otherwise select the trip so its stopping pattern (static schedule) shows.
   const onSelectDeparture = React.useCallback(
     (d: StopDeparture) => {
+      // TramTracker rows carry the physical tram number (vehicleMap is keyed by
+      // vehicle id) — jump straight to that live tram when it's on the map.
+      if (d.vehicleNo != null) {
+        const byNo = vehicleMap?.get(String(d.vehicleNo));
+        if (byNo) {
+          setSelected({ vehicle: byNo });
+          return;
+        }
+      }
       const v = vehicleByTrip.get(d.tripId);
       if (v) {
         setSelected({ vehicle: v });
         return;
       }
+      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram) —
+      // nothing to open.
+      if (!d.tripId) return;
       const selectedTrip: Trip = {
         trip_id: d.tripId,
         route_id: d.routeId as Trip["route_id"],
@@ -509,7 +583,7 @@ export function Information({ selected }: { selected: Selected }) {
       };
       setSelected({ trip: selectedTrip });
     },
-    [vehicleByTrip, setSelected, tripShapeMap],
+    [vehicleByTrip, vehicleMap, setSelected, tripShapeMap],
   );
 
   const stopId = stop?.stop_id;
@@ -581,6 +655,17 @@ export function Information({ selected }: { selected: Selected }) {
   // PTV run pattern lacks (trams have none). Only meaningful for a live vehicle.
   const tripStopDelays = useTripStopDelays(vehicle ? tripId : null);
 
+  // TramTracker predictions for a selected tram (by fleet number = vehicle id) —
+  // the preferred tram real-time source, keyed by GTFS stop_id. Also carries the
+  // running route-variant suffix (e.g. "a" for a short-working "3a" run).
+  const isTram = route?.route_type === RouteType.Tram;
+  const { byStop: tramTrackerByStop, suffix: tramTrackerSuffix } = useTramTrackerRun(
+    isTram && vehicle ? vehicleId : null,
+  );
+
+  // TramTracker StopNo for the selected stop — debug-only.
+  const tramTrackerStopNo = useTramTrackerStopNo(debugMode ? stopId : null);
+
   // Header: destination (headsign) + route name. Regional live trips carry no static
   // headsign, so fall back to the resolved PTV run's destination.
   const trip_headsign =
@@ -588,7 +673,11 @@ export function Information({ selected }: { selected: Selected }) {
   const isStopOnly = !!stop && !trip && !vehicle;
   const headerTitle = trip_headsign ?? (isStopOnly ? stop.stop_name : undefined);
   const headerSubtitle = route_long_name;
-  const iconSuffix = shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "";
+  // Route-variant suffix, in priority order: the running TramTracker variant (from
+  // the tram's headboard route number), then the shape-derived variant check.
+  const iconSuffix =
+    tramTrackerSuffix ||
+    (shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "");
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -701,11 +790,13 @@ export function Information({ selected }: { selected: Selected }) {
       // misleading without a known date.
       const scheduledUtc =
         ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
-      // Estimated: prefer the PTV pattern's, else derive from the TripUpdates delay
-      // applied to the scheduled time (this is what surfaces tram estimates).
+      // Estimated, in preference order: TramTracker (trams' default source, keyed by
+      // stop_id) → PTV pattern → GTFS-R TripUpdates delay applied to the schedule.
       const delay = delayForSeq(st.stop_sequence);
       const estimated =
-        ptv?.estimated ?? (scheduledUtc && delay != null ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString() : null);
+        tramTrackerByStop.get(st.stop_id ?? "") ??
+        ptv?.estimated ??
+        (scheduledUtc && delay != null ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString() : null);
       return {
         key: `${st.stop_id}-${st.stop_sequence}`,
         name: s?.stop_name ?? st.stop_id ?? "",
@@ -715,13 +806,17 @@ export function Information({ selected }: { selected: Selected }) {
         position: stopPosition(s),
       };
     });
-  }, [gtfsData, ptvSorted, stopMap, serviceDate, tripStopDelays]);
+  }, [gtfsData, ptvSorted, stopMap, serviceDate, tripStopDelays, tramTrackerByStop]);
 
   // hasTimes drives progress tracking (passed/current stop highlight).
   // True whenever any stop has a UTC anchor — either from PTV or derived from
   // GTFS scheduled times + service date.
   const hasTimes = timelineStops.some((s) => s.utcAnchor !== null);
   const timelineLoading = patternLoading || gtfsLoading;
+  // Whether the timeline carries live estimates, and which source supplied them —
+  // shown in the timeline header badge (mirrors the Departures board).
+  const timelineLive = timelineStops.some((s) => s.estimated != null);
+  const timelineSource = tramTrackerByStop.size > 0 ? "TramTracker" : "Live";
 
   if (!Object.values(selected).some(Boolean)) return null;
 
@@ -844,6 +939,12 @@ export function Information({ selected }: { selected: Selected }) {
                   {stopId}
                 </div>
               )}
+              {tramTrackerStopNo != null && (
+                <div className="flex items-center gap-1" title="TramTracker StopNo">
+                  <Bug className="size-4" />
+                  TT {tramTrackerStopNo}
+                </div>
+              )}
               {tripId && (
                 <div className="flex items-center gap-1" title="Trip ID">
                   <Bug className="size-4" />
@@ -867,14 +968,28 @@ export function Information({ selected }: { selected: Selected }) {
         )}
       </div>
       {tripId && (
-        <StopTimeline
-          stops={timelineStops}
-          hasTimes={hasTimes}
-          loading={timelineLoading}
-          focusKey={tripId}
-          color={route ? `#${route.route_color || "fff"}` : "#fff"}
-          onFocus={onFocusStop}
-        />
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center justify-between px-2 text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
+            <span>Stops</span>
+            {timelineLive && (
+              <span
+                className="flex items-center gap-1 text-emerald-300"
+                title={`Real-time estimates via ${timelineSource === "TramTracker" ? "TramTracker" : "PTV"}`}
+              >
+                <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
+                {timelineSource}
+              </span>
+            )}
+          </div>
+          <StopTimeline
+            stops={timelineStops}
+            hasTimes={hasTimes}
+            loading={timelineLoading}
+            focusKey={tripId}
+            color={route ? `#${route.route_color || "fff"}` : "#fff"}
+            onFocus={onFocusStop}
+          />
+        </div>
       )}
       {isStopOnly && stopId && (
         <DeparturesBoard

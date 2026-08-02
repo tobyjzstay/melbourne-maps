@@ -15,6 +15,12 @@ export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
 // hitting Overpass at runtime (which is slow and often busy). Missing → live fetch.
 export const TRACKLAYOUT_PATH = join(DATA_DIR, "tracklayout.json.gz");
 
+// Pre-built GTFS-stop ↔ TramTracker-stop bridge, gzipped. Generated offline by
+// scripts/build-tram-stops.ts (matches TramTracker's stop directory to GTFS tram
+// stops by coordinates), so TramTracker predictions can be mapped to GTFS stops at
+// runtime. Missing → TramTracker features fall back to PTV.
+export const TRAM_STOPS_PATH = join(DATA_DIR, "tram-stops.json.gz");
+
 // Feed folders inside the outer zip-of-zips. Folder 4 is metropolitan+regional
 // bus (its stop_times.txt alone is ~565 MB); folder 11 is SkyBus, which shares
 // route_type 3 with regular buses so it gets a synthetic feed key.

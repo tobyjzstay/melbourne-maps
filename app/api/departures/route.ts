@@ -1,8 +1,10 @@
 export const dynamic = "force-dynamic";
 
-import { getStopDepartures, getStopPtvId } from "@/app/api/util";
+import { getStopDepartures, getStopPtvId, getTramRouteIdByNumber } from "@/app/api/util";
+import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
 import { getTimestamp } from "@/app/util";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
+import { RouteType } from "@/types/gtfs";
 import cache from "memory-cache";
 import { gtfsToPtvRouteType, ptvConfigured, ptvGet } from "../ptv";
 
@@ -75,6 +77,39 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
   return { live: true, rows };
 }
 
+// TramTracker is the authoritative real-time board for a tram stop: it lists every
+// upcoming tram physically arriving (including services that TERMINATE here, which
+// the GTFS departure schedule omits — that's why our old board only showed one
+// route). Build tram rows straight from those predictions. Returns null when the
+// stop has no TramTracker mapping or the service is unavailable → PTV fallback.
+async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null> {
+  const preds = await getTramTrackerStopBoard(stopId);
+  if (!preds || preds.length === 0) return null;
+  const routeIdByNumber = getTramRouteIdByNumber();
+  const rows: StopDeparture[] = [];
+  for (const p of preds) {
+    if (!p.predicted) continue;
+    // TramTracker RouteNo carries a variant suffix ("3a"); GTFS short_names are bare.
+    const base = p.routeNo.replace(/[^0-9].*$/, "");
+    const suffix = p.routeNo.slice(base.length);
+    rows.push({
+      tripId: "", // TramTracker predictions have no GTFS trip; located via vehicleNo
+      routeId: routeIdByNumber.get(base) ?? "",
+      routeType: RouteType.Tram,
+      routeNumber: p.routeNo,
+      suffix,
+      destination: p.destination,
+      directionId: null,
+      shapeId: null,
+      scheduled: p.predicted, // no schedule from TramTracker; use the prediction
+      estimated: p.predicted,
+      vehicleNo: p.vehicleNo || null,
+    });
+  }
+  rows.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  return rows;
+}
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stopId = url.searchParams.get("stop_id");
@@ -89,12 +124,30 @@ export async function GET(request: Request) {
 
   try {
     const scheduled = getStopDepartures(stopId, { windowMin, limit });
-    const { live, rows } = await withEstimates(stopId, scheduled);
-    const body = JSON.stringify({ stopId, live, departures: rows } satisfies StopDeparturesResponse);
+    // PTV covers every mode from the GTFS schedule.
+    const ptv = await withEstimates(stopId, scheduled);
+    // TramTracker is preferred for trams: its board is the real list of arriving
+    // trams. Replace the GTFS-derived tram rows with it, keep other modes from PTV,
+    // and sort the merged board by (predicted) time.
+    const ttTram = await tramTrackerBoard(stopId);
+    let rows = ptv.rows;
+    let source: StopDeparturesResponse["source"] = ptv.live ? "ptv" : "schedule";
+    if (ttTram) {
+      const others = ptv.rows.filter((d) => d.routeType !== RouteType.Tram);
+      rows = [...ttTram, ...others]
+        .sort((a, b) => (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled))
+        .slice(0, limit);
+      source = "tramtracker";
+    }
+    const live = source !== "schedule";
+    const body = JSON.stringify({ stopId, live, source, departures: rows } satisfies StopDeparturesResponse);
     cache.put(cacheKey, body, CACHE_MS);
     return json(body);
   } catch (error) {
     console.error(getTimestamp(), "Failed to build departures for stop", stopId, error);
-    return json(JSON.stringify({ stopId, live: false, departures: [] } satisfies StopDeparturesResponse), 500);
+    return json(
+      JSON.stringify({ stopId, live: false, source: "schedule", departures: [] } satisfies StopDeparturesResponse),
+      500,
+    );
   }
 }

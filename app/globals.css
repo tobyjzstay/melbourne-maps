@@ -213,7 +213,6 @@ body {
    Square; size and top/left are all set in JS (PICTOGRAM_SIZE). */
 .vehicle-pictogram {
   border-radius: 50%;
-  background: var(--color-white);
   pointer-events: none;
 }
 

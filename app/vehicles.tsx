@@ -303,6 +303,8 @@ function Marker({
         />,
       );
       markerContent.style.cursor = "pointer";
+      const routeFeed = route.feed ?? String(route.route_type);
+      markerContent.style.backgroundColor = routeFeed;
       if (route_long_name) markerContent.title = route_long_name;
       renderedSuffixRef.current = suffix;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel];

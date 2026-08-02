@@ -16,15 +16,26 @@ export type StopDeparture = {
   /** The trip's geometry (shape_id) — resolves the route *variant* client-side
    *  via variantKinds/variantSuffix, so the board's icon matches the panel. */
   shapeId: string | null;
-  /** Scheduled departure, ISO UTC. */
+  /** Scheduled departure, ISO UTC. For a TramTracker-sourced row (no schedule) this
+   *  equals the prediction so the countdown still renders. */
   scheduled: string;
   /** Real-time predicted departure, ISO UTC, or null when no live estimate. */
   estimated: string | null;
+  /** Physical tram fleet number (TramTracker rows) — lets a row locate the live tram. */
+  vehicleNo?: number | null;
+  /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
+   *  client falls back to deriving it from the shape otherwise. */
+  suffix?: string;
 };
+
+/** Which real-time source supplied the estimates on the board. */
+export type DepartureSource = "tramtracker" | "ptv" | "schedule";
 
 export type StopDeparturesResponse = {
   stopId: string;
   /** True when real-time estimates were requested and merged (PTV configured + stop matched). */
   live: boolean;
+  /** The real-time source used ("schedule" when none was available). */
+  source: DepartureSource;
   departures: StopDeparture[];
 };

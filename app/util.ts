@@ -286,6 +286,27 @@ export async function getTripStopDelays(
   return data.updates ?? [];
 }
 
+// TramTracker predicted arrivals (ISO UTC) at each upcoming GTFS stop for a physical
+// tram (fleet number = GTFS-RT vehicle.id), plus the running route-variant suffix.
+// See /api/tramtracker/run.
+export async function getTramTrackerRun(
+  tramNo: string,
+): Promise<{ stops: { stopId: string; estimated: string }[]; suffix: string }> {
+  const res = await fetch(`/api/tramtracker/run?tram_no=${encodeURIComponent(tramNo)}`);
+  if (!res.ok) return { stops: [], suffix: "" };
+  const data = (await res.json()) as { stops?: { stopId: string; estimated: string }[]; suffix?: string };
+  return { stops: data.stops ?? [], suffix: data.suffix ?? "" };
+}
+
+// The TramTracker StopNo for a GTFS stop_id (null when unmapped). See the debug
+// panel. Lightweight lookup into the offline-built stop bridge.
+export async function getTramTrackerStopNo(stopId: string): Promise<number | null> {
+  const res = await fetch(`/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { stopNo: number | null };
+  return data.stopNo;
+}
+
 // Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
 export async function getStopDepartures(
   stopId: string,

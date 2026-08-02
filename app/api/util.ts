@@ -51,6 +51,23 @@ export function getRailStations(): { name: string; lat: number; lon: number }[] 
   return out;
 }
 
+// Tram route number (short_name) → GTFS route_id, cached. Used to resolve a
+// TramTracker RouteNo (e.g. "3a" → base "3") back to a GTFS route for the icon/colour.
+export function getTramRouteIdByNumber(): Map<string, string> {
+  const key = "tram-route-by-number";
+  const hit = cache.get(key) as Map<string, string> | null;
+  if (hit) return hit;
+  const map = new Map<string, string>();
+  for (const row of getDb()
+    .prepare("SELECT route_id, short_name FROM routes WHERE route_type = 0 AND short_name != ''")
+    .iterate()) {
+    const r = row as { route_id: string; short_name: string };
+    if (!map.has(r.short_name)) map.set(r.short_name, r.route_id);
+  }
+  cache.put(key, map, ONE_DAY);
+  return map;
+}
+
 const gzipResponse = (body: BodyInit | Buffer) =>
   new Response(body as BodyInit, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
 

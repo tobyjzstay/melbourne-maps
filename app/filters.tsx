@@ -1,9 +1,9 @@
 import { Feed } from "@/types/feed";
 import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import {
+  Bug,
   CalendarArrowUp,
   Car,
-  Bug,
   ChevronRight,
   IdCard,
   ListCollapse,
@@ -11,7 +11,7 @@ import {
   Route as RouteIcon,
   Shapes,
   Tag,
-  TrainTrack
+  TrainTrack,
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -355,7 +355,9 @@ function ModeSection({
     if (checkboxRef.current) checkboxRef.current.indeterminate = indeterminate;
   }, [indeterminate]);
 
-  const image = MODES.find((m) => m.label === name)?.image;
+  const mode = MODES.find((m) => m.label === name);
+
+  const { color, image } = mode ?? {};
 
   return (
     <div>
@@ -370,7 +372,16 @@ function ModeSection({
           className="h-4 w-4 shrink-0 accent-emerald-600"
         />
         <span className="flex flex-1 items-center gap-2 text-left">
-          {image && <img src={`/pictograms/${image}.svg`} alt="" className="vehicle-pictogram size-8 shrink-0" />}
+          {image && (
+            <img
+              src={`/pictograms/${image}.svg`}
+              alt=""
+              className="vehicle-pictogram size-8 shrink-0"
+              style={{
+                backgroundColor: color,
+              }}
+            />
+          )}
           <span className="text-sm font-semibold">{name}</span>
           <span className="text-xs tabular-nums opacity-80">{count}</span>
         </span>
