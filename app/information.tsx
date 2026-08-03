@@ -27,6 +27,7 @@ import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
 import {
+  getStopConnections,
   getStopDepartures,
   getStopTimesForTrip,
   getTramTrackerRun,
@@ -270,6 +271,85 @@ function useTramTrackerStopNos(stopId: string | null | undefined) {
     };
   }, [stopId]);
   return stopNos;
+}
+
+// Connecting services at a selected stop, from TramTracker's stop info, each shown as a
+// route badge: connecting tram/bus route numbers resolve to their GTFS route by
+// route_type + short_name; connecting train stations resolve (server-side, via
+// TRAIN_STATION_ROUTES) to the GTFS train route_ids serving them (metro lines + V/Line).
+function useStopConnections(stopId: string | null | undefined) {
+  const [conns, setConns] = React.useState<{ trams: string[]; trains: string[]; buses: string[] }>({
+    trams: [],
+    trains: [],
+    buses: [],
+  });
+  React.useEffect(() => {
+    if (!stopId) {
+      setConns({ trams: [], trains: [], buses: [] });
+      return;
+    }
+    let cancelled = false;
+    getStopConnections(stopId)
+      .then((d) => !cancelled && setConns(d))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [stopId]);
+  return conns;
+}
+
+function Connections({ stopId, routeMap }: { stopId: string; routeMap: Map<string, Route> | null | undefined }) {
+  const { trams, trains, buses } = useStopConnections(stopId);
+  // (route_type, short_name) → Route, so a connecting route number resolves to its real
+  // route for the icon (colour + code). Built once per routeMap.
+  const byCode = React.useMemo(() => {
+    const m = new Map<string, Route>();
+    if (routeMap) for (const r of routeMap.values()) m.set(`${r.route_type}:${r.route_short_name}`, r);
+    return m;
+  }, [routeMap]);
+
+  // Train connections arrive as GTFS route_ids (resolved server-side from the station
+  // name via TRAIN_STATION_ROUTES) → render each as its real route badge.
+  const trainRoutes = trains.map((id) => routeMap?.get(id)).filter((r): r is Route => !!r);
+  if (trams.length === 0 && buses.length === 0 && trainRoutes.length === 0) return null;
+
+  // A connecting route number renders as its real route icon; numbers with no GTFS
+  // route (e.g. some shuttle buses) fall back to a mode-coloured badge of the same size.
+  const routeChip = (type: RouteType, num: string, fallbackColor: string) => {
+    const route = byCode.get(`${type}:${num}`);
+    return route ? (
+      <Icon key={`${type}-${route.route_id}`} route={route} size="sm" />
+    ) : (
+      <ConnBadge key={`${type}-${num}`} color={fallbackColor} label={num} />
+    );
+  };
+
+  return (
+    <div className="mt-2 border-t border-white/10 px-3 pt-2">
+      <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">Connections</div>
+      <div className="flex flex-wrap items-center gap-1">
+        {trams.map((n) => routeChip(RouteType.Tram, n, COLORS.mode.tram))}
+        {buses.map((n) => routeChip(RouteType.Bus, n, COLORS.mode.bus))}
+        {trainRoutes.map((r) => (
+          <Icon key={`train-${r.route_id}`} route={r} size="sm" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A mode-coloured route number badge, sized to match the "sm" route Icon — used for a
+// connecting route that has no matching GTFS route to render a real icon from.
+function ConnBadge({ color, label }: { color: string; label: string }) {
+  return (
+    <span
+      className="inline-flex shrink-0 items-center justify-center font-normal text-white"
+      style={{ backgroundColor: color, height: 19 * 0.8, minWidth: 35 * 0.8, fontSize: 11 * 0.8, fontFamily: "var(--font-network-sans)" }}
+    >
+      {label}
+    </span>
+  );
 }
 
 // TramTracker-style board for a bare stop selection: the next services, each with
@@ -986,6 +1066,7 @@ export function Information({ selected }: { selected: Selected }) {
           />
         </div>
       )}
+      {isStopOnly && stopId && <Connections stopId={stopId} routeMap={routeMap} />}
       {isStopOnly && stopId && (
         <DeparturesBoard
           stopId={stopId}

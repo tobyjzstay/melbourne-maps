@@ -307,6 +307,16 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
   return data.stopNos ?? [];
 }
 
+// Connecting services at a stop (tram/bus route numbers + interchange station names),
+// from the offline TramTracker stop-info blob. See /api/tramtracker/stop-info.
+export type StopConnections = { trams: string[]; trains: string[]; buses: string[] };
+export async function getStopConnections(stopId: string): Promise<StopConnections> {
+  const empty: StopConnections = { trams: [], trains: [], buses: [] };
+  const res = await fetch(`/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`);
+  if (!res.ok) return empty;
+  return { ...empty, ...((await res.json()) as Partial<StopConnections>) };
+}
+
 // Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
 export async function getStopDepartures(
   stopId: string,

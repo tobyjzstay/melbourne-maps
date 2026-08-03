@@ -1,5 +1,9 @@
+import { TRAIN_STATION_ROUTES } from "@/app/lib/train-station-routes";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/util";
+import { readFile } from "node:fs/promises";
+import zlib from "node:zlib";
+import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -263,5 +267,65 @@ export async function getTramTrackerStopInformation(stopNo: number): Promise<Tra
     connectingTrams: (x.ConnectingTrams as string) || null,
     connectingTrains: (x.ConnectingTrains as string) || null,
     connectingBuses: (x.ConnectingBus as string) || null,
+  };
+}
+
+// ─── Stop detail lookup (from the offline stop-info blob) ───────────────────────
+let stopInfoCache: Record<string, TramStopInfo> | undefined;
+async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
+  if (stopInfoCache !== undefined) return stopInfoCache;
+  try {
+    const buf = await readFile(TRAM_STOP_INFO_PATH);
+    stopInfoCache = JSON.parse(zlib.gunzipSync(buf).toString()) as Record<string, TramStopInfo>;
+  } catch {
+    stopInfoCache = {}; // blob not built — connections simply come back empty
+  }
+  return stopInfoCache;
+}
+
+// Connecting services at a GTFS stop, merged across its TramTracker StopNo(s):
+//   • trams/buses — connecting route numbers (short_names), for a route badge each;
+//   • trains — the GTFS train route_ids serving the connecting station(s), resolved via
+//     the hand-editable TRAIN_STATION_ROUTES map (TramTracker gives only a station name),
+//     for the interchange line badges. Empty when unmapped or the blobs aren't built.
+export type StopConnections = { trams: string[]; trains: string[]; buses: string[] };
+
+export async function getTramTrackerStopConnections(gtfsStopId: string): Promise<StopConnections> {
+  const bridge = await loadBridge();
+  const stopNos = bridge.byGtfs[gtfsStopId] ?? [];
+  if (stopNos.length === 0) return { trams: [], trains: [], buses: [] };
+  const info = await loadStopInfo();
+  const trams = new Set<string>();
+  const buses = new Set<string>();
+  // Train route_ids, kept in first-seen (mapping) order so hand-edited ordering shows.
+  const trainRoutes: string[] = [];
+  const seenTrain = new Set<string>();
+  const add = (set: Set<string>, csv: string | null) => {
+    for (const part of (csv ?? "").split(",")) {
+      const t = part.trim();
+      if (t) set.add(t);
+    }
+  };
+  for (const stopNo of stopNos) {
+    const i = info[String(stopNo)];
+    if (!i) continue;
+    add(trams, i.connectingTrams);
+    add(buses, i.connectingBuses);
+    for (const part of (i.connectingTrains ?? "").split(",")) {
+      const name = part.trim();
+      if (!name) continue;
+      for (const routeId of TRAIN_STATION_ROUTES[name] ?? []) {
+        if (!seenTrain.has(routeId)) {
+          seenTrain.add(routeId);
+          trainRoutes.push(routeId);
+        }
+      }
+    }
+  }
+  const byNumber = (a: string, b: string) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
+  return {
+    trams: [...trams].sort(byNumber),
+    trains: trainRoutes,
+    buses: [...buses].sort(byNumber),
   };
 }

@@ -12,6 +12,7 @@
     "generate:tracks": "tsx scripts/build-tram-tracks.ts",
     "generate:tram-stops": "tsx scripts/build-tram-stops.ts",
     "generate:tram-stop-info": "tsx scripts/build-tram-stop-info.ts",
+    "generate:train-station-routes": "tsx scripts/build-train-station-routes.ts",
     "ingest": "tsx scripts/ingest-gtfs.ts",
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
     "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts"
