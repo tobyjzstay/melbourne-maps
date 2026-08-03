@@ -209,3 +209,59 @@ export async function getTramTrackerRouteStops(routeNo: string, up: boolean): Pr
     }))
     .filter((s) => s.stopNo > 0 && Number.isFinite(s.lat) && Number.isFinite(s.lon));
 }
+
+// Full detail for one tram stop from TramTracker's GetStopInformation — richer than the
+// route-stop directory above: accessibility, fare zone, shelter, stop length and the
+// connecting tram/train/bus services. Fetched offline per StopNo for the stop-info blob.
+export type TramStopInfo = {
+  stopNo: number;
+  name: string;
+  flagStopNo: string; // the number shown on the physical stop flag/sign
+  lat: number;
+  lon: number;
+  cityDirection: string; // human text, e.g. "towards City"
+  cityStop: boolean; // within the CBD grid
+  easyAccess: boolean; // accessible stop
+  platformStop: boolean; // raised / level-access platform
+  shelter: boolean;
+  ytShelter: boolean; // a Yarra Trams shelter
+  freeZone: boolean; // inside the Free Tram Zone
+  zones: string; // fare zones, e.g. "0,1"
+  stopLength: number; // platform length, metres (0 when unknown)
+  connectingTrams: string | null; // e.g. "30,35"
+  connectingTrains: string | null; // e.g. "Flagstaff station"
+  connectingBuses: string | null; // e.g. "401,402,403"
+};
+
+// Full stop detail for one TramTracker StopNo. null when the stop doesn't exist (a
+// permanent condition — skip it); transient errors propagate so the caller can retry.
+export async function getTramTrackerStopInformation(stopNo: number): Promise<TramStopInfo | null> {
+  let rows: Record<string, unknown>[];
+  try {
+    rows = await ttGet<Record<string, unknown>[]>(`GetStopInformation/${stopNo}`);
+  } catch (error) {
+    if (/does not exist/i.test((error as Error).message)) return null;
+    throw error;
+  }
+  const x = rows?.[0];
+  if (!x) return null;
+  return {
+    stopNo,
+    name: String(x.StopName ?? ""),
+    flagStopNo: String(x.FlagStopNo ?? ""),
+    lat: Number(x.Latitude ?? 0),
+    lon: Number(x.Longitude ?? 0),
+    cityDirection: String(x.CityDirection ?? ""),
+    cityStop: Boolean(x.IsCityStop),
+    easyAccess: Boolean(x.IsEasyAccess),
+    platformStop: Boolean(x.IsPlatformStop),
+    shelter: Boolean(x.IsShelter),
+    ytShelter: Boolean(x.IsYTShelter),
+    freeZone: Boolean(x.IsInFreeZone),
+    zones: String(x.Zones ?? ""),
+    stopLength: Number(x.StopLength ?? 0),
+    connectingTrams: (x.ConnectingTrams as string) || null,
+    connectingTrains: (x.ConnectingTrains as string) || null,
+    connectingBuses: (x.ConnectingBus as string) || null,
+  };
+}

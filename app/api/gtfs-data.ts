@@ -21,6 +21,11 @@ export const TRACKLAYOUT_PATH = join(DATA_DIR, "tracklayout.json.gz");
 // runtime. Missing → TramTracker features fall back to PTV.
 export const TRAM_STOPS_PATH = join(DATA_DIR, "tram-stops.json.gz");
 
+// Per-stop TramTracker detail (accessibility, fare zone, shelter, connecting services),
+// keyed by TramTracker StopNo, gzipped. Generated offline by scripts/build-tram-stop-info.ts
+// from GetStopInformation. Missing → the stop panel simply omits the extra detail.
+export const TRAM_STOP_INFO_PATH = join(DATA_DIR, "tram-stop-info.json.gz");
+
 // Feed folders inside the outer zip-of-zips. Folder 4 is metropolitan+regional
 // bus (its stop_times.txt alone is ~565 MB); folder 11 is SkyBus, which shares
 // route_type 3 with regular buses so it gets a synthetic feed key.
