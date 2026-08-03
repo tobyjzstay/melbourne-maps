@@ -91,7 +91,8 @@ function matchStop(
   return nearest && nearest.d <= NEAREST_FALLBACK_M ? { stopId: nearest.g.stopId, dist: nearest.d } : null;
 }
 
-// Distinct tram route numbers (GTFS short_name) to enumerate in TramTracker.
+// Main passenger tram route numbers (GTFS short_name) — used only to sanity-check
+// the internal-route scan below (each of these must resolve to stops).
 function loadTramRouteNumbers(): string[] {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   const rows = db.prepare(`SELECT DISTINCT short_name FROM routes WHERE route_type = 0 AND short_name != ''`).all() as {
@@ -100,29 +101,48 @@ function loadTramRouteNumbers(): string[] {
   return rows.map((r) => r.short_name).filter(Boolean);
 }
 
-async function fetchTramTrackerStops(routes: string[]): Promise<Map<number, TtRouteStop>> {
+// TramTracker route numbers are internal ids: each passenger route (e.g. 1) spans
+// several internal numbers for its variants, short-workings and depot runs — most of
+// which the route directory never lists. To capture every stop (including track the
+// main routes skip), scan the whole internal range and keep whatever TramTracker
+// recognises; unknown numbers return HTTP 500, so they self-filter.
+const MAX_INTERNAL_ROUTE = 130;
+
+async function fetchTramTrackerStops(): Promise<{ byStopNo: Map<number, TtRouteStop>; live: number[] }> {
   const byStopNo = new Map<number, TtRouteStop>();
-  for (const route of routes) {
+  const live: number[] = [];
+  for (let route = 1; route <= MAX_INTERNAL_ROUTE; route++) {
+    let hit = false;
     for (const up of [true, false]) {
       try {
-        for (const s of await getTramTrackerRouteStops(route, up)) if (!byStopNo.has(s.stopNo)) byStopNo.set(s.stopNo, s);
-      } catch (err) {
-        console.warn(`  route ${route} (${up ? "up" : "down"}) failed: ${err}`);
+        const stops = await getTramTrackerRouteStops(String(route), up);
+        if (stops.length) hit = true;
+        for (const s of stops) if (!byStopNo.has(s.stopNo)) byStopNo.set(s.stopNo, s);
+      } catch {
+        // Unknown internal route number → 500; expected across the gaps in the range.
       }
+      await new Promise((r) => setTimeout(r, 40)); // be gentle on the upstream
     }
+    if (hit) live.push(route);
   }
-  return byStopNo;
+  return { byStopNo, live };
 }
 
 async function main() {
   console.log("Loading GTFS tram stops…");
   const gtfsStops = loadGtfsTramStops();
-  const routes = loadTramRouteNumbers();
-  console.log(`GTFS tram stops: ${gtfsStops.length}, tram routes: ${routes.join(", ")}`);
+  const mainRoutes = loadTramRouteNumbers();
+  console.log(`GTFS tram stops: ${gtfsStops.length}, main routes: ${mainRoutes.join(", ")}`);
 
-  console.log("Fetching TramTracker stop directory…");
-  const ttStops = [...(await fetchTramTrackerStops(routes)).values()];
-  console.log(`TramTracker stops: ${ttStops.length}`);
+  console.log(`Fetching TramTracker stop directory (scanning internal routes 1–${MAX_INTERNAL_ROUTE})…`);
+  const { byStopNo: ttByStopNo, live } = await fetchTramTrackerStops();
+  const ttStops = [...ttByStopNo.values()];
+  console.log(`TramTracker stops: ${ttStops.length} from ${live.length} live internal routes: ${live.join(", ")}`);
+
+  // Every main passenger route must resolve during the scan; if one doesn't, it's a
+  // transient upstream error (not a genuine gap) and the run should be repeated.
+  const missing = mainRoutes.filter((r) => !live.includes(Number(r)));
+  if (missing.length) console.warn(`  WARNING: main routes returned no stops (transient error? re-run): ${missing.join(", ")}`);
 
   // Match each TramTracker stop to its GTFS stop by street name + stop number.
   const byStopNo: Record<string, string> = {};

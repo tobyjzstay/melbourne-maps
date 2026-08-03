@@ -91,6 +91,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1106: "18445",
   1107: "18444",
   1108: "18443",
+  1109: null,
   1110: "18441",
   1112: "18439",
   1113: "18438",
@@ -1636,6 +1637,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   8013: "20522",
   8014: "19725", // terminus
   8015: "4135", // terminus
+  8016: null,
   8018: "46872",
   9001: "19368", // terminus
   9002: "18725",
@@ -1654,4 +1656,3 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   9015: "4484",
   9016: "20595", // terminus
 };
-
