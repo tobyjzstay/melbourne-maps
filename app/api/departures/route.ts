@@ -112,36 +112,30 @@ async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null>
   return rows;
 }
 
-// Merge the TramTracker board with the PTV/GTFS tram departures into one list, so both
-// sources show — TramTracker taking priority per trip:
-//   • a TramTracker prediction matched to a PTV departure (paired ordinally within the
-//     SAME route number, by time) renders the TramTracker estimate but takes the PTV
-//     row's real scheduled time, trip_id (for click-through) and PTV estimate;
-//   • a PTV departure with no TramTracker prediction stays as a PTV-only row;
-//   • a TramTracker prediction with no PTV departure (e.g. a short-working "3a" that
-//     terminates here) stays as a TramTracker-only row.
+// PTV's tram real-time estimates come from TramTracker (Yarra Trams) — verified: a PTV
+// departure's estimated time equals TramTracker's prediction for the same tram to the
+// minute. So a PTV departure and a TramTracker prediction on the same route at the same
+// estimated time are the SAME tram; listing both duplicates it. PTV already carries every
+// scheduled departure (with its real scheduled time + that estimate), so the board is:
+//   • every PTV tram departure — its estimate is TramTracker's, so surfaced as estimatedTt;
+//   • plus any TramTracker prediction PTV doesn't already show (chiefly services that
+//     TERMINATE here, which PTV omits from departures).
+// Deduped by route + estimated time rather than merged, so a tram appears exactly once.
 function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): StopDeparture[] {
-  const byRoute = new Map<string, StopDeparture[]>();
-  for (const d of ptvTram) (byRoute.get(d.routeNumber) ?? byRoute.set(d.routeNumber, []).get(d.routeNumber)!).push(d);
-  for (const list of byRoute.values()) list.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
-  const cursor = new Map<string, number>();
-  const usedPtv = new Set<StopDeparture>();
-  const merged: StopDeparture[] = [];
+  const base = (r: string) => r.replace(/[^0-9].*$/, ""); // "3a" → "3" (PTV uses the base number)
+  const rows: StopDeparture[] = ptvTram.map((p) => ({ ...p, estimatedTt: p.estimated ?? null, estimatedPtv: null }));
+  // (base route, estimate epoch) that PTV already shows — a TramTracker prediction close
+  // to one of these is the same physical tram.
+  const shown = rows
+    .filter((p) => p.estimated)
+    .map((p) => ({ route: base(p.routeNumber), t: Date.parse(p.estimated!) }));
+  const DUP_MS = 90_000; // same base route within 1.5 min of a PTV estimate ⇒ same tram
   for (const tt of ttRows) {
-    const list = byRoute.get(tt.routeNumber);
-    const i = list ? (cursor.get(tt.routeNumber) ?? 0) : 0;
-    if (list && i < list.length) {
-      const p = list[i];
-      cursor.set(tt.routeNumber, i + 1);
-      usedPtv.add(p);
-      // Render TramTracker's prediction, but carry PTV's real schedule + trip context.
-      merged.push({ ...tt, scheduled: p.scheduled, tripId: p.tripId, directionId: p.directionId, shapeId: p.shapeId, estimatedPtv: p.estimated ?? null });
-    } else {
-      merged.push(tt); // TramTracker-only
-    }
+    const t = tt.estimatedTt ? Date.parse(tt.estimatedTt) : NaN;
+    const dup = !Number.isNaN(t) && shown.some((s) => s.route === base(tt.routeNumber) && Math.abs(s.t - t) <= DUP_MS);
+    if (!dup) rows.push(tt); // TramTracker-only (e.g. a service terminating here)
   }
-  for (const p of ptvTram) if (!usedPtv.has(p)) merged.push(p); // PTV-only departures
-  return merged;
+  return rows;
 }
 
 export async function GET(request: Request) {
@@ -161,8 +155,9 @@ export async function GET(request: Request) {
     // PTV covers every mode from the GTFS schedule. Tag each row's estimate as PTV.
     const ptv = await withEstimates(stopId, scheduled);
     const ptvRows = ptv.rows.map((d) => ({ ...d, estimatedPtv: d.estimated ?? null, estimatedTt: null }));
-    // TramTracker is preferred for trams. Merge it with the PTV tram departures so both
-    // show (TramTracker wins per matched trip); other modes stay PTV. Sort by time.
+    // For trams, PTV's estimates already come from TramTracker — dedupe the two (by route
+    // + estimate time) so a tram isn't listed twice, adding only TramTracker's rows PTV
+    // lacks (terminating services). Other modes stay PTV. Sort by time.
     const ttTram = await tramTrackerBoard(stopId);
     let rows: StopDeparture[] = ptvRows;
     let source: StopDeparturesResponse["source"] = ptv.live ? "ptv" : "schedule";

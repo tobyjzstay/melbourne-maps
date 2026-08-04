@@ -142,13 +142,13 @@
   --color-map-water-1: #b9e8ed;
   --color-map-water-2: #a7e3e8;
 
-  --color-hover: rgba(255, 255, 255, 0.1);
-  --color-focus: var(--color-hover);
-
   --color-live: var(--color-emerald-400);
   --color-scheduled: var(--color-live);
   --color-unscheduled: var(--color-amber-400);
   --color-inactive: var(--color-ptv-mid-grey);
+
+  --color-hover: rgba(255, 255, 255, 0.1);
+  --color-focus: var(--color-hover);
 }
 
 @layer base {

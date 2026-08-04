@@ -18,7 +18,7 @@ import zlib from "node:zlib";
 // so the generated file references RouteId members like night-routes.ts does.
 const ROUTE_KEY_BY_ID = new Map<string, string>(Object.entries(RouteId).map(([k, v]) => [v, k]));
 
-const OUT_PATH = "app/lib/train-station-routes.ts";
+const OUT_PATH = "app/generated/train-station-routes.ts";
 
 // Normalise a station name for matching: drop the "Railway Station"/"Station" suffix and
 // all non-alphanumerics (so "Glen Huntly", "Glenhuntly Station" and "GLENHUNTLY" agree).

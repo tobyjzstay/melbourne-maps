@@ -9,6 +9,7 @@ import {
   CalendarRange,
   Clock1,
   Focus,
+  Hash,
   IdCard,
   Loader2,
   Repeat,
@@ -17,6 +18,7 @@ import {
   ThermometerSnowflake,
   TrainFront,
   TramFront,
+  Umbrella,
 } from "lucide-react";
 import React from "react";
 import { Panel } from "./components/Panel";
@@ -27,13 +29,14 @@ import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
 import { Icon } from "./route-icon";
 import {
-  getStopConnections,
   getStopDepartures,
+  getStopInfo,
   getStopTimesForTrip,
   getTramTrackerRun,
   getTramTrackerStopNos,
   getTripStopDelays,
   num,
+  type StopInfo,
 } from "./util";
 import { gtfsLocalToUtcIso } from "./util/gtfs";
 
@@ -70,8 +73,8 @@ const hhmm = (iso: string) =>
 // Renders a schedule + its live estimate for one row. A single estimate is shown —
 // TramTracker when available, otherwise PTV — with no visual distinction between the
 // two sources (the title says which). The scheduled time is struck through beside it
-// whenever it differs by a minute; when there's no estimate at all, the plain
-// scheduled time is shown.
+// whenever its displayed HH:MM differs from the estimate's; when there's no estimate at
+// all, the plain scheduled time is shown.
 function EstimateTimes({
   scheduled,
   estimatedTt,
@@ -83,8 +86,10 @@ function EstimateTimes({
 }) {
   const estimated = estimatedTt ?? estimatedPtv ?? null; // TramTracker preferred, else PTV
   if (!scheduled && !estimated) return null;
-  const min = (iso: string) => Math.round(new Date(iso).getTime() / 60_000);
-  const isDelayed = estimated != null && scheduled != null && min(estimated) !== min(scheduled);
+  // Strike the scheduled time only when the *displayed* value differs from the estimate.
+  // Compare the formatted HH:MM (what's shown) — not rounded minutes — otherwise seconds
+  // rounding could strike a time identical to the estimate (e.g. struck 22:13 · 22:13).
+  const isDelayed = estimated != null && scheduled != null && hhmm(estimated) !== hhmm(scheduled);
   return (
     <span className="flex shrink-0 items-center gap-1 text-right text-[11px] leading-none tabular-nums">
       {isDelayed && scheduled != null && <span className="text-zinc-500 line-through">{hhmm(scheduled)}</span>}
@@ -273,34 +278,30 @@ function useTramTrackerStopNos(stopId: string | null | undefined) {
   return stopNos;
 }
 
-// Connecting services at a selected stop, from TramTracker's stop info, each shown as a
-// route badge: connecting tram/bus route numbers resolve to their GTFS route by
-// route_type + short_name; connecting train stations resolve (server-side, via
-// TRAIN_STATION_ROUTES) to the GTFS train route_ids serving them (metro lines + V/Line).
-function useStopConnections(stopId: string | null | undefined) {
-  const [conns, setConns] = React.useState<{ trams: string[]; trains: string[]; buses: string[] }>({
-    trams: [],
-    trains: [],
-    buses: [],
-  });
+// The full TramTracker detail for a selected stop (accessibility, fare zone, shelter,
+// connecting services, …). null while loading / when unmapped.
+function useStopInfo(stopId: string | null | undefined): StopInfo | null {
+  const [info, setInfo] = React.useState<StopInfo | null>(null);
   React.useEffect(() => {
     if (!stopId) {
-      setConns({ trams: [], trains: [], buses: [] });
+      setInfo(null);
       return;
     }
     let cancelled = false;
-    getStopConnections(stopId)
-      .then((d) => !cancelled && setConns(d))
+    getStopInfo(stopId)
+      .then((d) => !cancelled && setInfo(d))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [stopId]);
-  return conns;
+  return info;
 }
 
-function Connections({ stopId, routeMap }: { stopId: string; routeMap: Map<string, Route> | null | undefined }) {
-  const { trams, trains, buses } = useStopConnections(stopId);
+// Connecting services at a stop, from TramTracker's stop info: connecting tram/bus route
+// numbers resolve to their GTFS route for a route badge; connecting trains arrive as GTFS
+// train route_ids (resolved server-side via TRAIN_STATION_ROUTES) rendered as line badges.
+function Connections({ info, routeMap }: { info: StopInfo | null; routeMap: Map<string, Route> | null | undefined }) {
   // (route_type, short_name) → Route, so a connecting route number resolves to its real
   // route for the icon (colour + code). Built once per routeMap.
   const byCode = React.useMemo(() => {
@@ -308,11 +309,10 @@ function Connections({ stopId, routeMap }: { stopId: string; routeMap: Map<strin
     if (routeMap) for (const r of routeMap.values()) m.set(`${r.route_type}:${r.route_short_name}`, r);
     return m;
   }, [routeMap]);
+  if (!info) return null;
 
-  // Train connections arrive as GTFS route_ids (resolved server-side from the station
-  // name via TRAIN_STATION_ROUTES) → render each as its real route badge.
-  const trainRoutes = trains.map((id) => routeMap?.get(id)).filter((r): r is Route => !!r);
-  if (trams.length === 0 && buses.length === 0 && trainRoutes.length === 0) return null;
+  const trainRoutes = info.trains.map((id) => routeMap?.get(id)).filter((r): r is Route => !!r);
+  if (info.trams.length === 0 && info.buses.length === 0 && trainRoutes.length === 0) return null;
 
   // A connecting route number renders as its real route icon; numbers with no GTFS
   // route (e.g. some shuttle buses) fall back to a mode-coloured badge of the same size.
@@ -326,11 +326,11 @@ function Connections({ stopId, routeMap }: { stopId: string; routeMap: Map<strin
   };
 
   return (
-    <div className="mt-2 border-t border-white/10 px-3 pt-2">
+    <div>
       <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-zinc-400">Connections</div>
       <div className="flex flex-wrap items-center gap-1">
-        {trams.map((n) => routeChip(RouteType.Tram, n, COLORS.mode.tram))}
-        {buses.map((n) => routeChip(RouteType.Bus, n, COLORS.mode.bus))}
+        {info.trams.map((n) => routeChip(RouteType.Tram, n, COLORS.mode.tram))}
+        {info.buses.map((n) => routeChip(RouteType.Bus, n, COLORS.mode.bus))}
         {trainRoutes.map((r) => (
           <Icon key={`train-${r.route_id}`} route={r} size="sm" />
         ))}
@@ -345,7 +345,13 @@ function ConnBadge({ color, label }: { color: string; label: string }) {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center font-normal text-white"
-      style={{ backgroundColor: color, height: 19 * 0.8, minWidth: 35 * 0.8, fontSize: 11 * 0.8, fontFamily: "var(--font-network-sans)" }}
+      style={{
+        backgroundColor: color,
+        height: 19 * 0.8,
+        minWidth: 35 * 0.8,
+        fontSize: 11 * 0.8,
+        fontFamily: "var(--font-network-sans)",
+      }}
     >
       {label}
     </span>
@@ -374,7 +380,7 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between px-2 text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
+      <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
         <span>Departures</span>
         {data?.live && (
           <span
@@ -393,7 +399,8 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
       ) : departures.length === 0 ? (
         <div className="flex h-20 items-center justify-center text-xs text-zinc-500">No upcoming services</div>
       ) : (
-        <ol className="max-h-64 w-full overflow-y-auto pr-1">
+        // -mx-2: bleed the list past the container p-2 so rows fill full-width
+        <ol className="-mx-2 pr-1">
           {departures.map((d, i) => {
             const route = routeMap?.get(d.routeId);
             // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix
@@ -405,6 +412,8 @@ const DeparturesBoard = React.memo(function DeparturesBoard({
             return (
               <li
                 key={`${d.tripId}-${i}`}
+                // px-2 re-insets the content to line up with the padded header; the fill
+                // spans full-width because the <ol> above is bled past the container p-2.
                 className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
                 role="button"
                 tabIndex={0}
@@ -456,7 +465,9 @@ function StopRow({
 
   return (
     <li
-      className="flex cursor-pointer items-stretch gap-2 rounded hover:bg-hover focus:bg-focus px-2"
+      // px-2 keeps the dot column + content aligned with the header; the row fill spans
+      // full-width because the <ol> above is bled past the container p-2 (-mx-2 there).
+      className="flex cursor-pointer items-stretch gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -570,11 +581,13 @@ const StopTimeline = React.memo(function StopTimeline({
   });
 
   return (
-    <div className="flex h-42 justify-center">
+    <div>
       {loading ? (
-        <Loader2 className="animate-spin text-ptv-light-warm-grey" />
+        <div className="flex h-20 items-center justify-center">
+          <Loader2 className="animate-spin text-ptv-light-warm-grey" />
+        </div>
       ) : (
-        <ol ref={listRef} className="relative max-h-42 w-full overflow-y-auto pr-1">
+        <ol ref={listRef} className="relative -mx-2 pr-1">
           {stops.map((s, i) => (
             <StopRow
               key={s.key}
@@ -598,15 +611,25 @@ export function Information({ selected }: { selected: Selected }) {
   const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
-  const { stop, trip } = selected;
+  const { stop, trip, vehicle } = selected;
 
-  // Keep the selected vehicle live. `selected.vehicle` is a click-time snapshot, but
-  // the poll refreshes vehicleMap every few seconds; re-read the latest entry by the
-  // same id key so position, bearing, and timestamp ("last updated") stay current
-  // while it's selected. Falls back to the snapshot if the vehicle left the feed
-  // (so the panel persists — with an ever-growing "last updated", correctly stale).
-  const selectedVehicleId = selected.vehicle?.vehicle?.id ?? selected.vehicle?.trip?.tripId;
-  const vehicle = (selectedVehicleId ? vehicleMap?.get(selectedVehicleId) : undefined) ?? selected.vehicle;
+  const { stop_id: _stopId } = stop || {};
+  const { shape_id: _shapeId, trip_id: _tripId } = trip || {};
+  const { position, timestamp, trip: _vehicleTrip, vehicle: _vehicle } = vehicle || {};
+  const { startDate, startTime } = _vehicleTrip || {};
+  const startDateTime = startDate && startTime ? parseDateTime(startDate, startTime) : null;
+
+  const stopId = _stopId;
+  const tripId = _tripId || _vehicleTrip?.tripId;
+  const vehicleId = _vehicle?.id;
+
+  const shapeId = _shapeId || (tripId ? tripShapeMap?.get(tripId) : undefined);
+  const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
+
+  const routeId = trip?.route_id ?? vehicleMeta?.route_id ?? _vehicleTrip?.routeId;
+  const route = routeId ? routeMap?.get(routeId) : null;
+  const { route_color: _route_color, route_long_name, route_type } = route || {};
+  const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
 
   // Live vehicles indexed by the trip they're running, so a departures-board row
   // can jump to the vehicle serving that trip (like clicking a stop on a run).
@@ -653,22 +676,12 @@ export function Information({ selected }: { selected: Selected }) {
     [vehicleByTrip, vehicleMap, setSelected, tripShapeMap],
   );
 
-  const stopId = stop?.stop_id;
-  const tripId = trip?.trip_id || vehicle?.trip?.tripId;
-
   // When a vehicle is selected (no trip object), resolve direction/shape/headsign
   // from the vehicle's trip_id via tripShapeMap → shapeMetaMap.
-  const vehicleShapeId = !trip && tripId ? tripShapeMap?.get(tripId) : undefined;
-  const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
 
   // Resolve the real GTFS route_id via the trip's shape. The feed's trip.routeId
   // is only a real route_id for trams/trains; buses send the (ambiguous) route
   // number, so only trust it when it is itself a known route_id.
-  const feedRouteId = vehicle?.trip?.routeId ?? undefined;
-  const routeId =
-    trip?.route_id ?? vehicleMeta?.route_id ?? (feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined);
-  const route = routeId ? routeMap?.get(routeId) : undefined;
-  const { route_long_name, route_type } = route || {};
 
   // route_id → a representative static trip (the most-served "main" pattern). V/Line
   // (regional) live trip_ids reference a service period absent from the static feed,
@@ -690,25 +703,24 @@ export function Information({ selected }: { selected: Selected }) {
 
   // The trip whose static stop_times drive the timeline: an explicit selection, the
   // live trip when it resolves (metro/tram), else the route's representative trip.
-  const gtfsTripId = trip?.trip_id ?? (vehicleMeta ? tripId : routeId ? routeRepTrip.get(routeId) : undefined);
+  const gtfsTripId = tripId ?? (routeId ? routeRepTrip.get(routeId) : undefined);
 
   const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
-  const shapeId = trip?.shape_id ?? vehicleShapeId;
   // Variant rollups (shared by every shape of the pattern): trip count + the days
   // it runs. Resolved from the selected shape's meta for both trip and vehicle
   // selections.
   const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
   const variantTrips = !vehicle && selectedMeta?.trips;
   const variantDays = formatDays(selectedMeta?.days ?? 0);
-  const { position, timestamp } = vehicle || {};
-  const { startDate, startTime } = vehicle?.trip || {};
 
-  const startDateTime = React.useMemo(() => {
-    if (!startDate || !startTime) return null;
-    return parseDateTime(startDate, startTime);
-  }, [startDate, startTime]);
-  const vehicleId = vehicle?.vehicle?.id || "";
-  const { accessible, airConditioned, image, label: _label, name, ids: _ids } = getFleet(route_type, vehicleId) || {};
+  const {
+    accessible: _accessible,
+    airConditioned,
+    image,
+    label: _label,
+    name,
+    ids: _ids,
+  } = (vehicleId && getFleet(route_type, vehicleId)) || {};
   const label = _label || vehicle?.vehicle?.label || "";
   const labelName = name && label ? `${name} (${label})` : label;
   const ids = _ids?.map((id) => id.id).join(", ") || vehicle?.vehicle?.id;
@@ -738,8 +750,31 @@ export function Information({ selected }: { selected: Selected }) {
   const trip_headsign =
     trip?.trip_headsign ?? vehicleMeta?.headsign ?? pattern?.destination?.replace(/\s+Railway Station$/i, "");
   const isStopOnly = !!stop && !trip && !vehicle;
-  const headerTitle = trip_headsign ?? (isStopOnly ? stop.stop_name : undefined);
-  const headerSubtitle = route_long_name;
+  // TramTracker detail for a bare stop selection — its attribute chips render in the
+  // metadata row below, and its connections feed the Connections block.
+  const stopInfo = useStopInfo(stopId);
+  const {
+    buses,
+    cityDirection,
+    cityStop,
+    easyAccess,
+    flagStopNo,
+    freeZone,
+    name: _name,
+    platformStop,
+    shelter,
+    stopLength,
+    trains,
+    trams,
+    ytShelter,
+    zones,
+  } = stopInfo || {};
+
+  const accessible = _accessible ?? easyAccess ?? false;
+  const direction = direction_id != null ? directionLabels[direction_id] : null;
+
+  const headerTitle = trip_headsign || (_name ?? stop?.stop_name);
+  const headerSubtitle = route_long_name ?? cityDirection;
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
   const iconSuffix =
@@ -896,9 +931,9 @@ export function Information({ selected }: { selected: Selected }) {
   if (!Object.values(selected).some(Boolean)) return null;
 
   return (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 p-2">
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col gap-2 overflow-hidden p-2">
       <div
-        className="flex flex-col gap-2 p-2"
+        className="flex shrink-0 flex-col gap-2 p-2"
         style={{
           paddingBottom: tripId ? 0 : undefined,
         }}
@@ -930,10 +965,10 @@ export function Information({ selected }: { selected: Selected }) {
           )}
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
-          {direction_id != null && (
+          {direction && (
             <div className="flex items-center gap-1" title="Direction">
               <Signpost className="size-4" />
-              {directionLabels[direction_id]}
+              {direction}
             </div>
           )}
           {variantTrips && variantTrips > 0 && (
@@ -958,6 +993,12 @@ export function Information({ selected }: { selected: Selected }) {
             <div className="flex items-center gap-1" title="TramTracker StopNo(s)">
               <IdCard className="size-4" />
               {tramTrackerStopNos.join(", ")}
+            </div>
+          )}
+          {flagStopNo && (
+            <div className="flex items-center gap-1" title="Number">
+              <Hash className="size-4 shrink-0" />
+              {flagStopNo}
             </div>
           )}
           {units && (
@@ -997,6 +1038,12 @@ export function Information({ selected }: { selected: Selected }) {
           {timestamp && (
             <span title="Last updated">
               <LastUpdated timestamp={timestamp} />
+            </span>
+          )}
+
+          {(shelter || ytShelter) && (
+            <span title="Shelter">
+              <Umbrella className="size-4" />
             </span>
           )}
 
@@ -1042,39 +1089,41 @@ export function Information({ selected }: { selected: Selected }) {
           </div>
         )}
       </div>
-      {tripId && (
-        <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between px-2 text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
-            <span>Stops</span>
-            {timelineLive && (
-              <span
-                className="flex items-center gap-1 text-emerald-300"
-                title={`Real-time estimates via ${timelineSource === "TramTracker" ? "TramTracker" : "PTV"}`}
-              >
-                <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
-                {timelineSource}
-              </span>
-            )}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+        {tripId && (
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-ptv-light-warm-grey">
+              <span>Stops</span>
+              {timelineLive && (
+                <span
+                  className="flex items-center gap-1 text-emerald-300"
+                  title={`Real-time estimates via ${timelineSource === "TramTracker" ? "TramTracker" : "PTV"}`}
+                >
+                  <span className="size-1.5 animate-pulse rounded-full bg-emerald-300" />
+                  {timelineSource}
+                </span>
+              )}
+            </div>
+            <StopTimeline
+              stops={timelineStops}
+              hasTimes={hasTimes}
+              loading={timelineLoading}
+              focusKey={tripId}
+              color={routeColor}
+              onFocus={onFocusStop}
+            />
           </div>
-          <StopTimeline
-            stops={timelineStops}
-            hasTimes={hasTimes}
-            loading={timelineLoading}
-            focusKey={tripId}
-            color={route ? `#${route.route_color || "fff"}` : "#fff"}
-            onFocus={onFocusStop}
+        )}
+        {isStopOnly && stopId && <Connections info={stopInfo} routeMap={routeMap} />}
+        {isStopOnly && stopId && (
+          <DeparturesBoard
+            stopId={stopId}
+            routeMap={routeMap}
+            variantKinds={variantKinds}
+            onSelectDeparture={onSelectDeparture}
           />
-        </div>
-      )}
-      {isStopOnly && stopId && <Connections stopId={stopId} routeMap={routeMap} />}
-      {isStopOnly && stopId && (
-        <DeparturesBoard
-          stopId={stopId}
-          routeMap={routeMap}
-          variantKinds={variantKinds}
-          onSelectDeparture={onSelectDeparture}
-        />
-      )}
+        )}
+      </div>
     </Panel>
   );
 }

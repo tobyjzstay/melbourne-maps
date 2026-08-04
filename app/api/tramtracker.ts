@@ -1,6 +1,6 @@
-import { TRAIN_STATION_ROUTES } from "@/app/lib/train-station-routes";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/util";
+import { TRAIN_STATION_ROUTES } from "@/generated/train-station-routes";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
@@ -283,22 +283,41 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
   return stopInfoCache;
 }
 
-// Connecting services at a GTFS stop, merged across its TramTracker StopNo(s):
-//   • trams/buses — connecting route numbers (short_names), for a route badge each;
-//   • trains — the GTFS train route_ids serving the connecting station(s), resolved via
-//     the hand-editable TRAIN_STATION_ROUTES map (TramTracker gives only a station name),
-//     for the interchange line badges. Empty when unmapped or the blobs aren't built.
-export type StopConnections = { trams: string[]; trains: string[]; buses: string[] };
+// The TramTracker detail for a GTFS stop, merged across its StopNo(s) — everything the
+// client might display. Physical-stop attributes are OR'd/maxed/unioned across the
+// StopNos of one stop (a 2:1 mapping's two platforms); connecting services are the
+// tram/bus route numbers and the train route_ids (resolved from station names via the
+// hand-editable TRAIN_STATION_ROUTES). null when the stop isn't mapped / has no info.
+export type StopInfo = {
+  name: string;
+  flagStopNo: string; // number on the physical stop flag/sign (from the first StopNo)
+  lat: number; // from the first StopNo
+  lon: number;
+  cityDirection: string; // human text, e.g. "towards City" (from the first StopNo)
+  cityStop: boolean; // within the CBD grid
+  easyAccess: boolean; // certified accessible at any platform
+  platformStop: boolean; // has a raised / level-access platform
+  shelter: boolean; // a (non-Yarra-Trams) shelter at any platform
+  ytShelter: boolean; // a Yarra Trams shelter at any platform
+  freeZone: boolean; // inside the Free Tram Zone
+  zones: string; // fare zones across the stop, e.g. "0,1"
+  stopLength: number; // longest platform, metres
+  trams: string[]; // connecting tram route numbers (route badge each)
+  trains: string[]; // connecting train route_ids (interchange line badges)
+  buses: string[]; // connecting bus route numbers
+};
 
-export async function getTramTrackerStopConnections(gtfsStopId: string): Promise<StopConnections> {
+export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopInfo | null> {
   const bridge = await loadBridge();
   const stopNos = bridge.byGtfs[gtfsStopId] ?? [];
-  if (stopNos.length === 0) return { trams: [], trains: [], buses: [] };
+  if (stopNos.length === 0) return null;
   const info = await loadStopInfo();
+
   const trams = new Set<string>();
   const buses = new Set<string>();
+  const zones = new Set<string>();
   // Train route_ids, kept in first-seen (mapping) order so hand-edited ordering shows.
-  const trainRoutes: string[] = [];
+  const trains: string[] = [];
   const seenTrain = new Set<string>();
   const add = (set: Set<string>, csv: string | null) => {
     for (const part of (csv ?? "").split(",")) {
@@ -306,26 +325,73 @@ export async function getTramTrackerStopConnections(gtfsStopId: string): Promise
       if (t) set.add(t);
     }
   };
+
+  let found = false;
+  let name = "";
+  let flagStopNo = "";
+  let lat = 0;
+  let lon = 0;
+  let cityDirection = "";
+  let cityStop = false;
+  let easyAccess = false;
+  let platformStop = false;
+  let shelter = false;
+  let ytShelter = false;
+  let freeZone = false;
+  let stopLength = 0;
+
   for (const stopNo of stopNos) {
     const i = info[String(stopNo)];
     if (!i) continue;
+    if (!found) {
+      // Per-platform fields: take the first StopNo's as representative.
+      flagStopNo = i.flagStopNo;
+      lat = i.lat;
+      lon = i.lon;
+    }
+    found = true;
+    if (!name) name = i.name;
+    if (!cityDirection) cityDirection = i.cityDirection;
+    cityStop ||= i.cityStop;
+    easyAccess ||= i.easyAccess;
+    platformStop ||= i.platformStop;
+    shelter ||= i.shelter;
+    ytShelter ||= i.ytShelter;
+    freeZone ||= i.freeZone;
+    stopLength = Math.max(stopLength, i.stopLength);
+    add(zones, i.zones);
     add(trams, i.connectingTrams);
     add(buses, i.connectingBuses);
     for (const part of (i.connectingTrains ?? "").split(",")) {
-      const name = part.trim();
-      if (!name) continue;
-      for (const routeId of TRAIN_STATION_ROUTES[name] ?? []) {
+      const station = part.trim();
+      if (!station) continue;
+      for (const routeId of TRAIN_STATION_ROUTES[station] ?? []) {
         if (!seenTrain.has(routeId)) {
           seenTrain.add(routeId);
-          trainRoutes.push(routeId);
+          trains.push(routeId);
         }
       }
     }
   }
+  if (!found) return null;
+
   const byNumber = (a: string, b: string) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
   return {
+    name,
+    flagStopNo,
+    lat,
+    lon,
+    cityDirection,
+    cityStop,
+    easyAccess,
+    platformStop,
+    shelter,
+    ytShelter,
+    freeZone,
+    zones: [...zones].sort(byNumber).join(","),
+    stopLength,
     trams: [...trams].sort(byNumber),
-    trains: trainRoutes,
+    trains,
     buses: [...buses].sort(byNumber),
   };
 }

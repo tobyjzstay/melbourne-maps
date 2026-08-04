@@ -143,10 +143,17 @@ export async function resolveRunPattern(params: {
   const candidates = preferred.length > 0 ? preferred : directions;
 
   const { utc, hm } = melbLocalToUtc(startDate, startTime);
+  const target = utc.getTime();
   // Query a few minutes before the start so the origin departure is included.
-  const dateUtc = new Date(utc.getTime() - 10 * 60_000).toISOString();
+  const dateUtc = new Date(target - 10 * 60_000).toISOString();
+  // A run departs the origin at the same wall-clock time every day, so matching on
+  // HH:MM alone can bind to the wrong day. Match the origin departure closest to the
+  // expected instant and reject any that's a different day (≥ 6h skew); keep its
+  // scheduled instant to realign the pattern below.
+  const MAX_SKEW_MS = 6 * 3_600_000;
 
   let runRef: string | null = null;
+  let originScheduledUtc: string | null = null;
   for (const dir of candidates) {
     const origin = await getOriginStop(route.route_id, dir.direction_id, ptvRouteType);
     if (!origin) continue;
@@ -155,11 +162,14 @@ export async function resolveRunPattern(params: {
         `/route/${route.route_id}?direction_id=${dir.direction_id}` +
         `&date_utc=${encodeURIComponent(dateUtc)}&max_results=10&expand=Run`,
     );
-    const hit = (deps.departures ?? []).find(
-      (x) => x.scheduled_departure_utc && melbHM(x.scheduled_departure_utc) === hm,
-    );
+    const hit = (deps.departures ?? [])
+      .filter((x) => x.scheduled_departure_utc && melbHM(x.scheduled_departure_utc) === hm)
+      .map((x) => ({ x, skew: Math.abs(Date.parse(x.scheduled_departure_utc!) - target) }))
+      .filter((c) => c.skew <= MAX_SKEW_MS)
+      .sort((a, b) => a.skew - b.skew)[0]?.x;
     if (hit) {
       runRef = hit.run_ref;
+      originScheduledUtc = hit.scheduled_departure_utc ?? null;
       break;
     }
   }
@@ -170,16 +180,25 @@ export async function resolveRunPattern(params: {
       `?expand=Stop&expand=Departure`,
   );
 
-  const stops: RunStop[] = (pattern.departures ?? [])
-    .slice()
-    .sort((a, b) => a.departure_sequence - b.departure_sequence)
-    .map((d) => ({
-      sequence: d.departure_sequence,
-      stopId: d.stop_id,
-      stopName: pattern.stops?.[d.stop_id]?.stop_name ?? String(d.stop_id),
-      scheduled: d.scheduled_departure_utc,
-      estimated: d.estimated_departure_utc,
-    }));
+  const sortedDeps = (pattern.departures ?? []).slice().sort((a, b) => a.departure_sequence - b.departure_sequence);
+  // PTV's pattern/run endpoint (unlike departures) isn't date-aware: it returns the
+  // run's *next* occurrence, so a run viewed after it has finished comes back a whole
+  // day (or more) ahead — every stop's scheduled time lands in the future and the
+  // timeline's "closest to now" logic snaps to the first stop. Realign the pattern to
+  // the day we asked for by shifting every time by the origin's known offset.
+  const patternOrigin = sortedDeps[0]?.scheduled_departure_utc;
+  const shiftMs =
+    originScheduledUtc && patternOrigin ? Date.parse(patternOrigin) - Date.parse(originScheduledUtc) : 0;
+  const realign = (iso: string | null | undefined): string | null =>
+    iso ? (shiftMs ? new Date(Date.parse(iso) - shiftMs).toISOString() : iso) : null;
+
+  const stops: RunStop[] = sortedDeps.map((d) => ({
+    sequence: d.departure_sequence,
+    stopId: d.stop_id,
+    stopName: pattern.stops?.[d.stop_id]?.stop_name ?? String(d.stop_id),
+    scheduled: realign(d.scheduled_departure_utc),
+    estimated: realign(d.estimated_departure_utc),
+  }));
 
   return {
     runRef,

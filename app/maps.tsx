@@ -2,7 +2,7 @@
 "use client";
 
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
+import { Direction, Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -345,12 +345,9 @@ function Maps() {
   const [showVehicleType, setShowVehicleType] = React.useState(true);
   const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
   const [debugMode, setDebugMode] = React.useState(false);
-  // Bus networks default to the service-network overlay (a single-colour map of
-  // every route) rather than individual coloured lines — there are too many bus
-  // routes for per-line rendering to be legible by default.
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
-    () => new Set([String(RouteType.Bus), String(RouteType.RegionalBus)]),
-  );
+  // Modes shown as a single-colour "service network" overlay rather than individual
+  // coloured lines. None by default — every mode renders per-route.
+  const [networkModes, setNetworkModes] = React.useState<Set<string>>(() => new Set());
   const [nightMode, setNightMode] = React.useState(false);
 
   // Initialise MapLibre once the container div is mounted.
