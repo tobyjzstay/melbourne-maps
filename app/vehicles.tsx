@@ -4,13 +4,13 @@ import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { COLORS, FIT_PADDING, VEHICLES } from "./constants";
+import { COLORS, VEHICLES } from "./constants";
 import { Bearing, bearingAlongShape, Cardinal, Point, toCardinal } from "./lib/geo";
 import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { Icon, iconBox } from "./route-icon";
-import { getRouteColors, getZIndex, routeZOrder, shapeBounds, ShapeMeta, ZIndexLayer } from "./util";
+import { getRouteColors, getZIndex, routeZOrder, ShapeMeta, ZIndexLayer } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 // feed → mode pictogram name (the same roundels the filter mode headers use).
@@ -211,14 +211,7 @@ export const Vehicles = React.memo(function Vehicles({
             heading={heading}
             networkColor={networkColor}
             suffix={suffix}
-            onClick={() => {
-              const tripId = vehicle.trip?.tripId;
-              const sid = tripId ? tripShapeMap.get(tripId) : undefined;
-              const shapes = sid ? shapesMap.get(sid) : undefined;
-              const bounds = shapes ? shapeBounds(shapes) : null;
-              setSelected({ vehicle });
-              if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
-            }}
+            onClick={() => setSelected({ vehicle })}
             route={route}
             vehicle={vehicle}
             visible={getVisibility(route.route_id)}

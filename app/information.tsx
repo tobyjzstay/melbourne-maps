@@ -23,7 +23,7 @@ import {
 import React from "react";
 import { Panel } from "./components/Panel";
 import { useIsOverflowing } from "./components/util";
-import { COLORS, MAP } from "./constants";
+import { COLORS, FIT_PADDING, MAP } from "./constants";
 import { getFleet } from "./lib/fleet";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, Selected, SelectedContext } from "./maps";
@@ -36,6 +36,7 @@ import {
   getTramTrackerStopNos,
   getTripStopDelays,
   num,
+  shapeBounds,
   type StopInfo,
 } from "./util";
 import { gtfsLocalToUtcIso } from "./util/gtfs";
@@ -608,7 +609,7 @@ const StopTimeline = React.memo(function StopTimeline({
 });
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
+  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle } = selected;
@@ -802,15 +803,23 @@ export function Information({ selected }: { selected: Selected }) {
   const focusPosition = React.useCallback(() => {
     if (!map || !latLng) return;
     const minZoom = stop ? MAP.zoom.stop : MAP.zoom.vehicle;
-    if ((map.getZoom() ?? 0) < minZoom) map.setZoom(minZoom);
-    map.panTo([latLng.lng, latLng.lat]);
+    // flyTo animates pan + zoom together, so it eases in smoothly even from a far
+    // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
+    map.flyTo({ center: [latLng.lng, latLng.lat], zoom: Math.max(map.getZoom() ?? 0, minZoom) });
   }, [map, latLng, stop]);
+
+  // Fit the whole route shape into view — same result as clicking its line on the map.
+  const shapeGeom = shapeId ? shapesMap?.get(shapeId) : undefined;
+  const focusShape = React.useCallback(() => {
+    if (!map || !shapeGeom) return;
+    const bounds = shapeBounds(shapeGeom);
+    if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+  }, [map, shapeGeom]);
 
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
-      if ((map.getZoom() ?? 0) < MAP.zoom.stop) map.setZoom(MAP.zoom.stop);
-      map.panTo([lng, lat]);
+      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.stop) });
     },
     [map],
   );
@@ -958,8 +967,12 @@ export function Information({ selected }: { selected: Selected }) {
               </span>
             </span>
           </div>
-          {latLng && (
-            <button className="hover:bg-hover rounded p-1" onClick={focusPosition}>
+          {(latLng || (trip && shapeGeom)) && (
+            <button
+              className="hover:bg-hover rounded p-1"
+              title="Focus"
+              onClick={latLng ? focusPosition : focusShape}
+            >
               <Focus className="size-4" />
             </button>
           )}

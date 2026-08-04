@@ -739,6 +739,21 @@ function Maps() {
     // Fit the map at most once per selection. This effect also re-runs on every poll
     // (tripShapeMap grows as vehicles come and go), and we must not re-pan/zoom then.
     const isNewSelection = fittedSelectionRef.current !== selected;
+    // A selected vehicle zooms onto the vehicle itself, not the whole route — so only
+    // fit-to-shape for a trip (route-line) selection. The shape is still fetched below
+    // to draw the highlighted line.
+    const fitToShape = isNewSelection && !selected.vehicle;
+
+    // Zoom onto a newly selected vehicle (like the panel's focus button), from any
+    // entry point — a marker click or a departures-board jump. Runs before the
+    // shape-fetch logic below so it fires regardless of whether the shape is loaded.
+    if (isNewSelection && selected.vehicle) {
+      fittedSelectionRef.current = selected;
+      const pos = selected.vehicle.position;
+      if (map && pos?.latitude != null && pos?.longitude != null) {
+        map.flyTo({ center: [pos.longitude, pos.latitude], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.vehicle) });
+      }
+    }
 
     // trip_id known but shape not resolved yet — fetch the trip to get shape_id
     if (!shapeId && vehicleTripId && tripShapeMap && !tripShapeMap.has(vehicleTripId)) {
@@ -760,7 +775,7 @@ function Maps() {
     }
 
     if (!shapeId || !shapesMapRef.current) return;
-    // Preloaded main shape — the marker's onClick already fit to it.
+    // Preloaded main shape — a trip's onClick already fit to it (a vehicle flies to itself).
     if (shapesMapRef.current.has(shapeId)) return;
 
     // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
@@ -771,7 +786,7 @@ function Maps() {
     // runs a non-main shape (trams/buses run main shapes, so they never hit this).
     const live = liveShapeGeomRef.current?.get(shapeId);
     if (live) {
-      if (isNewSelection) {
+      if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(live);
         if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
@@ -792,7 +807,7 @@ function Maps() {
         next.set(shapeId, shapes);
         return next;
       });
-      if (isNewSelection) {
+      if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(shapes);
         if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });

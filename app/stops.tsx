@@ -249,8 +249,8 @@ export function Stops() {
       if (!s) return;
       setSelected({ stop: s });
       if (s.stop_lat != null && s.stop_lon != null) {
-        if ((map.getZoom() ?? 0) < FOCUS_ZOOM) map.setZoom(FOCUS_ZOOM);
-        map.panTo([s.stop_lon, s.stop_lat]);
+        // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in).
+        map.flyTo({ center: [s.stop_lon, s.stop_lat], zoom: Math.max(map.getZoom() ?? 0, FOCUS_ZOOM) });
       }
     };
     map.on("mousemove", CIRCLE, onMove);
