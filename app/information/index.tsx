@@ -303,7 +303,7 @@ export function Information({ selected }: { selected: Selected }) {
               {direction}
             </div>
           )}
-          {variantTrips && variantTrips > 0 && (
+          {!!variantTrips && variantTrips > 0 && (
             <div className="flex items-center gap-1" title="Weekly trips">
               <Repeat className="size-4 shrink-0" />
               {variantTrips}
@@ -421,15 +421,13 @@ export function Information({ selected }: { selected: Selected }) {
           </div>
         )}
       </div>
-      {/* Body: each section (Stops timeline / Departures board) keeps its own heading fixed and
-          scrolls only its rows — so the body itself never scrolls. */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
-        {tripId && (
+        {tripId && timelineStops.length > 0 && (
           <div className="flex min-h-0 flex-1 flex-col gap-1">
             <Heading>
               <div className="flex w-full items-center justify-between gap-1">
                 <span>Stops</span>
-                <SourceBadge rows={timelineStops} />
+                {hasTimes && <SourceBadge rows={timelineStops} />}
               </div>
             </Heading>
             <StopTimeline

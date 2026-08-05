@@ -161,6 +161,31 @@
 @layer base {
   * {
     @apply focus:outline-none focus:ring-0;
+
+    /* Slim scrollbars in place of the bulky native ones. scrollbar-width/-color are
+       the standard properties (Firefox, Chrome 121+, Safari 18.2+). */
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ptv-mid-grey) transparent;
+  }
+
+  /* Same slim, rounded look on older Chromium/Safari (which use these instead of the
+     standard props above once ::-webkit-scrollbar is defined). */
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--color-ptv-mid-grey);
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-ptv-light-warm-grey);
   }
 }
 
