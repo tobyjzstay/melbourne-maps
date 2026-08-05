@@ -120,7 +120,7 @@ export function getRouteCode(route: Route): typeof route.route_short_name {
   return routeCode?.toUpperCase() || route_short_name;
 }
 
-function calculateFontSize(displayName: string, scale: (typeof SIZES)[IconSize], multiLine?: boolean): number {
+export function calculateFontSize(displayName: string, scale: number, multiLine?: boolean): number {
   const max = multiLine ? 7 : 13;
   if (displayName.length < 4) return max * scale;
   if (displayName.length === 4) return Math.min(max, 12) * scale;

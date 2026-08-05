@@ -12,9 +12,11 @@ import { Information } from "./information";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { RailCategory } from "./lib/rail";
+import { buildRouteCorridors, LABEL_ICON_PREFIX, labelGeoJSON, LabelSpec } from "./lib/route-labels";
 import { VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
+import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
 import {
@@ -175,6 +177,62 @@ function buildRoutesGeoJSON(
     });
   }
   return { type: "FeatureCollection", features };
+}
+
+// Collect one corridor-detection input per rendered main line (deduped by route + geometry).
+// Colour-independent (just id + geometry), so the corridor pass can be cached across recolours.
+function collectCorridorInput(
+  routeMap: Map<string, Route>,
+  shapesMap: Map<string, Shape[]>,
+  shapeMetaMap: Map<string, ShapeMeta>,
+): { routeId: string; coords: [number, number][] }[] {
+  const seen = new Map<string, Set<Shape[]>>();
+  const out: { routeId: string; coords: [number, number][] }[] = [];
+  for (const [shapeId, shapes] of shapesMap) {
+    const meta = shapeMetaMap.get(shapeId);
+    if (!meta || meta.kind !== "main") continue;
+    if (!routeMap.has(meta.route_id)) continue;
+    let s = seen.get(meta.route_id);
+    if (!s) seen.set(meta.route_id, (s = new Set()));
+    if (s.has(shapes)) continue;
+    s.add(shapes);
+    const coords = lineCoords(shapes);
+    if (coords.length < 2) continue;
+    out.push({ routeId: meta.route_id, coords });
+  }
+  return out;
+}
+
+// Inverted route-code label image: a row of small boxes, one per route, box filled with the
+// route colour and the code drawn in its text colour. Height = the selected-line stroke.
+const LABEL_PR = 2;
+// How far apart the combined code labels repeat along a line (px). Larger = fewer labels.
+const LABEL_SPACING = 500;
+function makeLabelImage(specs: LabelSpec[]): ImageData {
+  const H = STROKE.selected + 2;
+  // Each box keeps the route icon's fixed BOX aspect ratio; the code text scales to fit it via
+  // the icon's own calculateFontSize (long codes shrink) — so boxes read like mini route icons.
+  const scale = H / BOX.height;
+  const boxW = BOX.width * scale;
+  const gap = 1; // transparent spacing between adjacent boxes
+  const totalW = Math.max(1, specs.length * boxW + Math.max(0, specs.length - 1) * gap);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(totalW * LABEL_PR);
+  canvas.height = Math.round(H * LABEL_PR);
+  const ctx = canvas.getContext("2d")!;
+  ctx.scale(LABEL_PR, LABEL_PR);
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  let x = 0;
+  for (const s of specs) {
+    ctx.fillStyle = s.bg;
+    ctx.fillRect(x, 0, boxW, H);
+    ctx.fillStyle = s.text;
+    ctx.font = `${calculateFontSize(s.code || "", scale) + 2}px "NetworkSans", sans-serif`;
+    ctx.fillText(s.code || "", x + boxW / 2, H / 2 + 0.5);
+    x += boxW + gap;
+  }
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
 }
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
@@ -424,6 +482,29 @@ function Maps() {
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
 
+      // Combined route-code labels along shared corridors: one label per corridor listing every
+      // route's code (the icon text, sans badge), each code in its own route colour. Built into
+      // the route-labels source; visibility mirrors routes-line via setFilter on the owner.
+      m.addSource("route-labels", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addLayer(
+        {
+          id: "routes-code",
+          type: "symbol",
+          source: "route-labels",
+          minzoom: 11,
+          layout: {
+            "symbol-placement": "line",
+            "symbol-spacing": LABEL_SPACING,
+            "icon-image": ["get", "icon"],
+            "icon-rotation-alignment": "map",
+            "icon-keep-upright": true,
+            "icon-allow-overlap": false,
+            "icon-padding": 4,
+          },
+        },
+        insertMapLayerBefore(m, ZIndexLayer.STOP),
+      );
+
       // Debug overlay: a numbered dot at every vertex of the selected shape. Empty
       // unless the debug toggle is on and a shape is selected. Added last so it sits
       // on top. Labels declutter (text-allow-overlap false) — zoom in to see more.
@@ -575,6 +656,9 @@ function Maps() {
     return kinds;
   }, [shapeMetaMap]);
 
+  // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
+  const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());
+
   // Populate (or refresh) the routes GeoJSON source on data change.
   React.useEffect(() => {
     if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
@@ -583,6 +667,58 @@ function Maps() {
     const routes = buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap);
     source.setData(routes as Parameters<typeof source.setData>[0]);
   }, [map, routeMap, shapesMap, shapeMetaMap]);
+
+  // Shared-corridor detection — the expensive geometry pass. Cached across recolours: it only
+  // recomputes when the route geometry changes, not when the colour scheme is toggled.
+  const corridors = React.useMemo(
+    () => (routeMap && shapesMap && shapeMetaMap ? buildRouteCorridors(collectCorridorInput(routeMap, shapesMap, shapeMetaMap)) : []),
+    [routeMap, shapesMap, shapeMetaMap],
+  );
+
+  // Colour pass — cheap. Re-runs on a night/network toggle to recolour the cached corridors to
+  // match the current line colour; MapLibre keeps previously-drawn images, so switching back is
+  // instant (no regeneration).
+  React.useEffect(() => {
+    if (!map || !routeMap) return;
+    const labelSource = map.getSource("route-labels") as maplibregl.GeoJSONSource | undefined;
+    if (!labelSource) return;
+    const specOf = new Map<string, LabelSpec>();
+    for (const co of corridors)
+      for (const rid of co.routeIds) {
+        if (specOf.has(rid)) continue;
+        const route = routeMap.get(rid);
+        if (!route) continue;
+        const { polylineColor, textColor } = getRouteColors(route);
+        const feed = route.feed ?? String(route.route_type);
+        // Match the line's current colour; white text when overridden to a mode/night colour.
+        const overridden = nightMode || networkModes.has(feed);
+        const bg = nightMode ? COLORS.night : networkModes.has(feed) ? (MODE_COLORS.get(feed) ?? polylineColor) : polylineColor;
+        specOf.set(rid, { code: getRouteCode(route) ?? "", bg, text: overridden ? COLORS.white : textColor });
+      }
+    const { geojson, specs } = labelGeoJSON(corridors, specOf);
+    labelSpecsRef.current = specs;
+    // Pre-generate every label image so MapLibre's collision knows each label's true width AND
+    // height at placement time; a lazily-added image is laid out as ~zero-size, so labels overlap.
+    // Cached by icon id, so a colour scheme already shown isn't regenerated.
+    for (const [icon, list] of specs) if (!map.hasImage(icon)) map.addImage(icon, makeLabelImage(list), { pixelRatio: LABEL_PR });
+    labelSource.setData(geojson as Parameters<typeof labelSource.setData>[0]);
+  }, [map, corridors, routeMap, nightMode, networkModes]);
+
+  // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
+  // hasn't got; we render the row of coloured code boxes for that corridor's route set.
+  React.useEffect(() => {
+    if (!map) return;
+    const onMissing = (e: { id: string }) => {
+      const { id } = e;
+      if (!id.startsWith(LABEL_ICON_PREFIX) || map.hasImage(id)) return;
+      const specs = labelSpecsRef.current.get(id);
+      if (specs?.length) map.addImage(id, makeLabelImage(specs), { pixelRatio: LABEL_PR });
+    };
+    map.on("styleimagemissing", onMissing);
+    return () => {
+      map.off("styleimagemissing", onMissing);
+    };
+  }, [map]);
 
   // Update the routes-line filter + colour whenever visibility/network state
   // changes. Networked modes ("service network" view) render in their single mode
@@ -600,6 +736,16 @@ function Maps() {
       ...(nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : []),
     ] as unknown as FilterExpr;
     map.setFilter("routes-line", filter);
+    // Combined labels are main-only already and keyed by the corridor owner route_id, so they
+    // get their own hidden/night filter (no is_main check).
+    if (map.getLayer("routes-code")) {
+      const labelFilter = [
+        "all",
+        ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
+        ...(nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : []),
+      ] as unknown as FilterExpr;
+      map.setFilter("routes-code", labelFilter);
+    }
 
     const networked = [...networkModes];
     // Night view overrides everything with the single night colour; otherwise the

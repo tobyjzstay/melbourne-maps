@@ -14,6 +14,7 @@ const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
   [ZIndexLayer.POLYLINE, "tram-network-line"],
   [ZIndexLayer.POLYLINE, "routes-line"],
   [ZIndexLayer.POLYLINE_SELECTED, "selected-route"],
+  [ZIndexLayer.POLYLINE_SELECTED, "routes-code"],
   [ZIndexLayer.STOP, "stops-circle"],
   [ZIndexLayer.STOP_LABEL, "stops-label"],
 ];
