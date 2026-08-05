@@ -1,6 +1,7 @@
 import { RouteId } from "@/generated/route-ids";
 import { Feed } from "@/types/feed";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { StopInfo } from "@/types/tramtracker";
 import { COLORS } from "./constants";
 import { VariantKind } from "./lib/variants";
 
@@ -288,11 +289,17 @@ export async function getTripStopDelays(tripId: string): Promise<{ stopSequence:
 // See /api/tramtracker/run.
 export async function getTramTrackerRun(
   tramNo: string,
-): Promise<{ stops: { stopId: string; estimated: string }[]; suffix: string }> {
+): Promise<{ stops: { stopId: string; estimated: string }[]; suffix: string; routeNo: string; up: boolean }> {
+  const empty = { stops: [], suffix: "", routeNo: "", up: false };
   const res = await fetch(`/api/tramtracker/run?tram_no=${encodeURIComponent(tramNo)}`);
-  if (!res.ok) return { stops: [], suffix: "" };
-  const data = (await res.json()) as { stops?: { stopId: string; estimated: string }[]; suffix?: string };
-  return { stops: data.stops ?? [], suffix: data.suffix ?? "" };
+  if (!res.ok) return empty;
+  const data = (await res.json()) as {
+    stops?: { stopId: string; estimated: string }[];
+    suffix?: string;
+    routeNo?: string;
+    up?: boolean;
+  };
+  return { stops: data.stops ?? [], suffix: data.suffix ?? "", routeNo: data.routeNo ?? "", up: Boolean(data.up) };
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when
@@ -305,26 +312,7 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
 }
 
 // Full TramTracker detail for a stop (accessibility, fare zone, shelter, connecting
-// services, …), from the offline stop-info blob. null when unmapped. Mirrors the server
-// StopInfo shape; the panel displays whichever fields it needs.
-export type StopInfo = {
-  name: string;
-  flagStopNo: string; // number on the physical stop flag/sign
-  lat: number;
-  lon: number;
-  cityDirection: string; // e.g. "towards City"
-  cityStop: boolean; // within the CBD grid
-  easyAccess: boolean; // certified accessible
-  platformStop: boolean; // has a raised / level-access platform
-  shelter: boolean; // a (non-Yarra-Trams) shelter
-  ytShelter: boolean; // a Yarra Trams shelter
-  freeZone: boolean; // inside the Free Tram Zone
-  zones: string;
-  stopLength: number; // longest platform, metres
-  trams: string[]; // connecting tram route numbers
-  trains: string[]; // connecting train route_ids
-  buses: string[]; // connecting bus route numbers
-};
+// services, …). null when unmapped. See StopInfo in @/types/tramtracker.
 export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
   const res = await fetch(`/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`);
   if (!res.ok) return null;

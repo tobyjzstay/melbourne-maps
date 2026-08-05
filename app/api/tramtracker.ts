@@ -1,9 +1,13 @@
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/util";
 import { TRAIN_STATION_ROUTES } from "@/generated/train-station-routes";
+import { RouteId } from "@/generated/route-ids";
+import { RouteType } from "@/types/gtfs";
+import { StopInfo } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
+import { getRouteIdByNumber } from "./util";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -172,6 +176,11 @@ export type TramTrackerRun = {
   // The route-variant suffix from the tram's headboard route number (e.g. "3a" → "a",
   // "86" → ""), so the panel can label the icon with the actual running variant.
   suffix: string;
+  // The route + direction of the tram's CURRENT journey, so the panel can tell whether the
+  // predictions still belong to the selected trip. TramTracker's Up maps exactly to GTFS
+  // direction_id (Up=false ↔ 0, Up=true ↔ 1); routeNo is the bare route (no variant suffix).
+  routeNo: string;
+  up: boolean;
 };
 
 // The selected tram's run from TramTracker (its fleet number = GTFS-RT vehicle.id).
@@ -182,6 +191,8 @@ export async function getTramTrackerRun(tramNo: string): Promise<TramTrackerRun 
   try {
     const obj = await ttGet<{
       HeadBoardRouteNo?: string;
+      RouteNo?: string;
+      Up?: boolean;
       NextPredictedStopsDetails?: { StopNo: number; PredictedArrivalDateTime: string }[];
     }>(`GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`);
     const stops: { stopId: string; estimated: string }[] = [];
@@ -192,7 +203,8 @@ export async function getTramTrackerRun(tramNo: string): Promise<TramTrackerRun 
     }
     // The non-numeric tail of the headboard route number is the variant suffix.
     const suffix = String(obj?.HeadBoardRouteNo ?? "").replace(/^\d+/, "");
-    return { stops, suffix };
+    const routeNo = String(obj?.RouteNo ?? obj?.HeadBoardRouteNo ?? "").replace(/\D.*$/, "");
+    return { stops, suffix, routeNo, up: Boolean(obj?.Up) };
   } catch (error) {
     console.error(getTimestamp(), "TramTracker run failed for tram", tramNo, error);
     return null;
@@ -283,30 +295,10 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
   return stopInfoCache;
 }
 
-// The TramTracker detail for a GTFS stop, merged across its StopNo(s) — everything the
-// client might display. Physical-stop attributes are OR'd/maxed/unioned across the
-// StopNos of one stop (a 2:1 mapping's two platforms); connecting services are the
-// tram/bus route numbers and the train route_ids (resolved from station names via the
-// hand-editable TRAIN_STATION_ROUTES). null when the stop isn't mapped / has no info.
-export type StopInfo = {
-  name: string;
-  flagStopNo: string; // number on the physical stop flag/sign (from the first StopNo)
-  lat: number; // from the first StopNo
-  lon: number;
-  cityDirection: string; // human text, e.g. "towards City" (from the first StopNo)
-  cityStop: boolean; // within the CBD grid
-  easyAccess: boolean; // certified accessible at any platform
-  platformStop: boolean; // has a raised / level-access platform
-  shelter: boolean; // a (non-Yarra-Trams) shelter at any platform
-  ytShelter: boolean; // a Yarra Trams shelter at any platform
-  freeZone: boolean; // inside the Free Tram Zone
-  zones: string; // fare zones across the stop, e.g. "0,1"
-  stopLength: number; // longest platform, metres
-  trams: string[]; // connecting tram route numbers (route badge each)
-  trains: string[]; // connecting train route_ids (interchange line badges)
-  buses: string[]; // connecting bus route numbers
-};
-
+// Assemble the StopInfo (@/types/tramtracker) for a GTFS stop, merged across its StopNo(s):
+// physical-stop attributes are OR'd/maxed/unioned across a 2:1 mapping's two platforms, and
+// connecting tram/bus route numbers + train station names are resolved to GTFS route_ids
+// (trains via the hand-editable TRAIN_STATION_ROUTES). null when the stop isn't mapped.
 export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopInfo | null> {
   const bridge = await loadBridge();
   const stopNos = bridge.byGtfs[gtfsStopId] ?? [];
@@ -317,7 +309,7 @@ export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopIn
   const buses = new Set<string>();
   const zones = new Set<string>();
   // Train route_ids, kept in first-seen (mapping) order so hand-edited ordering shows.
-  const trains: string[] = [];
+  const trains: RouteId[] = [];
   const seenTrain = new Set<string>();
   const add = (set: Set<string>, csv: string | null) => {
     for (const part of (csv ?? "").split(",")) {
@@ -376,6 +368,12 @@ export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopIn
   if (!found) return null;
 
   const byNumber = (a: string, b: string) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
+  // Resolve connecting tram/bus route numbers to GTFS route_ids (trains are already route_ids),
+  // so every field is a consistent route_id list. A number with no GTFS route drops out.
+  const byTram = getRouteIdByNumber(RouteType.Tram);
+  const byBus = getRouteIdByNumber(RouteType.Bus);
+  const toRouteIds = (nums: string[], m: Map<string, string>): RouteId[] =>
+    nums.map((n) => m.get(n)).filter((id): id is RouteId => id != null);
   return {
     name,
     flagStopNo,
@@ -390,8 +388,8 @@ export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopIn
     freeZone,
     zones: [...zones].sort(byNumber).join(","),
     stopLength,
-    trams: [...trams].sort(byNumber),
+    trams: toRouteIds([...trams].sort(byNumber), byTram),
     trains,
-    buses: [...buses].sort(byNumber),
+    buses: toRouteIds([...buses].sort(byNumber), byBus),
   };
 }

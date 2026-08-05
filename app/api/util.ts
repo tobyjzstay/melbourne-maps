@@ -51,21 +51,27 @@ export function getRailStations(): { name: string; lat: number; lon: number }[] 
   return out;
 }
 
-// Tram route number (short_name) → GTFS route_id, cached. Used to resolve a
-// TramTracker RouteNo (e.g. "3a" → base "3") back to a GTFS route for the icon/colour.
-export function getTramRouteIdByNumber(): Map<string, string> {
-  const key = "tram-route-by-number";
+// Route number (short_name) → GTFS route_id for a route_type, cached. Resolves a TramTracker
+// route number (e.g. tram "3a" → base "3", or a connecting bus number) back to a GTFS route
+// for its icon/colour. First route_id wins when a number is shared across variants.
+export function getRouteIdByNumber(routeType: number): Map<string, string> {
+  const key = `route-by-number:${routeType}`;
   const hit = cache.get(key) as Map<string, string> | null;
   if (hit) return hit;
   const map = new Map<string, string>();
   for (const row of getDb()
-    .prepare("SELECT route_id, short_name FROM routes WHERE route_type = 0 AND short_name != ''")
-    .iterate()) {
+    .prepare("SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''")
+    .iterate(routeType)) {
     const r = row as { route_id: string; short_name: string };
     if (!map.has(r.short_name)) map.set(r.short_name, r.route_id);
   }
   cache.put(key, map, ONE_DAY);
   return map;
+}
+
+// Tram route number → GTFS route_id (route_type 0).
+export function getTramRouteIdByNumber(): Map<string, string> {
+  return getRouteIdByNumber(0);
 }
 
 const gzipResponse = (body: BodyInit | Buffer) =>

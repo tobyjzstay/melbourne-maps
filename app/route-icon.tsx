@@ -4,12 +4,12 @@ import { transit_realtime } from "gtfs-realtime-bindings";
 import { getFleet } from "./lib/fleet";
 import { getRouteColors } from "./util";
 
-type IconSize = "sm" | "md" | "lg";
+export type IconSize = "sm" | "md" | "lg";
 
-const BOX = { width: 35, height: 19 } as const;
+export const BOX = { width: 35, height: 19 } as const;
 const DEFAULT_SIZE: IconSize = "md";
 const ROUTE_ID_PREFIX = "aus:vic:vic-";
-const SIZES = {
+export const SIZES = {
   sm: 0.8,
   md: 1,
   lg: 1.4,

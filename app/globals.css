@@ -143,9 +143,13 @@
   --color-map-water-2: #a7e3e8;
 
   --color-live: var(--color-emerald-400);
-  --color-scheduled: var(--color-live);
+  --color-scheduled: var(--color-text);
   --color-unscheduled: var(--color-amber-400);
   --color-inactive: var(--color-ptv-mid-grey);
+
+  --color-text: var(--color-zinc-200);
+  --color-heading: var(--color-white);
+  --color-subheading: var(--color-zinc-400);
 
   --color-hover: rgba(255, 255, 255, 0.1);
   --color-focus: var(--color-hover);

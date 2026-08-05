@@ -1,0 +1,24 @@
+export type LatLng = { lat: number; lng: number };
+
+// One row of the timeline. Times are optional: a live run carries scheduled/
+// estimated departures, a plain route selection has none (just the stops).
+// `position` is the resolved GTFS lat/lon to centre the map on when clicked.
+export type TimelineStop = {
+  key: string;
+  name: string;
+  scheduled: string | null;
+  /** Primary estimate (TramTracker preferred, else PTV) — drives progress tracking. */
+  estimated: string | null;
+  /** TramTracker estimate for this stop, if any. */
+  estimatedTt: string | null;
+  /** PTV estimate (run pattern or GTFS-R delay) for this stop, if any. */
+  estimatedPtv: string | null;
+  /** UTC ISO used for progress tracking (past/current/next highlight).
+   *  From PTV scheduled_departure_utc when available, otherwise derived from
+   *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
+  utcAnchor: string | null;
+  position: LatLng | null;
+};
+
+// The estimate fields a departure/timeline row exposes — the minimum SourceBadge needs.
+export type EstimateFields = { estimatedTt?: string | null; estimatedPtv?: string | null; estimated?: string | null };
