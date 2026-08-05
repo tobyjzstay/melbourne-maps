@@ -1,0 +1,251 @@
+import { Direction, RouteType, Trip } from "@/types/gtfs";
+import React from "react";
+import { Heading } from "../components/Heading";
+import { Panel } from "../components/Panel";
+import { FIT_PADDING } from "../constants";
+import { MODES } from "../lib/modes";
+import { MapContext, SelectedContext } from "../maps";
+import { getRouteCode } from "../route-icon";
+import { shapeBounds } from "../util";
+import { FilterHeader } from "./FilterHeader";
+import { compareIconText } from "./format";
+import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
+import { ModeSection } from "./ModeSection";
+import { RouteRow } from "./RouteRow";
+import { RouteGroup, RouteVariant } from "./types";
+import { buildVariants } from "./variants";
+
+export function Filters() {
+  const {
+    map,
+    routeMap,
+    shapeMetaMap,
+    shapesMap,
+    hiddenIds,
+    setHiddenIds,
+    liveShapeIds,
+    variantKinds,
+    networkModes,
+    setNetworkModes,
+    showTracks,
+    setShowTracks,
+  } = React.useContext(MapContext);
+  const { setSelected } = React.useContext(SelectedContext);
+
+  // Routes that have at least one classified shape — i.e. something to render and
+  // expand. Some GTFS routes carry no shapes (empty/defunct routes): they'd show as
+  // dead rows with no variants and draw nothing, so drop them from the panel.
+  // Replacement buses are exempt — most have no shape_id, but they're real services
+  // we want listed (in their own section).
+  const routeIdsWithShapes = React.useMemo(() => {
+    if (!shapeMetaMap) return null; // shapes not loaded yet — don't filter prematurely
+    const ids = new Set<string>();
+    for (const meta of shapeMetaMap.values()) ids.add(meta.route_id);
+    return ids;
+  }, [shapeMetaMap]);
+
+  const routes = React.useMemo(() => {
+    if (!routeMap) return [];
+    const list = Array.from(routeMap.values()).filter(
+      (r) => !routeIdsWithShapes || routeIdsWithShapes.has(r.route_id) || isReplacementBus(r),
+    );
+    return list.sort((a, b) => compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""));
+  }, [routeMap, routeIdsWithShapes]);
+
+  // Group routes by feed key (route.feed if set, else route_type string), and
+  // within each feed collapse duplicate route_ids into one RouteGroup (see
+  // groupKey). `routes` is already sorted, so first-seen order is preserved.
+  const groupsByFeed = React.useMemo(() => {
+    const m = new Map<string, RouteGroup[]>();
+    const byKey = new Map<string, RouteGroup>();
+    for (const route of routes) {
+      const feed = route.feed ?? String(route.route_type);
+      const key = groupKey(route);
+      let group = byKey.get(key);
+      if (!group) {
+        byKey.set(key, (group = { key, route, memberIds: [] }));
+        let list = m.get(feed);
+        if (!list) m.set(feed, (list = []));
+        list.push(group);
+      }
+      group.memberIds.push(route.route_id);
+    }
+    return m;
+  }, [routes]);
+
+  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
+  // Which mode sections are open.
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(() => new Set());
+  // Accordion: opening a mode collapses any other, so there's never more than one
+  // long list — makes "collapse the current one to get back to the menu" the whole
+  // navigation model between modes.
+  const toggleMode = (id: string) => setExpandedModes((prev) => (prev.has(id) ? new Set() : new Set([id])));
+  const toggleNetwork = (id: string) =>
+    setNetworkModes((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  // Show/hide a whole mode by toggling every child route's hidden state — the mode
+  // checkbox is a true parent of its route checkboxes (all/some/none), so there's
+  // one source of truth (hiddenIds) and no separate enabled/hidden split to drift.
+  const setRoutesShown = (routeIds: string[], shown: boolean) =>
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      if (shown) routeIds.forEach((id) => next.delete(id));
+      else routeIds.forEach((id) => next.add(id));
+      return next;
+    });
+
+  const variantsByGroup = React.useMemo(() => {
+    const m = new Map<string, RouteVariant[]>();
+    if (!shapeMetaMap || !shapesMap) return m;
+    // route_id → its group key, so each shape's trips land in the merged group.
+    const routeToGroup = new Map<string, string>();
+    for (const groups of groupsByFeed.values())
+      for (const group of groups) for (const id of group.memberIds) routeToGroup.set(id, group.key);
+    // One synthetic trip per shape_id (the representative trip stored in shape-meta),
+    // bucketed by group so duplicate route_ids' variants merge. buildVariants then
+    // re-collapses identical stop patterns/geometries shared across the duplicates.
+    const tripsByGroup = new Map<string, Trip[]>();
+    for (const [shapeId, meta] of shapeMetaMap) {
+      const key = routeToGroup.get(meta.route_id);
+      if (!key) continue;
+      const trip: Trip = {
+        trip_id: meta.trip_id,
+        route_id: meta.route_id as Trip["route_id"],
+        shape_id: shapeId,
+        trip_headsign: meta.headsign,
+        direction_id: meta.direction as Direction,
+        service_id: "",
+      };
+      let list = tripsByGroup.get(key);
+      if (!list) tripsByGroup.set(key, (list = []));
+      list.push(trip);
+    }
+    for (const groups of groupsByFeed.values())
+      for (const group of groups)
+        m.set(group.key, buildVariants(tripsByGroup.get(group.key) ?? [], shapesMap, shapeMetaMap));
+    return m;
+  }, [groupsByFeed, shapeMetaMap, shapesMap]);
+
+  if (!map || routes.length === 0) return null;
+
+  // Toggle a whole group at once: if every member is currently shown, hide them
+  // all; otherwise show them all (so a partially-hidden group snaps back to on).
+  const toggleGroup = (memberIds: string[]) =>
+    setHiddenIds((prev) => {
+      const next = new Set(prev);
+      const allShown = memberIds.every((id) => !next.has(id));
+      if (allShown) memberIds.forEach((id) => next.add(id));
+      else memberIds.forEach((id) => next.delete(id));
+      return next;
+    });
+
+  const toggleExpanded = (routeId: string) =>
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(routeId)) next.delete(routeId);
+      else next.add(routeId);
+      return next;
+    });
+
+  const selectVariant = (variant: RouteVariant) => {
+    if (!map || !shapesMap) return;
+    const { shape_id } = variant.trip;
+    if (!shape_id) return;
+    setSelected({ trip: variant.trip });
+    const shapes = shapesMap.get(shape_id);
+    if (shapes) {
+      const bounds = shapeBounds(shapes);
+      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+    }
+    // If the shape isn't loaded, the on-demand effect in maps.tsx fetches it and
+    // calls fitBounds once it arrives.
+  };
+
+  // "Collapse all" also re-shows every route (clears hiddenIds), so it's a reset
+  // rather than a pure collapse. Owned here because it spans local expansion state
+  // and the shared hiddenIds.
+  const collapseAll = () => {
+    setExpandedIds(new Set());
+    setExpandedModes(new Set());
+    setHiddenIds(new Set());
+  };
+
+  // Same rich rows for every mode: route icon, variants, group toggle, click.
+  // One row per RouteGroup — its checkbox drives every collapsed member route_id.
+  // Rows render whether or not the route has variants.
+  const renderRow = (group: RouteGroup) => (
+    <RouteRow
+      key={group.key}
+      route={group.route}
+      checked={group.memberIds.every((id) => !hiddenIds.has(id))}
+      expanded={expandedIds.has(group.route.route_id)}
+      variants={variantsByGroup.get(group.key) ?? []}
+      liveShapeIds={liveShapeIds}
+      variantKinds={variantKinds}
+      onToggle={() => toggleGroup(group.memberIds)}
+      onToggleExpanded={() => toggleExpanded(group.route.route_id)}
+      onSelectVariant={selectVariant}
+    />
+  );
+
+  // Rail-replacement-bus routes sort in with the train lines by icon code; pull
+  // them into their own section at the bottom rather than interleaved.
+  const routeRows = (groups: RouteGroup[]) => {
+    const lines = groups.filter((g) => !isReplacementBus(g.route));
+    const buses = groups.filter((g) => isReplacementBus(g.route));
+    return (
+      <ul className="py-1">
+        {lines.map(renderRow)}
+        {buses.length > 0 && (
+          <li>
+            <Heading className="px-3 pt-2 pb-0.5">Replacement buses</Heading>
+            <ul>{buses.map(renderRow)}</ul>
+          </li>
+        )}
+      </ul>
+    );
+  };
+
+  return (
+    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
+      <FilterHeader onCollapseAll={collapseAll} />
+      <div className="flex-1 overflow-y-auto">
+        {MODES.map((mode) => {
+          const modeGroups = groupsByFeed.get(mode.feed) ?? [];
+          const modeRouteIds = modeGroups.flatMap((g) => g.memberIds);
+          // Parent checkbox reflects its children: all shown → checked, some →
+          // indeterminate, none → unchecked. Toggling it shows all (unless already
+          // fully shown, then hides all).
+          const allShown = modeRouteIds.length > 0 && modeRouteIds.every((id) => !hiddenIds.has(id));
+          const someShown = modeRouteIds.some((id) => !hiddenIds.has(id));
+          return (
+            <ModeSection
+              key={mode.feed}
+              name={mode.label}
+              count={modeGroups.length}
+              checked={allShown}
+              indeterminate={someShown && !allShown}
+              onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
+              networkActive={networkModes.has(mode.feed)}
+              onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
+              trackActive={mode.feed === String(RouteType.Tram) ? showTracks : undefined}
+              onToggleTrack={mode.feed === String(RouteType.Tram) ? () => setShowTracks((v) => !v) : undefined}
+              expanded={expandedModes.has(mode.feed)}
+              onToggle={() => toggleMode(mode.feed)}
+            >
+              {modeGroups.length > 0 ? (
+                routeRows(modeGroups)
+              ) : (
+                <p className="px-4 py-2 text-xs text-zinc-500">Loading…</p>
+              )}
+            </ModeSection>
+          );
+        })}
+      </div>
+    </Panel>
+  );
+}

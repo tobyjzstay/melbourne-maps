@@ -1,0 +1,131 @@
+import { Direction, Route } from "@/types/gtfs";
+import { ChevronRight } from "lucide-react";
+import { Heading } from "../components/Heading";
+import { StatusDot } from "../components/StatusDot";
+import { useIsOverflowing } from "../components/util";
+import { VariantKind, variantSuffix } from "../lib/variants";
+import { getRouteCode, Icon } from "../route-icon";
+import { compareIconText, getName } from "./format";
+import { RouteVariant } from "./types";
+import { VariantButton } from "./VariantButton";
+
+type RouteRowProps = {
+  route: Route;
+  checked: boolean;
+  expanded: boolean;
+  variants: RouteVariant[];
+  liveShapeIds: Set<string>;
+  variantKinds: Map<string, VariantKind>;
+  onToggle: () => void;
+  onToggleExpanded: () => void;
+  onSelectVariant: (variant: RouteVariant) => void;
+};
+
+export function RouteRow({
+  route,
+  checked,
+  expanded,
+  variants,
+  liveShapeIds,
+  variantKinds,
+  onToggle,
+  onToggleExpanded,
+  onSelectVariant,
+}: RouteRowProps) {
+  // Must be called here (not in a parent loop) so each row gets its own ref/state.
+  const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
+
+  const { route_short_name, route_long_name } = route;
+
+  const name = getName(route.route_type, route_long_name ?? route_short_name);
+
+  const iconText = (v: RouteVariant) => {
+    const routeCode = getRouteCode(route);
+    const suffix = variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type);
+    return routeCode + suffix;
+  };
+
+  const byIcon = (a: RouteVariant, b: RouteVariant) => {
+    const { trip_headsign: aHeadsign = "" } = a.trip;
+    const { trip_headsign: bHeadsign = "" } = b.trip;
+    const aText = iconText(a);
+    const bText = iconText(b);
+    return (
+      compareIconText(aText, bText) ||
+      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
+      b.tripCount - a.tripCount
+    );
+  };
+
+  const outbound = variants.filter((v) => v.direction === Direction.Outbound).sort(byIcon);
+  const inbound = variants.filter((v) => v.direction === Direction.Inbound).sort(byIcon);
+  const allShapeIds = variants.flatMap((v) => v.shapeIds);
+
+  return (
+    <li>
+      <div className="flex items-center gap-2 px-3 py-1 hover:bg-white/5" style={{ opacity: checked ? 1 : 0.45 }}>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+          className="h-4 w-4 shrink-0 accent-emerald-500"
+          onClick={(e) => e.stopPropagation()}
+        />
+        {/* group here so hovering anywhere on the button triggers the marquee */}
+        <button
+          type="button"
+          onClick={onToggleExpanded}
+          className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
+        >
+          <Icon route={route} showNightRoute />
+          <span
+            ref={ref}
+            className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300"
+          >
+            <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
+          </span>
+          {variants.length > 0 && (
+            <div className="flex items-center gap-1">
+              <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
+                <ChevronRight className={`size-4 transition ${expanded ? "rotate-90" : ""}`} />
+              </span>
+              <StatusDot shapeIds={allShapeIds} liveShapeIds={liveShapeIds} />
+            </div>
+          )}
+        </button>
+      </div>
+      {expanded && variants.length > 0 && (
+        <div className="pb-1">
+          {(
+            [
+              { label: "Outbound", items: outbound },
+              { label: "Inbound", items: inbound },
+            ] as const
+          ).map(({ label, items }) =>
+            items.length === 0 ? null : (
+              <div key={label} className="pl-8">
+                <Heading className="px-2 py-0.5">{label}</Heading>
+                {items.map((variant, i) => (
+                  <VariantButton
+                    key={variant.trip.shape_id ?? i}
+                    route={route}
+                    variant={variant}
+                    suffix={variantSuffix(
+                      variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
+                      route.route_type,
+                    )}
+                    liveShapeIds={liveShapeIds}
+                    onSelect={() => onSelectVariant(variant)}
+                  />
+                ))}
+              </div>
+            ),
+          )}
+        </div>
+      )}
+    </li>
+  );
+}

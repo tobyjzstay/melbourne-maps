@@ -1,0 +1,72 @@
+import { Direction, Shape, Trip } from "@/types/gtfs";
+import { shapeFingerprint } from "../lib/variants";
+import { ShapeMeta } from "../util";
+import { RouteVariant } from "./types";
+
+export function buildVariants(
+  routeTrips: Trip[],
+  shapesMap: Map<string, Shape[]>,
+  shapeMetaMap: Map<string, ShapeMeta>,
+): RouteVariant[] {
+  // Group trips by stop-pattern id (from ingest). Every shape sharing an ordered
+  // stop sequence collapses to one variant — this catches the many service-period
+  // shape_ids PTV reissues for one pattern — while each genuinely distinct stopping
+  // pattern (express, short-working, …) stays a separate variant, so all of them
+  // surface. When a pattern id is missing (-1), fall back to geometry fingerprint
+  // (loaded shapes) or headsign+direction (unloaded), matching the old behaviour.
+  const groups = new Map<string, { trip: Trip; shapeIds: string[]; tripCount: number; hasMain: boolean }>();
+  const fpCache = new Map<string, string>();
+
+  for (const trip of routeTrips) {
+    if (!trip.shape_id) continue;
+    const meta = shapeMetaMap.get(trip.shape_id);
+    let key: string;
+    if (meta && meta.pattern >= 0) {
+      key = `p:${meta.pattern}`;
+    } else {
+      const coords = shapesMap.get(trip.shape_id);
+      if (coords) {
+        let fp = fpCache.get(trip.shape_id);
+        if (fp === undefined) fpCache.set(trip.shape_id, (fp = shapeFingerprint(coords)));
+        key = `f:${fp}`;
+      } else {
+        key = `u:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
+      }
+    }
+    const isMain = meta?.kind === "main";
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { trip, shapeIds: [trip.shape_id], tripCount: 1, hasMain: isMain });
+    } else {
+      group.shapeIds.push(trip.shape_id);
+      group.tripCount++;
+      // Prefer the main shape as the group's representative: its geometry is loaded,
+      // so the label can show endpoints and selecting needs no fetch.
+      if (isMain && !group.hasMain) {
+        group.trip = trip;
+        group.hasMain = true;
+      }
+    }
+  }
+
+  const variants: RouteVariant[] = [];
+  for (const [, { trip, shapeIds, tripCount }] of groups) {
+    variants.push({
+      direction: trip.direction_id ?? Direction.Outbound,
+      trip,
+      tripCount,
+      shapeIds,
+    });
+  }
+
+  variants.sort((a, b) => {
+    const { trip_headsign: aHeadsign = "" } = a.trip;
+    const { trip_headsign: bHeadsign = "" } = b.trip;
+    const aTrips = shapeMetaMap.get(a.trip.shape_id ?? "")?.trips ?? a.tripCount;
+    const bTrips = shapeMetaMap.get(b.trip.shape_id ?? "")?.trips ?? b.tripCount;
+    return (
+      a.direction - b.direction || aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) || bTrips - aTrips
+    );
+  });
+  return variants;
+}

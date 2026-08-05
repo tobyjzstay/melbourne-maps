@@ -1,0 +1,20 @@
+import { Direction, Route, Shape, Trip } from "@/types/gtfs";
+
+export type RouteVariant = {
+  direction: Direction;
+  trip: Trip;
+  tripCount: number; // how many trips run this geometry — the standard route runs the most
+  shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
+};
+
+// Melbourne reissues one real bus route under several dataset partitions, so the
+// same service appears as multiple route_ids sharing both route_short_name and
+// route_long_name (e.g. "200 Bulleen - City" under route_id prefixes 14/17/33).
+// Collapse those into a single row. long_name is part of the key because regional
+// towns reuse bare numbers ("5" is a different route in Bendigo, Torquay, Moe, …),
+// so keying on the number alone would wrongly merge unrelated services.
+export type RouteGroup = {
+  key: string;
+  route: Route; // representative — every member shares name/colour/type
+  memberIds: Route["route_id"][]; // every route_id collapsed into this row
+};
