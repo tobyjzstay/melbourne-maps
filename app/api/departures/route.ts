@@ -19,12 +19,17 @@ const json = (body: string, status = 200) =>
 // Subset of the PTV /v3/departures response we consume.
 type PtvDeparture = {
   route_id: number;
+  run_ref?: string;
   scheduled_departure_utc: string | null;
   estimated_departure_utc: string | null;
 };
+// A run's vehicle_descriptor.id is the Yarra Trams fleet number (supplier "tramTRACKER®")
+// — the same value as TramTracker's VehicleNo, so it joins the two boards per physical tram.
+type PtvRun = { vehicle_descriptor?: { id?: string | null } | null };
 type PtvDeparturesResponse = {
   departures?: PtvDeparture[];
   routes?: Record<string, { route_number?: string; route_name?: string }>;
+  runs?: Record<string, PtvRun>;
 };
 
 const minute = (iso: string | null | undefined) => (iso ? iso.slice(0, 16) : ""); // YYYY-MM-DDTHH:MM
@@ -40,21 +45,24 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
 
   // One PTV call per distinct mode present in the schedule (usually one).
   const ptvTypes = [...new Set(scheduled.map((d) => gtfsToPtvRouteType(d.routeType)))];
-  // minute → list of { estimated, routeNumber } from PTV.
-  const byMinute = new Map<string, { estimated: string | null; routeNumber: string }[]>();
+  // minute → list of { estimated, routeNumber, vehicleNo } from PTV.
+  const byMinute = new Map<string, { estimated: string | null; routeNumber: string; vehicleNo: number | null }[]>();
   let any = false;
   for (const t of ptvTypes) {
     try {
       const res = await ptvGet<PtvDeparturesResponse>(
-        `/v3/departures/route_type/${t}/stop/${ptvId}?max_results=60&include_cancelled=false&expand=Route`,
+        `/v3/departures/route_type/${t}/stop/${ptvId}?max_results=60&include_cancelled=false&expand=Route&expand=Run&expand=VehicleDescriptor`,
       );
       any = true;
       for (const d of res.departures ?? []) {
         const key = minute(d.scheduled_departure_utc);
         if (!key) continue;
         const routeNumber = normNum(res.routes?.[String(d.route_id)]?.route_number);
+        // Fleet number off the departure's run (matches TramTracker's VehicleNo).
+        const fleet = d.run_ref ? res.runs?.[d.run_ref]?.vehicle_descriptor?.id : null;
+        const vehicleNo = fleet != null && fleet !== "" && !Number.isNaN(Number(fleet)) ? Number(fleet) : null;
         const list = byMinute.get(key) ?? [];
-        list.push({ estimated: d.estimated_departure_utc ?? null, routeNumber });
+        list.push({ estimated: d.estimated_departure_utc ?? null, routeNumber, vehicleNo });
         byMinute.set(key, list);
       }
     } catch (error) {
@@ -72,7 +80,7 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
       candidates.find((c) => c.routeNumber && want && c.routeNumber === want) ??
       candidates.find((c) => c.estimated) ??
       candidates[0];
-    return { ...d, estimated: match.estimated };
+    return { ...d, estimated: match.estimated, vehicleNo: match.vehicleNo };
   });
   return { live: true, rows };
 }
@@ -112,28 +120,101 @@ async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null>
   return rows;
 }
 
-// PTV's tram real-time estimates come from TramTracker (Yarra Trams) — verified: a PTV
-// departure's estimated time equals TramTracker's prediction for the same tram to the
-// minute. So a PTV departure and a TramTracker prediction on the same route at the same
-// estimated time are the SAME tram; listing both duplicates it. PTV already carries every
-// scheduled departure (with its real scheduled time + that estimate), so the board is:
-//   • every PTV tram departure — its estimate is TramTracker's, so surfaced as estimatedTt;
-//   • plus any TramTracker prediction PTV doesn't already show (chiefly services that
-//     TERMINATE here, which PTV omits from departures).
-// Deduped by route + estimated time rather than merged, so a tram appears exactly once.
+// A PTV departure and a TramTracker prediction are treated as the same tram only if they are
+// within this of each other; farther apart, each is rendered on its own.
+const MATCH_TOLERANCE_MS = 180_000; // 3 min
+
+// Optimal 1-to-1 alignment of predictions (their predicted times) to PTV departures (their
+// scheduled times) for one route. Trams don't reorder, so both are sorted by time and the best
+// pairing is monotonic — a Needleman–Wunsch-style DP finds it: each cell either matches the two
+// current entries (only within tolerance, cost = squared time difference), or skips one side
+// (free). It maximises the number of matches, breaking ties by the lowest summed squared
+// difference — the "line of best fit". Returns the matched [prediction, departure] pairs; any
+// entry left unmatched is a tram with no good counterpart. Example — TT [10:59, 11:05],
+// PTV [11:04, 11:16, 11:28]: 11:05↔11:04 (1 min) matches, 10:59 (5 min off) stays unmatched.
+function alignByTime(tts: StopDeparture[], pvs: StopDeparture[]): [StopDeparture, StopDeparture][] {
+  const T = tts.map((x) => Date.parse(x.estimatedTt ?? x.scheduled));
+  const P = pvs.map((p) => Date.parse(p.scheduled));
+  const m = tts.length;
+  const n = pvs.length;
+  type Cell = { matches: number; cost: number; from: "m" | "t" | "p" | "" };
+  const dp: Cell[][] = Array.from({ length: m + 1 }, () => Array.from({ length: n + 1 }, () => ({ matches: 0, cost: 0, from: "" as const })));
+  for (let i = 1; i <= m; i++) dp[i][0] = { matches: 0, cost: 0, from: "t" };
+  for (let j = 1; j <= n; j++) dp[0][j] = { matches: 0, cost: 0, from: "p" };
+  const better = (a: Cell, b: Cell) => (a.matches !== b.matches ? a.matches > b.matches : a.cost < b.cost);
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const options: Cell[] = [
+        { matches: dp[i - 1][j].matches, cost: dp[i - 1][j].cost, from: "t" }, // skip prediction
+        { matches: dp[i][j - 1].matches, cost: dp[i][j - 1].cost, from: "p" }, // skip departure
+      ];
+      const diff = Math.abs(T[i - 1] - P[j - 1]);
+      if (!Number.isNaN(diff) && diff <= MATCH_TOLERANCE_MS) {
+        options.push({ matches: dp[i - 1][j - 1].matches + 1, cost: dp[i - 1][j - 1].cost + diff * diff, from: "m" });
+      }
+      dp[i][j] = options.reduce((a, b) => (better(a, b) ? a : b));
+    }
+  }
+  const pairs: [StopDeparture, StopDeparture][] = [];
+  for (let i = m, j = n; i > 0 && j > 0; ) {
+    const f = dp[i][j].from;
+    if (f === "m") pairs.push([tts[--i], pvs[--j]]);
+    else if (f === "t") i--;
+    else j--;
+  }
+  return pairs;
+}
+
+// TramTracker (Yarra Trams) is the authoritative live board for a tram stop: every prediction
+// it returns is a real tram and is kept as-is — we never dedupe TramTracker entries. Each PTV
+// departure merges into at most one prediction (1-to-1), lending it its real scheduled time so
+// the row can show schedule vs estimate. Two steps decide the pairing:
+//   1. Fleet number — PTV's run vehicle_descriptor.id equals TramTracker's VehicleNo, an exact
+//      per-tram key (present only where PTV has real-time, so not for e.g. City Circle).
+//   2. Per route, a least-squares time alignment of the leftovers (see alignByTime).
+// Any PTV departure still unmatched (no assigned vehicle, or beyond TramTracker's live view) is
+// rendered as its own row. A tram therefore appears exactly once.
 function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): StopDeparture[] {
   const base = (r: string) => r.replace(/[^0-9].*$/, ""); // "3a" → "3" (PTV uses the base number)
-  const rows: StopDeparture[] = ptvTram.map((p) => ({ ...p, estimatedTt: p.estimated ?? null, estimatedPtv: null }));
-  // (base route, estimate epoch) that PTV already shows — a TramTracker prediction close
-  // to one of these is the same physical tram.
-  const shown = rows
-    .filter((p) => p.estimated)
-    .map((p) => ({ route: base(p.routeNumber), t: Date.parse(p.estimated!) }));
-  const DUP_MS = 90_000; // same base route within 1.5 min of a PTV estimate ⇒ same tram
-  for (const tt of ttRows) {
-    const t = tt.estimatedTt ? Date.parse(tt.estimatedTt) : NaN;
-    const dup = !Number.isNaN(t) && shown.some((s) => s.route === base(tt.routeNumber) && Math.abs(s.t - t) <= DUP_MS);
-    if (!dup) rows.push(tt); // TramTracker-only (e.g. a service terminating here)
+  const rows: StopDeparture[] = ttRows.map((tt) => ({ ...tt })); // TramTracker = source of truth
+  const usedPtv = new Set<StopDeparture>();
+  const matchedTt = new Set<StopDeparture>();
+  const lend = (tt: StopDeparture, p: StopDeparture) => {
+    usedPtv.add(p);
+    matchedTt.add(tt);
+    if (p.scheduled) tt.scheduled = p.scheduled; // real schedule → row shows schedule vs estimate
+  };
+
+  // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
+  //    Circle) where the same vehicle passes twice.
+  for (const tt of rows) {
+    if (tt.vehicleNo == null) continue;
+    const ttT = Date.parse(tt.estimatedTt ?? tt.scheduled);
+    let match: StopDeparture | undefined;
+    let bestDiff = Infinity;
+    for (const p of ptvTram) {
+      if (usedPtv.has(p) || p.vehicleNo == null || p.vehicleNo !== tt.vehicleNo) continue;
+      const diff = Math.abs(Date.parse(p.scheduled) - ttT);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        match = p;
+      }
+    }
+    if (match) lend(tt, match);
+  }
+
+  // 2. Least-squares time alignment per base route over what's left.
+  const byTime = (x: StopDeparture, y: StopDeparture) =>
+    Date.parse(x.estimatedTt ?? x.scheduled) - Date.parse(y.estimatedTt ?? y.scheduled);
+  for (const r of new Set([...rows, ...ptvTram].map((x) => base(x.routeNumber)))) {
+    const tts = rows.filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r).sort(byTime);
+    const pvs = ptvTram.filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r).sort(byTime);
+    for (const [tt, p] of alignByTime(tts, pvs)) lend(tt, p);
+  }
+
+  // Render every PTV departure that didn't merge into a prediction as its own row.
+  for (const p of ptvTram) {
+    if (!usedPtv.has(p)) rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   }
   return rows;
 }
