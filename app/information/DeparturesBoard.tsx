@@ -10,9 +10,49 @@ import { useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
 
-// TramTracker-style board for a bare stop selection: the next services, each with a route
-// badge, destination and time. The heading (and Connections above) stay fixed while the rows
-// scroll — the <ol> is the scroll region.
+function DepartureRow({
+  d,
+  routeMap,
+  variantKinds,
+  onSelect,
+}: {
+  d: StopDeparture;
+  routeMap: Map<string, Route> | null | undefined;
+  variantKinds: Map<string, VariantKind> | null | undefined;
+  onSelect: (d: StopDeparture) => void;
+}) {
+  const route = routeMap?.get(d.routeId);
+  // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
+  // when present, else derive it from the trip's shape.
+  const suffix = route
+    ? (d.suffix ?? variantSuffix(d.shapeId ? variantKinds?.get(d.shapeId) : undefined, route.route_type))
+    : "";
+  const select = () => onSelect(d);
+  return (
+    <li
+      // px-2 re-insets the content to line up with the padded header; the fill spans full-width
+      // because the <ol> is bled past the container p-2 (-mx-2 there).
+      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      role="button"
+      tabIndex={0}
+      onClick={select}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          select();
+        }
+      }}
+    >
+      {route && <Icon route={route} suffix={suffix} />}
+      <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
+      <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
+    </li>
+  );
+}
+
+// TramTracker-style board for a bare stop selection, split in two: Departures (services you can
+// board here) and Arrivals (services terminating here — drop-off only, so absent at through
+// stops). Each heading stays fixed while its rows scroll.
 export const DeparturesBoard = React.memo(function DeparturesBoard({
   stopId,
   routeMap,
@@ -27,60 +67,59 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   onSelectDeparture: (departure: StopDeparture) => void;
 }) {
   const { data, loading } = useStopDepartures(stopId);
-  const departures = data?.departures ?? [];
+  const rows = data?.departures ?? [];
+  const departures = rows.filter((d) => !d.dropOffOnly);
+  const arrivals = rows.filter((d) => d.dropOffOnly);
+
+  const row = (d: StopDeparture, i: number) => (
+    <DepartureRow
+      key={`${d.tripId}-${i}`}
+      d={d}
+      routeMap={routeMap}
+      variantKinds={variantKinds}
+      onSelect={onSelectDeparture}
+    />
+  );
 
   return (
-    <Section className="min-h-0 flex-1">
-      <Heading>
-        <div className="flex w-full items-center justify-between gap-1">
-          Departures
-          <SourceBadge rows={departures} />
-        </div>
-      </Heading>
-
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {loading ? (
         <div className="flex h-20 items-center justify-center">
           <Loader2 className="animate-spin text-ptv-light-warm-grey" />
         </div>
-      ) : departures.length === 0 ? (
+      ) : departures.length === 0 && arrivals.length === 0 ? (
         <div className="flex h-20 items-center justify-center text-xs text-zinc-500">No upcoming services</div>
       ) : (
-        // -mx-2: bleed the list past the container p-2 so rows fill full-width. This list is the
-        // scroll region, so the Departures heading (and Connections) above it stay put.
-        <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
-          {departures.map((d, i) => {
-            const route = routeMap?.get(d.routeId);
-            // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix
-            // (TramTracker RouteNo) when present, else derive it from the trip's shape.
-            const suffix = route
-              ? (d.suffix ?? variantSuffix(d.shapeId ? variantKinds?.get(d.shapeId) : undefined, route.route_type))
-              : "";
-            const select = () => onSelectDeparture(d);
-            return (
-              <li
-                key={`${d.tripId}-${i}`}
-                // px-2 re-insets the content to line up with the padded header; the fill
-                // spans full-width because the <ol> above is bled past the container p-2.
-                className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
-                role="button"
-                tabIndex={0}
-                onClick={select}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    select();
-                  }
-                }}
-              >
-                {route && <Icon route={route} suffix={suffix} />}
-                <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
-
-                <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
-              </li>
-            );
-          })}
-        </ol>
+        <>
+          {/* Each board renders only when it has services. Both size to their content and
+              share leftover room, but Departures keeps priority: Arrivals shrinks first (huge
+              flex-shrink) so a short Departures list shows in full while Arrivals absorbs the
+              overflow and scrolls; Departures only scrolls once Arrivals has collapsed. */}
+          {departures.length > 0 && (
+            <Section className="min-h-0 grow shrink basis-auto">
+              <Heading>
+                <div className="flex w-full items-center justify-between gap-1">
+                  Departures
+                  <SourceBadge rows={departures} />
+                </div>
+              </Heading>
+              {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
+              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">{departures.map(row)}</ol>
+            </Section>
+          )}
+          {arrivals.length > 0 && (
+            <Section className="min-h-0 grow shrink-[9999] basis-auto">
+              <Heading>
+                <div className="flex w-full items-center justify-between gap-1">
+                  Arrivals
+                  <SourceBadge rows={arrivals} />
+                </div>
+              </Heading>
+              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">{arrivals.map(row)}</ol>
+            </Section>
+          )}
+        </>
       )}
-    </Section>
+    </div>
   );
 });

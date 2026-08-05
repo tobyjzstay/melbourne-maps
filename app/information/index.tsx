@@ -265,7 +265,7 @@ export function Information({ selected }: { selected: Selected }) {
   return (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
       <div
-        className="flex shrink-0 flex-col gap-2 p-2"
+        className="flex shrink-0 flex-col gap-2 p-2 pb-0"
         style={{
           paddingBottom: tripId ? 0 : undefined,
         }}
@@ -423,7 +423,7 @@ export function Information({ selected }: { selected: Selected }) {
       </div>
       {/* Body: each section (Stops timeline / Departures board) keeps its own heading fixed and
           scrolls only its rows — so the body itself never scrolls. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
         {tripId && (
           <div className="flex min-h-0 flex-1 flex-col gap-1">
             <Heading>

@@ -451,6 +451,8 @@ type StopTimeRow = {
   shape_id: string | null;
   route_type: number | null;
   short_name: string | null;
+  seq: number | null; // this call's stop_sequence
+  max_seq: number | null; // the trip's final stop_sequence — equal ⇒ terminus (drop-off only)
 };
 
 /**
@@ -475,6 +477,8 @@ export function getStopDepartures(
   const rows = getDb()
     .prepare(
       `SELECT st.trip_id AS trip_id, st.departure_time AS dep, st.arrival_time AS arr, st.stop_headsign AS sh,
+              st.stop_sequence AS seq,
+              (SELECT MAX(s2.stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id) AS max_seq,
               t.route_id AS route_id, t.headsign AS th, t.service_id AS service_id, t.feed AS feed,
               t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, r.short_name AS short_name
        FROM stop_times st
@@ -511,6 +515,8 @@ export function getStopDepartures(
         shapeId: row.shape_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
         estimated: null,
+        // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
+        dropOffOnly: row.seq != null && row.max_seq != null && row.seq === row.max_seq,
       });
       break; // matched its frame
     }

@@ -179,6 +179,12 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
   const rows: StopDeparture[] = ttRows.map((tt) => ({ ...tt })); // TramTracker = source of truth
   const usedPtv = new Set<StopDeparture>();
   const matchedTt = new Set<StopDeparture>();
+  // TramTracker only reports boardable (departing) trams, never terminating ones — so its rows
+  // are always departures. Merge them only against PTV *departures*; PTV's terminus rows
+  // (drop-off only) are arrivals and are appended untouched, so a through tram can't inherit a
+  // terminating trip's flag via a fuzzy time match.
+  const ptvDep = ptvTram.filter((p) => !p.dropOffOnly);
+  const ptvArr = ptvTram.filter((p) => p.dropOffOnly);
   const lend = (tt: StopDeparture, p: StopDeparture) => {
     usedPtv.add(p);
     matchedTt.add(tt);
@@ -192,7 +198,7 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
     const ttT = Date.parse(tt.estimatedTt ?? tt.scheduled);
     let match: StopDeparture | undefined;
     let bestDiff = Infinity;
-    for (const p of ptvTram) {
+    for (const p of ptvDep) {
       if (usedPtv.has(p) || p.vehicleNo == null || p.vehicleNo !== tt.vehicleNo) continue;
       const diff = Math.abs(Date.parse(p.scheduled) - ttT);
       if (diff < bestDiff) {
@@ -206,16 +212,18 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
   // 2. Least-squares time alignment per base route over what's left.
   const byTime = (x: StopDeparture, y: StopDeparture) =>
     Date.parse(x.estimatedTt ?? x.scheduled) - Date.parse(y.estimatedTt ?? y.scheduled);
-  for (const r of new Set([...rows, ...ptvTram].map((x) => base(x.routeNumber)))) {
+  for (const r of new Set([...rows, ...ptvDep].map((x) => base(x.routeNumber)))) {
     const tts = rows.filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r).sort(byTime);
-    const pvs = ptvTram.filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r).sort(byTime);
+    const pvs = ptvDep.filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r).sort(byTime);
     for (const [tt, p] of alignByTime(tts, pvs)) lend(tt, p);
   }
 
-  // Render every PTV departure that didn't merge into a prediction as its own row.
-  for (const p of ptvTram) {
+  // Every PTV departure that didn't merge into a prediction, plus every terminus row (arrivals,
+  // never merged), rendered as its own row.
+  for (const p of ptvDep) {
     if (!usedPtv.has(p)) rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   }
+  for (const p of ptvArr) rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   return rows;
 }
 

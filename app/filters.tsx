@@ -368,8 +368,15 @@ function ModeSection({
   const { color, image } = mode ?? {};
 
   return (
-    <div>
-      <div className="flex w-full items-center gap-2 px-2 py-2" onClick={onToggle}>
+    <>
+      {/* Only one mode is open at a time (accordion), so its long list is the only
+          thing to scroll. While it's open, pin its header to the top (solid bg so
+          rows pass cleanly behind it) as a one-click way to collapse back to the
+          full mode menu. Collapsed headers scroll normally. */}
+      <div
+        className={`${expanded ? "sticky top-0 z-20 bg-zinc-900" : ""} flex w-full items-center gap-2 px-2 py-2`}
+        onClick={onToggle}
+      >
         <input
           ref={checkboxRef}
           type="checkbox"
@@ -428,7 +435,7 @@ function ModeSection({
         </span>
       </div>
       {expanded && children}
-    </div>
+    </>
   );
 }
 
@@ -510,13 +517,10 @@ export function Filters() {
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   // Which mode sections are open. First mode starts expanded.
   const [expandedModes, setExpandedModes] = React.useState<Set<string>>(() => new Set());
-  const toggleMode = (id: string) =>
-    setExpandedModes((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  // Accordion: opening a mode collapses any other, so there's never more than one
+  // long list — makes "collapse the current one to get back to the menu" the whole
+  // navigation model between modes.
+  const toggleMode = (id: string) => setExpandedModes((prev) => (prev.has(id) ? new Set() : new Set([id])));
   const toggleNetwork = (id: string) =>
     setNetworkModes((prev) => {
       const next = new Set(prev);

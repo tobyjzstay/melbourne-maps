@@ -28,6 +28,9 @@ export type StopDeparture = {
   estimatedPtv?: string | null;
   /** Physical tram fleet number (TramTracker rows) — lets a row locate the live tram. */
   vehicleNo?: number | null;
+  /** True when this stop is the service's terminus (its last stop): a drop-off only, so it
+   *  belongs on the "Arrivals" board rather than "Departures". */
+  dropOffOnly?: boolean;
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
    *  client falls back to deriving it from the shape otherwise. */
   suffix?: string;
