@@ -32,7 +32,7 @@ export function VariantButton({
     <button
       type="button"
       onClick={onSelect}
-      className="group flex w-full items-center gap-1 px-2 py-1 text-left text-xs text-zinc-300 hover:bg-white/5"
+      className="group flex w-full items-center gap-1 rounded px-2 py-1 text-left text-xs text-text hover:bg-hover"
     >
       <Icon route={route} size="sm" suffix={suffix} />
       <span

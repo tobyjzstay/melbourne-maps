@@ -45,7 +45,7 @@ export function ModeSection({
           rows pass cleanly behind it) as a one-click way to collapse back to the
           full mode menu. Collapsed headers scroll normally. */}
       <div
-        className={`${expanded ? "sticky top-0 z-20 bg-zinc-900" : ""} flex w-full items-center gap-2 px-2 py-2`}
+        className={`${expanded ? "sticky top-0 z-20 bg-zinc-900" : ""} -mx-2 flex items-center gap-2 px-2 py-2`}
         onClick={onToggle}
       >
         <input
@@ -55,7 +55,7 @@ export function ModeSection({
           onClick={(e) => e.stopPropagation()}
           onChange={() => onToggleAll()}
           aria-label={`Show or hide all ${name}`}
-          className="h-4 w-4 shrink-0 accent-emerald-600"
+          className="h-4 w-4 shrink-0 accent-accent"
         />
         <span className="flex flex-1 items-center gap-2 text-left">
           {image && (

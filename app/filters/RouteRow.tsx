@@ -1,6 +1,7 @@
 import { Direction, Route } from "@/types/gtfs";
 import { ChevronRight } from "lucide-react";
 import { Heading } from "../components/Heading";
+import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
 import { useIsOverflowing } from "../components/util";
 import { VariantKind, variantSuffix } from "../lib/variants";
@@ -63,17 +64,24 @@ export function RouteRow({
 
   return (
     <li>
-      <div className="flex items-center gap-2 px-3 py-1 hover:bg-white/5" style={{ opacity: checked ? 1 : 0.45 }}>
-        <input
-          type="checkbox"
-          checked={checked}
-          onChange={(e) => {
-            e.stopPropagation();
-            onToggle();
-          }}
-          className="h-4 w-4 shrink-0 accent-emerald-500"
-          onClick={(e) => e.stopPropagation()}
-        />
+      <div className="flex items-center gap-2 rounded px-2 py-1 hover:bg-hover">
+        {/* No variants means no shapes to draw (e.g. replacement buses), so toggling
+            visibility has no effect — drop the checkbox, like the chevron. Keep a
+            same-size spacer so the route icon stays aligned with checkboxed rows. */}
+        {variants.length > 0 ? (
+          <input
+            type="checkbox"
+            checked={checked}
+            onChange={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            className="h-4 w-4 shrink-0 accent-accent"
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <div className="h-4 w-4 shrink-0" aria-hidden />
+        )}
         {/* group here so hovering anywhere on the button triggers the marquee */}
         <button
           type="button"
@@ -83,7 +91,7 @@ export function RouteRow({
           <Icon route={route} showNightRoute />
           <span
             ref={ref}
-            className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-zinc-300"
+            className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-text"
           >
             <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
           </span>
@@ -106,22 +114,27 @@ export function RouteRow({
             ] as const
           ).map(({ label, items }) =>
             items.length === 0 ? null : (
-              <div key={label} className="pl-8">
-                <Heading className="px-2 py-0.5">{label}</Heading>
-                {items.map((variant, i) => (
-                  <VariantButton
-                    key={variant.trip.shape_id ?? i}
-                    route={route}
-                    variant={variant}
-                    suffix={variantSuffix(
-                      variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
-                      route.route_type,
-                    )}
-                    liveShapeIds={liveShapeIds}
-                    onSelect={() => onSelectVariant(variant)}
-                  />
-                ))}
-              </div>
+              <Section className="pl-8 pr-2 py-1" key={label}>
+                {/* pl-8 indents the group under the route icon; pr-2 mirrors the row's
+                    right inset. The inner list bleeds -mx-2 so each variant's hover fill
+                    overflows 8px past its content — the same effect as the route rows. */}
+                <Heading>{label}</Heading>
+                <div className="-mx-2">
+                  {items.map((variant, i) => (
+                    <VariantButton
+                      key={variant.trip.shape_id ?? i}
+                      route={route}
+                      variant={variant}
+                      suffix={variantSuffix(
+                        variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
+                        route.route_type,
+                      )}
+                      liveShapeIds={liveShapeIds}
+                      onSelect={() => onSelectVariant(variant)}
+                    />
+                  ))}
+                </div>
+              </Section>
             ),
           )}
         </div>

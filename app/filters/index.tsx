@@ -2,6 +2,7 @@ import { Direction, RouteType, Trip } from "@/types/gtfs";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Panel } from "../components/Panel";
+import { Section } from "../components/Section";
 import { FIT_PADDING } from "../constants";
 import { MODES } from "../lib/modes";
 import { MapContext, SelectedContext } from "../maps";
@@ -198,30 +199,39 @@ export function Filters() {
     const lines = groups.filter((g) => !isReplacementBus(g.route));
     const buses = groups.filter((g) => isReplacementBus(g.route));
     return (
-      <ul className="py-1">
-        {lines.map(renderRow)}
+      // px-2 is the content inset (row content and the section headings line up with
+      // it); the inner <ul>s bleed back out by the same amount (-mx-2) so each row's
+      // rounded hover fill overflows toward the panel edge — the information-panel look.
+      <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-1">
+        <ul className="-mx-2">{lines.map(renderRow)}</ul>
         {buses.length > 0 && (
-          <li>
-            <Heading className="px-3 pt-2 pb-0.5">Replacement buses</Heading>
-            <ul>{buses.map(renderRow)}</ul>
-          </li>
+          <Section>
+            <Heading>Replacement buses</Heading>
+            <ul className="-mx-2">{buses.map(renderRow)}</ul>
+          </Section>
         )}
-      </ul>
+      </div>
     );
   };
 
   return (
     <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
       <FilterHeader onCollapseAll={collapseAll} />
-      <div className="flex-1 overflow-y-auto">
+      {/* px-2: breathing-room inset for the scroll region; mode headers bleed back
+          out (-mx-2) to full-bleed dividers, row fills overflow to this edge. */}
+      <div className="flex-1 overflow-y-auto px-2">
         {MODES.map((mode) => {
           const modeGroups = groupsByFeed.get(mode.feed) ?? [];
-          const modeRouteIds = modeGroups.flatMap((g) => g.memberIds);
-          // Parent checkbox reflects its children: all shown → checked, some →
-          // indeterminate, none → unchecked. Toggling it shows all (unless already
-          // fully shown, then hides all).
-          const allShown = modeRouteIds.length > 0 && modeRouteIds.every((id) => !hiddenIds.has(id));
-          const someShown = modeRouteIds.some((id) => !hiddenIds.has(id));
+          // Parent reflects only the routes that actually have a checkbox: variant-less
+          // routes (e.g. replacement buses) draw nothing and can't be toggled, so
+          // counting them would peg the parent at indeterminate forever. Derive all/some
+          // from each group's own checked state (every member shown) — the exact value
+          // its child checkbox displays — so parent and children can never disagree.
+          const toggleableGroups = modeGroups.filter((g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0);
+          const shownCount = toggleableGroups.filter((g) => g.memberIds.every((id) => !hiddenIds.has(id))).length;
+          const allShown = toggleableGroups.length > 0 && shownCount === toggleableGroups.length;
+          const someShown = shownCount > 0;
+          const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
           return (
             <ModeSection
               key={mode.feed}
@@ -240,7 +250,7 @@ export function Filters() {
               {modeGroups.length > 0 ? (
                 routeRows(modeGroups)
               ) : (
-                <p className="px-4 py-2 text-xs text-zinc-500">Loading…</p>
+                <p className="px-4 py-2 text-xs text-subheading">Loading…</p>
               )}
             </ModeSection>
           );

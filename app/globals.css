@@ -153,6 +153,9 @@
 
   --color-hover: rgba(255, 255, 255, 0.1);
   --color-focus: var(--color-hover);
+
+  /* Accent for interactive controls (e.g. the filter checkboxes' `accent-color`). */
+  --color-accent: var(--color-emerald-500);
 }
 
 @layer base {
