@@ -9,12 +9,12 @@ import {
   Focus,
   Hash,
   IdCard,
+  Milestone,
   Repeat,
   Shapes,
-  Signpost,
   ThermometerSnowflake,
   TrainFront,
-  Umbrella,
+  Umbrella
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
@@ -299,7 +299,7 @@ export function Information({ selected }: { selected: Selected }) {
         <div className="flex items-center gap-2 text-xs flex-wrap">
           {direction && (
             <div className="flex items-center gap-1" title="Direction">
-              <Signpost className="size-4" />
+              <Milestone className="size-4" />
               {direction}
             </div>
           )}

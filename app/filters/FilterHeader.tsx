@@ -1,14 +1,4 @@
-import {
-  Bug,
-  CalendarArrowUp,
-  Car,
-  IdCard,
-  ListCollapse,
-  Moon,
-  Shapes,
-  Tag,
-  TrainTrack,
-} from "lucide-react";
+import { Bug, CalendarArrowUp, Car, IdCard, ListCollapse, Moon, Shapes, Signpost, Tag, TrainTrack } from "lucide-react";
 import React from "react";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
 import { MapContext } from "../maps";
@@ -35,89 +25,103 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     setDebugMode,
     nightMode,
     setNightMode,
+    showRouteLabels,
+    setShowRouteLabels,
   } = React.useContext(MapContext);
 
   return (
-    <div className="border-b border-white/10 px-4 py-3">
-      <div className="flex items-center justify-between">
+    <div className="flex flex-col border-b border-white/10 px-4 py-3 gap-2">
+      <div className="flex items-center justify-between min-h-6">
         <h1 className="text-sm font-semibold">Melbourne Maps</h1>
-        <div className="flex gap-1">
+        {process.env.NODE_ENV === "development" && (
           <button
             type="button"
-            onClick={() => setShowVehicles((v) => !v)}
-            aria-pressed={showVehicles}
-            title={`${showVehicles ? "Hide" : "Show"} vehicles`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicles ? "" : "opacity-50"}`}
+            onClick={() => setDebugMode((v) => !v)}
+            aria-pressed={debugMode}
+            title={`${debugMode ? "Disable" : "Enable"} debug mode`}
+            className={`shrink-0 rounded p-1 transition hover:bg-hover ${debugMode ? "" : "opacity-50"}`}
           >
-            <Car className="size-4" />
+            <Bug className="size-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowVehicleLabel(false);
-              setShowVehicleId((v) => !v);
-            }}
-            aria-pressed={showVehicleId}
-            title={`${showVehicleId ? "Hide" : "Show"} IDs`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleId ? "" : "opacity-50"}`}
-          >
-            <IdCard className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowVehicleId(false);
-              setShowVehicleLabel((v) => !v);
-            }}
-            aria-pressed={showVehicleLabel}
-            title={`${showVehicleLabel ? "Hide" : "Show"} classes`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleLabel ? "" : "opacity-50"}`}
-          >
-            <Shapes className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowVehicleType((v) => !v)}
-            aria-pressed={showVehicleType}
-            title={`${showVehicleType ? "Hide" : "Show"} types`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleType ? "" : "opacity-50"}`}
-          >
-            <Tag className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowVehicleUpdated((v) => !v)}
-            aria-pressed={showVehicleUpdated}
-            title={`${showVehicleUpdated ? "Hide" : "Show"} last updated`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicleUpdated ? "" : "opacity-50"}`}
-          >
-            <CalendarArrowUp className="size-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setNightMode((v) => !v)}
-            aria-pressed={nightMode}
-            title={`${nightMode ? "Hide" : "Show"} Night Network`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${nightMode ? "" : "opacity-50"}`}
-          >
-            <Moon className="size-4" />
-          </button>
-          {/* Debug mode is a development-only affordance. */}
-          {process.env.NODE_ENV === "development" && (
-            <button
-              type="button"
-              onClick={() => setDebugMode((v) => !v)}
-              aria-pressed={debugMode}
-              title={`${debugMode ? "Disable" : "Enable"} debug mode`}
-              className={`shrink-0 rounded p-1 transition hover:bg-hover ${debugMode ? "" : "opacity-50"}`}
-            >
-              <Bug className="size-4" />
-            </button>
-          )}
-        </div>
+        )}
       </div>
-      <div className="flex align-center justify-between gap-2 mt-2">
-        <label className="flex items-center gap-2 text-xs">
+      <div className="flex gap-1">
+        <button
+          type="button"
+          onClick={() => setShowVehicles((v) => !v)}
+          aria-pressed={showVehicles}
+          title="Vehicles"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicles ? "" : "opacity-50"}`}
+        >
+          <Car className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowVehicleLabel(false);
+            setShowVehicleId((v) => !v);
+          }}
+          disabled={!showVehicles}
+          aria-pressed={showVehicleId}
+          title="IDs"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleId ? "" : "opacity-50"}`}
+        >
+          <IdCard className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowVehicleId(false);
+            setShowVehicleLabel((v) => !v);
+          }}
+          disabled={!showVehicles}
+          aria-pressed={showVehicleLabel}
+          title="Classes"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleLabel ? "" : "opacity-50"}`}
+        >
+          <Shapes className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowVehicleType((v) => !v)}
+          disabled={!showVehicles}
+          aria-pressed={showVehicleType}
+          title="Types"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleType ? "" : "opacity-50"}`}
+        >
+          <Tag className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowVehicleUpdated((v) => !v)}
+          disabled={!showVehicles}
+          aria-pressed={showVehicleUpdated}
+          title="Last Updated"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleUpdated ? "" : "opacity-50"}`}
+        >
+          <CalendarArrowUp className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowRouteLabels((v) => !v)}
+          aria-pressed={showRouteLabels}
+          title="Labels"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover ${showRouteLabels ? "" : "opacity-50"}`}
+        >
+          <Signpost className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setNightMode((v) => !v)}
+          aria-pressed={nightMode}
+          title="Night Network"
+          className={`shrink-0 rounded p-1 transition hover:bg-hover ${nightMode ? "" : "opacity-50"}`}
+        >
+          <Moon className="size-4" />
+        </button>
+      </div>
+      <div className="flex align-center justify-between gap-1">
+        <label className="flex items-center gap-1 text-xs">
           <TrainTrack className={`shrink-0 rounded p-1 transition ${railNetwork ? "" : "opacity-50"}`} />
           <select
             value={railNetwork ?? ""}

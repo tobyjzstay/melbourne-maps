@@ -90,6 +90,9 @@ export const MapContext = React.createContext<{
   // on the map and shows raw ID fields in the information panel.
   debugMode: boolean;
   setDebugMode: React.Dispatch<React.SetStateAction<boolean>>;
+  // Combined route-code labels along the polylines.
+  showRouteLabels: boolean;
+  setShowRouteLabels: React.Dispatch<React.SetStateAction<boolean>>;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -404,6 +407,8 @@ function Maps() {
   const [showVehicleType, setShowVehicleType] = React.useState(true);
   const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
   const [debugMode, setDebugMode] = React.useState(false);
+  // Combined route-code labels along the polylines — on by default.
+  const [showRouteLabels, setShowRouteLabels] = React.useState(true);
   // Modes shown as a single-colour "service network" overlay rather than individual
   // coloured lines. None by default — every mode renders per-route.
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(() => new Set());
@@ -786,6 +791,12 @@ function Maps() {
     map.on("moveend", onMoveEnd);
     return () => void map.off("moveend", onMoveEnd);
   }, [map, rebuildLabels]);
+
+  // Route-code labels visibility toggle (from the filter panel).
+  React.useEffect(() => {
+    if (!map || !map.getLayer("routes-code")) return;
+    map.setLayoutProperty("routes-code", "visibility", showRouteLabels ? "visible" : "none");
+  }, [map, showRouteLabels]);
 
   // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
   // hasn't got; we render the row of coloured code boxes for that corridor's route set.
@@ -1229,6 +1240,8 @@ function Maps() {
       setShowVehicleUpdated,
       debugMode,
       setDebugMode,
+      showRouteLabels,
+      setShowRouteLabels,
       liveShapeIds,
       variantKinds,
       networkModes,
@@ -1258,6 +1271,7 @@ function Maps() {
       showVehicleType,
       showVehicleUpdated,
       debugMode,
+      showRouteLabels,
       liveShapeIds,
       variantKinds,
       networkModes,
