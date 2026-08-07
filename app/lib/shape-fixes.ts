@@ -6,10 +6,10 @@ import { haversine, Point } from "./geo";
 // pure deletion (neighbours joined directly). PTV reuses broken runs across route
 // variants, so the ingest applies every entry to every geometry. Points are [lat, lon].
 export type ReplaceSegment = { match: Point[]; replacement: Point[] };
-
 export const REPLACE_SEGMENTS: ReplaceSegment[] = [
-  // Route 30 Nicholson St terminus spur (and any variant that reuses this geometry).
-  // Pure deletion — no replacement.
+  // Broken shape fixes
+
+  // Nicholson St & Victoria Pde (inbound)
   {
     match: [
       { latitude: -37.807967, longitude: 144.973567 },
@@ -46,12 +46,13 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.807912, longitude: 144.972935 },
       { latitude: -37.807885, longitude: 144.972829 },
     ],
-    replacement: [],
+    replacement: [
+      { latitude: -37.807967, longitude: 144.973567 },
+      { latitude: -37.807885, longitude: 144.972829 },
+    ],
   },
 
-  // Route 96 (St Kilda line) — at the Whiteman St / St Kilda Light Rail junction the
-  // GTFS shape detours out-and-back into the South Melbourne tram depot. Replace that
-  // run with the correct OSM Whiteman St → reservation alignment.
+  // Clarendon St Junction & Normanby Rd
   {
     match: [
       { latitude: -37.82673868, longitude: 144.95539548 },
@@ -95,8 +96,6 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.8255825, longitude: 144.9567441 },
     ],
   },
-
-  // Route 96 — a second out-and-back spike further along the reservation. Pure deletion.
   {
     match: [
       { latitude: -37.82221147, longitude: 144.95556213 },
@@ -124,8 +123,6 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     ],
     replacement: [],
   },
-
-  // Route 96 — out-and-back detour along the reservation (opposite direction). Pure deletion.
   {
     match: [
       { latitude: -37.82616318, longitude: 144.95603829 },
@@ -177,8 +174,6 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     ],
     replacement: [],
   },
-
-  // Route 109 — same depot/reservation out-and-back detour through the junction. Pure deletion.
   {
     match: [
       { latitude: -37.82616318, longitude: 144.95603829 },
@@ -231,7 +226,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     replacement: [],
   },
 
-  // Route 16 — Kew (Cotham Rd) terminus out-and-back loop. Pure deletion.
+  // Cotham Rd & Glenferrie Rd
   {
     match: [
       { latitude: -37.80786988, longitude: 145.03812382 },
@@ -283,22 +278,24 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     replacement: [],
   },
 
-  // Route 109 — Kew terminus: a single vertex cuts the corner. Swap it for the OSM
-  // curve so the shape follows the track around the loop.
+  // Kew Shopping Centre & High St (outbound) - 109
   {
-    match: [{ latitude: -37.80687127, longitude: 145.03054394 }],
+    match: [
+      { latitude: -37.80687127, longitude: 145.03054394 },
+      { latitude: -37.80693814, longitude: 145.03164882 },
+    ],
     replacement: [
-      { latitude: -37.80687958, longitude: 145.03052316 },
+      { latitude: -37.80687127, longitude: 145.03054394 },
       { latitude: -37.8068618, longitude: 145.03058645 },
       { latitude: -37.80684838, longitude: 145.03066211 },
       { latitude: -37.80684218, longitude: 145.03075507 },
       { latitude: -37.80684397, longitude: 145.03081352 },
       { latitude: -37.80686113, longitude: 145.03098288 },
+      { latitude: -37.80693814, longitude: 145.03164882 },
     ],
   },
 
-  // Route 82 — Wests Rd / Williamson Rd corner: the GTFS shape cuts the corner.
-  // Replace that run with the OSM curve around the turn.
+  // Williamson Rd (outbound) - 82
   {
     match: [
       { latitude: -37.77491659, longitude: 144.88195965 },
@@ -308,6 +305,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.7750497, longitude: 144.88188002 },
       { latitude: -37.77507516, longitude: 144.88185261 },
       { latitude: -37.77509677, longitude: 144.88181634 },
+      { latitude: -37.7755224, longitude: 144.88540276 },
     ],
     replacement: [
       { latitude: -37.7748966, longitude: 144.8819638 },
@@ -328,8 +326,1079 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.7751268, longitude: 144.8821193 },
       { latitude: -37.7751324, longitude: 144.882144 },
       { latitude: -37.7751385, longitude: 144.8821778 },
+      { latitude: -37.7755224, longitude: 144.88540276 },
     ],
   },
+
+  // Melrose St & Flemington Rd (outbound) - 57
+  {
+    match: [
+      { latitude: -37.78980997, longitude: 144.94266145 },
+      { latitude: -37.78994636, longitude: 144.94288569 },
+      { latitude: -37.79039372, longitude: 144.94345379 },
+      { latitude: -37.79233231, longitude: 144.94588486 },
+      { latitude: -37.79327389, longitude: 144.94708037 },
+      { latitude: -37.7933831, longitude: 144.94720374 },
+      { latitude: -37.79342964, longitude: 144.94725253 },
+      { latitude: -37.79345692, longitude: 144.94727222 },
+      { latitude: -37.79349489, longitude: 144.94728945 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+      { latitude: -37.78980997, longitude: 144.94266145 },
+    ],
+    replacement: [{ latitude: -37.78980997, longitude: 144.94266145 }],
+  },
+
+  // Melrose St & Flemington Rd (inbound) - 59
+  {
+    match: [
+      { latitude: -37.7933831, longitude: 144.94720374 },
+      { latitude: -37.79342964, longitude: 144.94725253 },
+      { latitude: -37.79345692, longitude: 144.94727222 },
+      { latitude: -37.79349489, longitude: 144.94728945 },
+      { latitude: -37.79049206, longitude: 144.94352249 },
+      { latitude: -37.78980997, longitude: 144.94266145 },
+      { latitude: -37.78994636, longitude: 144.94288569 },
+      { latitude: -37.79040671, longitude: 144.94347023 },
+      { latitude: -37.79233231, longitude: 144.94588486 },
+      { latitude: -37.79316342, longitude: 144.94694192 },
+      { latitude: -37.79327389, longitude: 144.94708037 },
+      { latitude: -37.79337664, longitude: 144.9471954 },
+    ],
+    replacement: [{ latitude: -37.79337664, longitude: 144.9471954 }],
+  },
+
+  // Essendon Station (inbound) - 59
+  {
+    match: [
+      { latitude: -37.75484791, longitude: 144.91739992 },
+      { latitude: -37.75480326, longitude: 144.91736201 },
+      { latitude: -37.75484403, longitude: 144.91740479 },
+      { latitude: -37.75488914, longitude: 144.91746902 },
+      { latitude: -37.75491972, longitude: 144.9175315 },
+      { latitude: -37.75495838, longitude: 144.91763858 },
+      { latitude: -37.75498214, longitude: 144.91772849 },
+      { latitude: -37.75499179, longitude: 144.91779541 },
+      { latitude: -37.75577509, longitude: 144.92485374 },
+      { latitude: -37.75586273, longitude: 144.92565445 },
+      { latitude: -37.75587511, longitude: 144.92584581 },
+      { latitude: -37.75588211, longitude: 144.92591599 },
+      { latitude: -37.75589823, longitude: 144.92598171 },
+      { latitude: -37.75591841, longitude: 144.92602712 },
+      { latitude: -37.75593104, longitude: 144.92604844 },
+      { latitude: -37.75595887, longitude: 144.92608331 },
+      { latitude: -37.75599538, longitude: 144.92611464 },
+      { latitude: -37.75603442, longitude: 144.92613636 },
+      { latitude: -37.75605203, longitude: 144.92614347 },
+      { latitude: -37.75608051, longitude: 144.92614915 },
+      { latitude: -37.75648829, longitude: 144.92620518 },
+      { latitude: -37.75698668, longitude: 144.92628922 },
+      { latitude: -37.75762101, longitude: 144.92639114 },
+      { latitude: -37.75791569, longitude: 144.92644217 },
+      { latitude: -37.75808026, longitude: 144.92646311 },
+      { latitude: -37.758143, longitude: 144.92646442 },
+      { latitude: -37.75822124, longitude: 144.92646019 },
+      { latitude: -37.76170564, longitude: 144.92585593 },
+      { latitude: -37.76247762, longitude: 144.9257196 },
+      { latitude: -37.76353567, longitude: 144.92553918 },
+      { latitude: -37.76431864, longitude: 144.92540242 },
+      { latitude: -37.76505169, longitude: 144.92527126 },
+      { latitude: -37.76540306, longitude: 144.92519435 },
+      { latitude: -37.7658564, longitude: 144.92511572 },
+      { latitude: -37.7657255, longitude: 144.92511246 },
+      { latitude: -37.76566848, longitude: 144.92511394 },
+      { latitude: -37.7650476, longitude: 144.92523357 },
+      { latitude: -37.76402013, longitude: 144.92541565 },
+      { latitude: -37.76377749, longitude: 144.9254541 },
+      { latitude: -37.76280826, longitude: 144.92562705 },
+      { latitude: -37.76148991, longitude: 144.92585674 },
+      { latitude: -37.7588611, longitude: 144.92631281 },
+      { latitude: -37.75822596, longitude: 144.92642124 },
+      { latitude: -37.75819152, longitude: 144.92642527 },
+      { latitude: -37.75814056, longitude: 144.92642805 },
+      { latitude: -37.75810134, longitude: 144.92642699 },
+      { latitude: -37.7579397, longitude: 144.92640858 },
+      { latitude: -37.75699498, longitude: 144.92624892 },
+      { latitude: -37.75649447, longitude: 144.92616687 },
+      { latitude: -37.75621816, longitude: 144.92612578 },
+      { latitude: -37.75612461, longitude: 144.92611511 },
+      { latitude: -37.75606984, longitude: 144.92610075 },
+      { latitude: -37.75603704, longitude: 144.92608555 },
+      { latitude: -37.75602082, longitude: 144.92607522 },
+      { latitude: -37.75599942, longitude: 144.92605755 },
+      { latitude: -37.75598197, longitude: 144.92603885 },
+      { latitude: -37.7559484, longitude: 144.92599019 },
+      { latitude: -37.75593109, longitude: 144.92595412 },
+      { latitude: -37.75592224, longitude: 144.92592735 },
+      { latitude: -37.75590973, longitude: 144.92586164 },
+      { latitude: -37.75590156, longitude: 144.92578162 },
+      { latitude: -37.75589318, longitude: 144.92565383 },
+      { latitude: -37.75587677, longitude: 144.92549492 },
+      { latitude: -37.75544114, longitude: 144.92156295 },
+      { latitude: -37.75537592, longitude: 144.9210027 },
+      { latitude: -37.75535364, longitude: 144.92077688 },
+      { latitude: -37.75527682, longitude: 144.92011595 },
+      { latitude: -37.7550184, longitude: 144.91776118 },
+      { latitude: -37.75500387, longitude: 144.91766318 },
+      { latitude: -37.75498993, longitude: 144.91761375 },
+      { latitude: -37.75497078, longitude: 144.91756502 },
+      { latitude: -37.75494243, longitude: 144.91751111 },
+      { latitude: -37.75491186, longitude: 144.91746963 },
+      { latitude: -37.75487514, longitude: 144.91742639 },
+      { latitude: -37.75484791, longitude: 144.91739992 },
+      { latitude: -37.75458419, longitude: 144.91716828 },
+    ],
+    replacement: [
+      { latitude: -37.75484791, longitude: 144.91739992 },
+      { latitude: -37.75458419, longitude: 144.91716828 },
+    ],
+  },
+
+  // Essendon Station (outbound) - 59
+  {
+    match: [
+      { latitude: -37.7658564, longitude: 144.92511572 },
+      { latitude: -37.7657255, longitude: 144.92511246 },
+      { latitude: -37.76566848, longitude: 144.92511394 },
+      { latitude: -37.7650476, longitude: 144.92523357 },
+      { latitude: -37.76402013, longitude: 144.92541565 },
+      { latitude: -37.76377749, longitude: 144.9254541 },
+      { latitude: -37.76280826, longitude: 144.92562705 },
+      { latitude: -37.76148991, longitude: 144.92585674 },
+      { latitude: -37.7588611, longitude: 144.92631281 },
+      { latitude: -37.75822596, longitude: 144.92642124 },
+      { latitude: -37.75819152, longitude: 144.92642527 },
+      { latitude: -37.75814056, longitude: 144.92642805 },
+      { latitude: -37.75810134, longitude: 144.92642699 },
+      { latitude: -37.7579397, longitude: 144.92640858 },
+      { latitude: -37.75699498, longitude: 144.92624892 },
+      { latitude: -37.75649447, longitude: 144.92616687 },
+      { latitude: -37.75621816, longitude: 144.92612578 },
+      { latitude: -37.75612461, longitude: 144.92611511 },
+      { latitude: -37.75606984, longitude: 144.92610075 },
+      { latitude: -37.75603704, longitude: 144.92608555 },
+      { latitude: -37.75602082, longitude: 144.92607522 },
+      { latitude: -37.75599942, longitude: 144.92605755 },
+      { latitude: -37.75598197, longitude: 144.92603885 },
+      { latitude: -37.7559484, longitude: 144.92599019 },
+      { latitude: -37.75593109, longitude: 144.92595412 },
+      { latitude: -37.75592224, longitude: 144.92592735 },
+      { latitude: -37.75590973, longitude: 144.92586164 },
+      { latitude: -37.75590156, longitude: 144.92578162 },
+      { latitude: -37.75589318, longitude: 144.92565383 },
+      { latitude: -37.75587677, longitude: 144.92549492 },
+      { latitude: -37.75544114, longitude: 144.92156295 },
+      { latitude: -37.75537592, longitude: 144.9210027 },
+      { latitude: -37.75535364, longitude: 144.92077688 },
+      { latitude: -37.75527682, longitude: 144.92011595 },
+      { latitude: -37.75501374, longitude: 144.91772204 },
+      { latitude: -37.75499745, longitude: 144.91763612 },
+      { latitude: -37.75498149, longitude: 144.91759003 },
+      { latitude: -37.75496048, longitude: 144.91754352 },
+      { latitude: -37.7549279, longitude: 144.91748984 },
+      { latitude: -37.75487514, longitude: 144.91742639 },
+      { latitude: -37.75485112, longitude: 144.91740312 },
+      { latitude: -37.75480326, longitude: 144.91736201 },
+      { latitude: -37.75484403, longitude: 144.91740479 },
+      { latitude: -37.75487387, longitude: 144.91744595 },
+      { latitude: -37.75488914, longitude: 144.91746902 },
+      { latitude: -37.75491108, longitude: 144.91751188 },
+      { latitude: -37.75492886, longitude: 144.91755428 },
+      { latitude: -37.75495904, longitude: 144.91764049 },
+      { latitude: -37.75497569, longitude: 144.91770052 },
+      { latitude: -37.75498616, longitude: 144.91775244 },
+      { latitude: -37.75539767, longitude: 144.92144873 },
+      { latitude: -37.75586273, longitude: 144.92565445 },
+      { latitude: -37.75587312, longitude: 144.92581454 },
+      { latitude: -37.75588017, longitude: 144.92589754 },
+      { latitude: -37.75588621, longitude: 144.9259388 },
+      { latitude: -37.75590429, longitude: 144.92599834 },
+      { latitude: -37.75591841, longitude: 144.92602712 },
+      { latitude: -37.75594626, longitude: 144.92606868 },
+      { latitude: -37.75596978, longitude: 144.92609413 },
+      { latitude: -37.75599538, longitude: 144.92611464 },
+      { latitude: -37.7560156, longitude: 144.9261269 },
+      { latitude: -37.75605203, longitude: 144.92614347 },
+      { latitude: -37.75608051, longitude: 144.92614915 },
+      { latitude: -37.75648829, longitude: 144.92620518 },
+      { latitude: -37.75698668, longitude: 144.92628922 },
+      { latitude: -37.75762101, longitude: 144.92639114 },
+      { latitude: -37.75791569, longitude: 144.92644217 },
+      { latitude: -37.75806257, longitude: 144.92646179 },
+      { latitude: -37.758143, longitude: 144.92646442 },
+      { latitude: -37.75822124, longitude: 144.92646019 },
+      { latitude: -37.75864449, longitude: 144.92638674 },
+      { latitude: -37.76161577, longitude: 144.92587025 },
+      { latitude: -37.76431217, longitude: 144.92540351 },
+      { latitude: -37.76505169, longitude: 144.92527126 },
+      { latitude: -37.76540306, longitude: 144.92519435 },
+      { latitude: -37.7658564, longitude: 144.92511572 },
+    ],
+    replacement: [
+      { latitude: -37.7658564, longitude: 144.92511572 },
+      { latitude: -37.7658564, longitude: 144.92511572 },
+    ],
+  },
+
+  // Lygon St & Elgin St (inbound) - 1, 6
+  {
+    match: [
+      { latitude: -37.79701333, longitude: 144.96600121 },
+      { latitude: -37.79690558, longitude: 144.96523066 },
+      { latitude: -37.79690932, longitude: 144.96530664 },
+      { latitude: -37.79690538, longitude: 144.96542293 },
+      { latitude: -37.79690759, longitude: 144.96549306 },
+      { latitude: -37.79701069, longitude: 144.96642206 },
+      { latitude: -37.79709723, longitude: 144.96722784 },
+      { latitude: -37.79710119, longitude: 144.96728497 },
+      { latitude: -37.79709954, longitude: 144.9673301 },
+      { latitude: -37.79708993, longitude: 144.96737908 },
+      { latitude: -37.79707618, longitude: 144.9674233 },
+      { latitude: -37.79706681, longitude: 144.96744388 },
+      { latitude: -37.79704306, longitude: 144.96748292 },
+      { latitude: -37.79701331, longitude: 144.96751894 },
+      { latitude: -37.79698069, longitude: 144.96754505 },
+      { latitude: -37.79694183, longitude: 144.96756497 },
+      { latitude: -37.79691924, longitude: 144.96757206 },
+      { latitude: -37.79685594, longitude: 144.96758538 },
+      { latitude: -37.79618026, longitude: 144.96770156 },
+      { latitude: -37.79414828, longitude: 144.9680465 },
+      { latitude: -37.79256801, longitude: 144.96831998 },
+      { latitude: -37.79244566, longitude: 144.9683373 },
+      { latitude: -37.79221219, longitude: 144.96838072 },
+      { latitude: -37.78956126, longitude: 144.96883443 },
+      { latitude: -37.78846528, longitude: 144.96902944 },
+      { latitude: -37.7878323, longitude: 144.96913466 },
+      { latitude: -37.78736809, longitude: 144.96921754 },
+      { latitude: -37.78727478, longitude: 144.96923611 },
+      { latitude: -37.78574609, longitude: 144.96949132 },
+      { latitude: -37.78553376, longitude: 144.96952722 },
+      { latitude: -37.78548177, longitude: 144.96953818 },
+      { latitude: -37.78407656, longitude: 144.96975798 },
+      { latitude: -37.78402242, longitude: 144.96976423 },
+      { latitude: -37.78308603, longitude: 144.9699176 },
+      { latitude: -37.78301094, longitude: 144.96992681 },
+      { latitude: -37.78235063, longitude: 144.97003026 },
+      { latitude: -37.78170387, longitude: 144.97013573 },
+      { latitude: -37.78156588, longitude: 144.97016073 },
+      { latitude: -37.78058817, longitude: 144.9703117 },
+      { latitude: -37.77937748, longitude: 144.97050253 },
+      { latitude: -37.77930301, longitude: 144.97051115 },
+      { latitude: -37.77905686, longitude: 144.97055626 },
+      { latitude: -37.77876026, longitude: 144.97060218 },
+      { latitude: -37.7782285, longitude: 144.97069223 },
+      { latitude: -37.77760774, longitude: 144.97078005 },
+      { latitude: -37.77782481, longitude: 144.97078865 },
+      { latitude: -37.77812359, longitude: 144.97074925 },
+      { latitude: -37.77906098, longitude: 144.97059622 },
+      { latitude: -37.77931006, longitude: 144.97056477 },
+      { latitude: -37.77983749, longitude: 144.97047371 },
+      { latitude: -37.78059259, longitude: 144.97034871 },
+      { latitude: -37.78072746, longitude: 144.97033071 },
+      { latitude: -37.78131399, longitude: 144.97023348 },
+      { latitude: -37.78157111, longitude: 144.97019795 },
+      { latitude: -37.78173419, longitude: 144.97016998 },
+      { latitude: -37.78178909, longitude: 144.97016553 },
+      { latitude: -37.78188001, longitude: 144.97014907 },
+      { latitude: -37.78235439, longitude: 144.97007626 },
+      { latitude: -37.78309008, longitude: 144.96995359 },
+      { latitude: -37.78399467, longitude: 144.96980666 },
+      { latitude: -37.78408092, longitude: 144.96979624 },
+      { latitude: -37.78436018, longitude: 144.96975374 },
+      { latitude: -37.78548602, longitude: 144.96957588 },
+      { latitude: -37.78553711, longitude: 144.96956483 },
+      { latitude: -37.78727912, longitude: 144.96927369 },
+      { latitude: -37.78846964, longitude: 144.96906827 },
+      { latitude: -37.78937909, longitude: 144.96890505 },
+      { latitude: -37.79212997, longitude: 144.96843112 },
+      { latitude: -37.79242784, longitude: 144.96838083 },
+      { latitude: -37.79254678, longitude: 144.96836406 },
+      { latitude: -37.79299127, longitude: 144.96828238 },
+      { latitude: -37.7938053, longitude: 144.96814595 },
+      { latitude: -37.79618559, longitude: 144.96773912 },
+      { latitude: -37.79693729, longitude: 144.96760984 },
+      { latitude: -37.7969827, longitude: 144.96759882 },
+      { latitude: -37.79700142, longitude: 144.96759241 },
+      { latitude: -37.7970343, longitude: 144.96757572 },
+      { latitude: -37.79706323, longitude: 144.96755528 },
+      { latitude: -37.79709241, longitude: 144.96752279 },
+      { latitude: -37.79711875, longitude: 144.96748278 },
+      { latitude: -37.7971382, longitude: 144.96743988 },
+      { latitude: -37.79714942, longitude: 144.96740051 },
+      { latitude: -37.79715632, longitude: 144.96735648 },
+      { latitude: -37.79715772, longitude: 144.96730216 },
+      { latitude: -37.79715517, longitude: 144.96726395 },
+      { latitude: -37.79705799, longitude: 144.96636443 },
+      { latitude: -37.7970285, longitude: 144.96611278 },
+      { latitude: -37.79686296, longitude: 144.96491838 },
+    ],
+    replacement: [
+      { latitude: -37.79701333, longitude: 144.96600121 },
+      { latitude: -37.79686296, longitude: 144.96491838 },
+    ],
+  },
+
+  // Prahran & Chapel St (inbound) - 78
+  {
+    match: [
+      { latitude: -37.87043147, longitude: 144.98998647 },
+      { latitude: -37.87136077, longitude: 144.98980785 },
+      { latitude: -37.8713117, longitude: 144.98981032 },
+      { latitude: -37.8712032, longitude: 144.98980497 },
+      { latitude: -37.87115294, longitude: 144.98980634 },
+    ],
+    replacement: [
+      { latitude: -37.87043147, longitude: 144.98998647 },
+      { latitude: -37.87136077, longitude: 144.98980785 },
+    ],
+  },
+
+  // High St & St Kilda Rd (outbound) - 6
+  {
+    match: [
+      { latitude: -37.85014808, longitude: 144.98070557 },
+      { latitude: -37.85015954, longitude: 144.98071185 },
+      { latitude: -37.85016852, longitude: 144.98074172 },
+    ],
+    replacement: [
+      { latitude: -37.85014808, longitude: 144.98070557 },
+      { latitude: -37.85016852, longitude: 144.98074172 },
+    ],
+  },
+
+  // Union St & St Kilda Rd (outbound) - 3, 5, 16, 64, 67
+  {
+    match: [
+      { latitude: -37.85340106, longitude: 144.98178905 },
+      { latitude: -37.85339788, longitude: 144.98178255 },
+      { latitude: -37.8533093, longitude: 144.98175655 },
+    ],
+    replacement: [
+      { latitude: -37.85340106, longitude: 144.98178905 },
+      { latitude: -37.8533093, longitude: 144.98175655 },
+    ],
+  },
+
+  // Bridport St & Montague St (outbound) - 1
+  {
+    match: [
+      { latitude: -37.84071268, longitude: 144.95551804 },
+      { latitude: -37.84069798, longitude: 144.9555381 },
+      { latitude: -37.84068902, longitude: 144.95555687 },
+    ],
+    replacement: [
+      { latitude: -37.84071268, longitude: 144.95551804 },
+      { latitude: -37.84068902, longitude: 144.95555687 },
+    ],
+  },
+
+  // Spring St & Flinders St (outbound) - 75
+  {
+    match: [
+      { latitude: -37.81534702, longitude: 144.97453606 },
+      { latitude: -37.81533794, longitude: 144.97457357 },
+      { latitude: -37.81533808, longitude: 144.9745872 },
+    ],
+    replacement: [
+      { latitude: -37.81534702, longitude: 144.97453606 },
+      { latitude: -37.81533808, longitude: 144.9745872 },
+    ],
+  },
+
+  // Overlap fixes
+
+  // Central Pier & Harbour Esp (inbound) - merge 35, 70, 75 to 30, 86
+  {
+    match: [
+      { latitude: -37.8148636, longitude: 144.94488992 },
+      { latitude: -37.81424711, longitude: 144.94462155 },
+    ],
+    replacement: [
+      { latitude: -37.8148636, longitude: 144.94488992 },
+      { latitude: -37.81480278, longitude: 144.94486445 },
+      { latitude: -37.81424711, longitude: 144.94462155 },
+    ],
+  },
+
+  // Central Pier & Harbour Esp (outbound) - merge 35, 70, 75 to 30, 86
+  {
+    match: [
+      { latitude: -37.81459337, longitude: 144.94481426 },
+      { latitude: -37.81485361, longitude: 144.94492677 },
+    ],
+    replacement: [
+      { latitude: -37.81459337, longitude: 144.94481426 },
+      { latitude: -37.81476061, longitude: 144.94488562 },
+      { latitude: -37.81485361, longitude: 144.94492677 },
+    ],
+  },
+
+  // St Vincent's Plaza (outbound) - merge 30 to 30, 12, 109
+  {
+    match: [
+      { latitude: -37.80810289, longitude: 144.97512726 },
+      { latitude: -37.80822941, longitude: 144.97632747 },
+    ],
+    replacement: [
+      { latitude: -37.80810289, longitude: 144.97512726 },
+      { latitude: -37.80821122, longitude: 144.9761552 },
+      { latitude: -37.80822941, longitude: 144.97632747 },
+    ],
+  },
+
+  // St Vincent's Plaza (inbound) - merge 30 to 30, 12, 109
+  {
+    match: [
+      { latitude: -37.80826447, longitude: 144.97631731 },
+      { latitude: -37.80810657, longitude: 144.97483297 },
+    ],
+    replacement: [
+      { latitude: -37.80826447, longitude: 144.97631731 },
+      { latitude: -37.80824982, longitude: 144.97617755 },
+      { latitude: -37.80810657, longitude: 144.97483297 },
+    ],
+  },
+
+  // St Vincent's Plaza (inbound) - merge 12, 109 to 11
+  {
+    match: [
+      { latitude: -37.80853224, longitude: 144.97883196 },
+      { latitude: -37.80826447, longitude: 144.97631731 },
+    ],
+    replacement: [
+      { latitude: -37.80853224, longitude: 144.97883196 },
+      { latitude: -37.80828808, longitude: 144.97653759 },
+      { latitude: -37.80826447, longitude: 144.97631731 },
+    ],
+  },
+
+  // St Vincent's Plaza (outbound) - merge 11 to 12, 109
+  {
+    match: [
+      { latitude: -37.80855811, longitude: 144.97579475 },
+      { latitude: -37.80830483, longitude: 144.97583904 },
+    ],
+    replacement: [
+      { latitude: -37.80855811, longitude: 144.97579475 },
+      { latitude: -37.80853969, longitude: 144.97579821 },
+      { latitude: -37.80830483, longitude: 144.97583904 },
+    ],
+  },
+
+  // Southern Cross Station, Spencer Street (outbound) - merge 11, 48 to 12, 109
+  {
+    match: [
+      { latitude: -37.81899482, longitude: 144.95431198 },
+      { latitude: -37.81883828, longitude: 144.95488715 },
+    ],
+    replacement: [
+      { latitude: -37.81899482, longitude: 144.95431198 },
+      { latitude: -37.81896956, longitude: 144.95440855 },
+      { latitude: -37.81883828, longitude: 144.95488715 },
+    ],
+  },
+
+  // Southern Cross Station, Spencer Street (inbound) - merge 11, 48 to 12, 109
+  {
+    match: [
+      { latitude: -37.8188394, longitude: 144.95498777 },
+      { latitude: -37.81902452, longitude: 144.95432513 },
+    ],
+    replacement: [
+      { latitude: -37.8188394, longitude: 144.95498777 },
+      { latitude: -37.81899686, longitude: 144.9544237 },
+      { latitude: -37.81902452, longitude: 144.95432513 },
+    ],
+  },
+
+  // Southern Cross Station, Spencer Street (outbound) - merge 96 to 12, 109
+  {
+    match: [
+      { latitude: -37.81957357, longitude: 144.95437983 },
+      { latitude: -37.81907234, longitude: 144.95415181 },
+    ],
+    replacement: [
+      { latitude: -37.81957357, longitude: 144.95437983 },
+      { latitude: -37.81926843, longitude: 144.95423989 },
+      { latitude: -37.81924301, longitude: 144.95422901 },
+      { latitude: -37.81907234, longitude: 144.95415181 },
+    ],
+  },
+
+  // Casino/MCEC (outbound) - merge 96, 109 to 12
+  {
+    match: [
+      { latitude: -37.8251104, longitude: 144.95689295 },
+      { latitude: -37.82506574, longitude: 144.9568743 },
+      { latitude: -37.82481208, longitude: 144.95675655 },
+    ],
+    replacement: [
+      { latitude: -37.8251104, longitude: 144.95689295 },
+      { latitude: -37.82506574, longitude: 144.9568743 },
+      { latitude: -37.82481208, longitude: 144.95675655 },
+    ],
+  },
+
+  // Casino/MCEC (inbound) - merge 12 to 96, 109
+  {
+    match: [
+      { latitude: -37.8245139, longitude: 144.956674 },
+      { latitude: -37.82469743, longitude: 144.95674449 },
+    ],
+    replacement: [
+      { latitude: -37.8245139, longitude: 144.956674 },
+      { latitude: -37.82454177, longitude: 144.95668607 },
+      { latitude: -37.82469743, longitude: 144.95674449 },
+    ],
+  },
+
+  // Canterbury Rd & Fitzroy St (inbound) - merge 96 to 16
+  {
+    match: [
+      { latitude: -37.85965378, longitude: 144.97760056 },
+      { latitude: -37.85992808, longitude: 144.97713317 },
+    ],
+    replacement: [
+      { latitude: -37.85965378, longitude: 144.97760056 },
+      { latitude: -37.8596783, longitude: 144.97755954 },
+      { latitude: -37.85992808, longitude: 144.97713317 },
+    ],
+  },
+
+  // Canterbury Rd & Fitzroy St (inbound) - merge 16 to 96
+  {
+    match: [
+      { latitude: -37.85828752, longitude: 144.97990468 },
+      { latitude: -37.8596783, longitude: 144.97755954 },
+    ],
+    replacement: [
+      { latitude: -37.85828752, longitude: 144.97990468 },
+      { latitude: -37.85965378, longitude: 144.97760056 },
+      { latitude: -37.8596783, longitude: 144.97755954 },
+    ],
+  },
+
+  // Haymarket & Elizabeth St (inbound) - merge 59 to 19
+  {
+    match: [
+      { latitude: -37.80159478, longitude: 144.95737147 },
+      { latitude: -37.80215376, longitude: 144.95762979 },
+    ],
+    replacement: [
+      { latitude: -37.80159478, longitude: 144.95737147 },
+      { latitude: -37.80165231, longitude: 144.9573993 },
+      { latitude: -37.80215376, longitude: 144.95762979 },
+    ],
+  },
+
+  // Royal Melbourne Hospital (inbound) - merge 59 to 58
+  {
+    match: [
+      { latitude: -37.80083028, longitude: 144.95655878 },
+      { latitude: -37.80096816, longitude: 144.95671989 },
+    ],
+    replacement: [
+      { latitude: -37.80083028, longitude: 144.95655878 },
+      { latitude: -37.80092207, longitude: 144.95666597 },
+      { latitude: -37.80096816, longitude: 144.95671989 },
+    ],
+  },
+
+  // Royal Melbourne Hospital (outbound)  - merge 59 to 58
+  {
+    match: [
+      { latitude: -37.80120184, longitude: 144.95696434 },
+      { latitude: -37.79985543, longitude: 144.95527377 },
+    ],
+    replacement: [
+      { latitude: -37.80120184, longitude: 144.95696434 },
+      { latitude: -37.80094378, longitude: 144.95663913 },
+      { latitude: -37.79985543, longitude: 144.95527377 },
+    ],
+  },
+
+  // Royal Children’s Hospital (inbound) - merge 59 to 58
+  {
+    match: [
+      { latitude: -37.79337664, longitude: 144.9471954 },
+      { latitude: -37.79423117, longitude: 144.94826786 },
+    ],
+    replacement: [
+      { latitude: -37.79337664, longitude: 144.9471954 },
+      { latitude: -37.79371071, longitude: 144.94761417 },
+      { latitude: -37.79423117, longitude: 144.94826786 },
+    ],
+  },
+
+  // Royal Children’s Hospital (outbound) - merge 59 to 58
+  {
+    match: [
+      { latitude: -37.79402045, longitude: 144.94795049 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+    ],
+    replacement: [
+      { latitude: -37.79402045, longitude: 144.94795049 },
+      { latitude: -37.79370716, longitude: 144.94755522 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+    ],
+  },
+
+  // Union Rd & Maribyrnong Rd (outbound) - merge 82 to 57
+  {
+    match: [
+      { latitude: -37.77175648, longitude: 144.91617626 },
+      { latitude: -37.77167378, longitude: 144.9154898 },
+    ],
+    replacement: [
+      { latitude: -37.77175648, longitude: 144.91617626 },
+      { latitude: -37.77173158, longitude: 144.91595036 },
+      { latitude: -37.77167378, longitude: 144.9154898 },
+    ],
+  },
+
+  // Moonee Ponds Junction & Pascoe Vale Rd (outbound) - merge 82 to 59
+  {
+    match: [
+      { latitude: -37.76724108, longitude: 144.92482023 },
+      { latitude: -37.76682692, longitude: 144.92483646 },
+    ],
+    replacement: [
+      { latitude: -37.76724108, longitude: 144.92482023 },
+      { latitude: -37.76702343, longitude: 144.92482949 },
+      { latitude: -37.76682692, longitude: 144.92483646 },
+    ],
+  },
+
+  // Moonee Ponds Junction & Pascoe Vale Rd (inbound) - merge 82 to 59
+  {
+    match: [
+      { latitude: -37.76690257, longitude: 144.92487488 },
+      { latitude: -37.76732333, longitude: 144.92485426 },
+    ],
+    replacement: [
+      { latitude: -37.76690257, longitude: 144.92487488 },
+      { latitude: -37.76702458, longitude: 144.92486885 },
+      { latitude: -37.76732333, longitude: 144.92485426 },
+    ],
+  },
+
+  // Abbotsford St Interchange (outbound) - merge 59 to 57
+  {
+    match: [
+      { latitude: -37.79370716, longitude: 144.94755522 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+    ],
+    replacement: [
+      { latitude: -37.79370716, longitude: 144.94755522 },
+      { latitude: -37.79340863, longitude: 144.94717941 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+    ],
+  },
+
+  // Raleigh Rd & Wests Rd (inbound) - merge 59 to 82
+  {
+    match: [
+      { latitude: -37.76935266, longitude: 144.88320225 },
+      { latitude: -37.76892423, longitude: 144.88640801 },
+    ],
+    replacement: [
+      { latitude: -37.76935266, longitude: 144.88320225 },
+      { latitude: -37.76934642, longitude: 144.88325079 },
+      { latitude: -37.76892423, longitude: 144.88640801 },
+    ],
+  },
+
+  // Spring St & Bourke St (inbound) - merge 86, 96 to 35
+  {
+    match: [
+      { latitude: -37.81100833, longitude: 144.97293477 },
+      { latitude: -37.81116214, longitude: 144.97299645 },
+    ],
+    replacement: [
+      { latitude: -37.81100833, longitude: 144.97293477 },
+      { latitude: -37.81114281, longitude: 144.97298902 },
+      { latitude: -37.81116214, longitude: 144.97299645 },
+    ],
+  },
+
+  // Russell St & Flinders St (outbound) - merge 75 to 70
+  {
+    match: [
+      { latitude: -37.81621523, longitude: 144.97159968 },
+      { latitude: -37.81603072, longitude: 144.97222565 },
+    ],
+    replacement: [
+      { latitude: -37.81621523, longitude: 144.97159968 },
+      { latitude: -37.81605046, longitude: 144.97215786 },
+      { latitude: -37.81603072, longitude: 144.97222565 },
+    ],
+  },
+
+  // Anzac Station (inbound) - merge 58 to 3, 5, 16, 64, 67, 72
+  {
+    match: [
+      { latitude: -37.83323442, longitude: 144.97234996 },
+      { latitude: -37.8331301, longitude: 144.97216408 },
+    ],
+    replacement: [
+      { latitude: -37.83323442, longitude: 144.97234996 },
+      { latitude: -37.83320118, longitude: 144.97228815 },
+      { latitude: -37.8331301, longitude: 144.97216408 },
+    ],
+  },
+
+  // Toorak Rd & St Kilda Rd (inbound) - merge 3, 5, 16, 64, 67, 72 to 58
+  {
+    match: [
+      { latitude: -37.83624944, longitude: 144.97551604 },
+      { latitude: -37.83546611, longitude: 144.97508999 },
+    ],
+    replacement: [
+      { latitude: -37.83624944, longitude: 144.97551604 },
+      { latitude: -37.83610691, longitude: 144.97543915 },
+      { latitude: -37.83546611, longitude: 144.97508999 },
+    ],
+  },
+
+  // Commercial Rd & St Kilda Rd (outbound) - merge 3, 5, 16, 64, 67 to 72
+  {
+    match: [
+      { latitude: -37.84465686, longitude: 144.97864709 },
+      { latitude: -37.84480052, longitude: 144.97868964 },
+    ],
+    replacement: [
+      { latitude: -37.84465686, longitude: 144.97864709 },
+      { latitude: -37.84467154, longitude: 144.97865169 },
+      { latitude: -37.84480052, longitude: 144.97868964 },
+    ],
+  },
+
+  // High St & St Kilda Rd (inbound) - merge 3, 5, 16, 64, 67 to 6
+  {
+    match: [
+      { latitude: -37.85036877, longitude: 144.98067909 },
+      { latitude: -37.84960354, longitude: 144.98039835 },
+    ],
+    replacement: [
+      { latitude: -37.85036877, longitude: 144.98067909 },
+      { latitude: -37.8500345, longitude: 144.98055683 },
+      { latitude: -37.84960354, longitude: 144.98039835 },
+    ],
+  },
+
+  // High St & St Kilda Rd (outbound) - merge 3, 5, 16, 64, 67 to 6
+  {
+    match: [
+      { latitude: -37.84989751, longitude: 144.9805508 },
+      { latitude: -37.85015687, longitude: 144.98064055 },
+    ],
+    replacement: [
+      { latitude: -37.84989751, longitude: 144.9805508 },
+      { latitude: -37.85002416, longitude: 144.98059485 },
+      { latitude: -37.85015687, longitude: 144.98064055 },
+    ],
+  },
+
+  // St Kilda Junction (outbound) - merge 3, 16, 67 to 5, 64
+  {
+    match: [
+      { latitude: -37.85539, longitude: 144.98253337 },
+      { latitude: -37.85552722, longitude: 144.98257895 },
+    ],
+    replacement: [
+      { latitude: -37.85539, longitude: 144.98253337 },
+      { latitude: -37.85540578, longitude: 144.98253885 },
+      { latitude: -37.85552722, longitude: 144.98257895 },
+    ],
+  },
+
+  // St Kilda Junction (outbound) - merge 5, 64 to 3, 16, 67
+  {
+    match: [
+      { latitude: -37.85530373, longitude: 144.98249992 },
+      { latitude: -37.85540578, longitude: 144.98253885 },
+    ],
+    replacement: [
+      { latitude: -37.85530373, longitude: 144.98249992 },
+      { latitude: -37.85539, longitude: 144.98253337 },
+      { latitude: -37.85540578, longitude: 144.98253885 },
+    ],
+  },
+
+  // Brighton Rd & Carlisle St (outbound) - merge 16 to 3
+  {
+    match: [
+      { latitude: -37.86803548, longitude: 144.98767901 },
+      { latitude: -37.86799483, longitude: 144.98741002 },
+    ],
+    replacement: [
+      { latitude: -37.86803548, longitude: 144.98767901 },
+      { latitude: -37.8679999, longitude: 144.98743785 },
+      { latitude: -37.86799483, longitude: 144.98741002 },
+    ],
+  },
+
+  // Brighton Rd & Carlisle St (inbound) - merge 16 to 3
+  {
+    match: [
+      { latitude: -37.86785642, longitude: 144.986562 },
+      { latitude: -37.86812835, longitude: 144.98867833 },
+    ],
+    replacement: [
+      { latitude: -37.86785642, longitude: 144.986562 },
+      { latitude: -37.86796898, longitude: 144.98743687 },
+      { latitude: -37.86812835, longitude: 144.98867833 },
+    ],
+  },
+
+  // Carlisle St & St Kilda Rd (inbound) - merge 67 to 3
+  {
+    match: [
+      { latitude: -37.86805603, longitude: 144.98707846 },
+      { latitude: -37.86757272, longitude: 144.98677753 },
+    ],
+    replacement: [
+      { latitude: -37.86805603, longitude: 144.98707846 },
+      { latitude: -37.8677505, longitude: 144.98688705 },
+      { latitude: -37.86757272, longitude: 144.98677753 },
+    ],
+  },
+
+  // Moreland Rd & Holmes St (outbound) - merge 1 to 6
+  {
+    match: [
+      { latitude: -37.75687994, longitude: 144.97482024 },
+      { latitude: -37.75666714, longitude: 144.97485521 },
+    ],
+    replacement: [
+      { latitude: -37.75687994, longitude: 144.97482024 },
+      { latitude: -37.75682567, longitude: 144.97482955 },
+      { latitude: -37.75666714, longitude: 144.97485521 },
+    ],
+  },
+
+  // Moreland Rd & Holmes St (inbound) - merge 1 to 6
+  {
+    match: [
+      { latitude: -37.75667148, longitude: 144.97489267 },
+      { latitude: -37.75925332, longitude: 144.97444903 },
+    ],
+    replacement: [
+      { latitude: -37.75667148, longitude: 144.97489267 },
+      { latitude: -37.75682964, longitude: 144.97486645 },
+      { latitude: -37.75925332, longitude: 144.97444903 },
+    ],
+  },
+
+  // Spring St & Collins St (outbound) - merge 48 to 11, 12, 109
+  {
+    match: [
+      { latitude: -37.81342685, longitude: 144.97349191 },
+      { latitude: -37.81336532, longitude: 144.97371294 },
+    ],
+    replacement: [
+      { latitude: -37.81342685, longitude: 144.97349191 },
+      { latitude: -37.81337547, longitude: 144.97366893 },
+      { latitude: -37.81336532, longitude: 144.97371294 },
+    ],
+  },
+
+  // Spring St & Collins St (inbound) - merge 11, 12, 109 to 48
+  {
+    match: [
+      { latitude: -37.81340302, longitude: 144.97369919 },
+      { latitude: -37.81353029, longitude: 144.97326598 },
+    ],
+    replacement: [
+      { latitude: -37.81340302, longitude: 144.97369919 },
+      { latitude: -37.8134195, longitude: 144.9736458 },
+      { latitude: -37.81353029, longitude: 144.97326598 },
+    ],
+  },
+
+  // Spring St & Flinders St (outbound) - merge 35 to 48
+  {
+    match: [
+      { latitude: -37.81501794, longitude: 144.97477361 },
+      { latitude: -37.81509399, longitude: 144.97480925 },
+    ],
+    replacement: [
+      { latitude: -37.81501794, longitude: 144.97477361 },
+      { latitude: -37.8150393, longitude: 144.97478393 },
+      { latitude: -37.81509399, longitude: 144.97480925 },
+    ],
+  },
+
+  // Spring St & Flinders St (outbound) - merge 48 to 75
+  {
+    match: [
+      { latitude: -37.81524224, longitude: 144.97509782 },
+      { latitude: -37.81546973, longitude: 144.97717065 },
+    ],
+    replacement: [
+      { latitude: -37.81524224, longitude: 144.97509782 },
+      { latitude: -37.81524866, longitude: 144.97515694 },
+      { latitude: -37.81546973, longitude: 144.97717065 },
+    ],
+  },
+
+  // Spring St & Flinders St (inbound) - merge 75 to 35
+  {
+    match: [
+      { latitude: -37.81533414, longitude: 144.97470919 },
+      { latitude: -37.81550129, longitude: 144.97414243 },
+    ],
+    replacement: [
+      { latitude: -37.81533414, longitude: 144.97470919 },
+      { latitude: -37.81535236, longitude: 144.97464747 },
+      { latitude: -37.81550129, longitude: 144.97414243 },
+    ],
+  },
+
+  // High St & Barkers Rd (outbound) - merge 48 to 109
+  {
+    match: [
+      { latitude: -37.8130163, longitude: 145.02360125 },
+      { latitude: -37.81098408, longitude: 145.02551606 },
+    ],
+    replacement: [
+      { latitude: -37.8130163, longitude: 145.02360125 },
+      { latitude: -37.8129487, longitude: 145.02366497 },
+      { latitude: -37.81098408, longitude: 145.02551606 },
+    ],
+  },
+
+  // Clarendon St Junction & Normanby Rd (outbound) - merge 12 to 96, 109
+  {
+    match: [
+      { latitude: -37.8251104, longitude: 144.95689295 },
+      { latitude: -37.82460374, longitude: 144.95666334 },
+    ],
+    replacement: [
+      { latitude: -37.8251104, longitude: 144.95689295 },
+      { latitude: -37.82506574, longitude: 144.9568743 },
+      { latitude: -37.82460374, longitude: 144.95666334 },
+    ],
+  },
+
+  // Dandenong Rd & Hawthorn Rd (outbound) - merge 64 to 16
+  {
+    match: [
+      { latitude: -37.8659011, longitude: 145.02596968 },
+      { latitude: -37.86578837, longitude: 145.02598611 },
+    ],
+    replacement: [
+      { latitude: -37.8659011, longitude: 145.02596968 },
+      { latitude: -37.86588301, longitude: 145.02597108 },
+      { latitude: -37.86578837, longitude: 145.02598611 },
+    ],
+  },
+
+  // Dandenong Rd & Hawthorn Rd (inbound) - merge 64 to 16
+  {
+    match: [
+      { latitude: -37.86582923, longitude: 145.02602025 },
+      { latitude: -37.86768415, longitude: 145.02566723 },
+    ],
+    replacement: [
+      { latitude: -37.86582923, longitude: 145.02602025 },
+      { latitude: -37.86593458, longitude: 145.02599925 },
+      { latitude: -37.86768415, longitude: 145.02566723 },
+    ],
+  },
+
+  // Hawthorn Rd & Balaclava Rd (inbound) - merge 3 to 16
+  {
+    match: [
+      { latitude: -37.87270265, longitude: 145.02496028 },
+      { latitude: -37.87252932, longitude: 145.02354055 },
+    ],
+    replacement: [
+      { latitude: -37.87270265, longitude: 145.02496028 },
+      { latitude: -37.87264513, longitude: 145.02448081 },
+      { latitude: -37.87252932, longitude: 145.02354055 },
+    ],
+  },
+
+  // Balaclava Rd & Hawthorn Rd (outbound) - merge 64 to 16
+  {
+    match: [
+      { latitude: -37.87289406, longitude: 145.02465413 },
+      { latitude: -37.8724485, longitude: 145.02473902 },
+      { latitude: -37.87107884, longitude: 145.02499353 },
+    ],
+    replacement: [
+      { latitude: -37.87289406, longitude: 145.02465413 },
+      { latitude: -37.87247824, longitude: 145.02473333 },
+      { latitude: -37.87107884, longitude: 145.02499353 },
+    ],
+  },
+
+  // Camberwell Junction & Riversdale Rd (outbound) - merge 70 to 75
+  {
+    match: [
+      { latitude: -37.83132246, longitude: 145.05642064 },
+      { latitude: -37.83136772, longitude: 145.05682077 },
+    ],
+    replacement: [
+      { latitude: -37.83132246, longitude: 145.05642064 },
+      { latitude: -37.83133253, longitude: 145.05652287 },
+      { latitude: -37.83136772, longitude: 145.05682077 },
+    ],
+  },
+
+  // Camberwell Junction & Riversdale Rd (inbound) - merge 70 to 75
+  {
+    match: [
+      { latitude: -37.83139793, longitude: 145.05681611 },
+      { latitude: -37.83116209, longitude: 145.05480255 },
+    ],
+    replacement: [
+      { latitude: -37.83139793, longitude: 145.05681611 },
+      { latitude: -37.83136429, longitude: 145.05653067 },
+      { latitude: -37.83116209, longitude: 145.05480255 },
+    ],
+  },
+
+  // Hawthorn Bridge & Bridge Rd (outbound) - merge 75 to 48
+  {
+    match: [
+      { latitude: -37.81996139, longitude: 145.01632016 },
+      { latitude: -37.81996334, longitude: 145.01648415 },
+    ],
+    replacement: [
+      { latitude: -37.81996139, longitude: 145.01632016 },
+      { latitude: -37.819962, longitude: 145.0164258 },
+      { latitude: -37.81996334, longitude: 145.01648415 },
+    ],
+  },
+
+  // Hawthorn Bridge & Bridge Rd (inbound) - merge 75 to 48
+  {
+    match: [
+      { latitude: -37.81999439, longitude: 145.01648151 },
+      { latitude: -37.81999349, longitude: 145.01622524 },
+    ],
+    replacement: [
+      { latitude: -37.81999439, longitude: 145.01648151 },
+      { latitude: -37.81999394, longitude: 145.01641211 },
+      { latitude: -37.81999349, longitude: 145.01622524 },
+    ],
+  },
+
+  // Riversdale Junction (inbound) merge 70 to 75
+  {
+    match: [
+      { latitude: -37.82742857, longitude: 145.02545489 },
+      { latitude: -37.82732902, longitude: 145.0253545 },
+    ],
+    replacement: [
+      { latitude: -37.82742857, longitude: 145.02545489 },
+      { latitude: -37.82737941, longitude: 145.02540349 },
+      { latitude: -37.82732902, longitude: 145.0253545 },
+    ],
+  },
+
+  // detour routes
 
   // Route 86 — replaces a run through the CBD with the OSM alignment.
   // {
