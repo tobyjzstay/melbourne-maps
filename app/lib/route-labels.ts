@@ -1,11 +1,14 @@
 import { routeZOrder } from "../util";
 
-// Combined route-code labels for shared corridors: where several routes run the same segment,
-// emit ONE label showing all their codes as a row of small coloured boxes. Detection is a
-// simple ~10m grid: two routes share a segment when they traverse the same cell pair.
+// Combined route-code labels for shared corridors: where several routes run the EXACT same segment,
+// emit ONE label showing all their codes as a row of small coloured boxes. "Shared" is exact and
+// only exact — two routes share a segment iff their polylines contain the identical vertex pair.
+// PTV reissues byte-identical geometry for routes that run the same track, so those match; routes
+// that merely run close/parallel (a bus lane beside a tram track) share no exact vertex and are
+// never grouped. No distance, angle, or tolerance of any kind is involved.
 //
 // Split into two phases so a recolour (service-network / night view) is cheap:
-//   buildRouteCorridors — the expensive geometry pass; cache it (colour-independent).
+//   buildRouteCorridors — the geometry pass; cache it (colour-independent).
 //   labelGeoJSON        — cheap; applies per-route colours to the cached corridors.
 
 export type LabelSpec = { code: string; bg: string; text: string };
@@ -17,26 +20,33 @@ export const MAX_LABEL_SLOTS = 8;
 // Prefix for the generated label icon ids (the styleimagemissing handler matches on it).
 export const LABEL_ICON_PREFIX = "route-codes:";
 
-const Q = 1e-4;
-const gk = (lon: number, lat: number) => `${Math.round(lon / Q)}:${Math.round(lat / Q)}`;
-const sk = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`); // undirected segment key
+// Exact keys. A vertex is its raw [lon, lat] pair — shapes are stored at 6 dp, so two routes on one
+// track have byte-identical points and identical keys. A segment is the undirected pair of its two
+// endpoint vertices (undirected so the two travel directions of a track match).
+const vk = (lon: number, lat: number) => `${lon},${lat}`;
+const sk = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 // Geometry pass: detect shared corridors. Colour-independent, so memoise on the geometry only.
-export function buildRouteCorridors(features: { routeId: string; coords: [number, number][] }[]): Corridor[] {
+// `keyOf` collapses routes that would show the same box — a route_id → "code|route_type" key — so a
+// corridor carrying several route_ids with the same code+type (e.g. the many 207 bus variants) shows
+// that code once. Defaults to the route_id (no collapsing) when not supplied.
+export function buildRouteCorridors(
+  features: { routeId: string; coords: [number, number][] }[],
+  keyOf: (routeId: string) => string = (r) => r,
+): Corridor[] {
   const z = new Map<string, number>();
   for (const f of features) z.set(f.routeId, routeZOrder(f.routeId));
 
-  // Which routes traverse each grid segment.
+  // Which routes traverse each exact segment (identical endpoint pair).
   const segRoutes = new Map<string, Set<string>>();
   for (const f of features) {
-    let prev: string | null = f.coords.length ? gk(f.coords[0][0], f.coords[0][1]) : null;
-    for (let i = 1; i < f.coords.length; i++) {
-      const k = gk(f.coords[i][0], f.coords[i][1]);
-      if (prev !== null && k !== prev) {
-        const key = sk(prev, k);
-        (segRoutes.get(key) ?? segRoutes.set(key, new Set()).get(key)!).add(f.routeId);
-      }
-      prev = k;
+    const c = f.coords;
+    for (let i = 1; i < c.length; i++) {
+      const a = vk(c[i - 1][0], c[i - 1][1]);
+      const b = vk(c[i][0], c[i][1]);
+      if (a === b) continue; // zero-length segment (duplicate point)
+      const key = sk(a, b);
+      (segRoutes.get(key) ?? segRoutes.set(key, new Set()).get(key)!).add(f.routeId);
     }
   }
 
@@ -45,18 +55,18 @@ export function buildRouteCorridors(features: { routeId: string; coords: [number
     const c = f.coords;
     if (c.length < 2) continue;
 
-    // Route set on each segment (inherits within a cell where the route doesn't cross a boundary).
+    // Route set on each segment — the routes that share this exact endpoint pair. A duplicate point
+    // (zero-length segment) inherits the previous set so it doesn't split an otherwise shared run.
     const setOf: string[][] = new Array(c.length - 1);
-    let prev = gk(c[0][0], c[0][1]);
     for (let i = 1; i < c.length; i++) {
-      const k = gk(c[i][0], c[i][1]);
-      if (k !== prev) {
-        const s = segRoutes.get(sk(prev, k));
-        setOf[i - 1] = s ? [...s] : [f.routeId];
-        prev = k;
-      } else {
+      const a = vk(c[i - 1][0], c[i - 1][1]);
+      const b = vk(c[i][0], c[i][1]);
+      if (a === b) {
         setOf[i - 1] = i > 1 ? setOf[i - 2] : [f.routeId];
+        continue;
       }
+      const s = segRoutes.get(sk(a, b));
+      setOf[i - 1] = s ? [...s] : [f.routeId];
     }
 
     // Group consecutive equal sets into runs; the run is emitted only by its "owner" — the
@@ -67,9 +77,16 @@ export function buildRouteCorridors(features: { routeId: string; coords: [number
       const set = setOf[runStart];
       const owner = set.reduce((a, b) => ((z.get(a) ?? Infinity) <= (z.get(b) ?? Infinity) ? a : b));
       if (owner !== f.routeId) return; // someone else emits this run
+      // Sort by z-order, drop duplicate code+type boxes (keep the lowest-z of each), THEN cap — so
+      // duplicates never consume label slots.
+      const seenKey = new Set<string>();
       const routeIds = set
         .filter((r) => z.has(r))
         .sort((a, b) => z.get(a)! - z.get(b)!)
+        .filter((r) => {
+          const k = keyOf(r);
+          return seenKey.has(k) ? false : (seenKey.add(k), true);
+        })
         .slice(0, MAX_LABEL_SLOTS);
       corridors.push({ owner, routeIds, coords: c.slice(runStart, endSeg + 2) });
     };
