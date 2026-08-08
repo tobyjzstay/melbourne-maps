@@ -17,18 +17,29 @@
  * Run:  pnpm run ingest            (downloads the archive, or reuses data/source/gtfs.zip)
  *       pnpm run ingest --zip x    (use a local archive)
  */
-import { BUS_FOLDER, DATA_DIR, DB_PATH, DEPOT_STOP_IDS, SKYBUS_FOLDER, SOURCE_ZIP } from "@/app/api/gtfs-data";
+import {
+  BUS_FOLDER,
+  DATA_DIR,
+  DB_PATH,
+  DEPOT_STOP_IDS,
+  SKYBUS_FOLDER,
+  SOURCE_ZIP,
+  TRAM_STOP_INFO_PATH,
+} from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
 import { type Point } from "@/app/lib/geo";
 import { removeRoguePoints, replaceFlaggedSegments, ROGUE_JUMP_METERS } from "@/app/lib/shape-fixes";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { Feed } from "@/types/feed";
 import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
+import { WheelchairBoarding } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { gunzipSync } from "node:zlib";
 import { reclassifyRailStopModes } from "./reclassify-rail-stops";
 
 const GTFS_URL = process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
@@ -52,6 +63,37 @@ async function loadEnvLocal() {
   } catch {
     /* no .env.local — rely on process env / default URL */
   }
+}
+
+// Overlay tram-stop wheelchair accessibility from TramTracker. PTV's GTFS marks every tram
+// stop Unknown (0), so without this trams show no accessibility. TramTracker's easyAccess
+// wins; stops it doesn't cover keep their GTFS value (the fallback). A GTFS stop can map to
+// several TramTracker StopNos (2:1) — treat it accessible if ANY of its platforms is, matching
+// getTramTrackerStopInfo. Mutates stopsById in place; returns how many stops were updated.
+async function enrichTramStopAccess(stopsById: Map<string, Stop>): Promise<number> {
+  let blob: Record<string, { easyAccess?: boolean }>;
+  try {
+    blob = JSON.parse(gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString());
+  } catch {
+    log("  tram stop-info blob missing — skipping tram accessibility enrichment");
+    return 0;
+  }
+  // GTFS stop_id → accessible, OR'd across every StopNo that TramTracker has for it.
+  const access = new Map<string, boolean>();
+  for (const [stopNo, gtfsStopId] of Object.entries(TRAM_STOP_MAP)) {
+    if (gtfsStopId == null) continue;
+    const info = blob[stopNo];
+    if (!info) continue;
+    access.set(gtfsStopId, (access.get(gtfsStopId) ?? false) || !!info.easyAccess);
+  }
+  let changed = 0;
+  for (const [gtfsStopId, ok] of access) {
+    const stop = stopsById.get(gtfsStopId);
+    if (!stop) continue;
+    stop.wheelchair_boarding = ok ? WheelchairBoarding.Accessible : WheelchairBoarding.NotAccessible;
+    changed++;
+  }
+  return changed;
 }
 
 // ─── source archive ────────────────────────────────────────────────────────────
@@ -439,6 +481,11 @@ async function ingest(archivePath: string) {
     const m = stopModes.get(id);
     if (m) stop.modes = [...m].sort();
   }
+
+  // Overlay tram-stop accessibility from TramTracker (GTFS has none for trams).
+  log("Enriching tram stop accessibility from TramTracker…");
+  const tramAccessUpdated = await enrichTramStopAccess(stopsById);
+  log(`  tram stops updated=${tramAccessUpdated}`);
 
   // Populate the remaining raw tables now that cross-folder derivations (stop
   // modes) are finalised. All small, so a single transaction each.

@@ -1,6 +1,8 @@
+import { WheelchairBoarding } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { COLORS } from "../constants";
+import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
@@ -56,14 +58,17 @@ function StopRow({
         />
         <span className="w-1 flex-1" style={{ backgroundColor: last ? "transparent" : railBelow }} />
       </div>
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <span
-          className={`truncate text-xs ${
+          className={`min-w-0 flex-1 truncate text-xs ${
             current ? "font-semibold text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
           }`}
         >
           {stop.name}
         </span>
+        {/* Right-justified with the time, and only when accessible (absent = not accessible or
+            unknown) — same treatment as the departures board's per-vehicle icon. */}
+        {stop.wheelchairBoarding === WheelchairBoarding.Accessible && <AccessibleIcon />}
         <StopTimes scheduled={stop.scheduled} estimatedTt={stop.estimatedTt} estimatedPtv={stop.estimatedPtv} />
       </div>
     </li>

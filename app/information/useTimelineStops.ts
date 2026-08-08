@@ -72,6 +72,7 @@ export function useTimelineStops({
           estimatedPtv: ps.estimated,
           utcAnchor: ps.scheduled,
           position: null,
+          wheelchairBoarding: null, // PTV-only stops carry no GTFS accessibility
         }),
       );
     }
@@ -116,6 +117,7 @@ export function useTimelineStops({
         estimatedPtv,
         utcAnchor: scheduledUtc,
         position: stopPosition(s),
+        wheelchairBoarding: s?.wheelchair_boarding ?? null,
       };
     });
   }, [gtfsData, ptvSorted, stopMap, serviceDate, tripStopDelays, tramTrackerByStop]);

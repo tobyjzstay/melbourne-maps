@@ -1,5 +1,5 @@
 import { StopDeparture } from "@/types/departures";
-import { Direction, RouteType, Trip } from "@/types/gtfs";
+import { Direction, RouteType, Trip, WheelchairBoarding } from "@/types/gtfs";
 import {
   Accessibility,
   Bug,
@@ -55,7 +55,8 @@ export function Information({ selected }: { selected: Selected }) {
   const tripId = _tripId || _vehicleTrip?.tripId;
   // A TramTracker departure with no live marker still carries the physical tram number,
   // which drives the fleet lookup (class/accessibility/image/id) just like a live vehicle id.
-  const vehicleId = _vehicle?.id ?? (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
+  const vehicleId =
+    _vehicle?.id ?? departure?.vehicleRef ?? (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
 
   const shapeId = _shapeId || (tripId ? tripShapeMap?.get(tripId) : undefined);
   const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
@@ -76,14 +77,26 @@ export function Information({ selected }: { selected: Selected }) {
     return m;
   }, [vehicleMap]);
 
+  // trip_id → live vehicle id, so a departures/arrivals row can derive its vehicle's
+  // accessibility from the same vehicle a click would open (arrivals often match only by trip).
+  const tripVehicleId = React.useMemo(() => {
+    const m = new Map<string, string>();
+    vehicleByTrip.forEach((v, tid) => {
+      if (v.vehicle?.id) m.set(tid, v.vehicle.id);
+    });
+    return m;
+  }, [vehicleByTrip]);
+
   // Click a departure: if a live vehicle is running it, jump to that vehicle;
   // otherwise select the trip so its stopping pattern (static schedule) shows.
   const onSelectDeparture = React.useCallback(
     (d: StopDeparture) => {
-      // TramTracker rows carry the physical tram number (vehicleMap is keyed by
-      // vehicle id) — jump straight to that live tram when it's on the map.
-      if (d.vehicleNo != null) {
-        const byNo = vehicleMap?.get(String(d.vehicleNo));
+      // Rows carry the physical vehicle id (vehicleMap is keyed by GTFS-RT vehicle id) —
+      // jump straight to that live vehicle when it's on the map. vehicleRef works for any
+      // mode (tram number or train car-set id); fall back to the numeric tram number.
+      const vehicleKey = d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
+      if (vehicleKey) {
+        const byNo = vehicleMap?.get(vehicleKey);
         if (byNo) {
           setSelected({ vehicle: byNo });
           return;
@@ -96,9 +109,9 @@ export function Information({ selected }: { selected: Selected }) {
       }
       // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram).
       // Rather than do nothing, open a card built from the prediction itself — route,
-      // destination, and fleet info resolved from the physical tram number.
+      // destination, and fleet info resolved from the physical vehicle id.
       if (!d.tripId) {
-        if (d.vehicleNo != null) setSelected({ departure: d });
+        if (vehicleKey) setSelected({ departure: d });
         return;
       }
       const selectedTrip: Trip = {
@@ -157,6 +170,7 @@ export function Information({ selected }: { selected: Selected }) {
   const ids =
     _ids?.map((id) => id.id).join(", ") ||
     vehicle?.vehicle?.id ||
+    departure?.vehicleRef ||
     (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
   const units = _ids?.map((id) => id.unit).join(", ");
 
@@ -203,7 +217,10 @@ export function Information({ selected }: { selected: Selected }) {
   const stopInfo = useStopInfo(stopId);
   const { cityDirection, easyAccess, flagStopNo, name: _name, shelter, ytShelter } = stopInfo || {};
 
-  const accessible = _accessible ?? easyAccess ?? false;
+  // Accessibility for the header chip: the selected vehicle's fleet class, else the stop's own
+  // accessibility — TramTracker's easyAccess, then GTFS wheelchair_boarding (rail platforms, and
+  // trams via the ingest overlay). A stop is only ever set for a bare stop selection.
+  const accessible = _accessible ?? easyAccess ?? stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
   const headerTitle = trip_headsign || (_name ?? stop?.stop_name);
@@ -461,6 +478,7 @@ export function Information({ selected }: { selected: Selected }) {
             routeMap={routeMap}
             variantKinds={variantKinds}
             mainShapeIds={mainShapeIds}
+            tripVehicleId={tripVehicleId}
             onSelectDeparture={onSelectDeparture}
           />
         )}

@@ -46,7 +46,10 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
   // One PTV call per distinct mode present in the schedule (usually one).
   const ptvTypes = [...new Set(scheduled.map((d) => gtfsToPtvRouteType(d.routeType)))];
   // minute → list of { estimated, routeNumber, vehicleNo } from PTV.
-  const byMinute = new Map<string, { estimated: string | null; routeNumber: string; vehicleNo: number | null }[]>();
+  const byMinute = new Map<
+    string,
+    { estimated: string | null; routeNumber: string; vehicleNo: number | null; vehicleRef: string | null }[]
+  >();
   let any = false;
   for (const t of ptvTypes) {
     try {
@@ -60,9 +63,10 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
         const routeNumber = normNum(res.routes?.[String(d.route_id)]?.route_number);
         // Fleet number off the departure's run (matches TramTracker's VehicleNo).
         const fleet = d.run_ref ? res.runs?.[d.run_ref]?.vehicle_descriptor?.id : null;
-        const vehicleNo = fleet != null && fleet !== "" && !Number.isNaN(Number(fleet)) ? Number(fleet) : null;
+        const vehicleRef = fleet != null && fleet !== "" ? fleet : null;
+        const vehicleNo = vehicleRef != null && !Number.isNaN(Number(vehicleRef)) ? Number(vehicleRef) : null;
         const list = byMinute.get(key) ?? [];
-        list.push({ estimated: d.estimated_departure_utc ?? null, routeNumber, vehicleNo });
+        list.push({ estimated: d.estimated_departure_utc ?? null, routeNumber, vehicleNo, vehicleRef });
         byMinute.set(key, list);
       }
     } catch (error) {
@@ -80,7 +84,7 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
       candidates.find((c) => c.routeNumber && want && c.routeNumber === want) ??
       candidates.find((c) => c.estimated) ??
       candidates[0];
-    return { ...d, estimated: match.estimated, vehicleNo: match.vehicleNo };
+    return { ...d, estimated: match.estimated, vehicleNo: match.vehicleNo, vehicleRef: match.vehicleRef };
   });
   return { live: true, rows };
 }
@@ -114,6 +118,7 @@ async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null>
       estimatedTt: p.predicted, // PTV estimate attached later (ordinal match)
       estimatedPtv: null,
       vehicleNo: p.vehicleNo || null,
+      vehicleRef: p.vehicleNo ? String(p.vehicleNo) : null,
     });
   }
   rows.sort((a, b) => a.scheduled.localeCompare(b.scheduled));

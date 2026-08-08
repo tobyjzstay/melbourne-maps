@@ -28,6 +28,11 @@ export type StopDeparture = {
   estimatedPtv?: string | null;
   /** Physical tram fleet number (TramTracker rows) — lets a row locate the live tram. */
   vehicleNo?: number | null;
+  /** Raw vehicle/fleet identifier from the source (numeric tram number, or a train
+   *  car-set id like "301M-1001T-302M"). Unlike vehicleNo it isn't restricted to numbers,
+   *  so getFleet can derive class/accessibility for any mode, and it matches the live
+   *  vehicleMap key (GTFS-RT vehicle.id) for trains too. */
+  vehicleRef?: string | null;
   /** True when this stop is the service's terminus (its last stop): a drop-off only, so it
    *  belongs on the "Arrivals" board rather than "Departures". */
   dropOffOnly?: boolean;

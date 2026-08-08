@@ -1,3 +1,5 @@
+import { WheelchairBoarding } from "@/types/gtfs";
+
 export type LatLng = { lat: number; lng: number };
 
 // One row of the timeline. Times are optional: a live run carries scheduled/
@@ -18,6 +20,10 @@ export type TimelineStop = {
    *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
   utcAnchor: string | null;
   position: LatLng | null;
+  /** Stop accessibility from GTFS `wheelchair_boarding` (Accessible/NotAccessible/Unknown).
+   *  Populated for trains; PTV's GTFS leaves tram/bus stops Unknown (0), so those show
+   *  nothing until enriched from another source (e.g. TramTracker easyAccess). */
+  wheelchairBoarding: WheelchairBoarding | null;
 };
 
 // The estimate fields a departure/timeline row exposes — the minimum SourceBadge needs.

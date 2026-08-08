@@ -4,8 +4,10 @@ import { Loader2 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
+import { getFleet } from "../lib/fleet";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { Icon } from "../route-icon";
+import { AccessibleIcon } from "./AccessibleIcon";
 import { useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
@@ -15,12 +17,16 @@ function DepartureRow({
   routeMap,
   variantKinds,
   mainShapeIds,
+  tripVehicleId,
   onSelect,
 }: {
   d: StopDeparture;
   routeMap: Map<string, Route> | null | undefined;
   variantKinds: Map<string, VariantKind> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
+  // Live vehicle id per GTFS trip_id — lets a row resolve the same vehicle a click would open
+  // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
+  tripVehicleId: Map<string, string> | null | undefined;
   onSelect: (d: StopDeparture) => void;
 }) {
   const route = routeMap?.get(d.routeId);
@@ -29,6 +35,16 @@ function DepartureRow({
   const depKind = d.shapeId ? variantKinds?.get(d.shapeId) : undefined;
   const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
   const suffix = route ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain)) : "";
+  // Accessibility from the physical vehicle's fleet class, for any mode — getFleet resolves
+  // tram/metro/V-Line from the raw vehicle id. Resolve that id exactly as the click does: the
+  // row's own vehicleRef/number, else the live vehicle matched by trip (so a clickable arrival
+  // shows the same accessibility its info card would). Same source the info panel uses.
+  const fleetId =
+    d.vehicleRef ??
+    (d.vehicleNo != null ? String(d.vehicleNo) : null) ??
+    (d.tripId ? tripVehicleId?.get(d.tripId) : null) ??
+    null;
+  const accessible = !!fleetId && !!getFleet(d.routeType, fleetId)?.accessible;
   const select = () => onSelect(d);
   return (
     <li
@@ -47,6 +63,7 @@ function DepartureRow({
     >
       {route && <Icon route={route} suffix={suffix} />}
       <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
+      {accessible && <AccessibleIcon />}
       <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
     </li>
   );
@@ -60,6 +77,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   routeMap,
   variantKinds,
   mainShapeIds,
+  tripVehicleId,
   onSelectDeparture,
 }: {
   stopId: string;
@@ -69,6 +87,8 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   variantKinds: Map<string, VariantKind> | null | undefined;
   // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
+  // Live vehicle id per trip_id, so a row's accessibility matches the vehicle a click opens.
+  tripVehicleId: Map<string, string> | null | undefined;
   onSelectDeparture: (departure: StopDeparture) => void;
 }) {
   const { data, loading } = useStopDepartures(stopId);
@@ -83,6 +103,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
       routeMap={routeMap}
       variantKinds={variantKinds}
       mainShapeIds={mainShapeIds}
+      tripVehicleId={tripVehicleId}
       onSelect={onSelectDeparture}
     />
   );
@@ -114,7 +135,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
             </Section>
           )}
           {arrivals.length > 0 && (
-            <Section className="min-h-0 grow shrink-[9999] basis-auto">
+            <Section className="min-h-40 grow shrink-[9999] basis-auto">
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Arrivals
