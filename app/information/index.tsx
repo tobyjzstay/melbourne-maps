@@ -14,12 +14,12 @@ import {
   Shapes,
   ThermometerSnowflake,
   TrainFront,
-  Umbrella
+  Umbrella,
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Panel } from "../components/Panel";
-import { useIsOverflowing } from "../components/util";
+import { Marquee } from "../components/Marquee";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
@@ -40,8 +40,18 @@ import { useTimelineStops } from "./useTimelineStops";
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, vehicleMap, debugMode } =
-    React.useContext(MapContext);
+  const {
+    map,
+    routeMap,
+    stopMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    variantKinds,
+    mainShapeIds,
+    vehicleMap,
+    debugMode,
+  } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
 
@@ -223,8 +233,8 @@ export function Information({ selected }: { selected: Selected }) {
   const accessible = _accessible ?? easyAccess ?? stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
-  const headerTitle = trip_headsign || (_name ?? stop?.stop_name);
-  const headerSubtitle = route_long_name ?? cityDirection;
+  const title = trip_headsign || (_name ?? stop?.stop_name);
+  const subtitle = route_long_name ?? cityDirection;
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
   const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
@@ -241,15 +251,6 @@ export function Information({ selected }: { selected: Selected }) {
       lng: stop?.stop_lon ?? position?.longitude ?? 0,
     };
   }, [stop, position]);
-
-  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([vehicleId]);
-  // Its own overflow state (reset when the headsign changes) so the destination
-  // marquee-scrolls independently of the route long name below it.
-  const {
-    ref: headsignRef,
-    overflowing: headsignOverflowing,
-    animationKey: headsignKey,
-  } = useIsOverflowing<HTMLSpanElement>([headerTitle]);
 
   const focusPosition = React.useCallback(() => {
     if (!map || !latLng) return;
@@ -304,22 +305,12 @@ export function Information({ selected }: { selected: Selected }) {
         <div className="flex items-center gap-2">
           {route && <Icon route={route} size="lg" suffix={iconSuffix} />}
           <div className="min-w-0 flex-1">
-            <span
-              ref={headsignRef}
-              className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-md font-semibold"
-            >
-              <span key={headsignKey} className={`marquee${headsignOverflowing ? " animate-auto" : ""}`}>
-                {headerTitle}
-              </span>
-            </span>
-            <span
-              ref={ref}
-              className="relative block w-full overflow-hidden whitespace-nowrap text-ellipsis text-xs text-ptv-light-warm-grey"
-            >
-              <span key={animationKey} className={`marquee${overflowing ? " animate-auto" : ""}`}>
-                {headerSubtitle}
-              </span>
-            </span>
+            <Marquee auto className="block w-full text-md font-semibold">
+              {title}
+            </Marquee>
+            <Marquee auto className="block w-full text-xs text-ptv-light-warm-grey">
+              {subtitle}
+            </Marquee>
           </div>
           {(latLng || (trip && shapeGeom)) && (
             <button className="hover:bg-hover rounded p-1" title="Focus" onClick={latLng ? focusPosition : focusShape}>

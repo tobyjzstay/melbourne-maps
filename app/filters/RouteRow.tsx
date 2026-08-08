@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
-import { useIsOverflowing } from "../components/util";
+import { Marquee } from "../components/Marquee";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { getRouteCode, Icon } from "../route-icon";
 import { compareIconText, getName } from "./format";
@@ -35,9 +35,6 @@ export function RouteRow({
   onToggleExpanded,
   onSelectVariant,
 }: RouteRowProps) {
-  // Must be called here (not in a parent loop) so each row gets its own ref/state.
-  const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
-
   const { route_short_name, route_long_name } = route;
 
   const name = getName(route.route_type, route_long_name ?? route_short_name);
@@ -95,12 +92,7 @@ export function RouteRow({
           className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
         >
           <Icon route={route} showNightRoute />
-          <span
-            ref={ref}
-            className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip text-xs text-text"
-          >
-            <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
-          </span>
+          <Marquee className="w-0 flex-1 text-xs text-text">{name}</Marquee>
           {variants.length > 0 && (
             <div className="flex items-center gap-1">
               <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">

@@ -1,12 +1,11 @@
 import { Route } from "@/types/gtfs";
+import { Marquee } from "../components/Marquee";
 import { StatusDot } from "../components/StatusDot";
-import { useIsOverflowing } from "../components/util";
 import { Icon } from "../route-icon";
 import { getName } from "./format";
 import { RouteVariant } from "./types";
 
-// A variant sub-route button. Its own component so each gets its own
-// overflow ref (hooks can't run in a loop) and hover-triggered marquee label.
+// A variant sub-route button. The label scrolls (marquee) on hover of the row's `.group`.
 export function VariantButton({
   route,
   variant,
@@ -20,8 +19,6 @@ export function VariantButton({
   liveShapeIds: Set<string>;
   onSelect: () => void;
 }) {
-  const { ref, overflowing } = useIsOverflowing<HTMLSpanElement>();
-
   const { trip } = variant;
   const { trip_headsign } = trip;
   const { route_type } = route;
@@ -35,12 +32,7 @@ export function VariantButton({
       className="group flex w-full items-center gap-1 rounded px-2 py-1 text-left text-xs text-text hover:bg-hover"
     >
       <Icon route={route} size="sm" suffix={suffix} />
-      <span
-        ref={ref}
-        className="relative flex-1 w-0 overflow-hidden whitespace-nowrap text-ellipsis group-hover:text-clip"
-      >
-        <span className={`marquee${overflowing ? " animate" : ""}`}>{name}</span>
-      </span>
+      <Marquee className="w-0 flex-1">{name}</Marquee>
       <StatusDot shapeIds={variant.shapeIds} liveShapeIds={liveShapeIds} />
     </button>
   );

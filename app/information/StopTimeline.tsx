@@ -1,6 +1,7 @@
 import { WheelchairBoarding } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
+import { Marquee } from "../components/Marquee";
 import { COLORS } from "../constants";
 import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
@@ -36,7 +37,7 @@ function StopRow({
       // px-2 aligns with the padded header; the row fill spans full-width because the <ol> is
       // bled past the container p-2 (-mx-2 there). Fixed height keeps every row identical
       // regardless of a live row's extra time/icon content.
-      className="flex h-6 cursor-pointer items-stretch gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
+      className="group flex h-6 cursor-pointer items-stretch gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
@@ -59,13 +60,13 @@ function StopRow({
         <span className="w-1 flex-1" style={{ backgroundColor: last ? "transparent" : railBelow }} />
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          className={`min-w-0 flex-1 truncate text-xs ${
+        <Marquee
+          className={`min-w-0 flex-1 text-xs ${
             current ? "font-semibold text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
           }`}
         >
           {stop.name}
-        </span>
+        </Marquee>
         {/* Right-justified with the time, and only when accessible (absent = not accessible or
             unknown) — same treatment as the departures board's per-vehicle icon. */}
         {stop.wheelchairBoarding === WheelchairBoarding.Accessible && <AccessibleIcon />}

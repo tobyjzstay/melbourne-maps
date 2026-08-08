@@ -3,6 +3,7 @@ import { Route } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { getFleet } from "../lib/fleet";
 import { VariantKind, variantSuffix } from "../lib/variants";
@@ -50,7 +51,7 @@ function DepartureRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      className="group flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}
@@ -62,7 +63,7 @@ function DepartureRow({
       }}
     >
       {route && <Icon route={route} suffix={suffix} />}
-      <span className="min-w-0 flex-1 truncate text-xs text-zinc-200">{d.destination || d.routeNumber}</span>
+      <Marquee className="min-w-0 flex-1 text-xs text-zinc-200">{d.destination || d.routeNumber}</Marquee>
       {accessible && <AccessibleIcon />}
       <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
     </li>
