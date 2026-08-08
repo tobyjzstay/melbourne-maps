@@ -43,7 +43,7 @@ export function Information({ selected }: { selected: Selected }) {
   const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
-  const { stop, trip, vehicle } = selected;
+  const { stop, trip, vehicle, departure } = selected;
 
   const { stop_id: _stopId } = stop || {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip || {};
@@ -53,12 +53,14 @@ export function Information({ selected }: { selected: Selected }) {
 
   const stopId = _stopId;
   const tripId = _tripId || _vehicleTrip?.tripId;
-  const vehicleId = _vehicle?.id;
+  // A TramTracker departure with no live marker still carries the physical tram number,
+  // which drives the fleet lookup (class/accessibility/image/id) just like a live vehicle id.
+  const vehicleId = _vehicle?.id ?? (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
 
   const shapeId = _shapeId || (tripId ? tripShapeMap?.get(tripId) : undefined);
   const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
 
-  const routeId = trip?.route_id ?? vehicleMeta?.route_id ?? _vehicleTrip?.routeId;
+  const routeId = trip?.route_id ?? vehicleMeta?.route_id ?? _vehicleTrip?.routeId ?? departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
   const { route_color: _route_color, route_long_name, route_type } = route || {};
   const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
@@ -92,9 +94,13 @@ export function Information({ selected }: { selected: Selected }) {
         setSelected({ vehicle: v });
         return;
       }
-      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram) —
-      // nothing to open.
-      if (!d.tripId) return;
+      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram).
+      // Rather than do nothing, open a card built from the prediction itself — route,
+      // destination, and fleet info resolved from the physical tram number.
+      if (!d.tripId) {
+        if (d.vehicleNo != null) setSelected({ departure: d });
+        return;
+      }
       const selectedTrip: Trip = {
         trip_id: d.tripId,
         route_id: d.routeId as Trip["route_id"],
@@ -148,7 +154,10 @@ export function Information({ selected }: { selected: Selected }) {
   } = (vehicleId && getFleet(route_type, vehicleId)) || {};
   const label = _label || vehicle?.vehicle?.label || "";
   const labelName = name && label ? `${name} (${label})` : label;
-  const ids = _ids?.map((id) => id.id).join(", ") || vehicle?.vehicle?.id;
+  const ids =
+    _ids?.map((id) => id.id).join(", ") ||
+    vehicle?.vehicle?.id ||
+    (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
   const units = _ids?.map((id) => id.unit).join(", ");
 
   // Live run pattern (needs trip_id + service date). Resolved before the header so a
@@ -184,7 +193,10 @@ export function Information({ selected }: { selected: Selected }) {
   // Header: destination (headsign) + route name. Regional live trips carry no static
   // headsign, so fall back to the resolved PTV run's destination.
   const trip_headsign =
-    trip?.trip_headsign ?? vehicleMeta?.headsign ?? pattern?.destination?.replace(/\s+Railway Station$/i, "");
+    trip?.trip_headsign ??
+    vehicleMeta?.headsign ??
+    pattern?.destination?.replace(/\s+Railway Station$/i, "") ??
+    departure?.destination;
   const isStopOnly = !!stop && !trip && !vehicle;
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
@@ -201,6 +213,7 @@ export function Information({ selected }: { selected: Selected }) {
   const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
   const iconSuffix =
     tramTrackerSuffix ||
+    departure?.suffix ||
     (shapeId ? variantSuffix(selectedKind, route ? route.route_type : RouteType.Bus, mainShapeIds.has(shapeId)) : "");
 
   const latLng = React.useMemo(() => {

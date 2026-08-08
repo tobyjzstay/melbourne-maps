@@ -2,6 +2,7 @@
 "use client";
 
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
+import { StopDeparture } from "@/types/departures";
 import { Direction, Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
@@ -47,6 +48,10 @@ export type Selected = {
   stop?: Stop;
   trip?: Trip;
   vehicle?: transit_realtime.IVehiclePosition;
+  // A TramTracker departure-board row whose tram isn't on the map (no live vehicle,
+  // no GTFS trip). Selecting it shows what TramTracker gives us — route, destination,
+  // and fleet info from the physical tram number — instead of doing nothing.
+  departure?: StopDeparture;
 };
 
 export const SelectedContext = React.createContext<{
