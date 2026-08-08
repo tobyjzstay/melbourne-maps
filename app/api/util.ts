@@ -239,11 +239,12 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: number;
       trips: number;
       days: number;
+      isMain: boolean;
     }
   > = {};
   for (const row of db
     .prepare(
-      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days FROM shapes WHERE kind IS NOT NULL",
+      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main FROM shapes WHERE kind IS NOT NULL",
     )
     .iterate()) {
     const r = row as {
@@ -256,6 +257,7 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: number | null;
       pat_trips: number | null;
       pat_days: number | null;
+      is_main: number | null;
     };
     m[r.shape_id] = {
       route_id: r.route_id ?? "",
@@ -266,6 +268,7 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: r.pattern ?? -1,
       trips: r.pat_trips ?? 0,
       days: r.pat_days ?? 0,
+      isMain: !!r.is_main,
     };
   }
 

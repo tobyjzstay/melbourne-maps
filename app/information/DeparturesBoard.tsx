@@ -14,19 +14,21 @@ function DepartureRow({
   d,
   routeMap,
   variantKinds,
+  mainShapeIds,
   onSelect,
 }: {
   d: StopDeparture;
   routeMap: Map<string, Route> | null | undefined;
   variantKinds: Map<string, VariantKind> | null | undefined;
+  mainShapeIds: Set<string> | null | undefined;
   onSelect: (d: StopDeparture) => void;
 }) {
   const route = routeMap?.get(d.routeId);
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
-  const suffix = route
-    ? (d.suffix ?? variantSuffix(d.shapeId ? variantKinds?.get(d.shapeId) : undefined, route.route_type))
-    : "";
+  const depKind = d.shapeId ? variantKinds?.get(d.shapeId) : undefined;
+  const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
+  const suffix = route ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain)) : "";
   const select = () => onSelect(d);
   return (
     <li
@@ -57,6 +59,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   stopId,
   routeMap,
   variantKinds,
+  mainShapeIds,
   onSelectDeparture,
 }: {
   stopId: string;
@@ -64,6 +67,8 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   // shape_id → variant role, so each departure's icon shows its route variant
   // (e.g. tram "a"/"d" suffix) rather than the bare route.
   variantKinds: Map<string, VariantKind> | null | undefined;
+  // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
+  mainShapeIds: Set<string> | null | undefined;
   onSelectDeparture: (departure: StopDeparture) => void;
 }) {
   const { data, loading } = useStopDepartures(stopId);
@@ -77,6 +82,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
       d={d}
       routeMap={routeMap}
       variantKinds={variantKinds}
+      mainShapeIds={mainShapeIds}
       onSelect={onSelectDeparture}
     />
   );

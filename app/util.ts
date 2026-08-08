@@ -266,6 +266,9 @@ export type ShapeMeta = {
   // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
   trips: number;
   days: number;
+  // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
+  // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
+  isMain: boolean;
 };
 
 // Fetch stop-time rows for a single trip on demand.

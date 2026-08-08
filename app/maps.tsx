@@ -14,7 +14,7 @@ import { MODES } from "./lib/modes";
 import { RailCategory } from "./lib/rail";
 import { layoutLabels, LabelItem } from "./lib/label-layout";
 import { buildRouteCorridors, LABEL_ICON_PREFIX, LabelSpec, MAX_LABEL_SLOTS } from "./lib/route-labels";
-import { VariantKind } from "./lib/variants";
+import { computeMainShapeIds, VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
 import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
@@ -96,6 +96,9 @@ export const MapContext = React.createContext<{
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
+  // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
+  // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
+  mainShapeIds: Set<string>;
   // Modes whose whole network is drawn as a single-colour overlay.
   networkModes: Set<string>;
   setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -665,6 +668,10 @@ function Maps() {
     return kinds;
   }, [shapeMetaMap]);
 
+  // The route icon's "main" set — busiest pattern per (route, direction) + overrides. Shared by the
+  // filter and every single-shape icon so their suffixes always agree.
+  const mainShapeIds = React.useMemo(() => computeMainShapeIds(shapeMetaMap ?? new Map()), [shapeMetaMap]);
+
   // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
   const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());
   // Colour-resolved, visibility-filtered corridors — the input to the screen-space label layout,
@@ -1026,15 +1033,19 @@ function Maps() {
       return;
     }
 
-    // Cold shape (e.g. a route-line click on an unloaded, non-live shape) — fetch it.
+    // Cold shape (e.g. a variant/route-line click on an unloaded, non-live shape) — fetch it into
+    // liveShapeGeom, NOT shapesMap. shapesMap drives the routes source and the corridor-label memo,
+    // both of which would rebuild across every shape (a large lag spike) for a variant that
+    // routes-line doesn't even draw. The selected-route highlight reads vehicleShapesMap (shapesMap
+    // + liveShapeGeom), so the polyline still renders; the labels stay untouched.
     if (loadingShapeIdsRef.current.has(shapeId)) return;
     let cancelled = false;
     loadingShapeIdsRef.current.add(shapeId);
     getShapeById(shapeId).then((shapes) => {
       loadingShapeIdsRef.current.delete(shapeId);
       if (cancelled || !shapes) return;
-      setShapesMap((prev) => {
-        if (!prev || prev.has(shapeId)) return prev;
+      setLiveShapeGeom((prev) => {
+        if (prev.has(shapeId)) return prev;
         const next = new Map(prev);
         next.set(shapeId, shapes);
         return next;
@@ -1244,6 +1255,7 @@ function Maps() {
       setShowRouteLabels,
       liveShapeIds,
       variantKinds,
+      mainShapeIds,
       networkModes,
       setNetworkModes,
       nightMode,
@@ -1274,6 +1286,7 @@ function Maps() {
       showRouteLabels,
       liveShapeIds,
       variantKinds,
+      mainShapeIds,
       networkModes,
       nightMode,
       activeFeeds,

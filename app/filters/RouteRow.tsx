@@ -17,6 +17,7 @@ type RouteRowProps = {
   variants: RouteVariant[];
   liveShapeIds: Set<string>;
   variantKinds: Map<string, VariantKind>;
+  mainShapeIds: Set<string>;
   onToggle: () => void;
   onToggleExpanded: () => void;
   onSelectVariant: (variant: RouteVariant) => void;
@@ -29,6 +30,7 @@ export function RouteRow({
   variants,
   liveShapeIds,
   variantKinds,
+  mainShapeIds,
   onToggle,
   onToggleExpanded,
   onSelectVariant,
@@ -40,19 +42,23 @@ export function RouteRow({
 
   const name = getName(route.route_type, route_long_name ?? route_short_name);
 
-  const iconText = (v: RouteVariant) => {
-    const routeCode = getRouteCode(route);
-    const suffix = variantSuffix(v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined, route.route_type);
-    return routeCode + suffix;
-  };
+  // Suffix from the shared main set (busiest pattern per direction + overrides) — the same set every
+  // other route icon uses, so a variant's suffix here matches its vehicle/panel/departure icon. A
+  // variant is main if any of its shapes is in the set (they share a pattern).
+  const suffixOf = (v: RouteVariant) =>
+    variantSuffix(
+      v.trip.shape_id ? variantKinds.get(v.trip.shape_id) : undefined,
+      route.route_type,
+      v.shapeIds.some((id) => mainShapeIds.has(id)),
+    );
+
+  const iconText = (v: RouteVariant) => (getRouteCode(route) ?? "") + suffixOf(v);
 
   const byIcon = (a: RouteVariant, b: RouteVariant) => {
     const { trip_headsign: aHeadsign = "" } = a.trip;
     const { trip_headsign: bHeadsign = "" } = b.trip;
-    const aText = iconText(a);
-    const bText = iconText(b);
     return (
-      compareIconText(aText, bText) ||
+      compareIconText(iconText(a), iconText(b)) ||
       aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
       b.tripCount - a.tripCount
     );
@@ -125,10 +131,7 @@ export function RouteRow({
                       key={variant.trip.shape_id ?? i}
                       route={route}
                       variant={variant}
-                      suffix={variantSuffix(
-                        variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
-                        route.route_type,
-                      )}
+                      suffix={suffixOf(variant)}
                       liveShapeIds={liveShapeIds}
                       onSelect={() => onSelectVariant(variant)}
                     />

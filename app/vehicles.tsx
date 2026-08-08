@@ -120,7 +120,8 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, activeFeeds, nightMode, showVehicles, showVehicleUpdated } = React.useContext(MapContext);
+  const { networkModes, activeFeeds, nightMode, showVehicles, showVehicleUpdated, mainShapeIds } =
+    React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Recomputed on moveend so we only render markers inside the current viewport.
@@ -196,7 +197,8 @@ export const Vehicles = React.memo(function Vehicles({
           heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
           headingCache.current.set(vehicleId, { shapeId, lat, lon, bearing, heading });
         }
-        const suffix = variantSuffix(shapeId ? variantKinds.get(shapeId) : undefined, route.route_type);
+        const vehicleKind = shapeId ? variantKinds.get(shapeId) : undefined;
+        const suffix = variantSuffix(vehicleKind, route.route_type, !!shapeId && mainShapeIds.has(shapeId));
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked).
         if (!activeFeeds.has(routeFeed)) return null;

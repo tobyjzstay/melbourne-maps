@@ -40,7 +40,7 @@ import { useTimelineStops } from "./useTimelineStops";
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, vehicleMap, debugMode } =
+  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle } = selected;
@@ -198,9 +198,10 @@ export function Information({ selected }: { selected: Selected }) {
   const headerSubtitle = route_long_name ?? cityDirection;
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
+  const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
   const iconSuffix =
     tramTrackerSuffix ||
-    (shapeId ? variantSuffix(variantKinds.get(shapeId), route ? route.route_type : RouteType.Bus) : "");
+    (shapeId ? variantSuffix(selectedKind, route ? route.route_type : RouteType.Bus, mainShapeIds.has(shapeId)) : "");
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -446,6 +447,7 @@ export function Information({ selected }: { selected: Selected }) {
             stopId={stopId}
             routeMap={routeMap}
             variantKinds={variantKinds}
+            mainShapeIds={mainShapeIds}
             onSelectDeparture={onSelectDeparture}
           />
         )}
