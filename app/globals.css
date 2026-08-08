@@ -8,6 +8,10 @@
 }
 
 @theme {
+  --color-ptv-black: #000000;
+  --color-ptv-black-70: #6d6e71;
+  --color-ptv-black-20: #d1d3d4;
+  --color-ptv-black-10: #e6e7e8;
   --color-ptv-network-grey: #333434;
   --color-ptv-mid-grey: #707372;
   --color-ptv-light-warm-grey: #d7d2cb;
@@ -16,10 +20,13 @@
 
   --color-tram: #78be20;
   --color-metro-train: #0072ce;
-  --color-regional-train: #8f1a95;
+  --color-regional-train: #7f0d82;
   --color-bus: #ff8200;
   --color-regional-coach: #a57fb2;
   --color-ferry: #00a499;
+  --color-road: #046a38;
+  --color-cycling: #003da5;
+  --color-walking: #ffcd00;
 
   --color-interstate: #000000;
   --color-skybus: #ed1c24;
@@ -63,17 +70,14 @@
   --color-regional-coach-line: #a57fb2;
 
   --color-bus-route-1: #f47920;
-  --color-bus-route-2: #204394;
-  --color-bus-route-3: #0cae5d;
-  --color-bus-route-4: #d92b26;
-  --color-bus-route-5: #00b9f2;
-  --color-bus-route-6: #046737;
-  --color-bus-route-7: #f1b80e;
-  --color-bus-route-8: #8b5fa7;
-  --color-bus-route-9: #8a1e5b;
-  --color-bus-route-10: #979b9f;
-  --color-bus-route-11: #7ec2ba;
-  --color-bus-route-12: #333434;
+  --color-bus-route-2: #d0006f;
+  --color-bus-route-3: #d92b26;
+  --color-bus-route-4: #8b5fa7;
+  --color-bus-route-5: #8a1e5b;
+  --color-bus-route-6: #00b9f2;
+  --color-bus-route-7: #204394;
+  --color-bus-route-8: #9a9500;
+  --color-bus-route-9: #0cae5d;
 
   --color-tram-pattern-1: #286140;
   --color-tram-pattern-2: #4a773c;
@@ -114,14 +118,18 @@
   --color-night-network-gradient: #403a60;
 
   --color-city-circle: #85714d;
+  --color-city-circle-gold: #cba35c;
+  --color-city-circle-teal: #b5dfcf;
+  --color-city-circle-mint: #d9ecd3;
 
   --color-free-tram-zone: #84bd00;
   --color-free-tram-zone-dark: #64a70b;
 
   --color-safety-red: #cf202f;
   --color-safety-blue: #2c5097;
-  --color-safety-green: #036936;
-  --color-safety-yellow: #ffd100;
+  --color-safety-orange: #e35205;
+  --color-safety-green: #046a38;
+  --color-safety-yellow: #ffd200;
 
   --color-myki: #c2d840;
   --color-myki-teal: #00bfb3;
@@ -130,7 +138,7 @@
   --color-authorised-officer: #003c71;
 
   --color-map-pavement: #d4d4cd;
-  --color-map-text: #333434;
+  --color-map-text: #1c1c1c;
   --color-map-building: #b1bdbd;
   --color-map-no-access: #ebebe6;
   --color-map-road: #ffffff;

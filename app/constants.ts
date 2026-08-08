@@ -28,7 +28,7 @@ export const COLORS = {
   mode: {
     tram: "#78be20", // --color-tram
     train: "#0072ce", // --color-metro-train
-    regionalTrain: "#8f1a95", // --color-regional-train
+    regionalTrain: "#7f0d82", // --color-regional-train
     bus: "#ff8200", // --color-bus
     regionalBus: "#ff8200", // --color-bus
     coach: "#a57fb2", // --color-regional-coach
