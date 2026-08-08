@@ -122,6 +122,11 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 // strings) whose values are feeds but whose static type is string.
 const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
 
+// Routes drawn "hollow" — a coloured outline with a white core — matching the PTV map style for
+// the diesel/limited shuttles (Stony Point) and the special-event Flemington Racecourse line. A
+// thin white line (routes-line-hollow) is drawn over the normal coloured line for just these ids.
+const HOLLOW_ROUTE_IDS = new Set<string>(["aus:vic:vic-02-STY:", "aus:vic:vic-02-RCE:"]);
+
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
 // first (trams on top … through to interstate), matching the marker/stop order,
 // then by route within a mode. Using MODES here — rather than routeZOrder alone —
@@ -476,6 +481,24 @@ function Maps() {
           filter: ["==", ["get", "is_main"], true],
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
+      );
+      // White core for "hollow" lines (Stony Point, Flemington Racecourse), drawn over routes-line
+      // so the coloured line reads as an outline around it. Narrower than STROKE.route to leave a
+      // coloured edge either side. Filtered to the hollow route_ids (mirrors routes-line's
+      // visibility filter, set in the effect below).
+      m.addLayer(
+        {
+          id: "routes-line-hollow",
+          type: "line",
+          source: "routes",
+          layout: { "line-join": "round", "line-cap": "square" },
+          paint: {
+            "line-color": COLORS.white,
+            "line-width": STROKE.route - 2.5,
+          },
+          filter: ["all", ["==", ["get", "is_main"], true], ["in", ["get", "route_id"], ["literal", [...HOLLOW_ROUTE_IDS]]]],
+        },
+        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
       // Selected route highlight, drawn above regular lines. It has its own source
       // (not "routes") so it can draw *any* selected shape — including the variant
@@ -842,6 +865,13 @@ function Maps() {
       ...(nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : []),
     ] as unknown as FilterExpr;
     map.setFilter("routes-line", filter);
+    // The hollow white core follows the same visibility, further restricted to the hollow route_ids.
+    if (map.getLayer("routes-line-hollow")) {
+      map.setFilter("routes-line-hollow", [
+        ...(filter as unknown[]),
+        ["in", ["get", "route_id"], ["literal", [...HOLLOW_ROUTE_IDS]]],
+      ] as unknown as FilterExpr);
+    }
     // The combined labels are filtered at build time (hidden/night routes dropped from each label's
     // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
 
