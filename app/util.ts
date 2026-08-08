@@ -331,6 +331,15 @@ export async function getStopDepartures(
   return res.json();
 }
 
+// Merged departures across all platforms of a rail station. See /api/departures/station.
+export async function getStationDepartures(
+  stopIds: string[],
+): Promise<import("@/types/departures").StationDeparturesResponse | null> {
+  const res = await fetch(`/api/departures/station?stop_ids=${encodeURIComponent(stopIds.join(","))}`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
 // Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Bridges
 // the PTV Timetable run pattern's (Timetable) stop_ids onto the GTFS stops the
 // map renders. Purely an id-to-id bridge.

@@ -1,3 +1,4 @@
+import { Feed } from "@/types/feed";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP } from "./constants";
@@ -14,6 +15,10 @@ const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
 const LABEL = "stops-label";
 const SELECTED_LABEL = "stops-selected-label";
+const PLATFORM = "stops-platform";
+
+// Rail / regional-rail modes — the stops that show a platform number (GTFS platform_code).
+const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
@@ -154,6 +159,9 @@ export function Stops() {
             name: stop.stop_name ?? "",
             mode,
             rr: isRailReplacementStop(stop.stop_name),
+            // Platform number shown inside the circle for rail platforms (empty → no label). Only
+            // rail/regional modes carry it; the source feed leaves many regional platforms blank.
+            platform: RAIL_MODES.has(mode) ? (stop.platform_code ?? "") : "",
             sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
           },
           geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
@@ -185,6 +193,32 @@ export function Stops() {
         filter: HIDDEN,
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
+
+    // Platform number centred inside the circle (rail platforms only — empty `platform` renders
+    // nothing). Follows the same visibility filter as the circle; always shown (allow-overlap) so
+    // every platform in a cluster keeps its number.
+    map.addLayer(
+      {
+        id: PLATFORM,
+        type: "symbol",
+        source: SOURCE,
+        minzoom: MIN_ZOOM,
+        layout: {
+          "text-field": ["get", "platform"],
+          "text-font": [MAP.font],
+          "text-size": 9,
+          "text-allow-overlap": true,
+          "text-ignore-placement": true,
+        },
+        paint: {
+          "text-color": COLORS.map.text,
+          "text-halo-color": COLORS.white,
+          "text-halo-width": 1,
+        },
+        filter: HIDDEN,
+      },
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
     map.addLayer(
@@ -267,6 +301,7 @@ export function Stops() {
         map.off("mouseleave", CIRCLE, onLeave);
         map.off("click", CIRCLE, onClick);
         if (map.getLayer(SELECTED_LABEL)) map.removeLayer(SELECTED_LABEL);
+        if (map.getLayer(PLATFORM)) map.removeLayer(PLATFORM);
         if (map.getLayer(LABEL)) map.removeLayer(LABEL);
         if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
         if (map.getSource(SOURCE)) map.removeSource(SOURCE);
@@ -285,9 +320,11 @@ export function Stops() {
       const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
       map.setFilter(CIRCLE, filter);
       map.setFilter(LABEL, filter);
+      map.setFilter(PLATFORM, filter);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
       map.setLayerZoomRange(CIRCLE, 0, 24);
       map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
+      map.setLayerZoomRange(PLATFORM, MIN_ZOOM, 24);
     } else if (token) {
       // A selection is active but its stops haven't resolved yet — keep the
       // current filter rather than flashing every stop back on during the switch.
@@ -299,9 +336,11 @@ export function Stops() {
       const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...activeFeeds]]];
       map.setFilter(CIRCLE, modeFilter);
       map.setFilter(LABEL, HIDDEN);
+      map.setFilter(PLATFORM, modeFilter);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
       map.setLayerZoomRange(LABEL, 24, 24);
+      map.setLayerZoomRange(PLATFORM, MIN_ZOOM, 24);
     }
   }, [map, stopMap, renderIds, routeColor, activeFeeds, token]);
 

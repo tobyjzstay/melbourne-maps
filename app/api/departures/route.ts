@@ -232,17 +232,19 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
   return rows;
 }
 
-export async function GET(request: Request) {
-  const url = new URL(request.url);
-  const stopId = url.searchParams.get("stop_id");
-  if (!stopId) return json(JSON.stringify({ error: "stop_id is required" }), 400);
-
-  const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
-  const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
+// Build the next-departures board for a single stop (GTFS schedule + PTV estimates + TramTracker
+// merge), cached per stop for CACHE_MS. Exported so the station route can aggregate several stops
+// while reusing the per-stop cache and all the overlay logic.
+export async function buildStopDepartures(
+  stopId: string,
+  opts?: { windowMin?: number; limit?: number },
+): Promise<StopDeparturesResponse> {
+  const windowMin = opts?.windowMin ?? 120;
+  const limit = opts?.limit ?? 100;
 
   const cacheKey = `departures:${stopId}:${windowMin}:${limit}`;
   const cached = cache.get(cacheKey) as string | null;
-  if (cached) return json(cached);
+  if (cached) return JSON.parse(cached) as StopDeparturesResponse;
 
   try {
     const scheduled = getStopDepartures(stopId, { windowMin, limit });
@@ -264,14 +266,23 @@ export async function GET(request: Request) {
       source = "tramtracker";
     }
     const live = source !== "schedule";
-    const body = JSON.stringify({ stopId, live, source, departures: rows } satisfies StopDeparturesResponse);
-    cache.put(cacheKey, body, CACHE_MS);
-    return json(body);
+    const result = { stopId, live, source, departures: rows } satisfies StopDeparturesResponse;
+    cache.put(cacheKey, JSON.stringify(result), CACHE_MS);
+    return result;
   } catch (error) {
     console.error(getTimestamp(), "Failed to build departures for stop", stopId, error);
-    return json(
-      JSON.stringify({ stopId, live: false, source: "schedule", departures: [] } satisfies StopDeparturesResponse),
-      500,
-    );
+    return { stopId, live: false, source: "schedule", departures: [] } satisfies StopDeparturesResponse;
   }
+}
+
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const stopId = url.searchParams.get("stop_id");
+  if (!stopId) return json(JSON.stringify({ error: "stop_id is required" }), 400);
+
+  const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
+  const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
+
+  const result = await buildStopDepartures(stopId, { windowMin, limit });
+  return json(JSON.stringify(result));
 }

@@ -9,6 +9,9 @@ export type Stop = {
   stop_url?: Url;
   location_type?: LocationType;
   parent_station?: Stop["stop_id"];
+  // GTFS stops.txt platform_code — the platform identifier (e.g. "1", "9"). Populated for Metro
+  // rail platforms; blank for many regional platforms (e.g. Southern Cross) in the source feed.
+  platform_code?: Text;
   wheelchair_boarding?: WheelchairBoarding;
   level_id?: Level["level_id"];
   feed?: string;

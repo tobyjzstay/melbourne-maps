@@ -1,8 +1,9 @@
-import { StopDeparturesResponse } from "@/types/departures";
+import { StationDeparturesResponse, StopDeparturesResponse } from "@/types/departures";
 import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import {
+  getStationDepartures,
   getStopDepartures,
   getStopInfo,
   getTramTrackerRun,
@@ -100,6 +101,42 @@ export function useStopDepartures(stopId: string) {
       clearInterval(id);
     };
   }, [stopId]);
+
+  return { data, loading };
+}
+
+// Merged next-departures board across a rail station's platforms. Fetches all platform ids in one
+// request (single effect — avoids calling useStopDepartures in a loop) and polls every 20s. Keyed
+// on the joined ids so it refetches only when the station changes.
+export function useStationDepartures(stopIds: string[]) {
+  const key = stopIds.join(",");
+  const [data, setData] = React.useState<StationDeparturesResponse | null>(null);
+  const [loading, setLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    const load = async (initial: boolean) => {
+      if (initial) {
+        setData(null);
+        setLoading(true);
+      }
+      try {
+        const d = await getStationDepartures(key.split(","));
+        if (!cancelled) setData(d);
+      } catch {
+        if (!cancelled) setData(null);
+      } finally {
+        if (initial && !cancelled) setLoading(false);
+      }
+    };
+    queueMicrotask(() => load(true));
+    const id = setInterval(() => load(false), 20_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [key]);
 
   return { data, loading };
 }

@@ -52,3 +52,11 @@ export type StopDeparturesResponse = {
   source: DepartureSource;
   departures: StopDeparture[];
 };
+
+/** Merged next-departures board across all platforms of a rail station (see /api/departures/station). */
+export type StationDeparturesResponse = {
+  stopIds: string[];
+  live: boolean;
+  source: DepartureSource;
+  departures: StopDeparture[];
+};

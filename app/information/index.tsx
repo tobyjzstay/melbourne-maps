@@ -1,5 +1,4 @@
-import { StopDeparture } from "@/types/departures";
-import { Direction, RouteType, Trip, WheelchairBoarding } from "@/types/gtfs";
+import { Direction, RouteType, WheelchairBoarding } from "@/types/gtfs";
 import {
   Accessibility,
   Bug,
@@ -23,13 +22,14 @@ import { Marquee } from "../components/Marquee";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
-import { MapContext, Selected, SelectedContext } from "../maps";
+import { MapContext, Selected } from "../maps";
 import { Icon } from "../route-icon";
 import { shapeBounds } from "../util";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
 import { useRunPattern, useStopInfo, useTramTrackerRun, useTramTrackerStopNos, useTripStopDelays } from "./hooks";
+import { useSelectDeparture } from "./useSelectDeparture";
 import { LastUpdated } from "./LastUpdated";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
@@ -49,10 +49,8 @@ export function Information({ selected }: { selected: Selected }) {
     tripShapeMap,
     variantKinds,
     mainShapeIds,
-    vehicleMap,
     debugMode,
   } = React.useContext(MapContext);
-  const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_id: _stopId } = stop || {};
@@ -76,66 +74,9 @@ export function Information({ selected }: { selected: Selected }) {
   const { route_color: _route_color, route_long_name, route_type } = route || {};
   const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
 
-  // Live vehicles indexed by the trip they're running, so a departures-board row
-  // can jump to the vehicle serving that trip (like clicking a stop on a run).
-  const vehicleByTrip = React.useMemo(() => {
-    const m = new Map<string, NonNullable<Selected["vehicle"]>>();
-    vehicleMap?.forEach((v) => {
-      const tid = v.trip?.tripId;
-      if (tid) m.set(tid, v);
-    });
-    return m;
-  }, [vehicleMap]);
-
-  // trip_id → live vehicle id, so a departures/arrivals row can derive its vehicle's
-  // accessibility from the same vehicle a click would open (arrivals often match only by trip).
-  const tripVehicleId = React.useMemo(() => {
-    const m = new Map<string, string>();
-    vehicleByTrip.forEach((v, tid) => {
-      if (v.vehicle?.id) m.set(tid, v.vehicle.id);
-    });
-    return m;
-  }, [vehicleByTrip]);
-
-  // Click a departure: if a live vehicle is running it, jump to that vehicle;
-  // otherwise select the trip so its stopping pattern (static schedule) shows.
-  const onSelectDeparture = React.useCallback(
-    (d: StopDeparture) => {
-      // Rows carry the physical vehicle id (vehicleMap is keyed by GTFS-RT vehicle id) —
-      // jump straight to that live vehicle when it's on the map. vehicleRef works for any
-      // mode (tram number or train car-set id); fall back to the numeric tram number.
-      const vehicleKey = d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
-      if (vehicleKey) {
-        const byNo = vehicleMap?.get(vehicleKey);
-        if (byNo) {
-          setSelected({ vehicle: byNo });
-          return;
-        }
-      }
-      const v = vehicleByTrip.get(d.tripId);
-      if (v) {
-        setSelected({ vehicle: v });
-        return;
-      }
-      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram).
-      // Rather than do nothing, open a card built from the prediction itself — route,
-      // destination, and fleet info resolved from the physical vehicle id.
-      if (!d.tripId) {
-        if (vehicleKey) setSelected({ departure: d });
-        return;
-      }
-      const selectedTrip: Trip = {
-        trip_id: d.tripId,
-        route_id: d.routeId as Trip["route_id"],
-        shape_id: tripShapeMap?.get(d.tripId),
-        trip_headsign: d.destination,
-        direction_id: (d.directionId ?? undefined) as Direction | undefined,
-        service_id: "",
-      };
-      setSelected({ trip: selectedTrip });
-    },
-    [vehicleByTrip, vehicleMap, setSelected, tripShapeMap],
-  );
+  // Departures-board selection (jump to the live vehicle / trip / prediction) + the trip→vehicle map
+  // for per-row accessibility. Shared with the station-cluster panel — see useSelectDeparture.
+  const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
 
   // route_id → a representative static trip (the most-served "main" pattern). V/Line
   // (regional) live trip_ids reference a service period absent from the static feed,
@@ -292,6 +233,8 @@ export function Information({ selected }: { selected: Selected }) {
   });
   const timelineLoading = patternLoading || gtfsLoading;
 
+  // A station-cluster selection is rendered by StationInformation instead (merged departures board).
+  if (selected.station) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 
   return (

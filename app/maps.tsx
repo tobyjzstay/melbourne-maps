@@ -9,7 +9,9 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
+import { RailClusters } from "./clusters";
 import { Information } from "./information";
+import { StationInformation } from "./information/StationInformation";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
@@ -52,6 +54,9 @@ export type Selected = {
   // no GTFS trip). Selecting it shows what TramTracker gives us — route, destination,
   // and fleet info from the physical tram number — instead of doing nothing.
   departure?: StopDeparture;
+  // A rail-station cluster (all platforms of one parent_station) selected by clicking the shaded
+  // cluster hull — shows a merged departures board across every platform. See app/clusters.tsx.
+  station?: { id: string; name: string; stopIds: string[]; stops: Stop[] };
 };
 
 export const SelectedContext = React.createContext<{
@@ -1508,7 +1513,9 @@ function Maps() {
   React.useEffect(() => {
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
-      const layers = ["routes-line", "stops-circle"].filter((id) => map.getLayer(id));
+      // rail-clusters-fill included so clicking a station hull isn't treated as an empty-map click
+      // (its own handler selects the station); otherwise this would immediately deselect it.
+      const layers = ["routes-line", "stops-circle", "rail-clusters-fill"].filter((id) => map.getLayer(id));
       const features = map.queryRenderedFeatures(e.point, { layers });
       if (features.length === 0) setSelected({});
     };
@@ -1718,7 +1725,9 @@ function Maps() {
           <TrackLayout />
           <Navigation />
           <Information selected={selected} />
+          {selected.station && <StationInformation station={selected.station} />}
           <Stops />
+          <RailClusters />
           <MarkersMapContext.Provider value={markersMapRef}>
             <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
             <Vehicles

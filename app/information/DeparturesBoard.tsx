@@ -9,11 +9,11 @@ import { getFleet } from "../lib/fleet";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { Icon } from "../route-icon";
 import { AccessibleIcon } from "./AccessibleIcon";
-import { useStopDepartures } from "./hooks";
+import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
 
-function DepartureRow({
+export function DepartureRow({
   d,
   routeMap,
   variantKinds,
@@ -70,30 +70,29 @@ function DepartureRow({
   );
 }
 
-// TramTracker-style board for a bare stop selection, split in two: Departures (services you can
-// board here) and Arrivals (services terminating here — drop-off only, so absent at through
-// stops). Each heading stays fixed while its rows scroll.
-export const DeparturesBoard = React.memo(function DeparturesBoard({
-  stopId,
-  routeMap,
-  variantKinds,
-  mainShapeIds,
-  tripVehicleId,
-  onSelectDeparture,
-}: {
-  stopId: string;
+// Shared board presentation for both a single stop and a whole station: split into Departures
+// (boardable here) and Arrivals (drop-off-only, terminating here). Each heading stays fixed while
+// its rows scroll. Fed pre-fetched rows so the same view serves a stop or a merged station board.
+type ViewProps = {
   routeMap: Map<string, Route> | null | undefined;
-  // shape_id → variant role, so each departure's icon shows its route variant
-  // (e.g. tram "a"/"d" suffix) rather than the bare route.
+  // shape_id → variant role, so each departure's icon shows its route variant (e.g. tram "a"/"d").
   variantKinds: Map<string, VariantKind> | null | undefined;
   // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
   // Live vehicle id per trip_id, so a row's accessibility matches the vehicle a click opens.
   tripVehicleId: Map<string, string> | null | undefined;
   onSelectDeparture: (departure: StopDeparture) => void;
-}) {
-  const { data, loading } = useStopDepartures(stopId);
-  const rows = data?.departures ?? [];
+};
+
+function DeparturesView({
+  rows,
+  loading,
+  routeMap,
+  variantKinds,
+  mainShapeIds,
+  tripVehicleId,
+  onSelectDeparture,
+}: ViewProps & { rows: StopDeparture[]; loading: boolean }) {
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
@@ -150,4 +149,19 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
       )}
     </div>
   );
+}
+
+// Departures board for a bare stop selection.
+export const DeparturesBoard = React.memo(function DeparturesBoard({ stopId, ...view }: ViewProps & { stopId: string }) {
+  const { data, loading } = useStopDepartures(stopId);
+  return <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />;
+});
+
+// Merged departures board across all platforms of a rail station (cluster selection).
+export const StationDeparturesBoard = React.memo(function StationDeparturesBoard({
+  stopIds,
+  ...view
+}: ViewProps & { stopIds: string[] }) {
+  const { data, loading } = useStationDepartures(stopIds);
+  return <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />;
 });

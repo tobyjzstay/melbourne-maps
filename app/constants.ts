@@ -18,12 +18,9 @@ export const MAP = {
   glyphsUrl: "/fonts/glyphs/{fontstack}/{range}.pbf",
   stroke: {
     selected: 2.5 * STROKE.route,
-    // Stop / station circle (Master Style Guide 4.0, p.167): a hollow circle — white fill of
-    // diameter x (= the route line stroke) with a ring of 1/3 x. Shared by the map stop circles
-    // (mode/route coloured) and the info-panel stop timeline dots.
     stop: {
-      fill: STROKE.route * 2, // white fill diameter = x
-      ring: STROKE.route / 3 * 2, // ring stroke = 1/3 x
+      fill: STROKE.route * 2,
+      ring: (STROKE.route / 3) * 2,
     },
     routeIdentifier: 2 * STROKE.route,
     double: {
@@ -69,6 +66,14 @@ export const MAP = {
     vehicle: 15,
     arrow: 15,
     label: 11,
+  },
+  // Rail-station cluster hull (see app/clusters.tsx): a shaded blob with a dashed outline drawn
+  // around a station's platforms, shown from MAP.zoom.stop in. Colour is COLORS.mode.train.
+  cluster: {
+    bufferMeters: 40, // hull padding beyond the outermost platform
+    fillOpacity: 0.15,
+    lineWidth: 1.5,
+    dash: [2, 1.5] as [number, number],
   },
 } as const;
 
