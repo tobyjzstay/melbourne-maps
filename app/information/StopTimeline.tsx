@@ -2,7 +2,7 @@ import { WheelchairBoarding } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { Marquee } from "../components/Marquee";
-import { COLORS } from "../constants";
+import { COLORS, MAP, STROKE } from "../constants";
 import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
@@ -32,6 +32,10 @@ function StopRow({
   const railAbove = passed || current ? PASSED_STOP_COLOR : color;
   const railBelow = passed ? PASSED_STOP_COLOR : color;
 
+  // Hollow stop circle (PTV MSG p.167): white fill of diameter x with a 1/3 x ring; the connecting
+  // rail above/below uses the route line stroke (STROKE.route). Column is the widest of the two.
+  const dotSize = MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring;
+
   return (
     <li
       // px-2 aligns with the padded header; the row fill spans full-width because the <ol> is
@@ -50,14 +54,33 @@ function StopRow({
       tabIndex={0}
     >
       {/* Dot rail: two flex-1 segments fill above/below a vertically-centred dot, so the line
-          runs continuously through the dots and stays centred at any row height. */}
-      <div className="flex w-3 flex-none flex-col items-center">
-        <span className="w-1 flex-1" style={{ backgroundColor: first ? "transparent" : railAbove }} />
+          runs continuously through the dots and stays centred at any row height. The connecting
+          rail matches the route line stroke (STROKE.route); the column is as wide as the dot. */}
+      <div className="flex flex-none flex-col items-center" style={{ width: dotSize }}>
         <span
-          className="size-3 shrink-0 rounded-full border-2"
-          style={{ borderColor: railBelow, backgroundColor: COLORS.white }}
+          className="flex-1"
+          style={{ width: STROKE.route, backgroundColor: first ? "transparent" : railAbove }}
         />
-        <span className="w-1 flex-1" style={{ backgroundColor: last ? "transparent" : railBelow }} />
+        {/* border-box means the border sits inside, so size = fill + 2·ring. Negative margins let
+            the rails run a ring's-width behind the circle (drawn on top via z-index) so the straight
+            rail meets the round dot with no notch/gap; the dot's opaque circle still covers the overlap. */}
+        <span
+          className="relative shrink-0 rounded-full"
+          style={{
+            width: dotSize,
+            height: dotSize,
+            marginTop: -MAP.stroke.stop.ring,
+            marginBottom: -MAP.stroke.stop.ring,
+            borderWidth: MAP.stroke.stop.ring,
+            borderStyle: "solid",
+            borderColor: railBelow,
+            backgroundColor: COLORS.white,
+          }}
+        />
+        <span
+          className="flex-1"
+          style={{ width: STROKE.route, backgroundColor: last ? "transparent" : railBelow }}
+        />
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Marquee

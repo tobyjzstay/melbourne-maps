@@ -18,7 +18,13 @@ export const MAP = {
   glyphsUrl: "/fonts/glyphs/{fontstack}/{range}.pbf",
   stroke: {
     selected: 2.5 * STROKE.route,
-    stop: (2 / 3) * STROKE.route,
+    // Stop / station circle (Master Style Guide 4.0, p.167): a hollow circle — white fill of
+    // diameter x (= the route line stroke) with a ring of 1/3 x. Shared by the map stop circles
+    // (mode/route coloured) and the info-panel stop timeline dots.
+    stop: {
+      fill: STROKE.route * 2, // white fill diameter = x
+      ring: STROKE.route / 3 * 2, // ring stroke = 1/3 x
+    },
     routeIdentifier: 2 * STROKE.route,
     double: {
       colourLine: STROKE.route / 3,

@@ -173,9 +173,13 @@ export function Stops() {
         source: SOURCE,
         minzoom: MIN_ZOOM,
         layout: { "circle-sort-key": ["get", "sortKey"] },
+        // Hollow stop circle (PTV MSG p.167): white fill of diameter x (circle-radius = x/2) with a
+        // 1/3 x ring. The ring colour is the mode colour in browse mode, the route colour when a
+        // route is selected (set in the effect below).
         paint: {
           "circle-color": COLORS.white,
-          "circle-stroke-width": 2,
+          "circle-radius": MAP.stroke.stop.fill / 2,
+          "circle-stroke-width": MAP.stroke.stop.ring,
           "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
