@@ -1,7 +1,20 @@
-import { Bug, CalendarArrowUp, Car, IdCard, ListCollapse, Moon, Shapes, Signpost, Tag, TrainTrack } from "lucide-react";
+import {
+  Bug,
+  CalendarArrowUp,
+  Car,
+  IdCard,
+  ListCollapse,
+  Milestone,
+  Moon,
+  Shapes,
+  Signpost,
+  Tag,
+  TrainTrack,
+} from "lucide-react";
 import React from "react";
+import { MAP } from "../constants";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
-import { MapContext } from "../maps";
+import { MapContext, SelectedContext } from "../maps";
 
 // The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
 // rail-network selector and "collapse all". Reads its toggles straight from
@@ -27,7 +40,19 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     setNightMode,
     showRouteLabels,
     setShowRouteLabels,
+    showArrows,
+    setShowArrows,
+    zoom,
   } = React.useContext(MapContext);
+  const { selected } = React.useContext(SelectedContext);
+
+  // Labels and arrows only render from their minzoom in — disable their toggles below it (like the
+  // vehicle sub-toggles are disabled when vehicles are off), since flipping them has no visible effect.
+  const labelsVisible = zoom >= MAP.zoom.label;
+  // The coloured arrows on every route appear from MAP.zoom.arrow, but the white arrow on the
+  // selected route is drawn at any zoom — so the toggle is also live whenever a route is selected.
+  const routeSelected = Boolean(selected.trip || selected.vehicle);
+  const arrowsVisible = zoom >= MAP.zoom.arrow || routeSelected;
 
   return (
     <div className="flex flex-col border-b border-white/10 px-4 py-3 gap-2">
@@ -104,11 +129,22 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
         <button
           type="button"
           onClick={() => setShowRouteLabels((v) => !v)}
+          disabled={!labelsVisible}
           aria-pressed={showRouteLabels}
-          title="Labels"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover ${showRouteLabels ? "" : "opacity-50"}`}
+          title={labelsVisible ? "Labels" : "Labels (zoom in to show)"}
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showRouteLabels ? "" : "opacity-50"}`}
         >
           <Signpost className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowArrows((v) => !v)}
+          disabled={!arrowsVisible}
+          aria-pressed={showArrows}
+          title={arrowsVisible ? "Direction arrows" : "Direction arrows (zoom in to show)"}
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showArrows ? "" : "opacity-50"}`}
+        >
+          <Milestone className="size-4" />
         </button>
         <button
           type="button"

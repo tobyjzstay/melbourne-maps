@@ -3,7 +3,7 @@ export type LineColor = (typeof COLORS)["line"][keyof (typeof COLORS)["line"]];
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
 export const STROKE = {
-  road: 2,
+  road: 1.5,
   route: 5,
   track: {
     tram: 5,
@@ -14,13 +14,10 @@ export const STROKE = {
 
 export const MAP = {
   center: { lat: -37.8136, lng: 144.9631 },
-  zoom: {
-    default: 14,
-    stop: 15,
-    vehicle: 15,
-  },
+  font: "NetworkSans",
+  glyphsUrl: "/fonts/glyphs/{fontstack}/{range}.pbf",
   stroke: {
-    selected: 2 * STROKE.route,
+    selected: 2.5 * STROKE.route,
     stop: (2 / 3) * STROKE.route,
     routeIdentifier: 2 * STROKE.route,
     double: {
@@ -49,6 +46,23 @@ export const MAP = {
       },
     },
     stream: 2 * STROKE.road,
+    arrow: {
+      height: STROKE.route,
+      width: 1.5 * STROKE.route,
+    },
+  },
+  text: {
+    state: 16 * STROKE.road,
+    suburb: 12 * STROKE.road,
+    poi: 8 * STROKE.road,
+    street: 7.5 * STROKE.road,
+  },
+  zoom: {
+    default: 14,
+    stop: 15,
+    vehicle: 15,
+    arrow: 15,
+    label: 11,
   },
 } as const;
 
@@ -64,6 +78,16 @@ export const FIT_PADDING = {
   left: 12 + 320 + 16,
   right: 12 + 320 + 16,
 } as const;
+
+// Blend a hex colour toward white by a print-style tint fraction (1 = full colour, 0 = white). PTV
+// map typography (Master Style Guide p.174) sets State text at a 75% tint and street names at a 40%
+// tint of Network Grey — the tinted greys computed below.
+function tint(hex: string, fraction: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const channel = (shift: number) => Math.round(255 + (((n >> shift) & 0xff) - 255) * fraction);
+  const to2 = (v: number) => v.toString(16).padStart(2, "0");
+  return `#${to2(channel(16))}${to2(channel(8))}${to2(channel(0))}`;
+}
 
 export const COLORS = {
   mode: {
@@ -94,6 +118,8 @@ export const COLORS = {
   map: {
     pavement: "#d4d4cd", // --color-map-pavement
     text: "#333434", // --color-map-text
+    textState: tint("#333434", 0.75),
+    textStreet: tint("#333434", 0.4),
     building: "#b1bdbd", // --color-map-building
     noAccess: "#ebebe6", // --color-map-no-access
     road: "#ffffff", // --color-map-road
@@ -108,20 +134,10 @@ export const COLORS = {
   white: "#ffffff", // --color-ptv-white
   ptvMidGrey: "#707372", // --color-ptv-mid-grey
   unknownRoute: "#d92b26", // --color-ptv-red
-  night: "#041c2c", // --color-night-network (single colour for the Night Network view)
+  night: "#041c2c", // --color-night-network
   navRoute: "#22d3ee",
   pinStart: "#22c55e",
   pinEnd: "#ef4444",
   stale: "#d7d2cb", // --color-ptv-light-warm-grey
   staleText: "#000000", // --color-black
 } as const;
-
-/**
- * Map label font. NetworkSans SDF glyphs are pre-generated into
- * public/fonts/glyphs/<fontstack>/<range>.pbf (see scripts/build-glyphs.mjs); the
- * font stack name must match that directory. MAP_GLYPHS_URL points MapLibre at them.
- */
-export const MAP_FONT = ["NetworkSans"];
-export const MAP_GLYPHS_URL = "/fonts/glyphs/{fontstack}/{range}.pbf";
-
-/** Polyline stroke widths (px) + opacities. */

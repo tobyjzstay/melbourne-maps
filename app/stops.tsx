@@ -1,6 +1,6 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP_FONT } from "./constants";
+import { COLORS, MAP } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { MapContext, SelectedContext } from "./maps";
@@ -191,7 +191,7 @@ export function Stops() {
         minzoom: LABEL_ZOOM,
         layout: {
           "text-field": ["get", "name"],
-          "text-font": MAP_FONT,
+          "text-font": [MAP.font],
           "text-size": 11,
           "text-anchor": "top",
           "text-offset": [0, 0.5],
@@ -217,7 +217,7 @@ export function Stops() {
         minzoom: MIN_ZOOM,
         layout: {
           "text-field": ["get", "name"],
-          "text-font": MAP_FONT,
+          "text-font": [MAP.font],
           "text-size": 11,
           "text-anchor": "top",
           "text-offset": [0, 0.5],

@@ -7,7 +7,7 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, FIT_PADDING, MAP, MAP_FONT, MAP_GLYPHS_URL, STROKE, VEHICLES } from "./constants";
+import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
@@ -98,6 +98,12 @@ export const MapContext = React.createContext<{
   // Combined route-code labels along the polylines.
   showRouteLabels: boolean;
   setShowRouteLabels: React.Dispatch<React.SetStateAction<boolean>>;
+  // One-way direction arrows along the route lines (PTV MSG p.175).
+  showArrows: boolean;
+  setShowArrows: React.Dispatch<React.SetStateAction<boolean>>;
+  // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
+  // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
+  zoom: number;
   liveShapeIds: Set<string>;
   // shape_id → variant role (main/depot/other), for suffixing route icons
   variantKinds: Map<string, VariantKind>;
@@ -330,18 +336,29 @@ const PTV_STYLE_OVERRIDES: [string, string, keyof typeof COLORS.map][] = [
 // We replace the colors outright, so reset opacity to 1.
 const OPACITY_RESETS = ["park", "landcover_grass", "landcover_wood"];
 
-// Place / road / POI labels recoloured to the palette text colour with a white
-// halo (Liberty ships black/#666 labels tuned for its warm base).
-const TEXT_LABEL_LAYERS = [
-  "label_city",
-  "label_city_capital",
-  "label_town",
-  "label_village",
-  "label_other",
-  "label_state",
-  "highway-name-major",
-  "highway-name-minor",
-  "highway-name-path",
+// Place / road labels, mapped to the PTV geographic typography (Master Style Guide p.174): each
+// Liberty label layer → its PTV category, giving the text size (a multiple of the universal measure
+// Y, via MAP.text), colour, and case. All text is Network Grey with no halo (Liberty ships
+// black/#666 haloed labels tuned for its warm base), except State (75% tint) and street names (40% tint).
+// State is uppercase; suburbs/streets keep the source's Sentence case. Liberty has no "suburb"
+// place class — suburbs fall under label_other (everything not city/town/village/state/country) —
+// so every city/town/village/other place label takes the Suburb style. POIs are hidden (see
+// HIDDEN_LAYERS), so p.174's Places-of-interest style isn't applied.
+const TEXT_LABELS: {
+  id: string;
+  size: number;
+  color: string;
+  transform: "uppercase" | "none";
+}[] = [
+  { id: "label_state", size: MAP.text.state, color: COLORS.map.textState, transform: "uppercase" },
+  { id: "label_city_capital", size: MAP.text.suburb, color: COLORS.map.text, transform: "none" },
+  { id: "label_city", size: MAP.text.suburb, color: COLORS.map.text, transform: "none" },
+  { id: "label_town", size: MAP.text.suburb, color: COLORS.map.text, transform: "none" },
+  { id: "label_village", size: MAP.text.suburb, color: COLORS.map.text, transform: "none" },
+  { id: "label_other", size: MAP.text.suburb, color: COLORS.map.text, transform: "none" },
+  { id: "highway-name-major", size: MAP.text.street, color: COLORS.map.textStreet, transform: "none" },
+  { id: "highway-name-minor", size: MAP.text.street, color: COLORS.map.textStreet, transform: "none" },
+  { id: "highway-name-path", size: MAP.text.street, color: COLORS.map.textStreet, transform: "none" },
 ];
 
 // Layers hidden outright: all POIs (shops, amenities, transit, parking, airports —
@@ -436,6 +453,125 @@ function makeSwampPattern(): { width: number; height: number; data: Uint8Array }
   return { width: size, height: size, data };
 }
 
+// Signed distance from point p to the segment a→b (used to build the arrow SDF below).
+function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const l2 = dx * dx + dy * dy;
+  let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// One-way route-line direction arrow (PTV MSG p.175). A right-pointing (+x) triangle: full-height
+// base at the left, tip at the right-centre. MapLibre's line placement rotates it so +x runs along
+// the line's travel direction, so the tip points the way the route travels. Rasterised @pixelRatio 2
+// at the base (MAP.stroke.arrow) size — icon-size 1 draws it at that size (inner arrow), icon-size
+// scale grows it for the outer arrow. Emitted as an SDF (distance in the alpha channel, edge at
+// 0.5) so the arrow layers can tint it per-route via icon-color; RGB is ignored by SDF rendering.
+const ARROW_IMAGE_ID = "route-arrow";
+// Internal supersample: device px per base px. Cancelled by a matching pixelRatio in addImage, so
+// the SDF gets enough source resolution for a usable distance gradient (at the raw base size it is
+// too shallow and MapLibre renders only a faint core) WITHOUT changing the image's logical size —
+// which stays the base arrow, keeping icon-size a plain multiplier of it.
+const ARROW_SS = 8;
+function makeArrowImage(): { width: number; height: number; data: Uint8Array } {
+  const w = Math.max(1, Math.round(MAP.stroke.arrow.width * ARROW_SS));
+  const h = Math.max(1, Math.round(MAP.stroke.arrow.height * ARROW_SS));
+  const radius = ARROW_SS / 2; // SDF spread (device px) — narrow relative to the supersampled image, so edges stay crisp
+  // Triangle vertices: base corners at the left, tip at the right-centre.
+  const ax = 0;
+  const ay = 0;
+  const bx = 0;
+  const by = h;
+  const cx = w;
+  const cy = h / 2;
+  const sign = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number) =>
+    (x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2);
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5;
+      const py = y + 0.5;
+      // Unsigned distance to the triangle boundary, signed negative when inside (all edge
+      // cross-products share a sign for a point inside a triangle).
+      const dist = Math.min(
+        segmentDistance(px, py, ax, ay, bx, by),
+        segmentDistance(px, py, bx, by, cx, cy),
+        segmentDistance(px, py, cx, cy, ax, ay),
+      );
+      const d1 = sign(px, py, ax, ay, bx, by);
+      const d2 = sign(px, py, bx, by, cx, cy);
+      const d3 = sign(px, py, cx, cy, ax, ay);
+      const inside = !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+      const signed = inside ? -dist : dist;
+      // MapLibre SDF encoding: edge (signed 0) → 0.5; inside → >0.5. Store in alpha.
+      const a = Math.max(0, Math.min(255, Math.round(255 * (0.5 - signed / (2 * radius)))));
+      const i = (y * w + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = a;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+// One-way direction-arrow variants (PTV MSG p.175), keyed by name. The shared SDF's logical size is
+// the base arrow (height = STROKE.route, width = 1.5×), so `size` (icon-size) is a plain multiplier
+// of it. Both use the selected-scale multiplier (selected/route = 2), so both render at the selected
+// polyline height (2 × route):
+//  • inner — white arrow, on the selected route at all zooms.
+//  • outer — route-coloured arrow, on any polyline from MAP.zoom.arrow in.
+const ARROW_VARIANTS = {
+  outer: {
+    minzoom: MAP.zoom.arrow,
+    maxzoom: undefined,
+    size: MAP.stroke.selected / STROKE.route,
+    color: ["get", "color"] as maplibregl.DataDrivenPropertyValueSpecification<string>,
+  },
+  inner: {
+    minzoom: undefined,
+    maxzoom: undefined,
+    size: MAP.stroke.selected / STROKE.route - 0.5,
+    color: COLORS.white as maplibregl.DataDrivenPropertyValueSpecification<string>,
+  },
+} as const;
+
+// Adds direction-arrow layers for a route source, in the polyline z-tier via `before` so they
+// respect the ZIndexLayer order (below stops/labels). Line placement + the feature's travel-order
+// coordinates point each arrow the way the route runs. `sortByKey` orders arrows by the same sortKey
+// as the lines (higher on top) so, where routes share a corridor, the top route's arrow wins —
+// matching the visible line colour instead of an arbitrary overlapping route's.
+function addRouteArrows(
+  m: maplibregl.Map,
+  source: string,
+  before: string | undefined,
+  opts: { variants: ReadonlyArray<keyof typeof ARROW_VARIANTS>; filter?: FilterExpr; sortByKey?: boolean },
+) {
+  for (const name of opts.variants) {
+    const v = ARROW_VARIANTS[name];
+    const layout: NonNullable<maplibregl.SymbolLayerSpecification["layout"]> = {
+      "symbol-placement": "line",
+      "icon-image": ARROW_IMAGE_ID,
+      "icon-rotation-alignment": "map",
+      "icon-allow-overlap": true,
+      "icon-ignore-placement": true,
+      "icon-size": v.size,
+    };
+    if (opts.sortByKey) layout["symbol-sort-key"] = ["get", "sortKey"];
+    const layer: maplibregl.SymbolLayerSpecification = {
+      id: `${source}-arrow-${name}`,
+      type: "symbol",
+      source,
+      minzoom: v.minzoom,
+      layout,
+      paint: { "icon-color": v.color },
+    };
+    if (v.maxzoom !== undefined) layer.maxzoom = v.maxzoom;
+    if (opts.filter) layer.filter = opts.filter;
+    m.addLayer(layer, before);
+  }
+}
+
 function applyPTVBaseStyle(m: maplibregl.Map) {
   for (const { id, filter } of INJECTED_LANDUSE_LAYERS) {
     if (!m.getLayer(id)) {
@@ -457,20 +593,27 @@ function applyPTVBaseStyle(m: maplibregl.Map) {
     if (layerIds.has(id)) m.setPaintProperty(id, "line-width", MAP.stroke.stream);
   }
   applyRoadStyle(m);
-  for (const id of TEXT_LABEL_LAYERS) {
+  for (const { id, size, color, transform } of TEXT_LABELS) {
     if (!layerIds.has(id)) continue;
-    m.setPaintProperty(id, "text-color", COLORS.map.text);
-    m.setPaintProperty(id, "text-halo-color", COLORS.map.road);
+    m.setPaintProperty(id, "text-color", color);
+    // No halo — Liberty adds a white halo; zero its width so the label reads as plain text.
+    m.setPaintProperty(id, "text-halo-width", 0);
+    m.setLayoutProperty(id, "text-size", size);
+    m.setLayoutProperty(id, "text-transform", transform);
   }
   for (const id of HIDDEN_LAYERS) {
     if (layerIds.has(id)) m.setLayoutProperty(id, "visibility", "none");
   }
   // Map labels → NetworkSans (locally-hosted SDF glyphs). Point the glyph source at
   // our PBFs and switch every text layer's font stack; layers our app adds later set
-  // MAP_FONT directly (e.g. the stop labels in stops.tsx).
-  m.setGlyphs(MAP_GLYPHS_URL);
+  // [MAP.font] directly (e.g. the stop labels in stops.tsx). Also zero text-letter-spacing on every
+  // base label: Liberty bakes 0.1–0.2em tracking into several (place names, water names, …) tuned
+  // for its Noto stack, which reads too loose under NetworkSans — reset all to its natural spacing.
+  m.setGlyphs(MAP.glyphsUrl);
   for (const layer of m.getStyle().layers) {
-    if (layer.type === "symbol") m.setLayoutProperty(layer.id, "text-font", MAP_FONT);
+    if (layer.type !== "symbol") continue;
+    m.setLayoutProperty(layer.id, "text-font", [MAP.font]);
+    m.setLayoutProperty(layer.id, "text-letter-spacing", 0);
   }
   // Wetlands/swamps → PTV "Swamp" striped fill (replacing Liberty's grass icons).
   if (!m.hasImage(SWAMP_IMAGE_ID)) m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
@@ -494,6 +637,10 @@ function Maps() {
   const [debugMode, setDebugMode] = React.useState(false);
   // Combined route-code labels along the polylines — on by default.
   const [showRouteLabels, setShowRouteLabels] = React.useState(true);
+  // One-way direction arrows along the route lines — on by default.
+  const [showArrows, setShowArrows] = React.useState(true);
+  // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
+  const [zoom, setZoom] = React.useState(ZOOM);
   // Modes shown as a single-colour "service network" overlay rather than individual
   // coloured lines. None by default — every mode renders per-route.
   const [networkModes, setNetworkModes] = React.useState<Set<string>>(() => new Set());
@@ -572,11 +719,7 @@ function Maps() {
             "line-width": STROKE.route,
             "line-pattern": "route-hatch",
           },
-          filter: [
-            "all",
-            ["==", ["get", "is_main"], false],
-            ["==", ["get", "route_type"], RouteType.Tram],
-          ],
+          filter: ["all", ["==", ["get", "is_main"], false], ["==", ["get", "route_type"], RouteType.Tram]],
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
@@ -619,6 +762,19 @@ function Maps() {
           insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
         );
       }
+      // One-way route line (PTV MSG p.175): the route-coloured direction arrow along every route
+      // line, from MAP.zoom.arrow. (The white inner arrow is selected-route only.) Inserted at the
+      // BOTTOM of the POLYLINE tier so it renders UNDER the route lines — the arrow only shows where
+      // it's wider than the line (poking out beneath it), and never covers another route's line on a
+      // shared corridor. Visibility filter mirrors routes-line, set in the filter effect. sortByKey
+      // keeps the arrow stacking consistent with the lines.
+      if (!m.hasImage(ARROW_IMAGE_ID))
+        m.addImage(ARROW_IMAGE_ID, makeArrowImage(), { pixelRatio: ARROW_SS, sdf: true });
+      addRouteArrows(m, "routes", insertMapLayerBefore(m, ZIndexLayer.POLYLINE), {
+        variants: ["outer"],
+        filter: ["==", ["get", "is_main"], true],
+        sortByKey: true,
+      });
       // Selected route highlight, drawn above regular lines. It has its own source
       // (not "routes") so it can draw *any* selected shape — including the variant
       // shapes vehicles run on, which have no shape metadata and so never become
@@ -675,6 +831,14 @@ function Maps() {
           insertMapLayerBefore(m, ZIndexLayer.STOP),
         );
       }
+      // Direction arrows for the selected route — the white inner arrow only, drawn ON TOP of the
+      // highlight line (above the selected tier, below stops) so it stays visible inside the line.
+      // (No outer here — the coloured arrow belongs to unselected routes; adding it would sit on top
+      // of and hide the white one, which is what made the white arrows flicker away.) The
+      // selected-route feature's coordinates are in shape (travel) order, so it points the right way.
+      addRouteArrows(m, "selected-route", insertMapLayerBefore(m, ZIndexLayer.STOP), {
+        variants: ["inner"],
+      });
 
       // Combined route-code labels along shared corridors: one label per corridor listing every
       // route's code (the icon text, sans badge), each code in its own route colour. Built into
@@ -685,7 +849,7 @@ function Maps() {
           id: "routes-code",
           type: "symbol",
           source: "route-labels",
-          minzoom: 11,
+          minzoom: MAP.zoom.label,
           // Point placement: the label features are pre-merged, pre-positioned points computed in
           // screen space (see the layout effect), not lines. Viewport-aligned + upright so combined
           // labels read horizontally. allow-overlap off is a safety net for any residual overlap.
@@ -723,7 +887,7 @@ function Maps() {
         source: "debug-points",
         layout: {
           "text-field": ["to-string", ["get", "index"]],
-          "text-font": MAP_FONT,
+          "text-font": [MAP.font],
           "text-size": 10,
           "text-offset": [0, -0.9],
           "text-allow-overlap": false,
@@ -1001,6 +1165,25 @@ function Maps() {
     map.setLayoutProperty("routes-code", "visibility", showRouteLabels ? "visible" : "none");
   }, [map, showRouteLabels]);
 
+  // Direction-arrow visibility toggle (from the filter panel) — the route-coloured arrows under
+  // every line and the white arrow on the selected route.
+  React.useEffect(() => {
+    if (!map) return;
+    const visibility = showArrows ? "visible" : "none";
+    for (const id of ["routes-arrow-outer", "selected-route-arrow-inner"]) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+    }
+  }, [map, showArrows]);
+
+  // Track the map zoom (on settle) so the panel can disable toggles for layers hidden at this zoom.
+  React.useEffect(() => {
+    if (!map) return;
+    const onZoom = () => setZoom(map.getZoom());
+    onZoom();
+    map.on("zoomend", onZoom);
+    return () => void map.off("zoomend", onZoom);
+  }, [map]);
+
   // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
   // hasn't got; we render the row of coloured code boxes for that corridor's route set.
   React.useEffect(() => {
@@ -1042,6 +1225,8 @@ function Maps() {
       ...nightOnly,
     ] as unknown as FilterExpr;
     map.setFilter("routes-line", filter);
+    // Direction arrows: same routes as routes-line (the layer's minzoom gates when it appears).
+    if (map.getLayer("routes-arrow-outer")) map.setFilter("routes-arrow-outer", filter);
     // The double-line white centre: same visibility, over the double-line routes (Stony Point,
     // Racecourse) only.
     if (map.getLayer("routes-line-double")) {
@@ -1479,6 +1664,9 @@ function Maps() {
       setDebugMode,
       showRouteLabels,
       setShowRouteLabels,
+      showArrows,
+      setShowArrows,
+      zoom,
       liveShapeIds,
       variantKinds,
       mainShapeIds,
@@ -1510,6 +1698,8 @@ function Maps() {
       showVehicleUpdated,
       debugMode,
       showRouteLabels,
+      showArrows,
+      zoom,
       liveShapeIds,
       variantKinds,
       mainShapeIds,

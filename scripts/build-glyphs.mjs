@@ -1,8 +1,8 @@
 /**
  * Regenerate the MapLibre SDF glyph PBFs for the map label font from the woff2 in
  * public/fonts. Output: public/fonts/glyphs/<STACK>/<start>-<end>.pbf, one file per
- * covered 256-codepoint block. The app points MapLibre at these via MAP_GLYPHS_URL
- * (app/constants.ts) and sets text-font to MAP_FONT on every label layer.
+ * covered 256-codepoint block. The app points MapLibre at these via MAP.glyphsUrl
+ * (app/constants.ts) and sets text-font to [MAP.font] on every label layer.
  *
  * One-off maintenance tool — NOT part of the app build, so its deps are intentionally
  * kept out of package.json. To run:
@@ -13,11 +13,11 @@
  * (fontnik generates the SDF glyphs; wawoff2 decompresses woff2 → ttf; fontkit reads
  * the cmap so we only emit ranges the font actually covers.)
  */
+import * as fontkit from "fontkit";
+import fontnik from "fontnik";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import fontnik from "fontnik";
-import * as fontkit from "fontkit";
 import wawoff2 from "wawoff2";
 
 const STACK = "NetworkSans";
