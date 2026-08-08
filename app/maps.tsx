@@ -3,17 +3,17 @@
 
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { StopDeparture } from "@/types/departures";
-import { Direction, Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, FIT_PADDING, MAP, MAP_FONT, MAP_GLYPHS_URL, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
+import { LabelItem, layoutLabels } from "./lib/label-layout";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { RailCategory } from "./lib/rail";
-import { layoutLabels, LabelItem } from "./lib/label-layout";
 import { buildRouteCorridors, LABEL_ICON_PREFIX, LabelSpec, MAX_LABEL_SLOTS } from "./lib/route-labels";
 import { computeMainShapeIds, VariantKind } from "./lib/variants";
 import { Navigation } from "./navigation";
@@ -122,10 +122,41 @@ export const MarkersMapContext = React.createContext<React.RefObject<Map<string,
 // strings) whose values are feeds but whose static type is string.
 const MODE_COLORS = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
 
-// Routes drawn "hollow" — a coloured outline with a white core — matching the PTV map style for
-// the diesel/limited shuttles (Stony Point) and the special-event Flemington Racecourse line. A
-// thin white line (routes-line-hollow) is drawn over the normal coloured line for just these ids.
-const HOLLOW_ROUTE_IDS = new Set<string>(["aus:vic:vic-02-STY:", "aus:vic:vic-02-RCE:"]);
+// Routes drawn as a PTV "double line" (Master Style Guide 4.0, Mapping p.166) — a coloured line
+// with a white centre stripe, marking a different service type within a mode: the diesel Stony
+// Point shuttle and the special-event Flemington Racecourse line. A white centre line
+// (routes-line-double) of 1/3 x is drawn over the full-width coloured line for just these ids.
+const DOUBLE_LINE_ROUTE_IDS = new Set<string>(["aus:vic:vic-02-STY:", "aus:vic:vic-02-RCE:"]);
+
+// Repeating tile for the p.168 hatch — a transparent image with 45° white marks, tiled along a
+// route line by line-pattern. Transparent background makes it colour-independent (the coloured base
+// line shows through the gaps), and line-pattern scales the tile height to the line width, so the
+// geometry holds on any line (base x, selected 2x). The marks span the FULL width; the two coloured
+// edge lines drawn on top (routes-line-hatch-edge) then cap them to the centre third, so no ragged
+// ends show. Each mark is a 45° band 1/3 x wide along the line with a 1/3 x gap → repeat 2/3 x.
+// Horizontal wrap copies keep it seamless across edges.
+function buildHatchImage(): ImageData {
+  const H = 48; // maps to the line width (x); marks span the full height
+  const mark = H * MAP.stroke.hatch.mark; // mark footprint along the line = 1/3 x
+  const gap = H * MAP.stroke.hatch.gap; // colored gap between marks = 1/3 x
+  const W = Math.round(mark + gap); // repeat = mark + gap = 2/3 x
+  const lean = H; // 45°: the mark leans one full height across its rise
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#ffffff";
+  for (let dx = -W; dx <= W + H; dx += W) {
+    ctx.beginPath();
+    ctx.moveTo(dx, H); // bottom-left
+    ctx.lineTo(dx + mark, H); // bottom-right
+    ctx.lineTo(dx + mark - lean, 0); // top-right (leaned the other way → 45°)
+    ctx.lineTo(dx - lean, 0); // top-left
+    ctx.closePath();
+    ctx.fill();
+  }
+  return ctx.getImageData(0, 0, W, H);
+}
 
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
 // first (trams on top … through to interstate), matching the marker/stop order,
@@ -183,7 +214,14 @@ function buildRoutesGeoJSON(
     if (coords.length < 2) continue;
 
     const sortKey = -((MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE + routeZOrder(meta.route_id));
-    const props = { shape_id: shapeId, route_id: meta.route_id, feed, color: polylineColor, is_main: isMain };
+    const props = {
+      shape_id: shapeId,
+      route_id: meta.route_id,
+      route_type: route.route_type,
+      feed,
+      color: polylineColor,
+      is_main: isMain,
+    };
 
     features.push({
       type: "Feature",
@@ -226,7 +264,7 @@ const LABEL_PR = 2;
 // How far apart the combined code labels repeat along a line (px). Larger = fewer labels.
 const LABEL_SPACING = 500;
 function makeLabelImage(specs: LabelSpec[]): ImageData {
-  const H = STROKE.selected + 2;
+  const H = MAP.stroke.routeIdentifier;
   // Each box keeps the route icon's fixed BOX aspect ratio; the code text scales to fit it via
   // the icon's own calculateFontSize (long codes shrink) — so boxes read like mini route icons.
   const scale = H / BOX.height;
@@ -464,6 +502,8 @@ function Maps() {
         firstSymbolId,
       );
 
+      // Hatch tile for alternative-service (non-main tram) lines — see routes-line-hatch below.
+      if (!m.hasImage("route-hatch")) m.addImage("route-hatch", buildHatchImage());
       // Routes source — data is populated once GTFS loads.
       m.addSource("routes", { type: "geojson", data: EMPTY_GEOJSON });
       // Main route lines; visibility is controlled via setFilter.
@@ -482,24 +522,69 @@ function Maps() {
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
       );
-      // White core for "hollow" lines (Stony Point, Flemington Racecourse), drawn over routes-line
-      // so the coloured line reads as an outline around it. Narrower than STROKE.route to leave a
-      // coloured edge either side. Filtered to the hollow route_ids (mirrors routes-line's
-      // visibility filter, set in the effect below).
+      // Hatched alternative services (PTV MSG p.168): tram routes that aren't the main route are
+      // drawn as a solid coloured line (routes-line, whose filter is widened to include them) with
+      // angled white hatch marks spanning the full width — the "route-hatch" line-pattern overlaid
+      // on top. The pattern's transparent gaps let the coloured base show through, and its height
+      // scales to the line width. Added before routes-line-double so the white centre sits on top of
+      // the marks. Filter set in the effect.
       m.addLayer(
         {
-          id: "routes-line-hollow",
+          id: "routes-line-hatch",
+          type: "line",
+          source: "routes",
+          layout: { "line-join": "round", "line-cap": "butt" },
+          paint: {
+            "line-width": STROKE.route,
+            "line-pattern": "route-hatch",
+          },
+          filter: [
+            "all",
+            ["==", ["get", "is_main"], false],
+            ["==", ["get", "route_type"], RouteType.Tram],
+          ],
+        },
+        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+      );
+      // Double-line white centre (PTV MSG p.166): a white centre line of 1/3 x over the coloured
+      // line — coloured/white/coloured thirds. Marks a different service type within a mode (Stony
+      // Point, Flemington Racecourse). Filter set in the effect.
+      m.addLayer(
+        {
+          id: "routes-line-double",
           type: "line",
           source: "routes",
           layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": COLORS.white,
-            "line-width": STROKE.route - 2.5,
+            "line-width": MAP.stroke.double.centreLine,
           },
-          filter: ["all", ["==", ["get", "is_main"], true], ["in", ["get", "route_id"], ["literal", [...HOLLOW_ROUTE_IDS]]]],
+          filter: ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
+      // Coloured edge lines for the hatched non-main tram lines (PTV MSG p.168): the hatch is laid
+      // down full-width first, then two route-coloured lines — each 1/3 x, offset into the top and
+      // bottom thirds — are drawn over it. That leaves the hatch showing only in the centre third
+      // and caps the full-width marks with solid colour, so no ragged ends. Filters set in the
+      // effect. Two layers because line-offset is single-sided.
+      for (const side of [-1, 1] as const) {
+        m.addLayer(
+          {
+            id: `routes-line-hatch-edge-${side < 0 ? "a" : "b"}`,
+            type: "line",
+            source: "routes",
+            layout: { "line-join": "round", "line-cap": "square" },
+            paint: {
+              "line-color": ["get", "color"],
+              "line-width": MAP.stroke.double.colourLine,
+              "line-offset": side * MAP.stroke.double.colourLine,
+            },
+            filter: ["all", ["==", ["get", "is_main"], false], ["==", ["get", "route_type"], RouteType.Tram]],
+          },
+          insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+        );
+      }
       // Selected route highlight, drawn above regular lines. It has its own source
       // (not "routes") so it can draw *any* selected shape — including the variant
       // shapes vehicles run on, which have no shape metadata and so never become
@@ -513,11 +598,49 @@ function Maps() {
           layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": ["get", "color"],
-            "line-width": STROKE.selected,
+            "line-width": MAP.stroke.selected,
           },
         },
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
       );
+      // Hatch overlay for a selected non-main tram variant (an alternative service). Same
+      // "route-hatch" line-pattern as routes-line-hatch, but at the selected line-width
+      // (`selected` = 2x) — the pattern's height scales with it, so the marks match p.168 at 2x.
+      // Drawn above selected-route; only the feature carrying `hatched: true` shows it.
+      m.addLayer(
+        {
+          id: "selected-route-hatch",
+          type: "line",
+          source: "selected-route",
+          layout: { "line-join": "round", "line-cap": "butt" },
+          paint: {
+            "line-width": MAP.stroke.selected,
+            "line-pattern": "route-hatch",
+          },
+          filter: ["==", ["get", "hatched"], true],
+        },
+        insertMapLayerBefore(m, ZIndexLayer.STOP),
+      );
+      // Coloured edge lines over a selected hatched (non-main tram) line — the p.168 treatment on
+      // top of the hatch, matching the base map: two route-coloured lines, each 1/3 of the selected
+      // width, offset into the top and bottom thirds, capping the hatch to the centre third.
+      for (const side of [-1, 1] as const) {
+        m.addLayer(
+          {
+            id: `selected-route-hatch-edge-${side < 0 ? "a" : "b"}`,
+            type: "line",
+            source: "selected-route",
+            layout: { "line-join": "round", "line-cap": "square" },
+            paint: {
+              "line-color": ["get", "color"],
+              "line-width": MAP.stroke.selected / 3,
+              "line-offset": (side * MAP.stroke.selected) / 3,
+            },
+            filter: ["==", ["get", "hatched"], true],
+          },
+          insertMapLayerBefore(m, ZIndexLayer.STOP),
+        );
+      }
 
       // Combined route-code labels along shared corridors: one label per corridor listing every
       // route's code (the icon text, sans badge), each code in its own route colour. Built into
@@ -747,7 +870,7 @@ function Maps() {
 
     // Rendered box size for a label of `count` codes — mirrors makeLabelImage so overlap tests use
     // the true footprint.
-    const H = STROKE.selected + 2;
+    const H = MAP.stroke.routeIdentifier;
     const boxW = BOX.width * (H / BOX.height);
     const sizeOf = (count: number) => ({ w: Math.max(1, count * boxW + Math.max(0, count - 1)), h: H });
 
@@ -768,7 +891,11 @@ function Maps() {
       if (!specsByIcon.has(icon)) specsByIcon.set(icon, pl.specs);
       // Pre-generate so collision sees the real width; cached by icon id across recomputes.
       if (!map.hasImage(icon)) map.addImage(icon, makeLabelImage(pl.specs), { pixelRatio: LABEL_PR });
-      return { type: "Feature" as const, properties: { icon, rotate: pl.rotate }, geometry: { type: "Point" as const, coordinates: [pl.lon, pl.lat] } };
+      return {
+        type: "Feature" as const,
+        properties: { icon, rotate: pl.rotate },
+        geometry: { type: "Point" as const, coordinates: [pl.lon, pl.lat] },
+      };
     });
     labelSpecsRef.current = specsByIcon;
     labelSource.setData({ type: "FeatureCollection", features } as Parameters<typeof labelSource.setData>[0]);
@@ -792,10 +919,17 @@ function Maps() {
         const { polylineColor, textColor } = getRouteColors(route);
         const feed = route.feed ?? String(route.route_type);
         const overridden = nightMode || networkModes.has(feed);
-        const bg = nightMode ? COLORS.night : networkModes.has(feed) ? (MODE_COLORS.get(feed) ?? polylineColor) : polylineColor;
+        const bg = nightMode
+          ? COLORS.night
+          : networkModes.has(feed)
+            ? (MODE_COLORS.get(feed) ?? polylineColor)
+            : polylineColor;
         // Order key: mode first, then route within the mode — matches the line stacking.
         const order = (MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE + routeZOrder(rid);
-        const entry = { spec: { code: getRouteCode(route) ?? "", bg, text: overridden ? COLORS.white : textColor }, z: order };
+        const entry = {
+          spec: { code: getRouteCode(route) ?? "", bg, text: overridden ? COLORS.white : textColor },
+          z: order,
+        };
         (byType.get(route.route_type) ?? byType.set(route.route_type, []).get(route.route_type)!).push(entry);
       }
       if (byType.size === 0) continue;
@@ -857,20 +991,39 @@ function Maps() {
     if (!map || !map.getLayer("routes-line")) return;
     // Visibility is driven solely by hiddenIds now (a hidden mode = all its routes
     // hidden), so there's no separate per-mode enabled flag to AND in here.
-    const filter: FilterExpr = [
+    const notHidden = ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]];
+    // Night Network view: keep only routes that run all-night services.
+    const nightOnly = nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : [];
+    const isTram = ["==", ["get", "route_type"], RouteType.Tram];
+    // "Not the main route" uses the same set as the a/d icon suffix (mainShapeIds, busiest pattern
+    // per direction) — NOT the ingest kind, which can tag a promoted tail "main" even when it shows
+    // an "a" suffix. A non-main tram is any tram shape not in that set — an "alternative service".
+    const nonMainTram = ["all", isTram, ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]]];
+    // routes-line draws each route's main shape plus every tram shape (a non-main tram's coloured
+    // base; the white hatch marks are overlaid by routes-line-hatch).
+    const filter = [
       "all",
-      ["==", ["get", "is_main"], true],
-      ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
-      // Night Network view: keep only routes that run all-night services.
-      ...(nightMode ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]] : []),
+      ["any", ["==", ["get", "is_main"], true], isTram],
+      notHidden,
+      ...nightOnly,
     ] as unknown as FilterExpr;
     map.setFilter("routes-line", filter);
-    // The hollow white core follows the same visibility, further restricted to the hollow route_ids.
-    if (map.getLayer("routes-line-hollow")) {
-      map.setFilter("routes-line-hollow", [
-        ...(filter as unknown[]),
-        ["in", ["get", "route_id"], ["literal", [...HOLLOW_ROUTE_IDS]]],
+    // The double-line white centre: same visibility, over the double-line routes (Stony Point,
+    // Racecourse) only.
+    if (map.getLayer("routes-line-double")) {
+      map.setFilter("routes-line-double", [
+        "all",
+        notHidden,
+        ...nightOnly,
+        ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
       ] as unknown as FilterExpr);
+    }
+    // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
+    // visibility.
+    for (const id of ["routes-line-hatch", "routes-line-hatch-edge-a", "routes-line-hatch-edge-b"]) {
+      if (map.getLayer(id)) {
+        map.setFilter(id, ["all", nonMainTram, notHidden, ...nightOnly] as unknown as FilterExpr);
+      }
     }
     // The combined labels are filtered at build time (hidden/night routes dropped from each label's
     // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
@@ -889,7 +1042,7 @@ function Maps() {
           ]
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
-  }, [map, hiddenIds, networkModes, nightMode]);
+  }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
 
   // Refs so click handlers always see the latest data without re-registering.
   const shapeMetaMapRef = React.useRef(shapeMetaMap);
@@ -981,10 +1134,14 @@ function Maps() {
     const routeId = selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
     const route = routeId ? routeMap?.get(routeId) : undefined;
     const color = route ? getRouteColors(route).polylineColor : COLORS.unknownRoute;
+    // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
+    // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
+    // "Main" = mainShapeIds (the a/d suffix's set), so this matches the a/d the user sees.
+    const hatched = route?.route_type === RouteType.Tram && !mainShapeIds.has(shapeId);
 
     source.setData({
       type: "FeatureCollection",
-      features: [{ type: "Feature", properties: { color }, geometry: { type: "LineString", coordinates } }],
+      features: [{ type: "Feature", properties: { color, hatched }, geometry: { type: "LineString", coordinates } }],
     } as Parameters<typeof source.setData>[0]);
 
     // Debug: one numbered dot per shape vertex (index = position in the ordered
@@ -1001,7 +1158,7 @@ function Maps() {
           }
         : EMPTY_GEOJSON,
     );
-  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap, debugMode]);
+  }, [map, selected, tripShapeMap, vehicleShapesMap, shapeMetaMap, routeMap, debugMode, mainShapeIds]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand
   // and fit the map to it once it arrives. If the selected vehicle's trip_id is

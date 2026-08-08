@@ -2,12 +2,48 @@ export type NetworkColor = LineColor | ModeColor;
 export type LineColor = (typeof COLORS)["line"][keyof (typeof COLORS)["line"]];
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
+export const STROKE = {
+  route: 5,
+  track: {
+    tram: 5,
+    rail: 5,
+    service: 5,
+  },
+} as const;
+
 export const MAP = {
   center: { lat: -37.8136, lng: 144.9631 },
   zoom: {
     default: 14,
     stop: 15,
     vehicle: 15,
+  },
+  stroke: {
+    selected: 2 * STROKE.route,
+    stop: (2 / 3) * STROKE.route,
+    routeIdentifier: 2 * STROKE.route,
+    double: {
+      colourLine: STROKE.route / 3,
+      centreLine: STROKE.route / 3,
+    },
+    separation: STROKE.route / 4,
+    dashed: {
+      colourLine: STROKE.route / 3,
+      centreLine: STROKE.route / 3,
+      dash: (2 / 3) * STROKE.route,
+      gap: (2 / 3) * STROKE.route,
+    },
+    hatch: { mark: 1 / 3, gap: 1 / 3 },
+    thin: {
+      colourLine: STROKE.route / 3,
+      diameter: STROKE.route,
+    },
+    dotted: {
+      line: STROKE.route / 3,
+      diameter: STROKE.route / 3,
+      gap: STROKE.route / 3,
+      marker: STROKE.route,
+    },
   },
 } as const;
 
@@ -73,16 +109,6 @@ export const COLORS = {
   pinEnd: "#ef4444",
   stale: "#d7d2cb", // --color-ptv-light-warm-grey
   staleText: "#000000", // --color-black
-} as const;
-
-export const STROKE = {
-  route: 5,
-  selected: 9,
-  track: {
-    tram: 5,
-    rail: 5,
-    service: 5,
-  },
 } as const;
 
 /**
