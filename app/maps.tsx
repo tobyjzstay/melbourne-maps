@@ -358,20 +358,50 @@ const HIDDEN_LAYERS = [
   "road_shield_us",
 ];
 
-// Liberty colours car roads by class (motorways orange, primaries yellow, minor
-// white) with orange casings. PTV base maps draw all roads as flat white ribbons,
-// so recolour every car-road line's fill to `road` and neutralise its casing to
-// `pavement` (making the casing blend into the land). Rail/hatching lines are left
-// alone — the transit network is drawn by our own layers. Matched by id pattern so
-// this stays correct as Liberty adds/renames its many road sub-layers.
-function applyRoadColors(m: maplibregl.Map) {
+// PTV geographic road stroke weight (px) for a Liberty road-line id, by class (Master Style Guide:
+// freeway > major > minor > local). Links/ramps and all the small classes (minor/street/service/
+// track/path) render at the local weight. Matched by substring so it tracks Liberty's sub-layers.
+function roadClassWidth(id: string): number {
+  if (/_link/.test(id)) return MAP.stroke.road.local; // motorway/other ramps ride at local weight
+  if (/motorway/.test(id)) return MAP.stroke.road.freeway;
+  if (/(trunk|primary)/.test(id)) return MAP.stroke.road.major;
+  if (/(secondary|tertiary)/.test(id)) return MAP.stroke.road.minor;
+  return MAP.stroke.road.local;
+}
+
+// A pavement casing shows this many px beyond the white road fill on each side, so the road reads
+// as a flat white ribbon with a thin pavement edge (rather than Liberty's zoom-scaled casing).
+const ROAD_CASING_EDGE = 1;
+
+// Restyle Liberty's road/rail/tunnel/bridge lines to the PTV geographic base:
+// • Car roads — Liberty colours them by class (motorways orange, primaries yellow) with orange
+//   casings. PTV draws flat white ribbons, so recolour each fill to `road` and its casing to
+//   `pavement`, and size both by PTV class weight (fill = weight, casing = weight + edge).
+// • Rail — the solid rail line takes the PTV train weight; the "hatching" (railway ties) becomes
+//   the PTV train dashed device. Colour is left to Liberty's grey — the PTV transit network is
+//   drawn by our own overlays on top.
+// Matched by id pattern so this stays correct as Liberty adds/renames its many sub-layers.
+function applyRoadStyle(m: maplibregl.Map) {
   for (const layer of m.getStyle().layers) {
     if (layer.type !== "line") continue;
     const id = layer.id;
     if (!/^(road|bridge|tunnel)_/.test(id)) continue;
-    if (/(rail|hatching)/.test(id)) continue; // leave rail/tram base lines to our overlays
+    if (/hatching/.test(id)) {
+      // Railway ties: short thick dashes over the rail line (PTV train dashed device). dasharray
+      // units are line-widths, so divide by the line width to keep the dash/gap ratio at any scale.
+      const { line, dash, gap } = MAP.stroke.train.dashed;
+      m.setPaintProperty(id, "line-width", line);
+      m.setPaintProperty(id, "line-dasharray", [dash / line, gap / line]);
+      continue;
+    }
+    if (/rail/.test(id)) {
+      m.setPaintProperty(id, "line-width", MAP.stroke.train.solid);
+      continue;
+    }
     const isCasing = id.endsWith("_casing");
+    const width = roadClassWidth(id);
     m.setPaintProperty(id, "line-color", isCasing ? COLORS.map.pavement : COLORS.map.road);
+    m.setPaintProperty(id, "line-width", isCasing ? width + 2 * ROAD_CASING_EDGE : width);
     // Liberty draws pedestrian footpaths ("pavements") as a dashed line, which reads
     // as dotted against the flat pavement base — make them solid.
     if (/path_pedestrian/.test(id) && !isCasing) m.setPaintProperty(id, "line-dasharray", [1, 0]);
@@ -422,7 +452,11 @@ function applyPTVBaseStyle(m: maplibregl.Map) {
   for (const id of OPACITY_RESETS) {
     if (layerIds.has(id)) m.setPaintProperty(id, "fill-opacity", 1);
   }
-  applyRoadColors(m);
+  // Waterways → PTV stream weight (colour comes from PTV_STYLE_OVERRIDES above).
+  for (const id of ["waterway_tunnel", "waterway_river", "waterway_other"]) {
+    if (layerIds.has(id)) m.setPaintProperty(id, "line-width", MAP.stroke.stream);
+  }
+  applyRoadStyle(m);
   for (const id of TEXT_LABEL_LAYERS) {
     if (!layerIds.has(id)) continue;
     m.setPaintProperty(id, "text-color", COLORS.map.text);

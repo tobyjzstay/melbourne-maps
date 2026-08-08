@@ -3,6 +3,7 @@ export type LineColor = (typeof COLORS)["line"][keyof (typeof COLORS)["line"]];
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
 export const STROKE = {
+  road: 2,
   route: 5,
   track: {
     tram: 5,
@@ -26,7 +27,6 @@ export const MAP = {
       colourLine: STROKE.route / 3,
       centreLine: STROKE.route / 3,
     },
-    separation: STROKE.route / 4,
     dashed: {
       colourLine: STROKE.route / 3,
       centreLine: STROKE.route / 3,
@@ -34,16 +34,21 @@ export const MAP = {
       gap: (2 / 3) * STROKE.route,
     },
     hatch: { mark: 1 / 3, gap: 1 / 3 },
-    thin: {
-      colourLine: STROKE.route / 3,
-      diameter: STROKE.route,
+    road: {
+      local: STROKE.road,
+      minor: 1.5 * STROKE.road,
+      major: 2 * STROKE.road,
+      freeway: 5 * STROKE.road,
     },
-    dotted: {
-      line: STROKE.route / 3,
-      diameter: STROKE.route / 3,
-      gap: STROKE.route / 3,
-      marker: STROKE.route,
+    train: {
+      solid: STROKE.road / 2,
+      dashed: {
+        line: 2.5 * STROKE.road,
+        dash: STROKE.road / 2,
+        gap: 2.5 * STROKE.road,
+      },
     },
+    stream: 2 * STROKE.road,
   },
 } as const;
 
