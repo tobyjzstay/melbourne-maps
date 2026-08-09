@@ -1,8 +1,10 @@
+import { Stop } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
+import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
 import {
@@ -23,11 +25,48 @@ const PLATFORM = "stops-platform";
 const SELECTED_PLATFORM = "stops-selected-platform";
 
 // Stop text (PTV MSG p.167): font height = the stop circle diameter (fill + 2·ring); the label sits
-// STROKE.route clear of the circle, horizontally centred on it (text-anchor "top" → below, centred);
-// default PTV text colour, no halo. text-offset is in ems, so the pixel gap is divided by the size.
+// STROKE.route clear of the circle. Default PTV text colour, no halo. text-offset is in ems, so the
+// pixel gap is divided by the size.
 const LABEL_SIZE = MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring;
-const LABEL_OFFSET: [number, number] = [0, (LABEL_SIZE / 2 + STROKE.route) / LABEL_SIZE];
+// Em gap between the stop centre and the near edge of the label (half the circle + a route stroke).
+const LABEL_GAP = (LABEL_SIZE / 2 + STROKE.route) / LABEL_SIZE;
 const LABEL_PAINT = { "text-color": COLORS.map.text };
+
+// Label placement per stop (PTV MSG p.162): the name sits on the side of the stop AWAY from the route
+// line — the far side from its direction tick — snapped to a cardinal (`dir` prop, from /api/route-ticks;
+// "S" default = below, matching the old fixed placement). N → above, S → below (centred); E → to the
+// right (left-aligned), W → to the left (right-aligned). text-anchor/-offset/-justify are data-driven.
+const LABEL_ANCHOR_EXPR = [
+  "match",
+  ["get", "dir"],
+  "N",
+  "bottom",
+  "E",
+  "left",
+  "W",
+  "right",
+  "top", // "S" (and default)
+] as unknown as maplibregl.ExpressionSpecification;
+const LABEL_OFFSET_EXPR = [
+  "match",
+  ["get", "dir"],
+  "N",
+  ["literal", [0, -LABEL_GAP]],
+  "E",
+  ["literal", [LABEL_GAP, 0]],
+  "W",
+  ["literal", [-LABEL_GAP, 0]],
+  ["literal", [0, LABEL_GAP]], // "S" (and default)
+] as unknown as maplibregl.ExpressionSpecification;
+const LABEL_JUSTIFY_EXPR = [
+  "match",
+  ["get", "dir"],
+  "E",
+  "left",
+  "W",
+  "right",
+  "center", // N/S (and default)
+] as unknown as maplibregl.ExpressionSpecification;
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
@@ -118,6 +157,59 @@ function makeBarImage(len: number, width: number = TICK_W): { width: number; hei
   return { width: w, height: h, data };
 }
 
+// Build the stops GeoJSON: one feature per (stop, mode), stacked at the same coordinate so each mode
+// can be filtered independently. `dirs` (stop_id → "N"/"E"/"S"/"W", from /api/route-ticks) sets each
+// label's placement side; absent → "S" (below), the old fixed placement, until the ticks payload loads.
+function buildStopFeatures(stopMap: Map<string, Stop>, dirs?: Record<string, string> | null): object[] {
+  // Stops that belong to a multi-platform rail cluster — labelled "Platform X" and given the
+  // station's name via the cluster hull, instead of repeating the station name per platform.
+  const clusterStopIds = new Set(buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)));
+  const features: object[] = [];
+  stopMap.forEach((stop, id) => {
+    if (stop.stop_lat == null || stop.stop_lon == null) return;
+    // Boardable stops only. location_type 1/2/3/4 are parent stations, entrances,
+    // generic nodes (lifts, taxi ranks, drop-offs, park & ride, concourses) and
+    // boarding areas — none are boarded, so they'd just clutter every station. (The
+    // vic:rail accessibility feed, which is all of these, is already excluded from
+    // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
+    if (Number(stop.location_type ?? 0) !== 0) return;
+    // `modes` is authoritative (rail modes are reclassified from actual service at
+    // ingest — see scripts/reclassify-rail-stops.ts). An explicitly-empty modes list
+    // means nothing serves this stop (e.g. an unused duplicate station platform), so
+    // skip it; only fall back to feed for stops that never had modes computed.
+    const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
+    if (modes.length === 0) return;
+    const rr = isRailReplacementStop(stop.stop_name);
+    for (const mode of modes) {
+      features.push({
+        type: "Feature",
+        // Stack stops by mode (trams on top, …) — negated rank because MapLibre
+        // draws higher circle-sort-key on top. Keeps stops consistent with the
+        // route lines and vehicle markers.
+        properties: {
+          stop_id: id,
+          name: formatStopName(stop.stop_name),
+          mode,
+          rr,
+          // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
+          dir: dirs?.[id] ?? "S",
+          // In a multi-platform rail cluster → labelled "Platform X" + the station name comes from
+          // the cluster hull, so its own name label is suppressed (see the sync effect).
+          cluster: clusterStopIds.has(id),
+          // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
+          // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
+          // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
+          // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
+          platform: !rr && RAIL_MODES.has(mode) && stop.platform_code ? `Platform ${stop.platform_code}` : "",
+          sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
+        },
+        geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
+      });
+    }
+  });
+  return features;
+}
+
 export function Stops() {
   const {
     map,
@@ -129,6 +221,8 @@ export function Stops() {
     futureStopsByRoute,
     networkModes,
     showTicks,
+    hiddenIds,
+    nightMode,
   } = React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
@@ -167,6 +261,10 @@ export function Stops() {
   const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id ?? knownFeedRoute;
   const resolvedTripId =
     trip?.trip_id ?? vehicleMeta?.trip_id ?? (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
+  // The selected variant's shape — an explicit trip's shape, the vehicle's shape, else the resolved
+  // trip's. Direction ticks filter to this exact shape so a selected variant shows its own ticks
+  // (including its terminus at its end), not the whole route's.
+  const resolvedShapeId = trip?.shape_id ?? vehicleShapeId ?? (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
 
   // Future lines (SRL, MAR) have no GTFS stop_times; their served stations come
   // from the curated per-phase list instead of a stop-times fetch.
@@ -208,54 +306,10 @@ export function Stops() {
     if (!map || !stopMap) return;
     if (map.getSource(SOURCE)) return;
 
-    // Stops that belong to a multi-platform rail cluster — labelled "Platform X" and given the
-    // station's name via the cluster hull, instead of repeating the station name per platform.
-    const clusterStopIds = new Set(buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)));
-
-    // One feature per (stop, mode). A stop served by several modes (e.g. a rail
-    // interchange used by metro + regional) emits one feature per mode, stacked
-    // at the same coordinate, so each can be filtered independently by mode.
-    const features: object[] = [];
-    stopMap.forEach((stop, id) => {
-      if (stop.stop_lat == null || stop.stop_lon == null) return;
-      // Boardable stops only. location_type 1/2/3/4 are parent stations, entrances,
-      // generic nodes (lifts, taxi ranks, drop-offs, park & ride, concourses) and
-      // boarding areas — none are boarded, so they'd just clutter every station. (The
-      // vic:rail accessibility feed, which is all of these, is already excluded from
-      // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
-      if (Number(stop.location_type ?? 0) !== 0) return;
-      // `modes` is authoritative (rail modes are reclassified from actual service at
-      // ingest — see scripts/reclassify-rail-stops.ts). An explicitly-empty modes list
-      // means nothing serves this stop (e.g. an unused duplicate station platform), so
-      // skip it; only fall back to feed for stops that never had modes computed.
-      const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
-      if (modes.length === 0) return;
-      const rr = isRailReplacementStop(stop.stop_name);
-      for (const mode of modes) {
-        features.push({
-          type: "Feature",
-          // Stack stops by mode (trams on top, …) — negated rank because MapLibre
-          // draws higher circle-sort-key on top. Keeps stops consistent with the
-          // route lines and vehicle markers.
-          properties: {
-            stop_id: id,
-            name: formatStopName(stop.stop_name),
-            mode,
-            rr,
-            // In a multi-platform rail cluster → labelled "Platform X" + the station name comes from
-            // the cluster hull, so its own name label is suppressed (see the sync effect).
-            cluster: clusterStopIds.has(id),
-            // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
-            // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
-            // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
-            // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
-            platform: !rr && RAIL_MODES.has(mode) && stop.platform_code ? `Platform ${stop.platform_code}` : "",
-            sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
-          },
-          geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
-        });
-      }
-    });
+    // One feature per (stop, mode). A stop served by several modes (e.g. a rail interchange used by
+    // metro + regional) emits one feature per mode, stacked at the same coordinate, so each can be
+    // filtered independently by mode. Label directions are applied later, once the ticks payload loads.
+    const features = buildStopFeatures(stopMap);
 
     map.addSource(SOURCE, {
       type: "geojson",
@@ -310,8 +364,9 @@ export function Stops() {
       "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
       "text-size": LABEL_SIZE,
-      "text-anchor": "top" as const,
-      "text-offset": LABEL_OFFSET,
+      "text-anchor": LABEL_ANCHOR_EXPR,
+      "text-offset": LABEL_OFFSET_EXPR,
+      "text-justify": LABEL_JUSTIFY_EXPR,
       "text-allow-overlap": true,
       "text-ignore-placement": true,
     };
@@ -350,8 +405,9 @@ export function Stops() {
           "text-field": ["get", "name"],
           "text-font": [MAP.font],
           "text-size": LABEL_SIZE,
-          "text-anchor": "top",
-          "text-offset": LABEL_OFFSET,
+          "text-anchor": LABEL_ANCHOR_EXPR,
+          "text-offset": LABEL_OFFSET_EXPR,
+          "text-justify": LABEL_JUSTIFY_EXPR,
           "text-max-width": 8,
         },
         paint: LABEL_PAINT,
@@ -372,8 +428,9 @@ export function Stops() {
           "text-field": ["case", ["!=", ["get", "platform"], ""], ["get", "platform"], ["get", "name"]],
           "text-font": [MAP.font],
           "text-size": LABEL_SIZE,
-          "text-anchor": "top",
-          "text-offset": LABEL_OFFSET,
+          "text-anchor": LABEL_ANCHOR_EXPR,
+          "text-offset": LABEL_OFFSET_EXPR,
+          "text-justify": LABEL_JUSTIFY_EXPR,
           "text-max-width": 8,
         },
         paint: LABEL_PAINT,
@@ -488,6 +545,17 @@ export function Stops() {
     getRouteTicks().then((data) => data && setRouteTicks(data as GeoJSONData));
   }, []);
 
+  // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────
+  // The per-stop directions ride along with the ticks payload (stopDirs). Once loaded, rebuild the
+  // stops source with each feature's `dir` set; until then labels default to "S" (below), as before.
+  const stopDirs = (routeTicks as unknown as { stopDirs?: Record<string, string> } | null)?.stopDirs ?? null;
+  React.useEffect(() => {
+    if (!map || !stopMap || !stopDirs) return;
+    const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    src.setData({ type: "FeatureCollection", features: buildStopFeatures(stopMap, stopDirs) } as GeoJSONData);
+  }, [map, stopMap, stopDirs]);
+
   React.useEffect(() => {
     if (!map || map.getLayer(TICK_LAYER)) return;
     if (!map.hasImage(TICK_IMAGE_ID))
@@ -578,30 +646,30 @@ export function Stops() {
     map.setLayoutProperty(TICK_LAYER, "visibility", showTicks ? "visible" : "none");
   }, [map, showTicks]);
 
-  // ─── Direction ticks: match the rendered stops. When a route/vehicle is selected, show only its
-  // ticks at the stops actually rendered (renderIds = the trip's stop sequence, one direction) — not
-  // both directions — and drawn larger (tickImageExpr). Otherwise all ticks. Either way the layer's
-  // MAP.zoom.tick minzoom (set at creation) still caps when they appear. `route_id` also gates out
-  // other routes' ticks at shared stops.
+  // ─── Direction ticks: follow what the route lines render. Selected route/variant → only that exact
+  // shape's ticks (its own stops + its own terminus), drawn larger. Otherwise (browse) → the main
+  // shapes' ticks (a route has ~100s of overlapping variants; only the main is shown to avoid the
+  // overdraw), minus hidden routes and, in Night Network, non-night routes — keyed by route_id like
+  // routes-line, so toggling a route hides its ticks. The layer's MAP.zoom.tick minzoom still caps zoom.
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
     if (renderIds) {
-      const ids = [...renderIds];
-      map.setFilter(TICK_LAYER, [
-        "all",
-        ["==", ["get", "route_id"], resolvedRouteId ?? ""],
-        ["in", ["get", "stop_id"], ["literal", ids]],
-      ] as Filter);
+      map.setFilter(TICK_LAYER, ["==", ["get", "shape_id"], resolvedShapeId ?? ""] as Filter);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(true)); // larger ticks on the selected route
     } else if (token) {
       // A selection is active but its stops haven't resolved yet — keep the current filter rather than
       // flashing every tick back on during the switch (mirrors the stop-circle sync).
       return;
     } else {
-      map.setFilter(TICK_LAYER, undefined);
+      const browse: Filter[] = [
+        ["==", ["get", "is_main"], true],
+        ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
+      ];
+      if (nightMode) browse.push(["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]);
+      map.setFilter(TICK_LAYER, ["all", ...browse] as Filter);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(false));
     }
-  }, [map, renderIds, resolvedRouteId, token]);
+  }, [map, renderIds, resolvedShapeId, token, hiddenIds, nightMode]);
 
   return null;
 }
