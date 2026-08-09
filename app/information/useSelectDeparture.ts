@@ -10,7 +10,7 @@ import { MapContext, Selected, SelectedContext } from "../maps";
 //  • onSelectDeparture — click a row: jump to the live vehicle running it, else select its trip's
 //    stopping pattern, else (an untracked TramTracker row) open a card built from the prediction.
 export function useSelectDeparture() {
-  const { vehicleMap, tripShapeMap } = React.useContext(MapContext);
+  const { vehicleMap, tripShapeMap, shapeMetaMap } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
   const vehicleByTrip = React.useMemo(() => {
@@ -21,6 +21,22 @@ export function useSelectDeparture() {
     });
     return m;
   }, [vehicleMap]);
+
+  // route_id (and route_id:direction) → a representative { trip_id, shape_id }: the main shape, then
+  // the most-served pattern. Lets an untracked TramTracker row (no GTFS trip/shape) still highlight
+  // its route by falling back to that route's representative pattern — same idea as routeRepTrip.
+  const routeRep = React.useMemo(() => {
+    const best = new Map<string, { trip_id: string; shape_id: string; score: number }>();
+    shapeMetaMap?.forEach((meta, shapeId) => {
+      if (!meta.route_id || !meta.trip_id) return;
+      const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+      for (const key of [`${meta.route_id}:${meta.direction}`, meta.route_id]) {
+        const cur = best.get(key);
+        if (!cur || score > cur.score) best.set(key, { trip_id: meta.trip_id, shape_id: shapeId, score });
+      }
+    });
+    return best;
+  }, [shapeMetaMap]);
 
   const tripVehicleId = React.useMemo(() => {
     const m = new Map<string, string>();
@@ -45,10 +61,22 @@ export function useSelectDeparture() {
         setSelected({ vehicle: v });
         return;
       }
-      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram): open a card
-      // built from the prediction itself rather than doing nothing.
+      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram): open a card built
+      // from the prediction (the "dummy" vehicle). It has no trip/shape, but it does carry a route_id
+      // + direction, so also highlight the route via its representative pattern — as if the row had
+      // been selected as a route with no vehicle. The departure still drives the dummy-vehicle card.
       if (!d.tripId) {
-        if (vehicleKey) setSelected({ departure: d });
+        if (!vehicleKey) return;
+        const rep = d.routeId ? (routeRep.get(`${d.routeId}:${d.directionId}`) ?? routeRep.get(d.routeId)) : undefined;
+        const routeTrip: Trip | undefined = rep && {
+          trip_id: rep.trip_id,
+          route_id: d.routeId as Trip["route_id"],
+          shape_id: rep.shape_id,
+          trip_headsign: d.destination,
+          direction_id: (d.directionId ?? undefined) as Direction | undefined,
+          service_id: "",
+        };
+        setSelected(routeTrip ? { departure: d, trip: routeTrip } : { departure: d });
         return;
       }
       const selectedTrip: Trip = {
@@ -61,7 +89,7 @@ export function useSelectDeparture() {
       };
       setSelected({ trip: selectedTrip });
     },
-    [vehicleByTrip, vehicleMap, setSelected, tripShapeMap],
+    [vehicleByTrip, vehicleMap, setSelected, tripShapeMap, routeRep],
   );
 
   return { tripVehicleId, onSelectDeparture };

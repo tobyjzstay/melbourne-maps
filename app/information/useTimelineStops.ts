@@ -115,7 +115,10 @@ export function useTimelineStops({
         estimated,
         estimatedTt,
         estimatedPtv,
-        utcAnchor: scheduledUtc,
+        // Anchor for progress/current-stop tracking: the scheduled time when we have one, otherwise
+        // the live estimate — so an untracked tram (TramTracker estimates only, no schedule) still
+        // tracks progress.
+        utcAnchor: scheduledUtc ?? estimated,
         position: stopPosition(s),
         wheelchairBoarding: s?.wheelchair_boarding ?? null,
       };

@@ -128,8 +128,11 @@ export function Information({ selected }: { selected: Selected }) {
   // TramTracker predictions for a selected tram (by fleet number = vehicle id) —
   // the preferred tram real-time source, keyed by GTFS stop_id. Also carries the
   // running route-variant suffix (e.g. "a" for a short-working "3a" run).
+  // TramTracker predictions key off the physical tram (fleet number = vehicleId), so fetch them for
+  // any selected tram that has one — a live vehicle OR an untracked "dummy" departure — giving the
+  // timeline its estimated per-stop times either way.
   const isTram = route?.route_type === RouteType.Tram;
-  const ttRun = useTramTrackerRun(isTram && vehicle ? vehicleId : null);
+  const ttRun = useTramTrackerRun(isTram && vehicleId ? vehicleId : null);
   // GetNextPredictedArrivalTimeAtStopsForTramNo follows the physical tram, so once it finishes
   // this run and moves to its next (e.g. the return service), its predictions belong to a
   // different trip and would leak a future arrival onto this trip's shared stops. TramTracker
