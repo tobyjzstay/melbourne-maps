@@ -1,6 +1,6 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP } from "./constants";
+import { COLORS, MAP, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
@@ -14,6 +14,13 @@ const SELECTED_LABEL = "stops-selected-label";
 const SELECTED_CIRCLE = "stops-selected-circle";
 const PLATFORM = "stops-platform";
 const SELECTED_PLATFORM = "stops-selected-platform";
+
+// Stop text (PTV MSG p.167): font height = the stop circle diameter (fill + 2·ring); the label sits
+// STROKE.route clear of the circle, horizontally centred on it (text-anchor "top" → below, centred);
+// default PTV text colour, no halo. text-offset is in ems, so the pixel gap is divided by the size.
+const LABEL_SIZE = (MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring);
+const LABEL_OFFSET: [number, number] = [0, (LABEL_SIZE / 2 + STROKE.route) / LABEL_SIZE];
+const LABEL_PAINT = { "text-color": COLORS.map.text };
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
@@ -222,13 +229,13 @@ export function Stops() {
     const platformLayout = {
       "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
-      "text-size": 10,
+      "text-size": LABEL_SIZE,
       "text-anchor": "top" as const,
-      "text-offset": [0, 0.6] as [number, number],
+      "text-offset": LABEL_OFFSET,
       "text-allow-overlap": true,
       "text-ignore-placement": true,
     };
-    const platformPaint = { "text-color": "#e4e4e7", "text-halo-color": "#09090b", "text-halo-width": 1 };
+    const platformPaint = LABEL_PAINT;
     map.addLayer(
       { id: PLATFORM, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: platformLayout, paint: platformPaint, filter: HIDDEN },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
@@ -247,16 +254,12 @@ export function Stops() {
         layout: {
           "text-field": ["get", "name"],
           "text-font": [MAP.font],
-          "text-size": 11,
+          "text-size": LABEL_SIZE,
           "text-anchor": "top",
-          "text-offset": [0, 0.5],
+          "text-offset": LABEL_OFFSET,
           "text-max-width": 8,
         },
-        paint: {
-          "text-color": "#e4e4e7",
-          "text-halo-color": "#09090b",
-          "text-halo-width": 1,
-        },
+        paint: LABEL_PAINT,
         filter: HIDDEN,
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
@@ -273,16 +276,12 @@ export function Stops() {
           // "Platform X" for a rail platform (the `platform` prop), else the stop/station name.
           "text-field": ["case", ["!=", ["get", "platform"], ""], ["get", "platform"], ["get", "name"]],
           "text-font": [MAP.font],
-          "text-size": 11,
+          "text-size": LABEL_SIZE,
           "text-anchor": "top",
-          "text-offset": [0, 0.5],
+          "text-offset": LABEL_OFFSET,
           "text-max-width": 8,
         },
-        paint: {
-          "text-color": "#e4e4e7",
-          "text-halo-color": "#09090b",
-          "text-halo-width": 1,
-        },
+        paint: LABEL_PAINT,
         filter: HIDDEN,
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),

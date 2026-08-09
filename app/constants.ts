@@ -19,8 +19,8 @@ export const MAP = {
   stroke: {
     selected: 2.5 * STROKE.route,
     stop: {
-      fill: STROKE.route * 2,
-      ring: (STROKE.route / 3) * 2,
+      fill: STROKE.route * 1.5,
+      ring: (STROKE.route / 3) * 1.5,
     },
     routeIdentifier: 2 * STROKE.route,
     double: {

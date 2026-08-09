@@ -115,7 +115,7 @@ export function RailClusters() {
       "text-anchor": "center" as const,
       "text-max-width": 8,
     };
-    const namePaint = { "text-color": "#e4e4e7", "text-halo-color": "#09090b", "text-halo-width": 1 };
+    const namePaint = { "text-color": COLORS.map.text };
     map.addLayer(
       { id: LABEL, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: nameLayout, paint: namePaint },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
