@@ -19,9 +19,7 @@ export function Marquee({
   return (
     <span
       ref={ref}
-      className={`relative overflow-hidden whitespace-nowrap text-ellipsis${auto ? "" : " group-hover:text-clip"}${
-        className ? ` ${className}` : ""
-      }`}
+      className={`relative truncate${auto ? "" : " group-hover:text-clip"}${className ? ` ${className}` : ""}`}
     >
       <span key={animationKey} className={`marquee${overflowing ? (auto ? " animate-auto" : " animate") : ""}`}>
         {children}

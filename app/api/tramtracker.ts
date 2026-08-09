@@ -393,3 +393,27 @@ export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopIn
     buses: toRouteIds([...buses].sort(byNumber), byBus),
   };
 }
+
+// Every mapped tram stop's display name: GTFS stop_id → TramTracker name (e.g.
+// "St Georges Rd & Miller St", "St Kilda Junction"), from the same bridge + offline stop-info blob
+// getTramTrackerStopInfo uses — but for all stops at once. Lets the map default tram-stop labels to
+// the TramTracker name instead of the cramped GTFS "A/B #n". First StopNo with a name wins on a 2:1
+// mapping, matching getTramTrackerStopInfo. Cached (inputs are static offline blobs).
+let stopNamesCache: Record<string, string> | undefined;
+export async function getTramStopNames(): Promise<Record<string, string>> {
+  if (stopNamesCache !== undefined) return stopNamesCache;
+  const bridge = await loadBridge();
+  const info = await loadStopInfo();
+  const out: Record<string, string> = {};
+  for (const [gtfsStopId, stopNos] of Object.entries(bridge.byGtfs)) {
+    for (const stopNo of stopNos) {
+      const name = info[String(stopNo)]?.name;
+      if (name) {
+        out[gtfsStopId] = name;
+        break;
+      }
+    }
+  }
+  stopNamesCache = out;
+  return out;
+}

@@ -4,6 +4,10 @@ import type { Level } from "@/types/gtfs/level";
 export type Stop = {
   stop_id: UniqueId;
   stop_name?: Text;
+  // GTFS stops.txt stop_code — the passenger-facing stop ID printed on the stop (used for
+  // PTV app / SMS lookups). Provided by the bus and coach feeds (Metro Bus, Regional Bus,
+  // Regional Coach, SkyBus); absent for train and tram, which have no stop_code.
+  stop_code?: Text;
   stop_lat?: Latitude;
   stop_lon?: Longitude;
   stop_url?: Url;

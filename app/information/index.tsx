@@ -5,6 +5,7 @@ import {
   Calendar1,
   CalendarRange,
   Clock1,
+  ExternalLink,
   Focus,
   Hash,
   IdCard,
@@ -24,7 +25,7 @@ import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
 import { Icon } from "../route-icon";
-import { isRailReplacementStop, shapeBounds } from "../util";
+import { formatStopName, isRailReplacementStop, shapeBounds } from "../util";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
@@ -44,12 +45,12 @@ export function Information({ selected }: { selected: Selected }) {
     React.useContext(MapContext);
   const { stop, trip, vehicle, departure } = selected;
 
-  const { stop_id: _stopId } = stop || {};
+  const { stop_code, stop_id: _stopId, stop_url } = stop || {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip || {};
   const { position, timestamp, trip: _vehicleTrip, vehicle: _vehicle } = vehicle || {};
   const { startDate, startTime } = _vehicleTrip || {};
   const startDateTime = startDate && startTime ? parseDateTime(startDate, startTime) : null;
-
+  const url = stop_url;
   const stopId = _stopId;
   const tripId = _tripId || _vehicleTrip?.tripId;
   // A TramTracker departure with no live marker still carries the physical tram number,
@@ -158,6 +159,7 @@ export function Information({ selected }: { selected: Selected }) {
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);
   const { cityDirection, easyAccess, flagStopNo, name: _name, shelter, ytShelter } = stopInfo || {};
+  const stopNumber = flagStopNo || stop_code;
 
   // Accessibility for the header chip: the selected vehicle's fleet class, else the stop's own
   // accessibility — TramTracker's easyAccess, then GTFS wheelchair_boarding (rail platforms, and
@@ -165,7 +167,7 @@ export function Information({ selected }: { selected: Selected }) {
   const accessible = _accessible ?? easyAccess ?? stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
-  const title = trip_headsign || (_name ?? stop?.stop_name);
+  const title = trip_headsign || formatStopName(_name ?? stop?.stop_name);
   // For a rail platform, append "Platform X" to the subtitle (title stays the station name). Only
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
@@ -241,15 +243,13 @@ export function Information({ selected }: { selected: Selected }) {
           paddingBottom: tripId ? 0 : undefined,
         }}
       >
-        <div className="flex items-center gap-2">
+        <div className="group flex items-center gap-2">
           {route && <Icon route={route} size="lg" suffix={iconSuffix} />}
           <div className="min-w-0 flex-1">
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
             </Marquee>
-            <Marquee auto className="block w-full text-xs text-ptv-light-warm-grey">
-              {subtitle}
-            </Marquee>
+            <Marquee className="block w-full text-xs text-ptv-light-warm-grey">{subtitle}</Marquee>
           </div>
           {(latLng || (trip && shapeGeom)) && (
             <button className="hover:bg-hover rounded p-1" title="Focus" onClick={latLng ? focusPosition : focusShape}>
@@ -288,10 +288,10 @@ export function Information({ selected }: { selected: Selected }) {
               {tramTrackerStopNos.join(", ")}
             </div>
           )}
-          {flagStopNo && (
+          {stopNumber && (
             <div className="flex items-center gap-1" title="Number">
               <Hash className="size-4 shrink-0" />
-              {flagStopNo}
+              {stopNumber}
             </div>
           )}
           {units && (
@@ -333,12 +333,21 @@ export function Information({ selected }: { selected: Selected }) {
               <LastUpdated timestamp={timestamp} />
             </span>
           )}
-
           {(shelter || ytShelter) && (
             <span title="Shelter">
               <Umbrella className="size-4" />
             </span>
           )}
+          {
+            <button
+              type="button"
+              onClick={() => url && window.open(url, "_blank")}
+              title="URL"
+              className={`shrink-0 rounded p-1 transition hover:bg-hover`}
+            >
+              <ExternalLink className="size-4" />
+            </button>
+          }
 
           {process.env.NODE_ENV === "development" && debugMode && (
             <>

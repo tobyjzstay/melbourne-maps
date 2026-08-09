@@ -5,7 +5,7 @@ import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
-import { getRouteColors, getStopTimesForTrip, isRailReplacementStop, ZIndexLayer } from "./util";
+import { formatStopName, getRouteColors, getStopTimesForTrip, isRailReplacementStop, ZIndexLayer } from "./util";
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
@@ -159,7 +159,7 @@ export function Stops() {
           // route lines and vehicle markers.
           properties: {
             stop_id: id,
-            name: stop.stop_name ?? "",
+            name: formatStopName(stop.stop_name),
             mode,
             rr,
             // In a multi-platform rail cluster → labelled "Platform X" + the station name comes from

@@ -7,6 +7,7 @@ import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
+import { formatStopName } from "../util";
 
 function StopRow({
   stop,
@@ -88,7 +89,7 @@ function StopRow({
             current ? "font-semibold text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
           }`}
         >
-          {stop.name}
+          {formatStopName(stop.name)}
         </Marquee>
         {/* Right-justified with the time, and only when accessible (absent = not accessible or
             unknown) — same treatment as the departures board's per-vehicle icon. */}
