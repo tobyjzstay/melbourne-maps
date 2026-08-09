@@ -238,6 +238,19 @@ export async function getStopMap() {
   }
 }
 
+// Precomputed direction-tick points for every polyline (see /api/route-ticks): a GeoJSON
+// FeatureCollection of points, each with { bearing, color }. Returned as-is for the tick layer's
+// source; null on failure.
+export async function getRouteTicks(): Promise<object | null> {
+  try {
+    const response = await fetch("/api/route-ticks");
+    if (!response.ok) return null;
+    return (await response.json()) as object;
+  } catch {
+    return null;
+  }
+}
+
 // TramTracker stop names keyed by GTFS stop_id — used to default tram-stop labels to the cleaner
 // TramTracker name (see /api/tramtracker/stop-names). Empty map on failure so callers can merge
 // unconditionally.

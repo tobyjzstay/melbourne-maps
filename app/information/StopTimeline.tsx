@@ -2,12 +2,11 @@ import { WheelchairBoarding } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { Marquee } from "../components/Marquee";
-import { COLORS, MAP, STROKE } from "../constants";
+import { formatStopName } from "../util";
 import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
-import { formatStopName } from "../util";
 
 function StopRow({
   stop,
@@ -28,14 +27,17 @@ function StopRow({
   onSelect: () => void;
   rowRef?: React.Ref<HTMLLIElement>;
 }) {
-  // The rail above the dot is "travelled" once the tram is at/past this stop; the rail below
-  // only once this stop is behind it. The dot is grey once passed, route-coloured otherwise.
-  const railAbove = passed || current ? PASSED_STOP_COLOR : color;
-  const railBelow = passed ? PASSED_STOP_COLOR : color;
+  // Each stop's whole line + marker is one colour: grey once passed (behind the vehicle), the route
+  // colour at/ahead of it (so the current stop is fully coloured). A half grey / half route-colour
+  // segment therefore appears naturally between the last passed stop and the current one — the
+  // segment the vehicle is travelling.
+  const lineColor = passed ? PASSED_STOP_COLOR : color;
 
-  // Hollow stop circle (PTV MSG p.167): white fill of diameter x with a 1/3 x ring; the connecting
-  // rail above/below uses the route line stroke (STROKE.route). Column is the widest of the two.
-  const dotSize = MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring;
+  // Universal measure x (PTV MSG p.165/167) = the height of a lowercase "x" in the timeline label
+  // text (text-xs). The CSS `ex` unit is exactly that — the x-height of the element's font — so with
+  // `text-xs` on the marker column below, 1ex = x (Montserrat text-xs → x ≈ 6.2px). Every marker/line
+  // size is expressed in x, replacing the STROKE.route we used before.
+  const X = "1ex";
 
   return (
     <li
@@ -54,39 +56,48 @@ function StopRow({
       role="button"
       tabIndex={0}
     >
-      {/* Dot rail: two flex-1 segments fill above/below a vertically-centred dot, so the line
-          runs continuously through the dots and stays centred at any row height. The connecting
-          rail matches the route line stroke (STROKE.route); the column is as wide as the dot. */}
-      <div className="flex flex-none flex-col items-center" style={{ width: dotSize }}>
-        <span
-          className="flex-1"
-          style={{ width: STROKE.route, backgroundColor: first ? "transparent" : railAbove }}
-        />
-        {/* border-box means the border sits inside, so size = fill + 2·ring. Negative margins let
-            the rails run a ring's-width behind the circle (drawn on top via z-index) so the straight
-            rail meets the round dot with no notch/gap; the dot's opaque circle still covers the overlap. */}
-        <span
-          className="relative shrink-0 rounded-full"
-          style={{
-            width: dotSize,
-            height: dotSize,
-            marginTop: -MAP.stroke.stop.ring,
-            marginBottom: -MAP.stroke.stop.ring,
-            borderWidth: MAP.stroke.stop.ring,
-            borderStyle: "solid",
-            borderColor: railBelow,
-            backgroundColor: COLORS.white,
-          }}
-        />
-        <span
-          className="flex-1"
-          style={{ width: STROKE.route, backgroundColor: last ? "transparent" : railBelow }}
-        />
+      {/* Vertical centre line (PTV MSG p.165): two flex-1 rail segments meet at the stop, each in the
+          stop's line colour, so the line runs continuously and stays centred at any row height. Middle
+          stops get a perpendicular tick toward the label; the first/last (termini) get a flat cap
+          across the line's end. `text-xs` sets the font so `ex` (= x) resolves to the label x-height. */}
+      <div className="relative flex flex-none flex-col items-center text-xs" style={{ width: `calc(${X} * 7 / 3)` }}>
+        <span className="flex-1" style={{ width: X, backgroundColor: first ? "transparent" : lineColor }} />
+        <span className="flex-1" style={{ width: X, backgroundColor: last ? "transparent" : lineColor }} />
+        {first || last ? (
+          // Terminus cap: a flat line perpendicular to the route, capping its end. It fills the marker
+          // column (left:0/right:0) so it's exactly symmetric about the centred line — 2/3·x past each
+          // edge (the column is line + 2/3·x each side), with its right edge aligned to the stop ticks.
+          // Filling the column avoids the sub-pixel skew a translateX centre would introduce.
+          <span
+            className="absolute"
+            style={{
+              top: "50%",
+              left: 0,
+              right: 0,
+              height: X,
+              transform: "translateY(-50%)",
+              backgroundColor: lineColor,
+            }}
+          />
+        ) : (
+          // Station tick: thickness x, reach 2/3·x past the line's right edge toward the label.
+          <span
+            className="absolute"
+            style={{
+              top: "50%",
+              left: `calc(50% + ${X} / 2)`,
+              width: `calc(${X} * 2 / 3)`,
+              height: X,
+              transform: "translateY(-50%)",
+              backgroundColor: lineColor,
+            }}
+          />
+        )}
       </div>
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <Marquee
-          className={`min-w-0 flex-1 text-xs ${
-            current ? "font-semibold text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
+          className={`min-w-0 flex-1 font-semibold text-xs ${
+            current ? "text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
           }`}
         >
           {formatStopName(stop.name)}
@@ -126,24 +137,20 @@ export const StopTimeline = React.memo(function StopTimeline({
     return () => clearInterval(id);
   }, []);
 
-  // Stop closest to the current time = where the tram is right now.
-  // Uses minimum |time - now| so: past-all → last stop, future-all → first
-  // stop, in-between → whichever end of the current segment is nearer.
-  const currentIndex = React.useMemo(() => {
-    if (!hasTimes || stops.length === 0) return -1;
-    let best = -1;
-    let bestDiff = Infinity;
+  // First stop the vehicle hasn't reached yet (its time is at/after now) — the current stop; earlier
+  // stops are passed. So the grey→route-colour split sits at the current stop, and the half grey/half
+  // colour segment falls on the segment being travelled. When now exactly matches a stop, that stop is
+  // the current one (fully coloured). All reached → firstColor = length (whole run passed).
+  const firstColor = React.useMemo(() => {
+    if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
     for (let i = 0; i < stops.length; i++) {
       const t = stops[i].estimated ?? stops[i].utcAnchor;
-      if (!t) continue;
-      const diff = Math.abs(new Date(t).getTime() - now);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = i;
-      }
+      if (t && new Date(t).getTime() >= now) return i;
     }
-    return best;
+    return stops.length;
   }, [stops, hasTimes, now]);
+  // The highlighted (emerald) current stop + scroll target; -1 for a route or a finished run.
+  const currentIndex = hasTimes && firstColor < stops.length ? firstColor : -1;
 
   // Scroll the current stop into view synchronously on the first render after
   // data lands for this focusKey, before the browser paints (no visible jump).
@@ -183,12 +190,12 @@ export const StopTimeline = React.memo(function StopTimeline({
               key={s.key}
               stop={s}
               color={color}
-              passed={hasTimes && (currentIndex === -1 || i < currentIndex)}
-              current={hasTimes && i === currentIndex}
+              passed={hasTimes && i < firstColor}
+              current={i === currentIndex}
               first={i === 0}
               last={i === stops.length - 1}
               onSelect={() => s.position && onFocus(s.position)}
-              rowRef={hasTimes && i === currentIndex ? currentRef : undefined}
+              rowRef={i === currentIndex ? currentRef : undefined}
             />
           ))}
         </ol>

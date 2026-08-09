@@ -107,6 +107,9 @@ export const MapContext = React.createContext<{
   // One-way direction arrows along the route lines (PTV MSG p.175).
   showArrows: boolean;
   setShowArrows: React.Dispatch<React.SetStateAction<boolean>>;
+  // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps.
+  showTicks: boolean;
+  setShowTicks: React.Dispatch<React.SetStateAction<boolean>>;
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
   // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
   zoom: number;
@@ -645,6 +648,8 @@ function Maps() {
   const [showRouteLabels, setShowRouteLabels] = React.useState(true);
   // One-way direction arrows along the route lines — on by default.
   const [showArrows, setShowArrows] = React.useState(true);
+  // Stop-direction ticks on the route lines — on by default.
+  const [showTicks, setShowTicks] = React.useState(true);
   // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
   // Modes shown as a single-colour "service network" overlay rather than individual
@@ -1281,6 +1286,9 @@ function Maps() {
           ]
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty("routes-line", "line-color", colorExpr);
+    // Direction arrows follow the same colour as the lines: the single mode colour in the
+    // service-network view (and the night colour in Night Network), else each route's own colour.
+    if (map.getLayer("routes-arrow-outer")) map.setPaintProperty("routes-arrow-outer", "icon-color", colorExpr);
   }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
 
   // Refs so click handlers always see the latest data without re-registering.
@@ -1691,6 +1699,8 @@ function Maps() {
       setShowRouteLabels,
       showArrows,
       setShowArrows,
+      showTicks,
+      setShowTicks,
       zoom,
       liveShapeIds,
       variantKinds,
@@ -1724,6 +1734,7 @@ function Maps() {
       debugMode,
       showRouteLabels,
       showArrows,
+      showTicks,
       zoom,
       liveShapeIds,
       variantKinds,

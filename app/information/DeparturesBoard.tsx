@@ -51,7 +51,7 @@ export function DepartureRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      className="group flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      className="group flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}
@@ -63,7 +63,7 @@ export function DepartureRow({
       }}
     >
       {route && <Icon route={route} suffix={suffix} />}
-      <Marquee className="min-w-0 flex-1 text-xs text-zinc-200">{d.destination || d.routeNumber}</Marquee>
+      <Marquee className="min-w-0 flex-1 font-semibold text-xs text-zinc-200">{d.destination || d.routeNumber}</Marquee>
       {accessible && <AccessibleIcon />}
       <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
     </li>

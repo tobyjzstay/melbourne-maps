@@ -5,7 +5,14 @@ import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
-import { formatStopName, getRouteColors, getStopTimesForTrip, isRailReplacementStop, ZIndexLayer } from "./util";
+import {
+  formatStopName,
+  getRouteColors,
+  getRouteTicks,
+  getStopTimesForTrip,
+  isRailReplacementStop,
+  ZIndexLayer,
+} from "./util";
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
@@ -18,7 +25,7 @@ const SELECTED_PLATFORM = "stops-selected-platform";
 // Stop text (PTV MSG p.167): font height = the stop circle diameter (fill + 2·ring); the label sits
 // STROKE.route clear of the circle, horizontally centred on it (text-anchor "top" → below, centred);
 // default PTV text colour, no halo. text-offset is in ems, so the pixel gap is divided by the size.
-const LABEL_SIZE = (MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring);
+const LABEL_SIZE = MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring;
 const LABEL_OFFSET: [number, number] = [0, (LABEL_SIZE / 2 + STROKE.route) / LABEL_SIZE];
 const LABEL_PAINT = { "text-color": COLORS.map.text };
 
@@ -47,9 +54,82 @@ const STROKE_COLOR_EXPR = [
 // index in MODES. Used to sort stop circles so higher-priority modes sit on top.
 const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 
+// Feed → single mode colour, for the "service network" view (mirrors MODE_COLORS in maps.tsx). Used
+// to recolour direction ticks to the mode colour when their mode is toggled to the network view.
+const MODE_NETWORK_COLOR = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
+
+// ─── Stop direction ticks (experimental) ────────────────────────────────────────
+// A small tick drawn on every route polyline at the point nearest each of its stops, pointing from
+// the polyline toward the stop. Drawn solid from the CENTRELINE outward; its length includes the
+// selected line's half-width (MAP.stroke.tick.gap) so — sitting on top of the line — it still pokes
+// `reach` past the edge toward the stop. The points (with bearing + route colour) are precomputed
+// for the whole network by /api/route-ticks; here we just render them. Constants in MAP.stroke.tick.
+const TICK_SOURCE = "stop-ticks-source";
+const TICK_LAYER = "stop-ticks";
+const TICK_IMAGE_ID = "stop-tick";
+// Terminus cap image (route ends): a flat bar crossing the line, centre-anchored on the foot, so it
+// reaches `reach` past each edge — like the stop-timeline terminus. It's 2× the tick length (a tick
+// each way from the centreline) since the tick is one-sided from the centreline.
+const CAP_IMAGE_ID = "stop-tick-cap";
+// Larger variants for the selected route — both width and height scaled by SEL_SCALE (matching the
+// emphasis of the thicker selected line, MAP.stroke.selected vs STROKE.route).
+const TICK_SEL_IMAGE_ID = "stop-tick-sel";
+const CAP_SEL_IMAGE_ID = "stop-tick-cap-sel";
+const SEL_SCALE = MAP.stroke.selected / STROKE.route / 2;
+const TICK_W = MAP.stroke.tick.width; // thickness along the line
+const TICK_LEN = MAP.stroke.tick.gap + MAP.stroke.tick.reach; // tick length from the centreline
+const CAP_LEN = 2 * TICK_LEN; // terminus cap length, centred on the line
+
+// icon-image expression: terminus → cap, otherwise tick; the larger (width + height scaled by
+// SEL_SCALE) variants when a route is selected.
+const tickImageExpr = (selected: boolean): maplibregl.ExpressionSpecification =>
+  [
+    "case",
+    ["==", ["get", "terminus"], true],
+    selected ? CAP_SEL_IMAGE_ID : CAP_IMAGE_ID,
+    selected ? TICK_SEL_IMAGE_ID : TICK_IMAGE_ID,
+  ] as maplibregl.ExpressionSpecification;
+// Internal supersample so the SDF has enough resolution for a crisp edge; cancelled by a matching
+// pixelRatio in addImage, so the logical size stays TICK_W × len and icon-size is 1.
+const TICK_SS = 8;
+type GeoJSONData = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
+
+// Filled-rectangle SDF (MapLibre alpha convention: edge → 0.5, inside → >0.5) so icon-color can tint
+// each bar to the route colour. Solid over the whole image (`width` × `len`). Box signed-distance:
+// outside = distance to the nearest edge, negative inside.
+function makeBarImage(len: number, width: number = TICK_W): { width: number; height: number; data: Uint8Array } {
+  const w = Math.max(1, Math.round(width * TICK_SS));
+  const h = Math.max(1, Math.round(len * TICK_SS));
+  const radius = TICK_SS / 2;
+  const halfW = w / 2;
+  const halfH = h / 2;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const qx = Math.abs(x + 0.5 - halfW) - halfW;
+      const qy = Math.abs(y + 0.5 - halfH) - halfH;
+      const signed = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
+      const a = Math.max(0, Math.min(255, Math.round(255 * (0.5 - signed / (2 * radius)))));
+      const i = (y * w + x) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = a;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
 export function Stops() {
-  const { map, stopMap, routeMap, shapeMetaMap, tripShapeMap, activeFeeds, futureStopsByRoute } =
-    React.useContext(MapContext);
+  const {
+    map,
+    stopMap,
+    routeMap,
+    shapeMetaMap,
+    tripShapeMap,
+    activeFeeds,
+    futureStopsByRoute,
+    networkModes,
+    showTicks,
+  } = React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 
@@ -237,11 +317,26 @@ export function Stops() {
     };
     const platformPaint = LABEL_PAINT;
     map.addLayer(
-      { id: PLATFORM, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: platformLayout, paint: platformPaint, filter: HIDDEN },
+      {
+        id: PLATFORM,
+        type: "symbol",
+        source: SOURCE,
+        minzoom: MAP.zoom.stopLabel,
+        layout: platformLayout,
+        paint: platformPaint,
+        filter: HIDDEN,
+      },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
     map.addLayer(
-      { id: SELECTED_PLATFORM, type: "symbol", source: SOURCE, layout: platformLayout, paint: platformPaint, filter: HIDDEN },
+      {
+        id: SELECTED_PLATFORM,
+        type: "symbol",
+        source: SOURCE,
+        layout: platformLayout,
+        paint: platformPaint,
+        filter: HIDDEN,
+      },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
@@ -386,6 +481,127 @@ export function Stops() {
     if (map.getLayer(SELECTED_LABEL))
       map.setFilter(SELECTED_LABEL, stop?.stop_id ? (["==", ["get", "stop_id"], stop.stop_id] as Filter) : HIDDEN);
   }, [map, stop, selected.station]);
+
+  // ─── Direction ticks: add the source + symbol layer once (experimental) ──────────
+  const [routeTicks, setRouteTicks] = React.useState<GeoJSONData | null>(null);
+  React.useEffect(() => {
+    getRouteTicks().then((data) => data && setRouteTicks(data as GeoJSONData));
+  }, []);
+
+  React.useEffect(() => {
+    if (!map || map.getLayer(TICK_LAYER)) return;
+    if (!map.hasImage(TICK_IMAGE_ID))
+      map.addImage(TICK_IMAGE_ID, makeBarImage(TICK_LEN), { pixelRatio: TICK_SS, sdf: true });
+    if (!map.hasImage(CAP_IMAGE_ID))
+      map.addImage(CAP_IMAGE_ID, makeBarImage(CAP_LEN), { pixelRatio: TICK_SS, sdf: true });
+    if (!map.hasImage(TICK_SEL_IMAGE_ID))
+      map.addImage(TICK_SEL_IMAGE_ID, makeBarImage(TICK_LEN * SEL_SCALE, TICK_W * SEL_SCALE), {
+        pixelRatio: TICK_SS,
+        sdf: true,
+      });
+    if (!map.hasImage(CAP_SEL_IMAGE_ID))
+      map.addImage(CAP_SEL_IMAGE_ID, makeBarImage(CAP_LEN * SEL_SCALE, TICK_W * SEL_SCALE), {
+        pixelRatio: TICK_SS,
+        sdf: true,
+      });
+    if (!map.getSource(TICK_SOURCE))
+      map.addSource(TICK_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } as GeoJSONData });
+    map.addLayer(
+      {
+        id: TICK_LAYER,
+        type: "symbol",
+        source: TICK_SOURCE,
+        minzoom: MAP.zoom.tick,
+        layout: {
+          // Termini (route ends) get a flat cap crossing the line (centre anchor); every other stop
+          // gets a one-sided tick reaching from the centreline toward the stop (bottom anchor). The
+          // selection effect swaps in taller variants when a route is selected.
+          "icon-image": tickImageExpr(false),
+          // Rotate each mark to face its stop. Overlap flags keep every one (they cluster near stops).
+          // symbol-sort-key mirrors the polylines' sortKey so, where routes share a corridor, the top
+          // route's mark wins — matching the visible line colour.
+          "icon-rotate": ["get", "bearing"],
+          "icon-rotation-alignment": "map",
+          "icon-anchor": ["case", ["==", ["get", "terminus"], true], "center", "bottom"],
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+          "icon-size": 1,
+          "symbol-sort-key": ["get", "sortKey"],
+        },
+        // Per-mark route colour, tinting the SDF (each carries its route's colour).
+        paint: { "icon-color": ["get", "color"] },
+      },
+      // Under the polylines (bottom of the POLYLINE tier), like the direction arrows — so the line
+      // covers the tick's inner half and only its reach past the edge shows.
+      insertMapLayerBefore(map, ZIndexLayer.POLYLINE),
+    );
+    return () => {
+      try {
+        if (map.getLayer(TICK_LAYER)) map.removeLayer(TICK_LAYER);
+        if (map.getSource(TICK_SOURCE)) map.removeSource(TICK_SOURCE);
+      } catch {
+        // Map already torn down (HMR) — nothing to clean up.
+      }
+    };
+  }, [map]);
+
+  // ─── Direction ticks: load the precomputed all-polyline points once available ────
+  React.useEffect(() => {
+    if (!map || !routeTicks) return;
+    const src = map.getSource(TICK_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData(routeTicks);
+  }, [map, routeTicks]);
+
+  // ─── Direction ticks: recolour to the mode colour for modes in the service-network view ──────────
+  // Mirrors the route lines/arrows: a tick whose feed is "networked" takes the single mode colour,
+  // otherwise its own route colour.
+  React.useEffect(() => {
+    if (!map || !map.getLayer(TICK_LAYER)) return;
+    const networked = [...networkModes];
+    const iconColor = (
+      networked.length > 0
+        ? [
+            "match",
+            ["get", "feed"],
+            ...networked.flatMap((f) => [f, MODE_NETWORK_COLOR.get(f) ?? "#000000"]),
+            ["get", "color"],
+          ]
+        : ["get", "color"]
+    ) as maplibregl.ExpressionSpecification;
+    map.setPaintProperty(TICK_LAYER, "icon-color", iconColor);
+  }, [map, networkModes]);
+
+  // ─── Direction ticks: on/off toggle (from the filter panel). The layer's minzoom still gates the
+  // zoom appearance, like the direction arrows. ──────────────────────────────────────────────────
+  React.useEffect(() => {
+    if (!map || !map.getLayer(TICK_LAYER)) return;
+    map.setLayoutProperty(TICK_LAYER, "visibility", showTicks ? "visible" : "none");
+  }, [map, showTicks]);
+
+  // ─── Direction ticks: match the rendered stops. When a route/vehicle is selected, show only its
+  // ticks at the stops actually rendered (renderIds = the trip's stop sequence, one direction) — not
+  // both directions — and drawn larger (tickImageExpr). Otherwise all ticks. Either way the layer's
+  // MAP.zoom.tick minzoom (set at creation) still caps when they appear. `route_id` also gates out
+  // other routes' ticks at shared stops.
+  React.useEffect(() => {
+    if (!map || !map.getLayer(TICK_LAYER)) return;
+    if (renderIds) {
+      const ids = [...renderIds];
+      map.setFilter(TICK_LAYER, [
+        "all",
+        ["==", ["get", "route_id"], resolvedRouteId ?? ""],
+        ["in", ["get", "stop_id"], ["literal", ids]],
+      ] as Filter);
+      map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(true)); // larger ticks on the selected route
+    } else if (token) {
+      // A selection is active but its stops haven't resolved yet — keep the current filter rather than
+      // flashing every tick back on during the switch (mirrors the stop-circle sync).
+      return;
+    } else {
+      map.setFilter(TICK_LAYER, undefined);
+      map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(false));
+    }
+  }, [map, renderIds, resolvedRouteId, token]);
 
   return null;
 }

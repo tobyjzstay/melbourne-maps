@@ -97,6 +97,42 @@ export function haversine(pointA: Point, pointB: Point) {
 
 export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
+// The point on a polyline closest to `point` (its perpendicular foot, clamped to segment ends).
+// Same local equirectangular projection as bearingAlongShape (longitude scaled by cos(lat)), so it's
+// accurate over the short stop-to-route distances it's used for. null for an empty path.
+export function closestPointOnShape(point: Point, path: Point[]): Point | null {
+  if (path.length === 0) return null;
+  if (path.length === 1) return path[0];
+
+  const latitudeScale = Math.cos(toRadians(point.latitude));
+  const px = point.longitude * latitudeScale;
+  const py = point.latitude;
+
+  let best: Point | null = null;
+  let bestDistanceSquared = Infinity;
+  for (let index = 0; index < path.length - 1; index++) {
+    const ax = path[index].longitude * latitudeScale;
+    const ay = path[index].latitude;
+    const bx = path[index + 1].longitude * latitudeScale;
+    const by = path[index + 1].latitude;
+
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lengthSquared = dx * dx + dy * dy;
+    let t = lengthSquared === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lengthSquared;
+    t = Math.max(0, Math.min(1, t));
+
+    const cx = ax + t * dx;
+    const cy = ay + t * dy;
+    const distanceSquared = (px - cx) ** 2 + (py - cy) ** 2;
+    if (distanceSquared < bestDistanceSquared) {
+      bestDistanceSquared = distanceSquared;
+      best = { latitude: cy, longitude: cx / latitudeScale };
+    }
+  }
+  return best;
+}
+
 export function toCardinal(bearing: number): Cardinal;
 export function toCardinal(bearing: number, intercardinal: true): Cardinal | Intercardinal;
 export function toCardinal(bearing: number, intercardinal = false): Cardinal | Intercardinal {

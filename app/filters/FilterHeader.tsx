@@ -2,6 +2,7 @@ import {
   Bug,
   CalendarArrowUp,
   Car,
+  GitCommitHorizontal,
   IdCard,
   ListCollapse,
   Milestone,
@@ -42,6 +43,8 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     setShowRouteLabels,
     showArrows,
     setShowArrows,
+    showTicks,
+    setShowTicks,
     zoom,
   } = React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
@@ -53,6 +56,9 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   // selected route is drawn at any zoom — so the toggle is also live whenever a route is selected.
   const routeSelected = Boolean(selected.trip || selected.vehicle);
   const arrowsVisible = zoom >= MAP.zoom.arrow || routeSelected;
+  // Stop-direction ticks always respect the MAP.zoom.tick cap (even for a selected route), so the
+  // toggle is disabled below it regardless of selection.
+  const ticksVisible = zoom >= MAP.zoom.tick;
 
   return (
     <div className="flex flex-col border-b border-white/10 px-4 py-3 gap-2">
@@ -145,6 +151,16 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showArrows ? "" : "opacity-50"}`}
         >
           <Milestone className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowTicks((v) => !v)}
+          disabled={!ticksVisible}
+          aria-pressed={showTicks}
+          title={ticksVisible ? "Stop ticks" : "Stop ticks (zoom in to show)"}
+          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showTicks ? "" : "opacity-50"}`}
+        >
+          <GitCommitHorizontal className="size-4" />
         </button>
         <button
           type="button"

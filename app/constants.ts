@@ -53,6 +53,14 @@ export const MAP = {
       height: STROKE.route,
       width: 1.5 * STROKE.route,
     },
+    // Stop direction ticks (experimental): a short mark on each route polyline pointing toward its
+    // stop. Drawn solid from the centreline, so the length includes `gap` (the selected line's
+    // half-width = MAP.stroke.selected / 2 = 1.25 · STROKE.route) plus `reach` past the edge.
+    tick: {
+      width: 2 * STROKE.route,
+      reach: (2 / 3) * 2 * STROKE.route,
+      gap: 1.25 * STROKE.route,
+    },
   },
   text: {
     state: 16 * STROKE.road,
@@ -69,6 +77,7 @@ export const MAP = {
     stop: 14,
     stopLabel: 18,
     arrow: 16,
+    tick: 16,
     label: 11,
   },
   cluster: {

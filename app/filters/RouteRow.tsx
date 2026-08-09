@@ -1,9 +1,9 @@
 import { Direction, Route } from "@/types/gtfs";
 import { ChevronRight } from "lucide-react";
 import { Heading } from "../components/Heading";
+import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
-import { Marquee } from "../components/Marquee";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { getRouteCode, Icon } from "../route-icon";
 import { compareIconText, getName } from "./format";
@@ -92,7 +92,7 @@ export function RouteRow({
           className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
         >
           <Icon route={route} showNightRoute />
-          <Marquee className="w-0 flex-1 text-xs text-text">{name}</Marquee>
+          <Marquee className="w-0 flex-1 font-semibold text-xs text-text">{name}</Marquee>
           {variants.length > 0 && (
             <div className="flex items-center gap-1">
               <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">

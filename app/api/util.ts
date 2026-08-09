@@ -1,7 +1,11 @@
+import { RouteId } from "@/generated/route-ids";
 import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
+import { COLORS } from "../constants";
+import { bearing, closestPointOnShape, haversine } from "../lib/geo";
+import { MODES } from "../lib/modes";
 import { getTimestamp } from "../util";
 import { DB_PATH } from "./gtfs-data";
 
@@ -273,6 +277,118 @@ export async function getMainShapesData(): Promise<Response> {
   }
 
   const buf = await gzip(JSON.stringify({ g, s, m }));
+  cache.put(key, buf, ONE_DAY);
+  return gzipResponse(buf);
+}
+
+// Direction-tick points for every rendered (main) polyline: at the polyline point nearest each of
+// its stops, a point tagged with the bearing toward the stop and the route colour. The heavy part
+// (~34M segment ops projecting ~60k stops onto ~935k geometry points) runs once and is cached, so
+// the client just renders the gzipped GeoJSON FeatureCollection at /api/route-ticks.
+export async function getRouteTicks(): Promise<Response> {
+  const key = "route-ticks:v7"; // bump when the tick payload changes (added stop_id)
+  const hit = cache.get(key) as Buffer | null;
+  if (hit) return gzipResponse(hit);
+  const db = getDb();
+
+  // Geometry per idx (flat [lat, lon, …], shared across shapes) and route colour per route_id.
+  const geomByIdx = new Map<number, number[]>();
+  for (const row of db.prepare("SELECT idx, coords FROM geometries").iterate()) {
+    const r = row as { idx: number; coords: string };
+    geomByIdx.set(r.idx, JSON.parse(r.coords));
+  }
+  // Route colour + feed (mode) per route_id. `feed` is derived exactly as buildRoutesGeoJSON does
+  // (route.feed ?? route_type) so the tick stacking key below matches the polylines'.
+  const routeInfo = new Map<string, { color: string; feed: string }>();
+  for (const row of db.prepare("SELECT route_id, route_type, json FROM routes").iterate()) {
+    const r = row as { route_id: string; route_type: number | string; json: string };
+    let color: string = COLORS.unknownRoute;
+    let feed = String(r.route_type);
+    try {
+      const j = JSON.parse(r.json) as { route_color?: string; feed?: string | number };
+      if (j.route_color) color = j.route_color.startsWith("#") ? j.route_color : `#${j.route_color}`;
+      if (j.feed != null) feed = String(j.feed);
+    } catch {
+      // Unparseable route json — defaults above.
+    }
+    routeInfo.set(r.route_id, { color, feed });
+  }
+
+  // Same stacking key as the polylines (app/maps.tsx buildRoutesGeoJSON): mode rank dominates (scale
+  // 100000 > any within-mode z-order), then route z-order; negated because MapLibre draws higher
+  // sort keys on top. Carried on each tick so overlapping ticks stack like — and under — the lines.
+  const modeRank = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
+  const routeZ = new Map<string, number>(Object.values(RouteId).map((id, i) => [id as string, i]));
+
+  // Each main shape's stops, in sequence, via its representative trip.
+  const stopsForTrip = db.prepare(
+    `SELECT s.json AS json FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id
+     WHERE st.trip_id = ? ORDER BY st.stop_sequence`,
+  );
+  const shapes = db.prepare("SELECT geom_idx, route_id, trip_id FROM shapes WHERE is_main = 1").all() as Array<{
+    geom_idx: number;
+    route_id: string | null;
+    trip_id: string | null;
+  }>;
+
+  const features: object[] = [];
+  for (const sh of shapes) {
+    if (!sh.trip_id) continue;
+    const coords = geomByIdx.get(sh.geom_idx);
+    if (!coords || coords.length < 4) continue;
+    const path: { latitude: number; longitude: number }[] = [];
+    for (let i = 0; i < coords.length; i += 2) path.push({ latitude: coords[i], longitude: coords[i + 1] });
+    const info = sh.route_id ? routeInfo.get(sh.route_id) : undefined;
+    const color = info?.color ?? COLORS.unknownRoute;
+    const sortKey = -((modeRank.get(info?.feed ?? "") ?? MODES.length) * 100000 + (routeZ.get(sh.route_id ?? "") ?? routeZ.size));
+    const stopRows = stopsForTrip.all(sh.trip_id) as Array<{ json: string }>;
+    for (let idx = 0; idx < stopRows.length; idx++) {
+      const stop = JSON.parse(stopRows[idx].json) as { stop_id?: string; stop_lat?: number; stop_lon?: number };
+      if (stop.stop_lat == null || stop.stop_lon == null) continue;
+      const s = { latitude: stop.stop_lat, longitude: stop.stop_lon };
+      const foot = closestPointOnShape(s, path);
+      if (!foot) continue;
+      // First/last stop of the pattern → terminus (a flat cap crossing the line, like the stop-timeline
+      // terminus), otherwise a normal direction tick.
+      const terminus = idx === 0 || idx === stopRows.length - 1;
+
+      // A normal tick sits at the polyline point nearest the stop, pointing toward the stop. A terminus
+      // cap instead sits at the polyline END nearest the stop, oriented across the line (perpendicular
+      // to the end segment) so it caps the tip.
+      let markPt = foot;
+      let markBearing = bearing(foot, s);
+      if (terminus) {
+        const start = path[0];
+        const end = path[path.length - 1];
+        const atStart = haversine(s, start) <= haversine(s, end);
+        markPt = atStart ? start : end;
+        const adj = atStart ? path[1] : path[path.length - 2];
+        markBearing = bearing(markPt, adj) + 90; // perpendicular to the end segment (symmetric cap → sign moot)
+      }
+
+      // Round to keep the payload small: 6 dp ≈ 0.1 m, 0.1° bearing is well under a pixel of rotation.
+      // `feed` recolours ticks in the service-network view; `route_id` + `stop_id` let the client show
+      // only the selected route's ticks at the stops it actually renders (its trip's stop sequence).
+      features.push({
+        type: "Feature",
+        properties: {
+          bearing: Math.round(((markBearing + 360) % 360) * 10) / 10,
+          color,
+          sortKey,
+          feed: info?.feed ?? "",
+          route_id: sh.route_id ?? "",
+          stop_id: stop.stop_id ?? "",
+          terminus,
+        },
+        geometry: {
+          type: "Point",
+          coordinates: [Math.round(markPt.longitude * 1e6) / 1e6, Math.round(markPt.latitude * 1e6) / 1e6],
+        },
+      });
+    }
+  }
+
+  const buf = await gzip(JSON.stringify({ type: "FeatureCollection", features }));
   cache.put(key, buf, ONE_DAY);
   return gzipResponse(buf);
 }
