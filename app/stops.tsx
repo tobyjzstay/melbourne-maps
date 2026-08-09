@@ -1,24 +1,19 @@
-import { Feed } from "@/types/feed";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
+import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
-import { getRouteColors, getStopTimesForTrip, ZIndexLayer } from "./util";
-
-const MIN_ZOOM = 15;
-const LABEL_ZOOM = 15;
-const FOCUS_ZOOM = 16; // matches the info-panel stop focus
+import { getRouteColors, getStopTimesForTrip, isRailReplacementStop, ZIndexLayer } from "./util";
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";
 const LABEL = "stops-label";
 const SELECTED_LABEL = "stops-selected-label";
+const SELECTED_CIRCLE = "stops-selected-circle";
 const PLATFORM = "stops-platform";
-
-// Rail / regional-rail modes — the stops that show a platform number (GTFS platform_code).
-const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
+const SELECTED_PLATFORM = "stops-selected-platform";
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
 const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
@@ -40,10 +35,6 @@ const STROKE_COLOR_EXPR = [
   COLORS.alert.disruption,
   MODE_COLOR_EXPR,
 ] as unknown as maplibregl.ExpressionSpecification;
-
-// Rail-replacement bus stops are dedicated stops (served only by the "-R" routes),
-// named "… Rail Replacement Bus Stop"; tag them so they colour distinctly.
-const isRailReplacementStop = (name: string | undefined): boolean => /rail replacement bus stop/i.test(name ?? "");
 
 // Mode stacking order (same source of truth as routes/markers): each mode's
 // index in MODES. Used to sort stop circles so higher-priority modes sit on top.
@@ -130,6 +121,10 @@ export function Stops() {
     if (!map || !stopMap) return;
     if (map.getSource(SOURCE)) return;
 
+    // Stops that belong to a multi-platform rail cluster — labelled "Platform X" and given the
+    // station's name via the cluster hull, instead of repeating the station name per platform.
+    const clusterStopIds = new Set(buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)));
+
     // One feature per (stop, mode). A stop served by several modes (e.g. a rail
     // interchange used by metro + regional) emits one feature per mode, stacked
     // at the same coordinate, so each can be filtered independently by mode.
@@ -148,6 +143,7 @@ export function Stops() {
       // skip it; only fall back to feed for stops that never had modes computed.
       const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
       if (modes.length === 0) return;
+      const rr = isRailReplacementStop(stop.stop_name);
       for (const mode of modes) {
         features.push({
           type: "Feature",
@@ -158,10 +154,15 @@ export function Stops() {
             stop_id: id,
             name: stop.stop_name ?? "",
             mode,
-            rr: isRailReplacementStop(stop.stop_name),
-            // Platform number shown inside the circle for rail platforms (empty → no label). Only
-            // rail/regional modes carry it; the source feed leaves many regional platforms blank.
-            platform: RAIL_MODES.has(mode) ? (stop.platform_code ?? "") : "",
+            rr,
+            // In a multi-platform rail cluster → labelled "Platform X" + the station name comes from
+            // the cluster hull, so its own name label is suppressed (see the sync effect).
+            cluster: clusterStopIds.has(id),
+            // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
+            // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
+            // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
+            // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
+            platform: !rr && RAIL_MODES.has(mode) && stop.platform_code ? `Platform ${stop.platform_code}` : "",
             sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
           },
           geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
@@ -179,7 +180,7 @@ export function Stops() {
         id: CIRCLE,
         type: "circle",
         source: SOURCE,
-        minzoom: MIN_ZOOM,
+        minzoom: MAP.zoom.stop,
         layout: { "circle-sort-key": ["get", "sortKey"] },
         // Hollow stop circle (PTV MSG p.167): white fill of diameter x (circle-radius = x/2) with a
         // 1/3 x ring. The ring colour is the mode colour in browse mode, the route colour when a
@@ -195,29 +196,45 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
 
-    // Platform number centred inside the circle (rail platforms only — empty `platform` renders
-    // nothing). Follows the same visibility filter as the circle; always shown (allow-overlap) so
-    // every platform in a cluster keeps its number.
+    // The selected stop's circle, always rendered regardless of zoom (like the selected route line).
+    // The base CIRCLE has a minzoom, so a selected stop would vanish when zoomed out; this keeps it
+    // visible. Same style as CIRCLE; filtered to the selected stop_id in the effect below.
     map.addLayer(
       {
-        id: PLATFORM,
-        type: "symbol",
+        id: SELECTED_CIRCLE,
+        type: "circle",
         source: SOURCE,
-        minzoom: MIN_ZOOM,
-        layout: {
-          "text-field": ["get", "platform"],
-          "text-font": [MAP.font],
-          "text-size": 9,
-          "text-allow-overlap": true,
-          "text-ignore-placement": true,
-        },
+        layout: { "circle-sort-key": ["get", "sortKey"] },
         paint: {
-          "text-color": COLORS.map.text,
-          "text-halo-color": COLORS.white,
-          "text-halo-width": 1,
+          "circle-color": COLORS.white,
+          "circle-radius": MAP.stroke.stop.fill / 2,
+          "circle-stroke-width": MAP.stroke.stop.ring,
+          "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
       },
+      insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
+
+    // "Platform X" labels below each circle. PLATFORM shows cluster platforms from MAP.zoom.stopLabel
+    // in (browse); SELECTED_PLATFORM shows a selected station's platforms at any zoom (no minzoom, so
+    // they persist when zoomed out). allow-overlap so every platform in a cluster keeps its label.
+    const platformLayout = {
+      "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
+      "text-font": [MAP.font],
+      "text-size": 10,
+      "text-anchor": "top" as const,
+      "text-offset": [0, 0.6] as [number, number],
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    };
+    const platformPaint = { "text-color": "#e4e4e7", "text-halo-color": "#09090b", "text-halo-width": 1 };
+    map.addLayer(
+      { id: PLATFORM, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: platformLayout, paint: platformPaint, filter: HIDDEN },
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
+    );
+    map.addLayer(
+      { id: SELECTED_PLATFORM, type: "symbol", source: SOURCE, layout: platformLayout, paint: platformPaint, filter: HIDDEN },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
@@ -226,7 +243,7 @@ export function Stops() {
         id: LABEL,
         type: "symbol",
         source: SOURCE,
-        minzoom: LABEL_ZOOM,
+        minzoom: MAP.zoom.stopLabel,
         layout: {
           "text-field": ["get", "name"],
           "text-font": [MAP.font],
@@ -245,16 +262,16 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
-    // Selected-stop label: same style as LABEL but always available (not tied to a
-    // route selection), filtered to the currently-selected stop (see effect below).
+    // Selected-stop label: same style as LABEL but always available (not tied to a route selection)
+    // and rendered at any zoom (no minzoom), filtered to the currently-selected stop (effect below).
     map.addLayer(
       {
         id: SELECTED_LABEL,
         type: "symbol",
         source: SOURCE,
-        minzoom: MIN_ZOOM,
         layout: {
-          "text-field": ["get", "name"],
+          // "Platform X" for a rail platform (the `platform` prop), else the stop/station name.
+          "text-field": ["case", ["!=", ["get", "platform"], ""], ["get", "platform"], ["get", "name"]],
           "text-font": [MAP.font],
           "text-size": 11,
           "text-anchor": "top",
@@ -288,7 +305,7 @@ export function Stops() {
       setSelected({ stop: s });
       if (s.stop_lat != null && s.stop_lon != null) {
         // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in).
-        map.flyTo({ center: [s.stop_lon, s.stop_lat], zoom: Math.max(map.getZoom() ?? 0, FOCUS_ZOOM) });
+        map.flyTo({ center: [s.stop_lon, s.stop_lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop) });
       }
     };
     map.on("mousemove", CIRCLE, onMove);
@@ -301,7 +318,9 @@ export function Stops() {
         map.off("mouseleave", CIRCLE, onLeave);
         map.off("click", CIRCLE, onClick);
         if (map.getLayer(SELECTED_LABEL)) map.removeLayer(SELECTED_LABEL);
+        if (map.getLayer(SELECTED_PLATFORM)) map.removeLayer(SELECTED_PLATFORM);
         if (map.getLayer(PLATFORM)) map.removeLayer(PLATFORM);
+        if (map.getLayer(SELECTED_CIRCLE)) map.removeLayer(SELECTED_CIRCLE);
         if (map.getLayer(LABEL)) map.removeLayer(LABEL);
         if (map.getLayer(CIRCLE)) map.removeLayer(CIRCLE);
         if (map.getSource(SOURCE)) map.removeSource(SOURCE);
@@ -320,35 +339,54 @@ export function Stops() {
       const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
       map.setFilter(CIRCLE, filter);
       map.setFilter(LABEL, filter);
-      map.setFilter(PLATFORM, filter);
+      map.setFilter(PLATFORM, HIDDEN); // a route is selected — cluster platform labels off
       map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
       map.setLayerZoomRange(CIRCLE, 0, 24);
-      map.setLayerZoomRange(LABEL, LABEL_ZOOM, 24);
-      map.setLayerZoomRange(PLATFORM, MIN_ZOOM, 24);
+      map.setLayerZoomRange(LABEL, MAP.zoom.stop, 24);
     } else if (token) {
       // A selection is active but its stops haven't resolved yet — keep the
       // current filter rather than flashing every stop back on during the switch.
       return;
     } else {
-      // No selection: show stops whose mode still has a visible route, coloured by
-      // mode. A stop shared across modes has one feature per mode, so it stays
-      // visible as long as any of its modes is active.
+      // No route selected: show stops whose mode still has a visible route, coloured by mode. A stop
+      // shared across modes has one feature per mode, so it stays visible while any mode is active.
       const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...activeFeeds]]];
       map.setFilter(CIRCLE, modeFilter);
-      map.setFilter(LABEL, HIDDEN);
-      map.setFilter(PLATFORM, modeFilter);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
-      map.setLayerZoomRange(CIRCLE, MIN_ZOOM, 24);
-      map.setLayerZoomRange(LABEL, 24, 24);
-      map.setLayerZoomRange(PLATFORM, MIN_ZOOM, 24);
+      map.setLayerZoomRange(CIRCLE, MAP.zoom.stop, 24);
+      // Name labels (from MAP.zoom.stopLabel in) only when nothing is selected, and NOT for cluster
+      // platforms — those get "Platform X" (below) + the cluster's own name label. When a stop or
+      // station is selected, the always-on SELECTED_LABEL / cluster label shows it instead.
+      const nothingSelected = !stop && !selected.station;
+      const nonCluster: Filter = ["all", modeFilter, ["!", ["get", "cluster"]]];
+      map.setFilter(LABEL, nothingSelected ? nonCluster : HIDDEN);
+      map.setLayerZoomRange(LABEL, nothingSelected ? MAP.zoom.stopLabel : 24, 24);
+      // Cluster platforms show "Platform X" from MAP.zoom.stopLabel in (matches the cluster name).
+      map.setFilter(PLATFORM, ["all", modeFilter, ["get", "cluster"]] as Filter);
     }
-  }, [map, stopMap, renderIds, routeColor, activeFeeds, token]);
+  }, [map, stopMap, renderIds, routeColor, activeFeeds, token, stop, selected.station]);
 
-  // ─── Selected stop → keep its label shown ────────────────────────────────────
+  // ─── Selected stop / station → keep its circle(s) + platform number(s) shown at any zoom ─────
   React.useEffect(() => {
-    if (!map || !map.getLayer(SELECTED_LABEL)) return;
-    map.setFilter(SELECTED_LABEL, stop?.stop_id ? (["==", ["get", "stop_id"], stop.stop_id] as Filter) : HIDDEN);
-  }, [map, stop]);
+    if (!map || !map.getLayer(SELECTED_CIRCLE)) return;
+    // Circles to keep rendered regardless of zoom: every platform of a selected station, or the one
+    // selected stop (the base circle layer has a minzoom, so this keeps them visible).
+    const stationIds = selected.station?.stopIds;
+    const circleIds = stationIds ?? (stop?.stop_id ? [stop.stop_id] : []);
+    map.setFilter(
+      SELECTED_CIRCLE,
+      circleIds.length ? (["in", ["get", "stop_id"], ["literal", circleIds]] as Filter) : HIDDEN,
+    );
+    // "Platform X" labels only for a selected station's children (the cluster's platforms).
+    if (map.getLayer(SELECTED_PLATFORM))
+      map.setFilter(
+        SELECTED_PLATFORM,
+        stationIds?.length ? (["in", ["get", "stop_id"], ["literal", stationIds]] as Filter) : HIDDEN,
+      );
+    // The name label is only for a single selected stop — not every platform of a station.
+    if (map.getLayer(SELECTED_LABEL))
+      map.setFilter(SELECTED_LABEL, stop?.stop_id ? (["==", ["get", "stop_id"], stop.stop_id] as Filter) : HIDDEN);
+  }, [map, stop, selected.station]);
 
   return null;
 }

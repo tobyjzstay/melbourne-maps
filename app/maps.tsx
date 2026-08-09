@@ -7,9 +7,9 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { RailClusters } from "./clusters";
 import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
-import { RailClusters } from "./clusters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
@@ -1406,7 +1406,10 @@ function Maps() {
       fittedSelectionRef.current = selected;
       const pos = selected.vehicle.position;
       if (map && pos?.latitude != null && pos?.longitude != null) {
-        map.flyTo({ center: [pos.longitude, pos.latitude], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.vehicle) });
+        map.flyTo({
+          center: [pos.longitude, pos.latitude],
+          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
+        });
       }
     }
 

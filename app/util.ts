@@ -341,6 +341,12 @@ export async function getStationDepartures(
 }
 
 // Timetable stop_id → GTFS stop_id, parsed from each stop's stop_url. Bridges
+// Rail-replacement bus stops are dedicated stops (served only by the "-R" routes), named
+// "… Rail Replacement Bus Stop". They carry a bogus platform_code ("Replacement bus"), so callers
+// must exclude them from platform labelling and otherwise treat them as ordinary stops.
+export const isRailReplacementStop = (name: string | undefined): boolean =>
+  /rail replacement bus stop/i.test(name ?? "");
+
 // the PTV Timetable run pattern's (Timetable) stop_ids onto the GTFS stops the
 // map renders. Purely an id-to-id bridge.
 export function buildTimetableToGtfs(stopMap: Map<string, Stop> | null): Map<number, string> {

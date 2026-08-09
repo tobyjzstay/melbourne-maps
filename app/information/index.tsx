@@ -17,40 +17,31 @@ import {
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
-import { Panel } from "../components/Panel";
 import { Marquee } from "../components/Marquee";
+import { Panel } from "../components/Panel";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
 import { Icon } from "../route-icon";
-import { shapeBounds } from "../util";
+import { isRailReplacementStop, shapeBounds } from "../util";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
 import { useRunPattern, useStopInfo, useTramTrackerRun, useTramTrackerStopNos, useTripStopDelays } from "./hooks";
-import { useSelectDeparture } from "./useSelectDeparture";
 import { LastUpdated } from "./LastUpdated";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
+import { useSelectDeparture } from "./useSelectDeparture";
 import { useTimelineStops } from "./useTimelineStops";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 export function Information({ selected }: { selected: Selected }) {
-  const {
-    map,
-    routeMap,
-    stopMap,
-    shapesMap,
-    shapeMetaMap,
-    tripShapeMap,
-    variantKinds,
-    mainShapeIds,
-    debugMode,
-  } = React.useContext(MapContext);
+  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, debugMode } =
+    React.useContext(MapContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_id: _stopId } = stop || {};
@@ -175,7 +166,12 @@ export function Information({ selected }: { selected: Selected }) {
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
   const title = trip_headsign || (_name ?? stop?.stop_name);
-  const subtitle = route_long_name ?? cityDirection;
+  // For a rail platform, append "Platform X" to the subtitle (title stays the station name). Only
+  // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
+  // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
+  const platformText =
+    stop?.platform_code && !isRailReplacementStop(stop.stop_name) ? `Platform ${stop.platform_code}` : null;
+  const subtitle = [route_long_name ?? cityDirection, platformText].filter(Boolean).join(" · ");
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
   const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
@@ -195,7 +191,7 @@ export function Information({ selected }: { selected: Selected }) {
 
   const focusPosition = React.useCallback(() => {
     if (!map || !latLng) return;
-    const minZoom = stop ? MAP.zoom.stop : MAP.zoom.vehicle;
+    const minZoom = stop ? MAP.zoom.focus.stop : MAP.zoom.focus.vehicle;
     // flyTo animates pan + zoom together, so it eases in smoothly even from a far
     // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
     map.flyTo({ center: [latLng.lng, latLng.lat], zoom: Math.max(map.getZoom() ?? 0, minZoom) });
@@ -212,7 +208,7 @@ export function Information({ selected }: { selected: Selected }) {
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
-      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.stop) });
+      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop) });
     },
     [map],
   );

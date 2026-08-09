@@ -62,18 +62,19 @@ export const MAP = {
   },
   zoom: {
     default: 14,
-    stop: 15,
-    vehicle: 15,
-    arrow: 15,
+    focus: {
+      stop: 16,
+      vehicle: 16,
+    },
+    stop: 14,
+    stopLabel: 18,
+    arrow: 16,
     label: 11,
   },
-  // Rail-station cluster hull (see app/clusters.tsx): a shaded blob with a dashed outline drawn
-  // around a station's platforms, shown from MAP.zoom.stop in. Colour is COLORS.mode.train.
   cluster: {
-    bufferMeters: 40, // hull padding beyond the outermost platform
+    bufferMeters: 40,
     fillOpacity: 0.15,
     lineWidth: 1.5,
-    dash: [2, 1.5] as [number, number],
   },
 } as const;
 

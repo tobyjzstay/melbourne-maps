@@ -1,64 +1,33 @@
-import { Feed } from "@/types/feed";
-import { Stop } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP } from "./constants";
 import { bufferedHull, Pt, smoothClosed } from "./lib/hull";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
 import { ZIndexLayer } from "./util";
 
 const SOURCE = "rail-clusters";
 const FILL = "rail-clusters-fill";
 const OUTLINE = "rail-clusters-outline";
+// Station name at the hull centroid. `LABEL` shows every cluster's name from MAP.zoom.stopLabel in
+// (browse); `LABEL_SEL` shows the selected station's name at any zoom (like a selected stop label).
+const LABEL = "rail-clusters-label";
+const LABEL_SEL = "rail-clusters-label-selected";
+// The selected station's outline, kept visible at any zoom (the base OUTLINE has a minzoom).
+// No fill — the selection isn't re-shaded, just outlined. Filtered to the selected station_id.
+const SEL_OUTLINE = "rail-clusters-selected-outline";
+const HIDDEN_STATION = ["in", ["get", "station_id"], ["literal", []]] as maplibregl.FilterSpecification;
 
-// Rail / regional-rail route types — the modes that get a station cluster (Metro + Regional train).
-const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
-
-// A station cluster: the parent station's platforms, plus its display name.
-type Cluster = { id: string; name: string; stops: Stop[] };
-
-// Trim a platform stop name down to the station name as a fallback when the parent station record
-// isn't in stopMap (e.g. "Southern Cross Station/Platform 1" → "Southern Cross Station").
-const stationNameFrom = (name: string | undefined) => (name ?? "").split("/")[0].replace(/\s+Platform.*$/i, "").trim();
-
-// Rail-replacement bus stops (served only by "-R" routes, named "… Rail Replacement Bus Stop") carry
-// the rail station's parent_station but aren't real platforms — keep them out of the hull.
-const isRailReplacementStop = (name: string | undefined) => /rail replacement bus stop/i.test(name ?? "");
-
-// Rail-station clustering (PTV-style): a shaded hull with a dashed outline around each multi-platform
+// Rail-station clustering (PTV-style): a shaded hull with a solid outline around each multi-platform
 // rail/regional station's platforms. Clicking the shaded background (not an individual platform
 // circle) selects the whole station → a merged departures board. Shown from MAP.zoom.stop in, under
 // the stop circles.
 export function RailClusters() {
   const { map, stopMap, activeFeeds } = React.useContext(MapContext);
-  const { setSelected } = React.useContext(SelectedContext);
+  const { selected, setSelected } = React.useContext(SelectedContext);
 
-  // Group rail/regional platforms by parent_station; keep stations with ≥2. Membership is restricted
-  // to platforms that carry a rail/regional mode — i.e. exactly the stops that render as circles. A
-  // parent_station also groups non-rail bays (coach/SkyBus) and mode-less records that draw no
-  // circle; including those would stretch the hull over "empty" areas (e.g. Southern Cross). Rail-
-  // replacement bus stops are excluded too.
-  const clusters = React.useMemo(() => {
-    if (!stopMap) return null;
-    const groups = new Map<string, Stop[]>();
-    stopMap.forEach((s) => {
-      if (Number(s.location_type ?? 0) !== 0) return; // boardable stops only
-      if (!s.parent_station || s.stop_lat == null || s.stop_lon == null) return;
-      if (isRailReplacementStop(s.stop_name)) return;
-      if (!(s.modes ?? []).some((m) => RAIL_MODES.has(m))) return;
-      const list = groups.get(s.parent_station);
-      if (list) list.push(s);
-      else groups.set(s.parent_station, [s]);
-    });
-    const list: Cluster[] = [];
-    for (const [id, stops] of groups) {
-      if (stops.length < 2) continue;
-      const name = stopMap.get(id)?.stop_name || stationNameFrom(stops[0].stop_name);
-      list.push({ id, name, stops });
-    }
-    return list;
-  }, [stopMap]);
+  const clusters = React.useMemo(() => buildRailClusters(stopMap), [stopMap]);
 
   // Lookup for the click handler (station_id → cluster), kept in a ref so the handler — registered
   // once when the layers are first added — always sees the latest clusters without re-registering.
@@ -82,7 +51,7 @@ export function RailClusters() {
       return [
         {
           type: "Feature" as const,
-          properties: { station_id: c.id },
+          properties: { station_id: c.id, name: c.name },
           geometry: { type: "Polygon" as const, coordinates: [ring] },
         },
       ];
@@ -118,10 +87,42 @@ export function RailClusters() {
         paint: {
           "line-color": COLORS.mode.train,
           "line-width": MAP.cluster.lineWidth,
-          "line-dasharray": [...MAP.cluster.dash],
         },
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
+    // Selected station's outline (no fill), kept at any zoom — the base OUTLINE has a minzoom.
+    map.addLayer(
+      {
+        id: SEL_OUTLINE,
+        type: "line",
+        source: SOURCE,
+        layout: { "line-join": "round" },
+        paint: {
+          "line-color": COLORS.mode.train,
+          "line-width": MAP.cluster.lineWidth,
+        },
+        filter: HIDDEN_STATION,
+      },
+      insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
+    // Station name at the hull centroid. Two layers so it shows from MAP.zoom.stopLabel in for every
+    // cluster (browse), and at any zoom for the selected station (like a selected stop label).
+    const nameLayout = {
+      "text-field": ["get", "name"] as maplibregl.ExpressionSpecification,
+      "text-font": [MAP.font],
+      "text-size": 12,
+      "text-anchor": "center" as const,
+      "text-max-width": 8,
+    };
+    const namePaint = { "text-color": "#e4e4e7", "text-halo-color": "#09090b", "text-halo-width": 1 };
+    map.addLayer(
+      { id: LABEL, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: nameLayout, paint: namePaint },
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
+    );
+    map.addLayer(
+      { id: LABEL_SEL, type: "symbol", source: SOURCE, layout: nameLayout, paint: namePaint, filter: HIDDEN_STATION },
+      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
     // Click the shaded background → select the whole station. If a platform circle is under the
@@ -151,6 +152,9 @@ export function RailClusters() {
         map.off("click", FILL, onClick);
         map.off("mouseenter", FILL, onEnter);
         map.off("mouseleave", FILL, onLeave);
+        if (map.getLayer(LABEL_SEL)) map.removeLayer(LABEL_SEL);
+        if (map.getLayer(LABEL)) map.removeLayer(LABEL);
+        if (map.getLayer(SEL_OUTLINE)) map.removeLayer(SEL_OUTLINE);
         if (map.getLayer(OUTLINE)) map.removeLayer(OUTLINE);
         if (map.getLayer(FILL)) map.removeLayer(FILL);
         if (map.getSource(SOURCE)) map.removeSource(SOURCE);
@@ -160,12 +164,25 @@ export function RailClusters() {
     };
   }, [map, clusters, setSelected]);
 
-  // Hide the clusters when no rail/regional mode is visible (mirrors the stop layer's mode gate).
+  // Hide the clusters when no rail/regional mode is visible (mirrors the stop layer's mode gate), or
+  // when a route (trip/vehicle) is selected — then the map shows only that route's stops, so the
+  // station hulls would just clutter. (A bare stop or a station selection keeps them.)
   React.useEffect(() => {
     if (!map || !map.getLayer(FILL)) return;
-    const visible = [...RAIL_MODES].some((m) => activeFeeds?.has(m));
-    for (const id of [FILL, OUTLINE]) map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
-  }, [map, activeFeeds, clusters]);
+    const routeSelected = !!(selected.trip || selected.vehicle);
+    const visible = !routeSelected && [...RAIL_MODES].some((m) => activeFeeds?.has(m));
+    // The hull, its outline and the browse name label share the same gate.
+    for (const id of [FILL, OUTLINE, LABEL]) map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+  }, [map, activeFeeds, clusters, selected]);
+
+  // Selected station's outline + name label → shown at any zoom (like a selected stop).
+  React.useEffect(() => {
+    if (!map || !map.getLayer(LABEL_SEL)) return;
+    const id = selected.station?.id;
+    const filter = id ? (["==", ["get", "station_id"], id] as maplibregl.FilterSpecification) : HIDDEN_STATION;
+    map.setFilter(LABEL_SEL, filter);
+    if (map.getLayer(SEL_OUTLINE)) map.setFilter(SEL_OUTLINE, filter);
+  }, [map, selected, clusters]);
 
   return null;
 }
