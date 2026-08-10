@@ -274,14 +274,7 @@ export async function buildStopDepartures(
       source = "tramtracker";
     }
     const live = source !== "schedule";
-    // Stamp each row with its origin stop so a selected departure can show that stop's own live
-    // estimate on the trip timeline (the station board aggregates several stops, so it's per-row).
-    const result = {
-      stopId,
-      live,
-      source,
-      departures: rows.map((r) => ({ ...r, stopId })),
-    } satisfies StopDeparturesResponse;
+    const result = { stopId, live, source, departures: rows } satisfies StopDeparturesResponse;
     cache.put(cacheKey, JSON.stringify(result), CACHE_MS);
     return result;
   } catch (error) {

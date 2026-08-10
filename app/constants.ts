@@ -1,5 +1,3 @@
-export type NetworkColor = LineColor | ModeColor;
-export type LineColor = (typeof COLORS)["line"][keyof (typeof COLORS)["line"]];
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
 export const STROKE = {
@@ -53,9 +51,6 @@ export const MAP = {
       height: STROKE.route,
       width: 1.5 * STROKE.route,
     },
-    // Stop direction ticks (experimental): a short mark on each route polyline pointing toward its
-    // stop. Drawn solid from the centreline, so the length includes `gap` (the selected line's
-    // half-width = MAP.stroke.selected / 2 = 1.25 · STROKE.route) plus `reach` past the edge.
     tick: {
       width: 2 * STROKE.route,
       reach: (2 / 3) * 2 * STROKE.route,
@@ -90,6 +85,7 @@ export const MAP = {
 export const VEHICLES = {
   pollIntervalMs: 5000,
   staleSeconds: 120,
+  hideSeconds: 300,
   animationMs: 1000,
 } as const;
 
@@ -123,10 +119,6 @@ export const COLORS = {
     srl: "#008746", // --color-srl
     mar: "#f05123", // --color-mar
   },
-  line: {
-    regionalTrain: "#7f0d82", // --color-regional-train-line
-    coach: "#a57fb2", // --color-regional-coach-line
-  },
   alert: {
     disruption: "#fe5000", // --color-alert-disruption
     specialEvent: "#ce0058", // --color-alert-special-event
@@ -153,6 +145,7 @@ export const COLORS = {
     water2: "#a7e3e8", // --color-map-water-2
   },
   white: "#ffffff", // --color-ptv-white
+  black: "#000000", // --color-ptv-black
   unknownRoute: "#d92b26", // --color-ptv-red
   night: "#041c2c", // --color-night-network
   navRoute: "#22d3ee",

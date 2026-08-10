@@ -206,7 +206,7 @@ export async function getAllShapesData(): Promise<Response> {
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
-  const key = "shapes:main";
+  const key = "shapes:main:v2"; // bump when the payload changes (added per-shape duration)
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -232,6 +232,19 @@ export async function getMainShapesData(): Promise<Response> {
   const s: Record<string, number> = {};
   for (const r of mainRows) s[r.shape_id] = remap.get(r.geom_idx)!;
 
+  // Representative trip's scheduled span (first→last stop, seconds), so the client can estimate a
+  // vehicle's journey end (start time + duration) — used to hide vehicles once their run is long over.
+  // Indexed by trip_id, so each lookup is a fast index scan; times are zero-padded HH:MM:SS.
+  const tripSpan = db.prepare(
+    "SELECT MIN(COALESCE(departure_time, arrival_time)) mn, MAX(COALESCE(departure_time, arrival_time)) mx FROM stop_times WHERE trip_id = ?",
+  );
+  const durationOf = (tripId: string): number => {
+    const span = tripSpan.get(tripId) as { mn: string | null; mx: string | null } | undefined;
+    const mn = span?.mn ? gtfsTimeToSec(span.mn) : null;
+    const mx = span?.mx ? gtfsTimeToSec(span.mx) : null;
+    return mn != null && mx != null && mx > mn ? mx - mn : 0;
+  };
+
   const m: Record<
     string,
     {
@@ -243,6 +256,7 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: number;
       trips: number;
       days: number;
+      duration: number;
       isMain: boolean;
     }
   > = {};
@@ -272,6 +286,7 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: r.pattern ?? -1,
       trips: r.pat_trips ?? 0,
       days: r.pat_days ?? 0,
+      duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
     };
   }

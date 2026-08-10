@@ -2,7 +2,7 @@ import { Route } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
-import { BOX, Icon, SIZES } from "../route-icon";
+import { BOX, RouteIcon, SIZES } from "../route-icon";
 import { routeZOrder } from "../util";
 
 const gridCellWidth = Math.ceil(BOX.width * SIZES["sm"]);
@@ -34,7 +34,7 @@ export function Connections({
         }}
       >
         {routes.map((route) => (
-          <Icon key={route.route_id} route={route} size="sm" />
+          <RouteIcon key={route.route_id} route={route} size="sm" />
         ))}
       </div>
     </Section>

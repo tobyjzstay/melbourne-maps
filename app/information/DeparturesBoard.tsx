@@ -7,7 +7,7 @@ import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { getFleet } from "../lib/fleet";
 import { VariantKind, variantSuffix } from "../lib/variants";
-import { Icon } from "../route-icon";
+import { RouteIcon } from "../route-icon";
 import { AccessibleIcon } from "./AccessibleIcon";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
@@ -62,7 +62,7 @@ export function DepartureRow({
         }
       }}
     >
-      {route && <Icon route={route} suffix={suffix} />}
+      {route && <RouteIcon route={route} suffix={suffix} />}
       <Marquee className="min-w-0 flex-1 font-semibold text-xs">{d.destination || d.routeNumber}</Marquee>
       {accessible && <AccessibleIcon />}
       <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />

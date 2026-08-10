@@ -1745,6 +1745,19 @@ function Maps() {
     ],
   );
 
+  // Vehicle markers follow the selection, mirroring the stops/ticks. Isolate a single vehicle whenever
+  // we know its id — a pinned live vehicle, OR the vehicle id a clicked departure carries (so an
+  // upcoming departure shows just that one vehicle, wherever it is, not every vehicle on the route).
+  // Only a route/variant picked with no vehicle id at all (e.g. the filter panel) shows the whole
+  // route's vehicles. Keyed the same way as vehicleMap (vehicle id, else trip id); null → browse view.
+  const selectedVehicleId =
+    selected.vehicle?.vehicle?.id ??
+    selected.vehicle?.trip?.tripId ??
+    selected.departure?.vehicleRef ??
+    (selected.departure?.vehicleNo != null ? String(selected.departure.vehicleNo) : null) ??
+    null;
+  const selectedRouteId = !selectedVehicleId && selected.trip ? (selected.trip.route_id ?? null) : null;
+
   return (
     <div className="relative h-screen w-screen overflow-hidden">
       <SelectedContext.Provider value={selectedContextValue}>
@@ -1767,6 +1780,8 @@ function Maps() {
               shapeMetaMap={shapeMetaMap}
               vehicleMap={vehicleMap}
               getVisibility={getVisibility}
+              selectedVehicleId={selectedVehicleId}
+              selectedRouteId={selectedRouteId}
               setSelected={setSelected}
               variantKinds={variantKinds}
             />

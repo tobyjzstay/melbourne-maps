@@ -22,10 +22,16 @@ export function StopTimes({
   return (
     <span className="flex shrink-0 items-center gap-1 text-right text-xs leading-none tabular-nums">
       {isDelayed && scheduled != null && <span className="text-inactive line-through">{hhmm(scheduled)}</span>}
-      {estimatedTt != null && <TramFront className="size-4 shrink-0 text-live" />}
-      <span className={estimated ? "text-live" : passed ? "text-inactive" : "text-scheduled"}>
-        {hhmm(estimated ?? scheduled!)}
-      </span>
+      {estimatedTt != null ? (
+        <>
+          <TramFront className="size-4 shrink-0 text-live" />
+          <span className="text-live">{hhmm(estimated ?? scheduled!)}</span>
+        </>
+      ) : (
+        <span className={passed ? "text-inactive" : estimated ? "text-live" : "text-scheduled"}>
+          {hhmm(estimated ?? scheduled!)}
+        </span>
+      )}
     </span>
   );
 }

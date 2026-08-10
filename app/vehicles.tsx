@@ -9,8 +9,9 @@ import { Bearing, bearingAlongShape, Cardinal, Point, toCardinal } from "./lib/g
 import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { Icon, iconBox } from "./route-icon";
+import { iconBox, RouteIcon } from "./route-icon";
 import { getRouteColors, getZIndex, routeZOrder, ShapeMeta, ZIndexLayer } from "./util";
+import { gtfsLocalToUtcIso } from "./util/gtfs";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 // feed → mode pictogram name (the same roundels the filter mode headers use).
@@ -107,6 +108,8 @@ export const Vehicles = React.memo(function Vehicles({
   shapeMetaMap,
   vehicleMap,
   getVisibility,
+  selectedVehicleId,
+  selectedRouteId,
   setSelected,
   variantKinds,
 }: {
@@ -117,6 +120,10 @@ export const Vehicles = React.memo(function Vehicles({
   shapeMetaMap: Map<string, ShapeMeta> | null;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   getVisibility: (id: string) => boolean;
+  // Selection filter, mirroring the stops/ticks: a selected vehicle → only that marker; a selected
+  // route/variant (no pinned vehicle) → only that route's vehicles. Both null → normal browse view.
+  selectedVehicleId: string | null;
+  selectedRouteId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
@@ -135,6 +142,14 @@ export const Vehicles = React.memo(function Vehicles({
       map.off("moveend", update);
     };
   }, [map]);
+
+  // Coarse "now" (state, not Date.now() in render) so idle vehicles get hidden as time passes even
+  // without a fresh poll — see the completed-journey filter in the render below.
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Tick the "last updated" badges without re-rendering React — a single shared
   // interval over just the on-screen markers. The tick fires every second, but each
@@ -173,6 +188,37 @@ export const Vehicles = React.memo(function Vehicles({
         // and never mount a MapLibre marker, so only on-screen markers are positioned
         // each frame. This is the main lever against pan/zoom lag with ~1000 vehicles.
         if (viewport && !inViewport(lon, lat, viewport)) return null;
+        // The explicitly-selected vehicle is always shown at its current position — the hide filters
+        // below are for decluttering the browse view, so selecting an upcoming departure (whose vehicle
+        // the feed may have already assigned to that future trip) must still reveal where it is now.
+        const isSelected = selectedVehicleId != null && vehicleId === selectedVehicleId;
+        // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
+        // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
+        // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.
+        // (startTime is Melbourne local; convert to UTC to compare with the UTC position timestamp.)
+        const { startDate, startTime } = vehicle.trip ?? {};
+        const startIso = startDate && startTime ? gtfsLocalToUtcIso(startDate, startTime) : null;
+        const startMs = startIso ? Date.parse(startIso) : null;
+        const updatedMs = vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
+        if (!isSelected && startMs != null && updatedMs != null && updatedMs < startMs) return null;
+        // ...and drop vehicles whose journey finished long ago and have gone quiet. End ≈ start + the
+        // pattern's scheduled duration; hide once we're hideSeconds past that AND the vehicle has stopped
+        // reporting (staleSeconds). The stale guard is deliberate: a vehicle still MID-JOURNEY — even one
+        // whose position hasn't updated in minutes, or one running late past its scheduled end — keeps
+        // rendering (either now is still before its end, or it's still reporting), and a new journey
+        // (fresh start/reports) resets both checks.
+        const durationSec = vehicle.trip?.tripId
+          ? shapeMetaMap.get(tripShapeMap.get(vehicle.trip.tripId) ?? "")?.duration
+          : undefined;
+        const endMs = startMs != null && durationSec ? startMs + durationSec * 1000 : null;
+        if (
+          !isSelected &&
+          endMs != null &&
+          updatedMs != null &&
+          now - endMs > VEHICLES.hideSeconds * 1000 &&
+          now - updatedMs > VEHICLES.staleSeconds * 1000
+        )
+          return null;
         // Only render vehicles we can attribute to a real GTFS route — never a
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
@@ -207,6 +253,14 @@ export const Vehicles = React.memo(function Vehicles({
           : networkModes.has(routeFeed)
             ? MODE_COLORS.get(routeFeed)
             : undefined;
+        // Selection overrides browse visibility (like the stops/ticks): a pinned vehicle shows only
+        // itself; a selected route/variant shows only its route's vehicles; otherwise browse.
+        const visible =
+          selectedVehicleId != null
+            ? vehicleId === selectedVehicleId
+            : selectedRouteId != null
+              ? route.route_id === selectedRouteId
+              : getVisibility(route.route_id);
         return (
           <Marker
             key={vehicleId}
@@ -216,7 +270,7 @@ export const Vehicles = React.memo(function Vehicles({
             onClick={() => setSelected({ vehicle })}
             route={route}
             vehicle={vehicle}
-            visible={getVisibility(route.route_id)}
+            visible={visible}
           />
         );
       })}
@@ -288,7 +342,7 @@ function Marker({
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon
+        <RouteIcon
           route={route}
           size="md"
           suffix={suffix}
@@ -307,7 +361,7 @@ function Marker({
       // Suffix resolved after initial render, or display toggle changed — rebuild inner HTML.
       // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
-        <Icon
+        <RouteIcon
           route={route}
           size="md"
           suffix={suffix}
@@ -320,7 +374,9 @@ function Marker({
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
     }
 
-    markerContent.style.visibility = visible ? "visible" : "hidden";
+    // NB: don't set visibility here — updateMarker reads the *previous* visibility to decide whether
+    // to animate. A marker that was hidden (filtered/deselected) kept getting position updates skipped,
+    // so on reveal it must jump, not sweep from its stale spot. Setting it here would clobber that read.
     markerContent.style.zIndex = String(zIndex);
 
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
@@ -332,6 +388,7 @@ function Marker({
       // subpixelPositioning keeps the marker at its exact projected position at all
       // times. Without it, maplibre rounds the position to whole pixels on moveend,
       // so every marker jumps up to ~1px the instant a pan/zoom stops.
+      markerContent.style.visibility = visible ? "visible" : "hidden";
       markerRef.current = new maplibregl.Marker({ element: markerContent, subpixelPositioning: true })
         .setLngLat([longitude, latitude])
         .addTo(map);

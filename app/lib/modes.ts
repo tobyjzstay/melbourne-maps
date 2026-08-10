@@ -1,8 +1,8 @@
 import { Feed } from "@/types/feed";
-import { COLORS, NetworkColor } from "../constants";
+import { COLORS, ModeColor } from "../constants";
 
 type Mode = {
-  color: NetworkColor;
+  color: ModeColor;
   feed: Feed;
   image?: string;
   label: string;
@@ -22,7 +22,7 @@ export const MODES: Mode[] = [
     label: "Metro Train",
   },
   {
-    color: COLORS.line.regionalTrain,
+    color: COLORS.mode.regionalTrain,
     feed: Feed.RegionalTrain,
     image: "regional-train",
     label: "Regional Train",

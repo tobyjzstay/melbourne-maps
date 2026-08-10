@@ -8,6 +8,10 @@ import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
 
+// Compare times at whole-minute granularity: the timeline shows HH:MM, so a stop whose minute matches
+// "now" is still the current stop — not yet passed/visited — even when now is a few seconds past it.
+const toMinute = (ms: number) => Math.floor(ms / 60000);
+
 function StopRow({
   stop,
   color,
@@ -151,17 +155,23 @@ export const StopTimeline = React.memo(function StopTimeline({
     return () => clearInterval(id);
   }, []);
 
-  // First stop the vehicle hasn't reached yet (its time is at/after now) — the current stop; earlier
-  // stops are passed. So the grey→route-colour split sits at the current stop, and the half grey/half
-  // colour segment falls on the segment being travelled. When now exactly matches a stop, that stop is
-  // the current one (fully coloured). All reached → firstColor = length (whole run passed).
+  // The current stop = the first the vehicle hasn't reached; earlier stops are passed. So the
+  // grey→route-colour split sits at the current stop, and the half grey/half colour segment falls on
+  // the segment being travelled. Computed as (last passed stop) + 1 rather than "first stop ≥ now":
+  // an early-running vehicle has live estimates for stops ahead that are already before now, but the
+  // stops it just passed have no live estimate and fall back to their (still-future) scheduled time —
+  // so scanning for the first "≥ now" would wrongly stop there. Any stop already before now is passed,
+  // which advances the marker past those. Minute granularity matches the HH:MM display; all reached →
+  // firstColor = length (whole run passed); nothing passed → 0 (handled by originPending below).
   const firstColor = React.useMemo(() => {
     if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
+    const nowMin = toMinute(now);
+    let lastPassed = -1;
     for (let i = 0; i < stops.length; i++) {
       const t = stops[i].estimated ?? stops[i].utcAnchor;
-      if (t && new Date(t).getTime() >= now) return i;
+      if (t && toMinute(new Date(t).getTime()) < nowMin) lastPassed = i;
     }
-    return stops.length;
+    return lastPassed + 1;
   }, [stops, hasTimes, now]);
   // The highlighted (emerald) current stop + scroll target; -1 for a route or a finished run.
   // Edge case: a trip scheduled in the future (e.g. departing in an hour) has firstColor === 0 with
@@ -169,7 +179,8 @@ export const StopTimeline = React.memo(function StopTimeline({
   // So the origin only counts as current once the present has actually reached it (now ≥ its time);
   // later stops are unaffected, since reaching one means the trip has already departed.
   const originTime = stops[0]?.estimated ?? stops[0]?.utcAnchor;
-  const originPending = firstColor === 0 && (!originTime || new Date(originTime).getTime() > now);
+  const originPending =
+    firstColor === 0 && (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
   const currentIndex = hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
 
   // Scroll the current stop into view synchronously on the first render after

@@ -1,10 +1,12 @@
-import { Focus, TrainFront } from "lucide-react";
+import { Feed } from "@/types/feed";
+import { Focus } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { FIT_PADDING } from "../constants";
 import { MapContext, Selected } from "../maps";
+import { StopIcon } from "../stop-icon";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { useSelectDeparture } from "./useSelectDeparture";
 
@@ -27,7 +29,8 @@ export function StationInformation({ station }: { station: NonNullable<Selected[
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
       <div className="flex shrink-0 flex-col gap-2 p-2 pb-0">
         <div className="flex items-center gap-2">
-          <TrainFront className="size-5 shrink-0" />
+          {/* Clusters are rail stations, so the stop icon takes the metro (train) colour. */}
+          <StopIcon feed={Feed.Train} className="size-6 shrink-0" />
           <div className="min-w-0 flex-1">
             <Marquee auto className="block w-full text-heading text-md font-semibold">
               {station.name}

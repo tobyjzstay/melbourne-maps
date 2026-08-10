@@ -22,9 +22,11 @@ import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
+import { MODES } from "../lib/modes";
 import { variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
-import { Icon } from "../route-icon";
+import { RouteIcon } from "../route-icon";
+import { StopIcon } from "../stop-icon";
 import { formatStopName, isRailReplacementStop, shapeBounds } from "../util";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
@@ -145,17 +147,11 @@ export function Information({ selected }: { selected: Selected }) {
     ttRun.routeNo === "" ||
     ((route?.route_short_name == null || routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
       (direction_id == null || ttRun.up === (Number(direction_id) === 1)));
-  // Per-stop TramTracker estimates for the timeline: the full run when the tram is currently on this
-  // trip, plus — always — the estimate for the stop the departure was selected from. That origin
-  // estimate is realtime we already have from the board (the green time on the row), so a not-yet-
-  // started trip still shows a live time at its boarding stop even when the whole run isn't predicted.
-  const tramTrackerByStop = React.useMemo(() => {
-    const base = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
-    const originStop = departure?.stopId;
-    const originEstimate = departure?.estimatedTt; // the row's own TramTracker prediction
-    if (!isTram || !originStop || !originEstimate || base.has(originStop)) return base;
-    return new Map(base).set(originStop, originEstimate);
-  }, [onSelectedTrip, ttRun.byStop, isTram, departure?.stopId, departure?.estimatedTt]);
+  // Per-stop TramTracker estimates for the timeline: the tram's live run when it's currently on this
+  // trip, else nothing. (We deliberately don't splice in the board's own boarding-stop estimate: for a
+  // dummy the trip is a representative pattern, so that stop can map to the wrong occurrence — e.g. a
+  // terminus vs origin on an out-and-back route — and the frozen estimate goes stale, mixing up times.)
+  const tramTrackerByStop = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
 
   // TramTracker StopNo for the selected stop — debug-only.
@@ -260,7 +256,14 @@ export function Information({ selected }: { selected: Selected }) {
         }}
       >
         <div className="group flex items-center gap-2">
-          {route && <Icon route={route} size="lg" suffix={iconSuffix} />}
+          {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
+          {stop && (
+            <StopIcon
+              feed={MODES.find((m) => stop.modes?.includes(m.feed))?.feed}
+              rr={isRailReplacementStop(stop.stop_name)}
+              className="size-6 shrink-0"
+            />
+          )}
           <div className="min-w-0 flex-1">
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
@@ -332,7 +335,7 @@ export function Information({ selected }: { selected: Selected }) {
               <ThermometerSnowflake className="size-4" />
             </span>
           )}
-          {startDateTime && (
+          {false && startDateTime && (
             <>
               <div className="flex items-center gap-1" title="Start date">
                 <Calendar1 className="size-4" />
@@ -354,7 +357,7 @@ export function Information({ selected }: { selected: Selected }) {
               <Umbrella className="size-4" />
             </span>
           )}
-          {
+          {false && (
             <button
               type="button"
               onClick={() => url && window.open(url, "_blank")}
@@ -363,7 +366,7 @@ export function Information({ selected }: { selected: Selected }) {
             >
               <ExternalLink className="size-4" />
             </button>
-          }
+          )}
 
           {process.env.NODE_ENV === "development" && debugMode && (
             <>

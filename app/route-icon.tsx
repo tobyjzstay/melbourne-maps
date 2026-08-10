@@ -20,7 +20,7 @@ export function iconBox(size: IconSize = DEFAULT_SIZE) {
   return { width: BOX.width * scale, height: BOX.height * scale };
 }
 
-export function Icon({
+export function RouteIcon({
   route,
   size = DEFAULT_SIZE,
   showNightRoute,

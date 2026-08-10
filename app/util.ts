@@ -293,6 +293,10 @@ export type ShapeMeta = {
   // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
   trips: number;
   days: number;
+  // Representative trip's scheduled span (first→last stop, seconds). start time + duration estimates a
+  // vehicle's journey end, so a long-finished vehicle can be hidden. Optional: synthetic (future-rail)
+  // shapes omit it.
+  duration?: number;
   // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
   // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
   isMain: boolean;

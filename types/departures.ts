@@ -4,10 +4,6 @@
 // consistent countdown for both scheduled and estimated.
 
 export type StopDeparture = {
-  /** GTFS stop_id this row departs from (the board's stop). Lets a selected departure surface its
-   *  own real-time estimate on that stop of the trip timeline, even when a full per-stop TramTracker
-   *  run isn't available (e.g. the tram hasn't started this trip yet). */
-  stopId?: string;
   tripId: string;
   routeId: string;
   /** GTFS route_type (0 tram, 1 metro-ish, 2/3 rail, bus codes, …). */

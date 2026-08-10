@@ -1,7 +1,7 @@
 import { Route } from "@/types/gtfs";
 import { Marquee } from "../components/Marquee";
 import { Status, StatusDot } from "../components/StatusDot";
-import { Icon } from "../route-icon";
+import { RouteIcon } from "../route-icon";
 import { getName } from "./format";
 import { Variant } from "./types";
 
@@ -30,7 +30,7 @@ export function VariantButton({
       onClick={onSelect}
       className="group flex w-full items-center gap-1 rounded px-2 py-1 text-left font-semibold text-xs hover:bg-hover"
     >
-      <Icon route={route} size="sm" suffix={suffix} />
+      <RouteIcon route={route} size="sm" suffix={suffix} />
       <Marquee className="w-0 flex-1">{name}</Marquee>
       <StatusDot status={status} />
     </button>

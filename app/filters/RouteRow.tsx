@@ -5,7 +5,7 @@ import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
 import { VariantKind, variantSuffix } from "../lib/variants";
-import { getRouteCode, Icon } from "../route-icon";
+import { getRouteCode, RouteIcon } from "../route-icon";
 import { compareIconText, getName } from "./format";
 import { routeStatus, variantStatus } from "./status";
 import { Variant } from "./types";
@@ -82,7 +82,7 @@ export function RouteRow({
           onClick={onToggleExpanded}
           className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
         >
-          <Icon route={route} showNightRoute />
+          <RouteIcon route={route} showNightRoute />
           <Marquee className="w-0 flex-1 font-semibold text-xs">{name}</Marquee>
           {variants.length > 0 && (
             <div className="flex items-center gap-1">
