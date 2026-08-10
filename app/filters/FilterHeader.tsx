@@ -63,7 +63,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   return (
     <div className="flex flex-col border-b border-white/10 px-4 py-3 gap-2">
       <div className="flex items-center justify-between min-h-6">
-        <h1 className="text-sm font-semibold">Melbourne Maps</h1>
+        <h1 className="font-semibold">Melbourne Maps</h1>
         {process.env.NODE_ENV === "development" && (
           <button
             type="button"

@@ -29,10 +29,10 @@ export function StationInformation({ station }: { station: NonNullable<Selected[
         <div className="flex items-center gap-2">
           <TrainFront className="size-5 shrink-0" />
           <div className="min-w-0 flex-1">
-            <Marquee auto className="block w-full text-md font-semibold">
+            <Marquee auto className="block w-full text-heading text-md font-semibold">
               {station.name}
             </Marquee>
-            <span className="block w-full text-xs text-ptv-light-warm-grey">
+            <span className="block w-full text-xs text-subheading">
               {station.stopIds.length} platforms
             </span>
           </div>

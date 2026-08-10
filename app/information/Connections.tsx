@@ -7,9 +7,6 @@ import { routeZOrder } from "../util";
 
 const gridCellWidth = Math.ceil(BOX.width * SIZES["sm"]);
 
-// Connecting services at a stop, as route badges. trams/trains/buses are all GTFS route_ids
-// (resolved server-side), so they resolve and render the same way — sorted into the canonical
-// RouteId order (mode, then route number).
 export function Connections({
   info,
   routeMap,

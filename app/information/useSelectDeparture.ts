@@ -3,6 +3,16 @@ import { Direction, Trip } from "@/types/gtfs";
 import React from "react";
 import { MapContext, Selected, SelectedContext } from "../maps";
 
+// Normalise a headsign/destination for matching a TramTracker prediction's destination to a GTFS
+// direction's headsign — lowercased, "(railway) station" dropped, non-alphanumerics stripped, so
+// "Flinders Street Station" (GTFS) and "Flinders Street" (TramTracker) collapse to the same key.
+const normDest = (s: string | null | undefined): string =>
+  (s ?? "")
+    .toLowerCase()
+    .replace(/railway station/g, "")
+    .replace(/station/g, "")
+    .replace(/[^a-z0-9]/g, "");
+
 // Shared departures-board selection logic, used by both the single-stop panel (Information) and the
 // station-cluster panel (StationInformation). Returns:
 //  • tripVehicleId — trip_id → live vehicle id, so a row's accessibility matches the vehicle a click
@@ -22,17 +32,21 @@ export function useSelectDeparture() {
     return m;
   }, [vehicleMap]);
 
-  // route_id (and route_id:direction) → a representative { trip_id, shape_id }: the main shape, then
-  // the most-served pattern. Lets an untracked TramTracker row (no GTFS trip/shape) still highlight
-  // its route by falling back to that route's representative pattern — same idea as routeRepTrip.
+  // route_id → a representative { trip_id, shape_id, direction }: the main shape, then the most-served
+  // pattern. Keyed three ways so an untracked TramTracker row (no GTFS trip/shape) still resolves to
+  // the RIGHT pattern: `route:direction` (when the source gives one), `route|hs:<dest>` (matching the
+  // prediction's destination to a direction's headsign — TramTracker rows carry no direction_id), and
+  // bare `route` as a last resort. Without the headsign key, an outbound prediction would fall back to
+  // the route's overall main pattern — usually the inbound one — and show the wrong direction/shape.
   const routeRep = React.useMemo(() => {
-    const best = new Map<string, { trip_id: string; shape_id: string; score: number }>();
+    const best = new Map<string, { trip_id: string; shape_id: string; direction: number; score: number }>();
     shapeMetaMap?.forEach((meta, shapeId) => {
       if (!meta.route_id || !meta.trip_id) return;
       const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
-      for (const key of [`${meta.route_id}:${meta.direction}`, meta.route_id]) {
+      for (const key of [`${meta.route_id}:${meta.direction}`, `${meta.route_id}|hs:${normDest(meta.headsign)}`, meta.route_id]) {
         const cur = best.get(key);
-        if (!cur || score > cur.score) best.set(key, { trip_id: meta.trip_id, shape_id: shapeId, score });
+        if (!cur || score > cur.score)
+          best.set(key, { trip_id: meta.trip_id, shape_id: shapeId, direction: meta.direction, score });
       }
     });
     return best;
@@ -48,46 +62,65 @@ export function useSelectDeparture() {
 
   const onSelectDeparture = React.useCallback(
     (d: StopDeparture) => {
+      // The trip/pattern the user actually clicked. Passed alongside any live vehicle we pin to, so
+      // the panel's title/subtitle/direction/timeline describe the CLICKED service — not the vehicle's
+      // current run. A tram often still has a trip to finish before starting this one (e.g. clicking a
+      // 9:59 outbound departure on a tram still inbound), and the vehicle carries only its current trip.
+      // For a GTFS row that's the row's own trip (its shape_id is on the board); for a dummy TramTracker
+      // row (no trip) it's the representative pattern, resolved by direction when known, else by matching
+      // the prediction's destination to a direction's headsign (TramTracker rows carry no direction_id),
+      // else the route default — keeping shape/stops/direction consistent with the destination shown.
+      let clickedTrip: Trip | undefined;
+      if (d.tripId) {
+        clickedTrip = {
+          trip_id: d.tripId,
+          route_id: d.routeId as Trip["route_id"],
+          shape_id: d.shapeId ?? tripShapeMap?.get(d.tripId),
+          trip_headsign: d.destination,
+          direction_id: (d.directionId ?? undefined) as Direction | undefined,
+          service_id: "",
+        };
+      } else {
+        const rep = d.routeId
+          ? ((d.directionId != null ? routeRep.get(`${d.routeId}:${d.directionId}`) : undefined) ??
+            routeRep.get(`${d.routeId}|hs:${normDest(d.destination)}`) ??
+            routeRep.get(d.routeId))
+          : undefined;
+        clickedTrip = rep && {
+          trip_id: rep.trip_id,
+          route_id: d.routeId as Trip["route_id"],
+          shape_id: rep.shape_id,
+          trip_headsign: d.destination,
+          direction_id: (d.directionId ?? rep.direction) as Direction | undefined,
+          service_id: "",
+        };
+      }
+
       const vehicleKey = d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
       if (vehicleKey) {
         const byNo = vehicleMap?.get(vehicleKey);
         if (byNo) {
-          setSelected({ vehicle: byNo });
+          // Pin the live vehicle (marker + focus + fleet), but show the clicked trip's details. The
+          // departure rides along so the timeline can anchor to the clicked trip's service date.
+          setSelected(clickedTrip ? { vehicle: byNo, trip: clickedTrip, departure: d } : { vehicle: byNo });
           return;
         }
       }
       const v = vehicleByTrip.get(d.tripId);
       if (v) {
-        setSelected({ vehicle: v });
+        setSelected(clickedTrip ? { vehicle: v, trip: clickedTrip, departure: d } : { vehicle: v });
         return;
       }
-      // No live vehicle and no GTFS trip (a TramTracker row for an untracked tram): open a card built
-      // from the prediction (the "dummy" vehicle). It has no trip/shape, but it does carry a route_id
-      // + direction, so also highlight the route via its representative pattern — as if the row had
-      // been selected as a route with no vehicle. The departure still drives the dummy-vehicle card.
+      // No live vehicle. A dummy TramTracker row (no GTFS trip) still opens a card from the prediction
+      // and highlights the route via its representative pattern; the departure drives the dummy card.
       if (!d.tripId) {
         if (!vehicleKey) return;
-        const rep = d.routeId ? (routeRep.get(`${d.routeId}:${d.directionId}`) ?? routeRep.get(d.routeId)) : undefined;
-        const routeTrip: Trip | undefined = rep && {
-          trip_id: rep.trip_id,
-          route_id: d.routeId as Trip["route_id"],
-          shape_id: rep.shape_id,
-          trip_headsign: d.destination,
-          direction_id: (d.directionId ?? undefined) as Direction | undefined,
-          service_id: "",
-        };
-        setSelected(routeTrip ? { departure: d, trip: routeTrip } : { departure: d });
+        setSelected(clickedTrip ? { departure: d, trip: clickedTrip } : { departure: d });
         return;
       }
-      const selectedTrip: Trip = {
-        trip_id: d.tripId,
-        route_id: d.routeId as Trip["route_id"],
-        shape_id: tripShapeMap?.get(d.tripId),
-        trip_headsign: d.destination,
-        direction_id: (d.directionId ?? undefined) as Direction | undefined,
-        service_id: "",
-      };
-      setSelected({ trip: selectedTrip });
+      // A scheduled row with no running vehicle: select its trip. The departure carries the service
+      // date so the timeline shows this trip's real per-stop schedule (a known trip, unlike a variant).
+      setSelected({ trip: clickedTrip as Trip, departure: d });
     },
     [vehicleByTrip, vehicleMap, setSelected, tripShapeMap, routeRep],
   );

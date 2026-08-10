@@ -194,6 +194,14 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
     usedPtv.add(p);
     matchedTt.add(tt);
     if (p.scheduled) tt.scheduled = p.scheduled; // real schedule → row shows schedule vs estimate
+    // Borrow the matched PTV departure's GTFS identity — it's the same physical service, so this is
+    // the actual trip behind the prediction. Lets selection resolve the REAL trip (correct stop-time
+    // schedule, shape and direction) instead of a representative pattern. TramTracker rows carry none
+    // of these on their own (tripId "", shapeId/directionId null).
+    if (!tt.tripId && p.tripId) tt.tripId = p.tripId;
+    if (tt.shapeId == null && p.shapeId != null) tt.shapeId = p.shapeId;
+    if (tt.directionId == null && p.directionId != null) tt.directionId = p.directionId;
+    if (tt.serviceDate == null && p.serviceDate != null) tt.serviceDate = p.serviceDate;
   };
 
   // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
@@ -266,7 +274,14 @@ export async function buildStopDepartures(
       source = "tramtracker";
     }
     const live = source !== "schedule";
-    const result = { stopId, live, source, departures: rows } satisfies StopDeparturesResponse;
+    // Stamp each row with its origin stop so a selected departure can show that stop's own live
+    // estimate on the trip timeline (the station board aggregates several stops, so it's per-row).
+    const result = {
+      stopId,
+      live,
+      source,
+      departures: rows.map((r) => ({ ...r, stopId })),
+    } satisfies StopDeparturesResponse;
     cache.put(cacheKey, JSON.stringify(result), CACHE_MS);
     return result;
   } catch (error) {

@@ -11,6 +11,7 @@ import { LatLng, TimelineStop } from "./types";
 function StopRow({
   stop,
   color,
+  textColor,
   passed,
   current,
   first,
@@ -20,6 +21,7 @@ function StopRow({
 }: {
   stop: TimelineStop;
   color: string;
+  textColor: string;
   passed: boolean;
   current: boolean;
   first: boolean;
@@ -94,18 +96,28 @@ function StopRow({
           />
         )}
       </div>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <Marquee
-          className={`min-w-0 flex-1 font-semibold text-xs ${
-            current ? "text-emerald-300" : passed ? "text-zinc-500" : "text-zinc-200"
-          }`}
+      <div className={`flex min-w-0 flex-1 items-center gap-2 ${passed ? "text-inactive" : "text-scheduled"}`}>
+        <span
+          className="flex min-w-0 px-1 py-0.25 -mx-1 -my-0.25"
+          style={{
+            backgroundColor: current ? color : "transparent",
+            color: current ? textColor : "inherit",
+          }}
         >
-          {formatStopName(stop.name)}
-        </Marquee>
-        {/* Right-justified with the time, and only when accessible (absent = not accessible or
-            unknown) — same treatment as the departures board's per-vehicle icon. */}
-        {stop.wheelchairBoarding === WheelchairBoarding.Accessible && <AccessibleIcon />}
-        <StopTimes scheduled={stop.scheduled} estimatedTt={stop.estimatedTt} estimatedPtv={stop.estimatedPtv} />
+          <Marquee className="min-w-0 font-semibold text-xs" auto={current}>
+            {formatStopName(stop.name)}{" "}
+          </Marquee>
+        </span>
+        {/* Icon + times pinned right (ml-auto), never shrinking — the pill yields space instead. */}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {stop.wheelchairBoarding === WheelchairBoarding.Accessible && <AccessibleIcon />}
+          <StopTimes
+            scheduled={stop.scheduled}
+            estimatedTt={stop.estimatedTt}
+            estimatedPtv={stop.estimatedPtv}
+            passed={passed}
+          />
+        </div>
       </div>
     </li>
   );
@@ -117,6 +129,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   loading,
   focusKey,
   color,
+  textColor,
   onFocus,
 }: {
   stops: TimelineStop[];
@@ -124,6 +137,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   loading: boolean;
   focusKey: string; // changes when the selection changes → re-scroll to current
   color: string;
+  textColor: string;
   onFocus: (position: LatLng) => void;
 }) {
   const listRef = React.useRef<HTMLOListElement | null>(null);
@@ -150,7 +164,13 @@ export const StopTimeline = React.memo(function StopTimeline({
     return stops.length;
   }, [stops, hasTimes, now]);
   // The highlighted (emerald) current stop + scroll target; -1 for a route or a finished run.
-  const currentIndex = hasTimes && firstColor < stops.length ? firstColor : -1;
+  // Edge case: a trip scheduled in the future (e.g. departing in an hour) has firstColor === 0 with
+  // every stop still ahead — flagging its origin as the "next stop" is wrong, nothing is en route yet.
+  // So the origin only counts as current once the present has actually reached it (now ≥ its time);
+  // later stops are unaffected, since reaching one means the trip has already departed.
+  const originTime = stops[0]?.estimated ?? stops[0]?.utcAnchor;
+  const originPending = firstColor === 0 && (!originTime || new Date(originTime).getTime() > now);
+  const currentIndex = hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
 
   // Scroll the current stop into view synchronously on the first render after
   // data lands for this focusKey, before the browser paints (no visible jump).
@@ -181,7 +201,7 @@ export const StopTimeline = React.memo(function StopTimeline({
     <div className="flex min-h-0 flex-1 flex-col">
       {loading ? (
         <div className="flex h-20 items-center justify-center">
-          <Loader2 className="animate-spin text-ptv-light-warm-grey" />
+          <Loader2 className="animate-spin" />
         </div>
       ) : (
         <ol ref={listRef} className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
@@ -190,6 +210,7 @@ export const StopTimeline = React.memo(function StopTimeline({
               key={s.key}
               stop={s}
               color={color}
+              textColor={textColor}
               passed={hasTimes && i < firstColor}
               current={i === currentIndex}
               first={i === 0}

@@ -11,9 +11,10 @@ import { shapeBounds } from "../util";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
-import { ModeSection } from "./ModeSection";
+import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
-import { RouteGroup, RouteVariant } from "./types";
+import { todayWeekdayBit } from "./status";
+import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
 export function Filters() {
@@ -101,7 +102,7 @@ export function Filters() {
     });
 
   const variantsByGroup = React.useMemo(() => {
-    const m = new Map<string, RouteVariant[]>();
+    const m = new Map<string, Variant[]>();
     if (!shapeMetaMap || !shapesMap) return m;
     // route_id → its group key, so each shape's trips land in the merged group.
     const routeToGroup = new Map<string, string>();
@@ -153,7 +154,7 @@ export function Filters() {
       return next;
     });
 
-  const selectVariant = (variant: RouteVariant) => {
+  const selectVariant = (variant: Variant) => {
     if (!map || !shapesMap) return;
     const { shape_id } = variant.trip;
     if (!shape_id) return;
@@ -176,6 +177,10 @@ export function Filters() {
     setHiddenIds(new Set());
   };
 
+  // Today's Melbourne weekday bit, for each variant's "scheduled today" status. One value for the
+  // whole panel; recomputed each render so it stays correct if the app is left open across midnight.
+  const todayBit = todayWeekdayBit();
+
   // Same rich rows for every mode: route icon, variants, group toggle, click.
   // One row per RouteGroup — its checkbox drives every collapsed member route_id.
   // Rows render whether or not the route has variants.
@@ -187,6 +192,7 @@ export function Filters() {
       expanded={expandedIds.has(group.route.route_id)}
       variants={variantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
+      todayBit={todayBit}
       variantKinds={variantKinds}
       mainShapeIds={mainShapeIds}
       onToggle={() => toggleGroup(group.memberIds)}
@@ -235,7 +241,7 @@ export function Filters() {
           const someShown = shownCount > 0;
           const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
           return (
-            <ModeSection
+            <Mode
               key={mode.feed}
               name={mode.label}
               count={modeGroups.length}
@@ -254,7 +260,7 @@ export function Filters() {
               ) : (
                 <p className="px-4 py-2 text-xs text-subheading">Loading…</p>
               )}
-            </ModeSection>
+            </Mode>
           );
         })}
       </div>

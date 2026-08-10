@@ -63,8 +63,9 @@ export function Information({ selected }: { selected: Selected }) {
 
   const routeId = trip?.route_id ?? vehicleMeta?.route_id ?? _vehicleTrip?.routeId ?? departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
-  const { route_color: _route_color, route_long_name, route_type } = route || {};
+  const { route_color: _route_color, route_long_name, route_text_color: _route_text_color, route_type } = route || {};
   const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
+  const routeTextColor = _route_text_color ? `#${_route_text_color}` : COLORS.white;
 
   // Departures-board selection (jump to the live vehicle / trip / prediction) + the trip→vehicle map
   // for per-row accessibility. Shared with the station-cluster panel — see useSelectDeparture.
@@ -144,7 +145,17 @@ export function Information({ selected }: { selected: Selected }) {
     ttRun.routeNo === "" ||
     ((route?.route_short_name == null || routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
       (direction_id == null || ttRun.up === (Number(direction_id) === 1)));
-  const tramTrackerByStop = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
+  // Per-stop TramTracker estimates for the timeline: the full run when the tram is currently on this
+  // trip, plus — always — the estimate for the stop the departure was selected from. That origin
+  // estimate is realtime we already have from the board (the green time on the row), so a not-yet-
+  // started trip still shows a live time at its boarding stop even when the whole run isn't predicted.
+  const tramTrackerByStop = React.useMemo(() => {
+    const base = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
+    const originStop = departure?.stopId;
+    const originEstimate = departure?.estimatedTt; // the row's own TramTracker prediction
+    if (!isTram || !originStop || !originEstimate || base.has(originStop)) return base;
+    return new Map(base).set(originStop, originEstimate);
+  }, [onSelectedTrip, ttRun.byStop, isTram, departure?.stopId, departure?.estimatedTt]);
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
 
   // TramTracker StopNo for the selected stop — debug-only.
@@ -218,8 +229,10 @@ export function Information({ selected }: { selected: Selected }) {
     [map],
   );
 
-  // Merged stop timeline (GTFS base + PTV / GTFS-R / TramTracker estimates). Only live
-  // vehicles supply a service date; variant/filter selections have none, so no highlighting.
+  // Merged stop timeline (GTFS base + PTV / GTFS-R / TramTracker estimates). A service date anchors
+  // the GTFS times to a real day (enabling past/current/next highlighting): a live vehicle supplies
+  // its run's date; a departures-board trip supplies the clicked row's date — so selecting a known
+  // trip from a stop shows its schedule. A variant/filter selection has neither, so it stays untimed.
   const {
     timelineStops,
     hasTimes,
@@ -230,7 +243,7 @@ export function Information({ selected }: { selected: Selected }) {
     tripStopDelays,
     tramTrackerByStop,
     stopMap,
-    serviceDate: startDate ?? null,
+    serviceDate: departure?.serviceDate ?? startDate ?? null,
   });
   const timelineLoading = patternLoading || gtfsLoading;
 
@@ -252,7 +265,7 @@ export function Information({ selected }: { selected: Selected }) {
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
             </Marquee>
-            <Marquee className="block w-full text-xs text-ptv-light-warm-grey">{subtitle}</Marquee>
+            <Marquee className="block w-full text-xs text-ptv-mid-grey">{subtitle}</Marquee>
           </div>
           {(latLng || (trip && shapeGeom)) && (
             <button className="hover:bg-hover rounded p-1" title="Focus" onClick={latLng ? focusPosition : focusShape}>
@@ -409,6 +422,7 @@ export function Information({ selected }: { selected: Selected }) {
               loading={timelineLoading}
               focusKey={tripId}
               color={routeColor}
+              textColor={routeTextColor}
               onFocus={onFocusStop}
             />
           </div>

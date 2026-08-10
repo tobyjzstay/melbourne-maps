@@ -5,36 +5,31 @@ type StatusDotProps = {
 
 export enum Status {
   LIVE,
+  SCHEDULED,
+  UNSCHEDULED,
   INACTIVE,
 }
 
-export function StatusDot({
-  shapeIds,
-  liveShapeIds,
-}: {
-  shapeIds: string[];
-  liveShapeIds: Set<string>;
-}) {
-  const status = shapeIds.some((id) => liveShapeIds.has(id)) ? Status.LIVE : Status.INACTIVE;
-
+export function StatusDot({ status, live = status === Status.LIVE }: { status: Status; live?: boolean }) {
   const { className, title } = getStatusClassName(status);
 
-  if (status === Status.LIVE) {
-    return (
-      <span title={title} className="relative flex h-1.5 w-1.5 shrink-0 items-center justify-center">
-        <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-75 animate-ping" />
-        <span className="relative h-1.5 w-1.5 rounded-full bg-emerald-400" />
-      </span>
-    );
-  }
-  return <span title={title} className={`shrink-0 h-1.5 w-1.5 rounded-full ${className}`} />;
+  return (
+    <span title={title} className="relative flex size-1.5 shrink-0 items-center justify-center">
+      {live && <span className={`absolute inset-0 rounded-full opacity-75 animate-ping ${className}`} />}
+      <span className={`relative size-1.5 rounded-full ${className}`} />
+    </span>
+  );
 }
 
 function getStatusClassName(status: Status): StatusDotProps {
   switch (status) {
     case Status.LIVE:
-      return { title: "Live" };
+      return { className: "bg-live", title: "Live" };
+    case Status.SCHEDULED:
+      return { className: "bg-scheduled", title: "Scheduled" };
+    case Status.UNSCHEDULED:
+      return { className: "bg-unscheduled", title: "Unscheduled" };
     case Status.INACTIVE:
-      return { className: "bg-zinc-400", title: "Inactive" };
+      return { className: "bg-inactive", title: "Inactive" };
   }
 }

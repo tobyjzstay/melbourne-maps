@@ -1,10 +1,11 @@
 import { Direction, Route, Shape, Trip } from "@/types/gtfs";
 
-export type RouteVariant = {
+export type Variant = {
   direction: Direction;
   trip: Trip;
   tripCount: number; // how many trips run this geometry — the standard route runs the most
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
+  days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — drives its status dot
 };
 
 // Melbourne reissues one real bus route under several dataset partitions, so the

@@ -6,7 +6,7 @@ import { Accessibility } from "lucide-react";
 // identically in both so the two stay consistent. Callers gate it with `accessible &&`.
 export function AccessibleIcon() {
   return (
-    <span title="Accessible" className="shrink-0 text-ptv-light-warm-grey">
+    <span title="Accessible" className="shrink-0">
       <Accessibility className="size-4" />
     </span>
   );

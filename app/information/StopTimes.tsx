@@ -9,19 +9,23 @@ export function StopTimes({
   scheduled,
   estimatedTt,
   estimatedPtv,
+  passed,
 }: {
   scheduled: string | null;
   estimatedTt: string | null | undefined;
   estimatedPtv: string | null | undefined;
+  passed?: boolean;
 }) {
   const estimated = estimatedTt ?? estimatedPtv ?? null;
   if (!scheduled && !estimated) return null;
   const isDelayed = estimated != null && scheduled != null && hhmm(estimated) !== hhmm(scheduled);
   return (
     <span className="flex shrink-0 items-center gap-1 text-right text-xs leading-none tabular-nums">
-      {isDelayed && scheduled != null && <span className="text-zinc-400 line-through">{hhmm(scheduled)}</span>}
+      {isDelayed && scheduled != null && <span className="text-inactive line-through">{hhmm(scheduled)}</span>}
       {estimatedTt != null && <TramFront className="size-4 shrink-0 text-live" />}
-      <span className={estimated ? "text-live" : "text-scheduled"}>{hhmm(estimated ?? scheduled!)}</span>
+      <span className={estimated ? "text-live" : passed ? "text-inactive" : "text-scheduled"}>
+        {hhmm(estimated ?? scheduled!)}
+      </span>
     </span>
   );
 }

@@ -2,7 +2,7 @@ import { ChevronRight, Route as RouteIcon, TrainTrack } from "lucide-react";
 import React from "react";
 import { MODES } from "../lib/modes";
 
-export function ModeSection({
+export function Mode({
   name,
   count,
   checked,
@@ -40,12 +40,8 @@ export function ModeSection({
 
   return (
     <>
-      {/* Only one mode is open at a time (accordion), so its long list is the only
-          thing to scroll. While it's open, pin its header to the top (solid bg so
-          rows pass cleanly behind it) as a one-click way to collapse back to the
-          full mode menu. Collapsed headers scroll normally. */}
       <div
-        className={`${expanded ? "sticky top-0 z-20 bg-zinc-900" : ""} -mx-2 flex items-center gap-2 px-2 py-2`}
+        className={`${expanded ? "sticky top-0 z-20 bg-ptv-black-20" : ""} -mx-2 flex items-center gap-2 px-2 py-2`}
         onClick={onToggle}
       >
         <input

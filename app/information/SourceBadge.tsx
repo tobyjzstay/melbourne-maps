@@ -1,4 +1,5 @@
 import { TramFront } from "lucide-react";
+import { Status, StatusDot } from "../components/StatusDot";
 import { EstimateFields } from "./types";
 
 enum Source {
@@ -7,10 +8,6 @@ enum Source {
   Scheduled = "Scheduled",
 }
 
-// The board/timeline source badge, by priority over its rows:
-//   • tramTRACKER — any row carries a TramTracker estimate;
-//   • Real-time   — otherwise, any row has an estimate at all (PTV);
-//   • Scheduled   — otherwise (no live data).
 export function SourceBadge({ rows }: { rows: EstimateFields[] }) {
   if (rows.length === 0) return null;
 
@@ -30,11 +27,9 @@ export function SourceBadge({ rows }: { rows: EstimateFields[] }) {
       break;
     case Source.RealTime:
       color = "text-live";
-      // TODO: refactor this into a StatusDot component like the one in StatusDot.tsx, so the ping animation is shared.
       icon = (
-        <span className="relative flex h-1.5 w-1.5 shrink-0 items-center justify-center mr-1">
-          <span className="absolute inset-0 rounded-full bg-emerald-400 opacity-75 animate-ping" />
-          <span className="relative h-1.5 w-1.5 rounded-full bg-emerald-400" />
+        <span className="mr-1">
+          <StatusDot status={Status.LIVE} />
         </span>
       );
       break;

@@ -2,7 +2,7 @@ import React from "react";
 
 // The shared frosted-glass floating panel used by the filter, info, navigation
 // and track-layout overlays. Pass placement/size/layout via className.
-const GLASS = "rounded-xl bg-zinc-900/90 text-zinc-100 shadow-2xl ring-1 ring-white/10 backdrop-blur";
+const GLASS = "rounded-xl bg-ptv-black-10/90 text-text shadow-2xl ring-1 ring-white/10 backdrop-blur";
 
 export function Panel({
   className = "",

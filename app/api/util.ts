@@ -661,6 +661,7 @@ export function getStopDepartures(
         directionId: row.direction_id ?? null,
         shapeId: row.shape_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        serviceDate: frame.dateStr, // the GTFS day this trip's stop_times anchor to
         estimated: null,
         // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
         dropOffOnly: row.seq != null && row.max_seq != null && row.seq === row.max_seq,

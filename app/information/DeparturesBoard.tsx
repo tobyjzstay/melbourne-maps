@@ -63,7 +63,7 @@ export function DepartureRow({
       }}
     >
       {route && <Icon route={route} suffix={suffix} />}
-      <Marquee className="min-w-0 flex-1 font-semibold text-xs text-zinc-200">{d.destination || d.routeNumber}</Marquee>
+      <Marquee className="min-w-0 flex-1 font-semibold text-xs">{d.destination || d.routeNumber}</Marquee>
       {accessible && <AccessibleIcon />}
       <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
     </li>
@@ -112,7 +112,7 @@ function DeparturesView({
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       {loading ? (
         <div className="flex h-20 items-center justify-center">
-          <Loader2 className="animate-spin text-ptv-light-warm-grey" />
+          <Loader2 className="animate-spin" />
         </div>
       ) : departures.length === 0 && arrivals.length === 0 ? (
         <div className="flex h-20 items-center justify-center text-xs text-zinc-500">No upcoming services</div>

@@ -153,7 +153,6 @@ export const COLORS = {
     water2: "#a7e3e8", // --color-map-water-2
   },
   white: "#ffffff", // --color-ptv-white
-  ptvMidGrey: "#707372", // --color-ptv-mid-grey
   unknownRoute: "#d92b26", // --color-ptv-red
   night: "#041c2c", // --color-night-network
   navRoute: "#22d3ee",
