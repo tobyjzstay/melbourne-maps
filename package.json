@@ -13,6 +13,8 @@
     "generate:tram-stops": "tsx scripts/build-tram-stops.ts",
     "generate:tram-stop-info": "tsx scripts/build-tram-stop-info.ts",
     "generate:train-station-routes": "tsx scripts/build-train-station-routes.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "ingest": "tsx scripts/ingest-gtfs.ts",
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
     "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts"
@@ -36,6 +38,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
+    "prettier": "3.9.6",
     "tailwindcss": "^4",
     "tsx": "^4.23.0",
     "typescript": "^5"
