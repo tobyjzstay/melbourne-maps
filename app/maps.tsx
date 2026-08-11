@@ -860,21 +860,16 @@ function Maps() {
     string,
     string
   > | null>(null);
-  const [gtfsStopMap, setGtfsStopMap] = React.useState<Map<
-    string,
-    Stop
-  > | null>(null);
-  // GTFS stop_id → TramTracker stop name, used to default tram-stop labels to the cleaner
-  // TramTracker name (merged into stopMap below). null until loaded; a stop absent from it keeps
-  // its GTFS name.
-  const [tramStopNames, setTramStopNames] = React.useState<Map<
-    string,
-    string
-  > | null>(null);
+  // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
+  // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
+  // forward into this single map as each arrives (see the loader effects below).
+  const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
   // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
   // stopMap below, plus the stop_ids each future-line phase serves in order (for
   // highlighting when one of its variants is selected).
-  const [futureStops, setFutureStops] = React.useState<Stop[]>([]);
+  // Synthetic future-rail stations (SRL/MAR) are folded into stopMap as they load; kept in a ref (not
+  // state) so merging them rides the async load rather than a state-triggered effect.
+  const futureStopsRef = React.useRef<Stop[]>([]);
   const [futureStopsByRoute, setFutureStopsByRoute] = React.useState<
     Map<string, string[]>
   >(new Map());
@@ -923,7 +918,15 @@ function Maps() {
         setTripShapeMap(initial);
       }
       if (future.length) {
-        setFutureStops(future.flatMap((f) => f.stops));
+        const futureStopList = future.flatMap((f) => f.stops);
+        futureStopsRef.current = futureStopList;
+        // Show these promptly: seed a future-only map if the (deferred, 960 KB) GTFS stops haven't
+        // landed yet, else merge into the existing one. The stops loader also folds in the ref.
+        setStopMap((prev) => {
+          const next = prev ? new Map(prev) : new Map<string, Stop>();
+          for (const s of futureStopList) next.set(s.stop_id, s);
+          return next;
+        });
         setFutureStopsByRoute(
           new Map(future.flatMap((f) => [...f.stopsByRoute])),
         );
@@ -931,34 +934,32 @@ function Maps() {
     });
   }, []);
 
-  // Merge the SRL stations into the GTFS stop map so they render like any other
-  // stops. Separate source states, merged here, so neither load races the other.
-  const stopMap = React.useMemo(() => {
-    if (!gtfsStopMap)
-      return futureStops.length
-        ? new Map(futureStops.map((s) => [s.stop_id, s]))
-        : null;
-    const hasTramNames = !!tramStopNames && tramStopNames.size > 0;
-    if (futureStops.length === 0 && !hasTramNames) return gtfsStopMap;
-    const merged = new Map(gtfsStopMap);
-    for (const s of futureStops) merged.set(s.stop_id, s);
-    // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
-    // Clone the stop so the shared gtfsStopMap entry keeps its original GTFS name.
-    if (hasTramNames) {
-      for (const [id, name] of tramStopNames) {
-        const s = merged.get(id);
-        if (s && s.stop_name !== name)
-          merged.set(id, { ...s, stop_name: name });
-      }
-    }
-    return merged;
-  }, [gtfsStopMap, futureStops, tramStopNames]);
-
+  // Load GTFS stops + TramTracker names together, apply the cleaner tram names in place (the map is
+  // freshly fetched and unshared, so no cloning needed), and fold in any future stations that already
+  // arrived — then this becomes the single retained stop map.
   React.useEffect(() => {
-    getStopMap().then((stops) => {
-      if (stops) setGtfsStopMap(stops);
-    });
-    getTramStopNames().then(setTramStopNames);
+    let cancelled = false;
+    Promise.all([getStopMap(), getTramStopNames()]).then(
+      ([stops, tramNames]) => {
+        if (cancelled || !stops) return;
+        // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
+        if (tramNames)
+          for (const [id, name] of tramNames) {
+            const s = stops.get(id);
+            if (s && s.stop_name !== name) s.stop_name = name;
+          }
+        setStopMap((prev) => {
+          // Fold in future stations that already loaded (from the ref), plus anything prev holds.
+          for (const s of futureStopsRef.current) stops.set(s.stop_id, s);
+          if (prev)
+            for (const [id, s] of prev) if (!stops.has(id)) stops.set(id, s);
+          return stops;
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
