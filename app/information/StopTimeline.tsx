@@ -163,8 +163,15 @@ export const StopTimeline = React.memo(function StopTimeline({
   // so scanning for the first "≥ now" would wrongly stop there. Any stop already before now is passed,
   // which advances the marker past those. Minute granularity matches the HH:MM display; all reached →
   // firstColor = length (whole run passed); nothing passed → 0 (handled by originPending below).
+  // TramTracker's per-tram query (GetNextPredictedArrivalTimeAtStopsForTramNo) follows the physical
+  // tram and only predicts the stops it hasn't reached yet, so the FIRST stop carrying a TramTracker
+  // estimate IS the next stop — a direct, live progress marker. When present it wins outright: it's
+  // authoritative about where the tram actually is, unlike the time heuristic which misfires on an
+  // early/late-running tram. -1 when no stop has a TramTracker estimate.
+  const firstTt = React.useMemo(() => (hasTimes ? stops.findIndex((s) => s.estimatedTt != null) : -1), [stops, hasTimes]);
   const firstColor = React.useMemo(() => {
     if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
+    if (firstTt >= 0) return firstTt; // TramTracker: current stop = first stop it still predicts
     const nowMin = toMinute(now);
     let lastPassed = -1;
     for (let i = 0; i < stops.length; i++) {
@@ -172,15 +179,18 @@ export const StopTimeline = React.memo(function StopTimeline({
       if (t && toMinute(new Date(t).getTime()) < nowMin) lastPassed = i;
     }
     return lastPassed + 1;
-  }, [stops, hasTimes, now]);
+  }, [stops, hasTimes, firstTt, now]);
   // The highlighted (emerald) current stop + scroll target; -1 for a route or a finished run.
   // Edge case: a trip scheduled in the future (e.g. departing in an hour) has firstColor === 0 with
   // every stop still ahead — flagging its origin as the "next stop" is wrong, nothing is en route yet.
   // So the origin only counts as current once the present has actually reached it (now ≥ its time);
   // later stops are unaffected, since reaching one means the trip has already departed.
+  // ...but TramTracker overrides this: a live per-tram prediction at the origin means the tram really
+  // is there now, so highlight it regardless of the predicted time (the guard is only for a
+  // schedule-only future trip that isn't actually en route yet).
   const originTime = stops[0]?.estimated ?? stops[0]?.utcAnchor;
   const originPending =
-    firstColor === 0 && (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
+    firstTt < 0 && firstColor === 0 && (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
   const currentIndex = hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
 
   // Scroll the current stop into view synchronously on the first render after

@@ -111,7 +111,7 @@ export const Vehicles = React.memo(function Vehicles({
   vehicleMap,
   getVisibility,
   selectedVehicleId,
-  selectedRouteId,
+  selectedShapeId,
   setSelected,
   variantKinds,
 }: {
@@ -123,9 +123,10 @@ export const Vehicles = React.memo(function Vehicles({
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   getVisibility: (id: string) => boolean;
   // Selection filter, mirroring the stops/ticks: a selected vehicle → only that marker; a selected
-  // route/variant (no pinned vehicle) → only that route's vehicles. Both null → normal browse view.
+  // route/variant (no pinned vehicle) → only vehicles running that variant, matched by the selected
+  // shape's pattern (see below). Both null → normal browse view.
   selectedVehicleId: string | null;
-  selectedRouteId: string | null;
+  selectedShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
@@ -178,6 +179,11 @@ export const Vehicles = React.memo(function Vehicles({
   // marker) and skips the per-vehicle resolve work that otherwise runs on every 5s
   // poll even with all vehicles hidden.
   if (!showVehicles || activeFeeds.size === 0) return null;
+
+  // Pattern of the selected variant's shape (a "variant" = one pattern, whose several service-period
+  // shape_ids all share it). null when no route/variant is selected; -1 when the shape has no pattern.
+  const selectedPattern =
+    selectedShapeId != null && shapeMetaMap ? (shapeMetaMap.get(selectedShapeId)?.pattern ?? -1) : null;
 
   return (
     <>
@@ -256,13 +262,22 @@ export const Vehicles = React.memo(function Vehicles({
             ? MODE_COLORS.get(routeFeed)
             : undefined;
         // Selection overrides browse visibility (like the stops/ticks): a pinned vehicle shows only
-        // itself; a selected route/variant shows only its route's vehicles; otherwise browse.
+        // itself; a selected route/variant shows only vehicles running that variant — the vehicle's
+        // shape's pattern matches the selected shape's (which also catches the exact shape, and covers
+        // service-period reissues that share the pattern); otherwise browse.
         const visible =
           selectedVehicleId != null
             ? vehicleId === selectedVehicleId
-            : selectedRouteId != null
-              ? route.route_id === selectedRouteId
+            : selectedShapeId != null
+              ? shapeId === selectedShapeId ||
+                (selectedPattern != null && selectedPattern >= 0 && shapeMetaMap.get(shapeId ?? "")?.pattern === selectedPattern)
               : getVisibility(route.route_id);
+        // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
+        // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so
+        // keeping ~1000 hidden markers mounted (e.g. while a single vehicle is selected) made panning
+        // lag. Returning null removes the marker outright; when it becomes visible again it remounts
+        // fresh at its current position (a jump — which is exactly what a reveal should do).
+        if (!visible) return null;
         return (
           <Marker
             key={vehicleId}
@@ -272,7 +287,6 @@ export const Vehicles = React.memo(function Vehicles({
             onClick={() => setSelected({ vehicle })}
             route={route}
             vehicle={vehicle}
-            visible={visible}
           />
         );
       })}
@@ -284,7 +298,6 @@ function Marker({
   onClick,
   route,
   vehicle,
-  visible,
   heading,
   suffix,
   networkColor,
@@ -292,7 +305,6 @@ function Marker({
   onClick: () => void;
   route: Route;
   vehicle: transit_realtime.IVehiclePosition;
-  visible: boolean;
   heading: number | null;
   suffix: string;
   networkColor?: string;
@@ -376,9 +388,6 @@ function Marker({
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
     }
 
-    // NB: don't set visibility here — updateMarker reads the *previous* visibility to decide whether
-    // to animate. A marker that was hidden (filtered/deselected) kept getting position updates skipped,
-    // so on reveal it must jump, not sweep from its stale spot. Setting it here would clobber that read.
     markerContent.style.zIndex = String(zIndex);
 
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
@@ -390,7 +399,6 @@ function Marker({
       // subpixelPositioning keeps the marker at its exact projected position at all
       // times. Without it, maplibre rounds the position to whole pixels on moveend,
       // so every marker jumps up to ~1px the instant a pan/zoom stops.
-      markerContent.style.visibility = visible ? "visible" : "hidden";
       markerRef.current = new maplibregl.Marker({ element: markerContent, subpixelPositioning: true })
         .setLngLat([longitude, latitude])
         .addTo(map);
@@ -399,7 +407,7 @@ function Marker({
         onClickRef.current();
       });
     } else {
-      updateMarker(markerRef.current, markerContent, visible, zIndex, latitude, longitude);
+      updateMarker(markerRef.current, markerContent, zIndex, latitude, longitude);
     }
 
     markersMap.current.set(vehicleId, [markerRef.current]);
@@ -423,7 +431,6 @@ function Marker({
     suffix,
     timestamp,
     vehicleId,
-    visible,
   ]);
 
   return null;
@@ -432,20 +439,11 @@ function Marker({
 const updateMarker = (
   marker: maplibregl.Marker,
   markerContent: HTMLElement,
-  visible: boolean,
   zIndex: number,
   endLat: number,
   endLng: number,
 ) => {
   markerContent.style.zIndex = String(zIndex);
-  const prevVisible = markerContent.style.visibility === "visible";
-  markerContent.style.visibility = visible ? "visible" : "hidden";
-
-  if (!visible) return;
-  if (!prevVisible) {
-    marker.setLngLat([endLng, endLat]);
-    return;
-  }
   if (endLat === 0 && endLng === 0) return; // null island
 
   const startLL = marker.getLngLat();

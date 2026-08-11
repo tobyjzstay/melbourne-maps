@@ -1747,15 +1747,18 @@ function Maps() {
   // Vehicle markers follow the selection, mirroring the stops/ticks. Isolate a single vehicle whenever
   // we know its id — a pinned live vehicle, OR the vehicle id a clicked departure carries (so an
   // upcoming departure shows just that one vehicle, wherever it is, not every vehicle on the route).
-  // Only a route/variant picked with no vehicle id at all (e.g. the filter panel) shows the whole
-  // route's vehicles. Keyed the same way as vehicleMap (vehicle id, else trip id); null → browse view.
+  // Keyed the same way as vehicleMap (vehicle id, else trip id); null → browse view.
   const selectedVehicleId =
     selected.vehicle?.vehicle?.id ??
     selected.vehicle?.trip?.tripId ??
     selected.departure?.vehicleRef ??
     (selected.departure?.vehicleNo != null ? String(selected.departure.vehicleNo) : null) ??
     null;
-  const selectedRouteId = !selectedVehicleId && selected.trip ? (selected.trip.route_id ?? null) : null;
+  // A route/variant picked with no vehicle id (map line / filter panel) shows only the vehicles running
+  // that exact variant — not every vehicle on the route. Vehicles.tsx matches by the shape's *pattern*
+  // (a variant), because PTV reissues one pattern's geometry under several shape_ids per service period,
+  // so a running vehicle usually reports a different shape_id from the variant's representative.
+  const selectedShapeId = !selectedVehicleId && selected.trip ? (selected.trip.shape_id ?? null) : null;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden">
@@ -1780,7 +1783,7 @@ function Maps() {
               vehicleMap={vehicleMap}
               getVisibility={getVisibility}
               selectedVehicleId={selectedVehicleId}
-              selectedRouteId={selectedRouteId}
+              selectedShapeId={selectedShapeId}
               setSelected={setSelected}
               variantKinds={variantKinds}
             />

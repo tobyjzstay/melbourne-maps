@@ -23,13 +23,13 @@ import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
+import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
+import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
-import { shapeBounds } from "../lib/geo";
-import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
@@ -45,13 +45,19 @@ import { useTimelineStops } from "./useTimelineStops";
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, debugMode } =
+  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, vehicleMap, debugMode } =
     React.useContext(MapContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_code, stop_id: _stopId, stop_url } = stop || {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip || {};
-  const { position, timestamp, trip: _vehicleTrip, vehicle: _vehicle } = vehicle || {};
+  const { trip: _vehicleTrip, vehicle: _vehicle } = vehicle || {};
+  // selected.vehicle is a snapshot frozen at click time; its position goes stale as the vehicle moves.
+  // Re-read the live entry from vehicleMap (same key the map keys markers by) so Focus recentres on
+  // where the vehicle is NOW, and the last-updated badge stays current. Falls back to the snapshot for
+  // a dummy departure with no live marker.
+  const liveVehicle = vehicle ? (vehicleMap.get(_vehicle?.id ?? _vehicleTrip?.tripId ?? "") ?? vehicle) : undefined;
+  const { position, timestamp } = liveVehicle || {};
   const { startDate, startTime } = _vehicleTrip || {};
   const startDateTime = startDate && startTime ? parseDateTime(startDate, startTime) : null;
   const url = stop_url;
