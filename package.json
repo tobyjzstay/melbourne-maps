@@ -9,6 +9,7 @@
     "lint": "eslint",
     "generate": "pnpm run \"/^generate:/\"",
     "generate:route-ids": "tsx scripts/generate-route-ids.js",
+    "generate:map-style": "tsx scripts/build-map-style.ts",
     "generate:tracks": "tsx scripts/build-tram-tracks.ts",
     "generate:tram-stops": "tsx scripts/build-tram-stops.ts",
     "generate:tram-stop-info": "tsx scripts/build-tram-stop-info.ts",
