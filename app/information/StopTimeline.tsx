@@ -1,9 +1,9 @@
 import { WheelchairBoarding } from "@/types/gtfs";
-import { Loader2 } from "lucide-react";
+import { Accessibility, Loader2 } from "lucide-react";
 import React from "react";
+import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { formatStopName } from "../lib/stop-name";
-import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
@@ -132,7 +132,7 @@ function StopRow({
         {/* Icon + times pinned right (ml-auto), never shrinking — the pill yields space instead. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
-            <AccessibleIcon />
+            <Icon icon={Accessibility} label="Accessible" />
           )}
           <StopTimes
             scheduled={stop.scheduled}

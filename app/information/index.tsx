@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
@@ -358,26 +359,26 @@ export function Information({ selected }: { selected: Selected }) {
               label="Focus"
               onClick={latLng ? focusPosition : focusShape}
             >
-              <Focus className="size-4" />
+              <Icon icon={Focus} />
             </IconButton>
           )}
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
           {direction && (
             <div className="flex items-center gap-1" title="Direction">
-              <Milestone className="size-4" />
+              <Icon icon={Milestone} />
               {direction}
             </div>
           )}
           {!!variantTrips && variantTrips > 0 && (
             <div className="flex items-center gap-1" title="Weekly trips">
-              <Repeat className="size-4 shrink-0" />
+              <Icon icon={Repeat} />
               {variantTrips}
             </div>
           )}
           {variantDays && (
             <div className="flex items-center gap-1" title="Trip days">
-              <CalendarRange className="size-4 shrink-0" />
+              <Icon icon={CalendarRange} />
               {variantDays}
             </div>
           )}
@@ -386,7 +387,7 @@ export function Information({ selected }: { selected: Selected }) {
               className="flex items-center gap-1"
               title={"ID" + (ids.includes(",") ? "s" : "")}
             >
-              <IdCard className="size-4 shrink-0" />
+              <Icon icon={IdCard} />
               {ids}
             </div>
           )}
@@ -395,13 +396,13 @@ export function Information({ selected }: { selected: Selected }) {
               className="flex items-center gap-1"
               title="TramTracker StopNo(s)"
             >
-              <IdCard className="size-4" />
+              <Icon icon={IdCard} />
               {tramTrackerStopNos.join(", ")}
             </div>
           )}
           {stopNumber && (
             <div className="flex items-center gap-1" title="Number">
-              <Hash className="size-4 shrink-0" />
+              <Icon icon={Hash} />
               {stopNumber}
             </div>
           )}
@@ -410,34 +411,28 @@ export function Information({ selected }: { selected: Selected }) {
               className="flex items-center gap-1"
               title={"Unit" + (units.includes(",") ? "s" : "")}
             >
-              <TrainFront className="size-4 shrink-0" />
+              <Icon icon={TrainFront} />
               {units}
             </div>
           )}
           {labelName && (
             <div className="flex items-center gap-1" title="Class">
-              <Shapes className="size-4" />
+              <Icon icon={Shapes} />
               {labelName}
             </div>
           )}
-          {accessible && (
-            <span title="Accessible">
-              <Accessibility className="size-4" />
-            </span>
-          )}
+          {accessible && <Icon icon={Accessibility} label="Accessible" />}
           {airConditioned && (
-            <span title="Air Conditioned">
-              <ThermometerSnowflake className="size-4" />
-            </span>
+            <Icon icon={ThermometerSnowflake} label="Air Conditioned" />
           )}
           {false && startDateTime && (
             <>
               <div className="flex items-center gap-1" title="Start date">
-                <Calendar1 className="size-4" />
+                <Icon icon={Calendar1} />
                 {startDateTime.toLocaleDateString()}
               </div>
               <div className="flex items-center gap-1" title="Start time">
-                <Clock1 className="size-4" />
+                <Icon icon={Clock1} />
                 {startDateTime.toLocaleTimeString(undefined, {
                   hour: "numeric",
                   minute: "numeric",
@@ -450,17 +445,13 @@ export function Information({ selected }: { selected: Selected }) {
               <LastUpdated timestamp={timestamp} />
             </span>
           )}
-          {(shelter || ytShelter) && (
-            <span title="Shelter">
-              <Umbrella className="size-4" />
-            </span>
-          )}
+          {(shelter || ytShelter) && <Icon icon={Umbrella} label="Shelter" />}
           {false && (
             <IconButton
               onClick={() => url && window.open(url, "_blank")}
               label="URL"
             >
-              <ExternalLink className="size-4" />
+              <Icon icon={ExternalLink} />
             </IconButton>
           )}
 
@@ -468,31 +459,31 @@ export function Information({ selected }: { selected: Selected }) {
             <>
               {routeId && (
                 <div className="flex items-center gap-1" title="Route ID">
-                  <Bug className="size-4" />
+                  <Icon icon={Bug} />
                   {routeId}
                 </div>
               )}
               {shapeId && (
                 <div className="flex items-center gap-1" title="Shape ID">
-                  <Bug className="size-4" />
+                  <Icon icon={Bug} />
                   {shapeId}
                 </div>
               )}
               {stopId && (
                 <div className="flex items-center gap-1" title="Stop ID">
-                  <Bug className="size-4" />
+                  <Icon icon={Bug} />
                   {stopId}
                 </div>
               )}
               {tripId && (
                 <div className="flex items-center gap-1" title="Trip ID">
-                  <Bug className="size-4" />
+                  <Icon icon={Bug} />
                   {tripId}
                 </div>
               )}
               {vehicleId && (
                 <div className="flex items-center gap-1" title="Vehicle ID">
-                  <Bug className="size-4" />
+                  <Icon icon={Bug} />
                   {vehicleId}
                 </div>
               )}

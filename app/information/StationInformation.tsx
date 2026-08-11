@@ -2,6 +2,7 @@ import { Feed } from "@/types/feed";
 import { Focus } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
@@ -51,7 +52,7 @@ export function StationInformation({
             </span>
           </div>
           <IconButton label="Focus" onClick={focus}>
-            <Focus className="size-4" />
+            <Icon icon={Focus} />
           </IconButton>
         </div>
       </div>

@@ -1,4 +1,5 @@
 import { TramFront } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { Status, StatusDot } from "../components/StatusDot";
 import { EstimateFields } from "./types";
 
@@ -23,7 +24,7 @@ export function SourceBadge({ rows }: { rows: EstimateFields[] }) {
   switch (source) {
     case Source.TramTracker:
       color = "text-live";
-      icon = <TramFront className="size-4 shrink-0" />;
+      icon = <Icon icon={TramFront} />;
       break;
     case Source.RealTime:
       color = "text-live";

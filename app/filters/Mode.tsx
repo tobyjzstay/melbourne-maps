@@ -1,6 +1,8 @@
 import { ChevronRight, Route as RouteIcon, TrainTrack } from "lucide-react";
 import React from "react";
+import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { cn } from "../lib/cn";
 import { MODES } from "../lib/modes";
 
 export function Mode({
@@ -77,7 +79,7 @@ export function Mode({
               onToggleTrack();
             }}
           >
-            <TrainTrack className="size-4" />
+            <Icon icon={TrainTrack} />
           </IconButton>
         )}
         {onToggleNetwork && (
@@ -89,15 +91,16 @@ export function Mode({
               onToggleNetwork();
             }}
           >
-            <RouteIcon className="size-4" />
+            <Icon icon={RouteIcon} />
           </IconButton>
         )}
         <span
           aria-label={expanded ? "Collapse" : "Expand"}
           className="shrink-0"
         >
-          <ChevronRight
-            className={`size-4 transition ${expanded ? "rotate-90" : ""}`}
+          <Icon
+            icon={ChevronRight}
+            className={cn("transition", expanded && "rotate-90")}
           />
         </span>
       </div>

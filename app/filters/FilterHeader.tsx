@@ -13,6 +13,7 @@ import {
   TrainTrack,
 } from "lucide-react";
 import React from "react";
+import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { MAP } from "../constants";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
@@ -71,7 +72,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             active={debugMode}
             label={`${debugMode ? "Disable" : "Enable"} debug mode`}
           >
-            <Bug className="size-4" />
+            <Icon icon={Bug} />
           </IconButton>
         )}
       </div>
@@ -81,7 +82,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showVehicles}
           label="Vehicles"
         >
-          <Car className="size-4" />
+          <Icon icon={Car} />
         </IconButton>
         <IconButton
           onClick={() => {
@@ -92,7 +93,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showVehicleId}
           label="IDs"
         >
-          <IdCard className="size-4" />
+          <Icon icon={IdCard} />
         </IconButton>
         <IconButton
           onClick={() => {
@@ -103,7 +104,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showVehicleLabel}
           label="Classes"
         >
-          <Shapes className="size-4" />
+          <Icon icon={Shapes} />
         </IconButton>
         <IconButton
           onClick={() => setShowVehicleType((v) => !v)}
@@ -111,7 +112,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showVehicleType}
           label="Types"
         >
-          <Tag className="size-4" />
+          <Icon icon={Tag} />
         </IconButton>
         <IconButton
           onClick={() => setShowVehicleUpdated((v) => !v)}
@@ -119,7 +120,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showVehicleUpdated}
           label="Last Updated"
         >
-          <CalendarArrowUp className="size-4" />
+          <Icon icon={CalendarArrowUp} />
         </IconButton>
         <IconButton
           onClick={() => setShowRouteLabels((v) => !v)}
@@ -127,7 +128,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showRouteLabels}
           label={labelsVisible ? "Labels" : "Labels (zoom in to show)"}
         >
-          <Signpost className="size-4" />
+          <Icon icon={Signpost} />
         </IconButton>
         <IconButton
           onClick={() => setShowArrows((v) => !v)}
@@ -139,7 +140,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
               : "Direction arrows (zoom in to show)"
           }
         >
-          <Milestone className="size-4" />
+          <Icon icon={Milestone} />
         </IconButton>
         <IconButton
           onClick={() => setShowTicks((v) => !v)}
@@ -147,20 +148,21 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           active={showTicks}
           label={ticksVisible ? "Stop ticks" : "Stop ticks (zoom in to show)"}
         >
-          <GitCommitHorizontal className="size-4" />
+          <Icon icon={GitCommitHorizontal} />
         </IconButton>
         <IconButton
           onClick={() => setNightMode((v) => !v)}
           active={nightMode}
           label="Night Network"
         >
-          <Moon className="size-4" />
+          <Icon icon={Moon} />
         </IconButton>
       </div>
       <div className="flex align-center justify-between gap-1">
         <label className="flex items-center gap-1 text-xs">
-          <TrainTrack
-            className={`shrink-0 rounded p-1 transition ${railNetwork ? "" : "opacity-50"}`}
+          <Icon
+            icon={TrainTrack}
+            className={`shrink-0 m-1 transition ${railNetwork ? "" : "opacity-50"}`}
           />
           <select
             value={railNetwork ?? ""}
@@ -178,7 +180,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           </select>
         </label>
         <IconButton onClick={onCollapseAll} label="Collapse all">
-          <ListCollapse className="size-4" />
+          <Icon icon={ListCollapse} />
         </IconButton>
       </div>
     </div>

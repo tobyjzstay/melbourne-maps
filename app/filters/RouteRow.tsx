@@ -1,9 +1,11 @@
 import { Direction, Route } from "@/types/gtfs";
 import { ChevronRight } from "lucide-react";
 import { Heading } from "../components/Heading";
+import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
+import { cn } from "../lib/cn";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { getRouteCode, RouteIcon } from "../route-icon";
 import { compareIconText, getName } from "./format";
@@ -100,8 +102,9 @@ export function RouteRow({
           <Marquee className="w-0 flex-1 font-semibold text-xs">{name}</Marquee>
           {variants.length > 0 && (
             <div className="flex items-center gap-1">
-              <ChevronRight
-                className={`size-4 shrink-0 transition ${expanded ? "rotate-90" : ""}`}
+              <Icon
+                icon={ChevronRight}
+                className={cn("transition", expanded && "rotate-90")}
               />
               <StatusDot
                 status={routeStatus(variants, liveShapeIds, todayBit)}

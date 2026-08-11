@@ -1,14 +1,14 @@
 import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
-import { Loader2 } from "lucide-react";
+import { Accessibility, Loader2 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { getFleet } from "../lib/fleet";
 import { VariantKind, variantSuffix } from "../lib/variants";
 import { RouteIcon } from "../route-icon";
-import { AccessibleIcon } from "./AccessibleIcon";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
@@ -68,7 +68,7 @@ export function DepartureRow({
       <Marquee className="min-w-0 flex-1 font-semibold text-xs">
         {d.destination || d.routeNumber}
       </Marquee>
-      {accessible && <AccessibleIcon />}
+      {accessible && <Icon icon={Accessibility} label="Accessible" />}
       <StopTimes
         scheduled={d.scheduled}
         estimatedTt={d.estimatedTt}

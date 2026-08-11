@@ -1,5 +1,6 @@
 import { CalendarArrowUp } from "lucide-react";
 import React from "react";
+import { Icon } from "../components/Icon";
 import { num } from "../lib/num";
 
 // Live "Xm Ys" counter since the selected vehicle last reported its position.
@@ -18,7 +19,7 @@ export function LastUpdated({ timestamp }: { timestamp: unknown }) {
   if (elapsed <= 0) return null;
   return (
     <div className="flex items-center gap-1">
-      <CalendarArrowUp className="size-4" />
+      <Icon icon={CalendarArrowUp} />
       {`${Math.floor(elapsed / 60)}m ${elapsed % 60}s`}
     </div>
   );

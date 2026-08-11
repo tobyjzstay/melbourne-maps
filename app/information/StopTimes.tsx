@@ -1,4 +1,5 @@
 import { TramFront } from "lucide-react";
+import { Icon } from "../components/Icon";
 import { hhmm } from "./format";
 
 // Renders a schedule + its live estimate for one row. A single estimate is shown —
@@ -29,7 +30,7 @@ export function StopTimes({
       )}
       {estimatedTt != null ? (
         <>
-          <TramFront className="size-4 shrink-0 text-live" />
+          <Icon icon={TramFront} className="text-live" />
           <span className="text-live">{hhmm(estimated ?? scheduled!)}</span>
         </>
       ) : (
