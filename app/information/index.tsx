@@ -65,7 +65,6 @@ export function Information({ selected }: { selected: Selected }) {
     shapesMap,
     shapeMetaMap,
     tripShapeMap,
-    variantKinds,
     mainShapeIds,
     vehicleMap,
     debugMode,
@@ -257,7 +256,7 @@ export function Information({ selected }: { selected: Selected }) {
     .join(" · ");
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
-  const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
+  const selectedKind = shapeId ? shapeMetaMap?.get(shapeId)?.kind : undefined;
   const iconSuffix =
     tramTrackerSuffix ||
     departure?.suffix ||
@@ -507,7 +506,7 @@ export function Information({ selected }: { selected: Selected }) {
           <DeparturesBoard
             stopId={stopId}
             routeMap={routeMap}
-            variantKinds={variantKinds}
+            shapeMetaMap={shapeMetaMap}
             mainShapeIds={mainShapeIds}
             tripVehicleId={tripVehicleId}
             onSelectDeparture={onSelectDeparture}

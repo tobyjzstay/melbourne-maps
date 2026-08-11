@@ -7,8 +7,9 @@ import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { getFleet } from "../lib/fleet";
-import { VariantKind, variantSuffix } from "../lib/variants";
+import { variantSuffix } from "../lib/variants";
 import { RouteIcon } from "../route-icon";
+import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
@@ -16,14 +17,14 @@ import { StopTimes } from "./StopTimes";
 export function DepartureRow({
   d,
   routeMap,
-  variantKinds,
+  shapeMetaMap,
   mainShapeIds,
   tripVehicleId,
   onSelect,
 }: {
   d: StopDeparture;
   routeMap: Map<string, Route> | null | undefined;
-  variantKinds: Map<string, VariantKind> | null | undefined;
+  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
   // Live vehicle id per GTFS trip_id — lets a row resolve the same vehicle a click would open
   // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
@@ -33,7 +34,7 @@ export function DepartureRow({
   const route = routeMap?.get(d.routeId);
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
-  const depKind = d.shapeId ? variantKinds?.get(d.shapeId) : undefined;
+  const depKind = d.shapeId ? shapeMetaMap?.get(d.shapeId)?.kind : undefined;
   const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
   const suffix = route
     ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain))
@@ -83,8 +84,9 @@ export function DepartureRow({
 // its rows scroll. Fed pre-fetched rows so the same view serves a stop or a merged station board.
 type ViewProps = {
   routeMap: Map<string, Route> | null | undefined;
-  // shape_id → variant role, so each departure's icon shows its route variant (e.g. tram "a"/"d").
-  variantKinds: Map<string, VariantKind> | null | undefined;
+  // Shape metadata (shape_id → meta) — supplies each departure's variant role (meta.kind) so its icon
+  // shows the route variant (e.g. tram "a"/"d").
+  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
   // Live vehicle id per trip_id, so a row's accessibility matches the vehicle a click opens.
@@ -96,7 +98,7 @@ function DeparturesView({
   rows,
   loading,
   routeMap,
-  variantKinds,
+  shapeMetaMap,
   mainShapeIds,
   tripVehicleId,
   onSelectDeparture,
@@ -109,7 +111,7 @@ function DeparturesView({
       key={`${d.tripId}-${i}`}
       d={d}
       routeMap={routeMap}
-      variantKinds={variantKinds}
+      shapeMetaMap={shapeMetaMap}
       mainShapeIds={mainShapeIds}
       tripVehicleId={tripVehicleId}
       onSelect={onSelectDeparture}

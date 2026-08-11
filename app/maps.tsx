@@ -22,7 +22,7 @@ import {
   LabelSpec,
   MAX_LABEL_SLOTS,
 } from "./lib/route-labels";
-import { computeMainShapeIds, VariantKind } from "./lib/variants";
+import { computeMainShapeIds } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
 import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
@@ -118,8 +118,6 @@ export const MapContext = React.createContext<{
   // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
   zoom: number;
   liveShapeIds: Set<string>;
-  // shape_id → variant role (main/depot/other), for suffixing route icons
-  variantKinds: Map<string, VariantKind>;
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
@@ -550,7 +548,8 @@ function Maps() {
       // The only base-style bit that can't be baked into static JSON: the PTV "Swamp" dot fill is a
       // canvas-generated image. The baked style paints wetlands flat open-land green, so layering the
       // dot pattern here reaches the same end state without any Liberty pattern flashing first.
-      if (!m.hasImage(SWAMP_IMAGE_ID)) m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
+      if (!m.hasImage(SWAMP_IMAGE_ID))
+        m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
       if (m.getLayer("landcover_wetland")) {
         m.setPaintProperty("landcover_wetland", "fill-pattern", SWAMP_IMAGE_ID);
         m.setPaintProperty("landcover_wetland", "fill-opacity", 1);
@@ -993,13 +992,6 @@ function Maps() {
     }
     return feeds;
   }, [routeMap, hiddenIds, shapedRouteIds]);
-
-  const variantKinds = React.useMemo(() => {
-    if (!shapeMetaMap) return new Map<string, VariantKind>();
-    const kinds = new Map<string, VariantKind>();
-    for (const [shapeId, meta] of shapeMetaMap) kinds.set(shapeId, meta.kind);
-    return kinds;
-  }, [shapeMetaMap]);
 
   // The route icon's "main" set — busiest pattern per (route, direction) + overrides. Shared by the
   // filter and every single-shape icon so their suffixes always agree.
@@ -1789,7 +1781,6 @@ function Maps() {
       setShowTicks,
       zoom,
       liveShapeIds,
-      variantKinds,
       mainShapeIds,
       networkModes,
       setNetworkModes,
@@ -1823,7 +1814,6 @@ function Maps() {
       showTicks,
       zoom,
       liveShapeIds,
-      variantKinds,
       mainShapeIds,
       networkModes,
       nightMode,
@@ -1879,7 +1869,6 @@ function Maps() {
               selectedVehicleId={selectedVehicleId}
               selectedShapeId={selectedShapeId}
               setSelected={setSelected}
-              variantKinds={variantKinds}
             />
           </MarkersMapContext.Provider>
         </MapContext.Provider>

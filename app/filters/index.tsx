@@ -26,7 +26,6 @@ export function Filters() {
     hiddenIds,
     setHiddenIds,
     liveShapeIds,
-    variantKinds,
     mainShapeIds,
     networkModes,
     setNetworkModes,
@@ -209,7 +208,7 @@ export function Filters() {
       variants={variantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
       todayBit={todayBit}
-      variantKinds={variantKinds}
+      shapeMetaMap={shapeMetaMap}
       mainShapeIds={mainShapeIds}
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group.route.route_id)}

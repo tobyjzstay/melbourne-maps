@@ -19,7 +19,7 @@ export function StationInformation({
 }: {
   station: NonNullable<Selected["station"]>;
 }) {
-  const { map, routeMap, variantKinds, mainShapeIds } =
+  const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
 
@@ -60,7 +60,7 @@ export function StationInformation({
         <StationDeparturesBoard
           stopIds={station.stopIds}
           routeMap={routeMap}
-          variantKinds={variantKinds}
+          shapeMetaMap={shapeMetaMap}
           mainShapeIds={mainShapeIds}
           tripVehicleId={tripVehicleId}
           onSelectDeparture={onSelectDeparture}

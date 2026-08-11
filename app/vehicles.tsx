@@ -13,7 +13,7 @@ import {
   toCardinal,
 } from "./lib/geo";
 import { MODES } from "./lib/modes";
-import { VariantKind, variantSuffix } from "./lib/variants";
+import { variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, RouteIcon } from "./route-icon";
 import { gtfsLocalToUtcIso } from "./lib/gtfs";
@@ -131,7 +131,6 @@ export const Vehicles = React.memo(function Vehicles({
   selectedVehicleId,
   selectedShapeId,
   setSelected,
-  variantKinds,
 }: {
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
@@ -146,7 +145,6 @@ export const Vehicles = React.memo(function Vehicles({
   selectedVehicleId: string | null;
   selectedShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  variantKinds: Map<string, VariantKind>;
 }) {
   const {
     networkModes,
@@ -307,7 +305,9 @@ export const Vehicles = React.memo(function Vehicles({
             heading,
           });
         }
-        const vehicleKind = shapeId ? variantKinds.get(shapeId) : undefined;
+        const vehicleKind = shapeId
+          ? shapeMetaMap.get(shapeId)?.kind
+          : undefined;
         const suffix = variantSuffix(
           vehicleKind,
           route.route_type,

@@ -6,8 +6,9 @@ import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
-import { VariantKind, variantSuffix } from "../lib/variants";
+import { variantSuffix } from "../lib/variants";
 import { getRouteCode, RouteIcon } from "../route-icon";
+import { ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
 import { routeStatus, variantStatus } from "./status";
 import { Variant } from "./types";
@@ -21,7 +22,7 @@ type RouteRowProps = {
   variants: Variant[];
   liveShapeIds: Set<string>;
   todayBit: number;
-  variantKinds: Map<string, VariantKind>;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
   mainShapeIds: Set<string>;
   onToggle: () => void;
   onToggleExpanded: () => void;
@@ -35,7 +36,7 @@ export function RouteRow({
   variants,
   liveShapeIds,
   todayBit,
-  variantKinds,
+  shapeMetaMap,
   mainShapeIds,
   onToggle,
   onToggleExpanded,
@@ -48,7 +49,7 @@ export function RouteRow({
   const suffixOf = (variant: Variant) =>
     variantSuffix(
       variant.trip.shape_id
-        ? variantKinds.get(variant.trip.shape_id)
+        ? shapeMetaMap?.get(variant.trip.shape_id)?.kind
         : undefined,
       route.route_type,
       variant.shapeIds.some((id) => mainShapeIds.has(id)),
