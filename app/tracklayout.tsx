@@ -2,7 +2,7 @@ import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MapContext } from "./maps";
-import { ZIndexLayer } from "./util";
+import { ZIndexLayer } from "./lib/z-index";
 
 type Layout = {
   ways: {

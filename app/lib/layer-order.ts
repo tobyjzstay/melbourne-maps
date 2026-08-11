@@ -1,5 +1,5 @@
 import maplibregl from "maplibre-gl";
-import { ZIndexLayer } from "../util";
+import { ZIndexLayer } from "./z-index";
 
 // Canonical MapLibre layer IDs, kept sorted ascending by ZIndexLayer tier.
 // insertMapLayerBefore() scans this list in order to find the first existing

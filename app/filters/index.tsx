@@ -7,7 +7,7 @@ import { FIT_PADDING } from "../constants";
 import { MODES } from "../lib/modes";
 import { MapContext, SelectedContext } from "../maps";
 import { getRouteCode } from "../route-icon";
-import { shapeBounds } from "../util";
+import { shapeBounds } from "../lib/geo";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";

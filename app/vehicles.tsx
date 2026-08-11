@@ -10,8 +10,10 @@ import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, RouteIcon } from "./route-icon";
-import { getRouteColors, getZIndex, routeZOrder, ShapeMeta, ZIndexLayer } from "./util";
-import { gtfsLocalToUtcIso } from "./util/gtfs";
+import { gtfsLocalToUtcIso } from "./lib/gtfs";
+import { getRouteColors } from "./lib/routes";
+import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
+import { ShapeMeta } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
 // feed → mode pictogram name (the same roundels the filter mode headers use).

@@ -1,4 +1,4 @@
-export type Point = { latitude: number; longitude: number };
+import { Shape } from "@/types/gtfs";
 
 export enum Bearing {
   North = "North",
@@ -13,6 +13,7 @@ export enum Bearing {
 
 export type Cardinal = (typeof CARDINAL)[number];
 export type Intercardinal = (typeof INTERCARDINAL)[number];
+export type Point = { latitude: number; longitude: number };
 
 const CARDINAL = [Bearing.North, Bearing.East, Bearing.South, Bearing.West] as const;
 const INTERCARDINAL = [Bearing.NorthEast, Bearing.SouthEast, Bearing.SouthWest, Bearing.NorthWest] as const;
@@ -97,9 +98,16 @@ export function haversine(pointA: Point, pointB: Point) {
 
 export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
-// The point on a polyline closest to `point` (its perpendicular foot, clamped to segment ends).
-// Same local equirectangular projection as bearingAlongShape (longitude scaled by cos(lat)), so it's
-// accurate over the short stop-to-route distances it's used for. null for an empty path.
+export function toCardinal(bearing: number): Cardinal;
+export function toCardinal(bearing: number, intercardinal: true): Cardinal | Intercardinal;
+export function toCardinal(bearing: number, intercardinal = false): Cardinal | Intercardinal {
+  const normalizedBearing = ((bearing % 360) + 360) % 360;
+
+  return intercardinal
+    ? INTERCARDINAL[Math.floor((normalizedBearing + 22.5) / 45) % 8]
+    : CARDINAL[Math.floor((normalizedBearing + 45) / 90) % 4];
+}
+
 export function closestPointOnShape(point: Point, path: Point[]): Point | null {
   if (path.length === 0) return null;
   if (path.length === 1) return path[0];
@@ -133,12 +141,20 @@ export function closestPointOnShape(point: Point, path: Point[]): Point | null {
   return best;
 }
 
-export function toCardinal(bearing: number): Cardinal;
-export function toCardinal(bearing: number, intercardinal: true): Cardinal | Intercardinal;
-export function toCardinal(bearing: number, intercardinal = false): Cardinal | Intercardinal {
-  const normalizedBearing = ((bearing % 360) + 360) % 360;
-
-  return intercardinal
-    ? INTERCARDINAL[Math.floor((normalizedBearing + 22.5) / 45) % 8]
-    : CARDINAL[Math.floor((normalizedBearing + 45) / 90) % 4];
+export function shapeBounds(shapes: Shape[]): [[number, number], [number, number]] | null {
+  let minLng = Infinity,
+    maxLng = -Infinity,
+    minLat = Infinity,
+    maxLat = -Infinity;
+  for (const s of shapes) {
+    if (s.shape_pt_lon < minLng) minLng = s.shape_pt_lon;
+    if (s.shape_pt_lon > maxLng) maxLng = s.shape_pt_lon;
+    if (s.shape_pt_lat < minLat) minLat = s.shape_pt_lat;
+    if (s.shape_pt_lat > maxLat) maxLat = s.shape_pt_lat;
+  }
+  if (!isFinite(minLng)) return null;
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ];
 }

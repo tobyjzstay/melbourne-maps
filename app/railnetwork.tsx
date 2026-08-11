@@ -4,7 +4,7 @@ import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { RailCategory, railFilter } from "./lib/rail";
 import { MapContext } from "./maps";
-import { ZIndexLayer } from "./util";
+import { ZIndexLayer } from "./lib/z-index";
 
 const SOURCE = "rail-network";
 const LAYER = "rail-network-line";

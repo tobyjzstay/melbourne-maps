@@ -3,7 +3,7 @@ import { StopInfo } from "@/types/tramtracker";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { BOX, RouteIcon, SIZES } from "../route-icon";
-import { routeZOrder } from "../util";
+import { routeZOrder } from "../lib/z-index";
 
 const gridCellWidth = Math.ceil(BOX.width * SIZES["sm"]);
 

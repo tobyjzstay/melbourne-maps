@@ -1,5 +1,5 @@
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
-import { getTimestamp } from "@/app/util";
+import { getTimestamp } from "@/app/lib/timestamp";
 import { TRAIN_STATION_ROUTES } from "@/generated/train-station-routes";
 import { RouteId } from "@/generated/route-ids";
 import { RouteType } from "@/types/gtfs";

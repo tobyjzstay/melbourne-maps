@@ -1,5 +1,5 @@
 import { bearing as computeBearing, haversine } from "@/app/lib/geo";
-import { getTimestamp } from "@/app/util";
+import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
 // Shared server-side state for the GTFS-R vehicle position feed. Both the route

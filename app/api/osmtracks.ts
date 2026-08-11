@@ -1,6 +1,6 @@
 import { OsmNode, OsmWay, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
-import { getTimestamp } from "../util";
+import { getTimestamp } from "../lib/timestamp";
 
 // The drawable tram track layout: one coordinate list per OSM way (flagged one-way
 // vs bidirectional), plus switch (point) locations. This is the exact payload the

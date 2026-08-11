@@ -1,6 +1,6 @@
 import { OsmNode, OsmWay, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
-import { getTimestamp } from "../util";
+import { getTimestamp } from "../lib/timestamp";
 
 // Physical rail network (heavy rail) in Victoria from OpenStreetMap.
 // Uses the same node/way structure as tram tracks — reuses TramTracks type.

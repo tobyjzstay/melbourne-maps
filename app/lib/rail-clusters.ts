@@ -1,6 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
-import { isRailReplacementStop } from "../util";
+import { isRailReplacementStop } from "./stop-name";
 
 // Rail / regional-rail modes — the modes whose stops form a station cluster (Metro + Regional).
 export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);

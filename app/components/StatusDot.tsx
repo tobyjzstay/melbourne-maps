@@ -1,3 +1,5 @@
+import { cn } from "../lib/cn";
+
 type StatusDotProps = {
   className?: string;
   title: string;
@@ -15,8 +17,8 @@ export function StatusDot({ status, live = status === Status.LIVE }: { status: S
 
   return (
     <span title={title} className="relative flex size-1.5 shrink-0 items-center justify-center">
-      {live && <span className={`absolute inset-0 rounded-full opacity-75 animate-ping ${className}`} />}
-      <span className={`relative size-1.5 rounded-full ${className}`} />
+      {live && <span className={cn("absolute inset-0 rounded-full opacity-75 animate-ping", className)} />}
+      <span className={cn("relative size-1.5 rounded-full", className)} />
     </span>
   );
 }

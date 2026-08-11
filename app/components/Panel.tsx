@@ -1,8 +1,5 @@
 import React from "react";
-
-// The shared frosted-glass floating panel used by the filter, info, navigation
-// and track-layout overlays. Pass placement/size/layout via className.
-const GLASS = "rounded-xl bg-ptv-black-10/90 text-text shadow-2xl ring-1 ring-white/10 backdrop-blur";
+import { cn } from "../lib/cn";
 
 export function Panel({
   className = "",
@@ -10,7 +7,13 @@ export function Panel({
   ...props
 }: { className?: string; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={`absolute z-10 ${GLASS} ${className}`} {...props}>
+    <div
+      className={cn(
+        "absolute z-10 rounded-xl bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur",
+        className,
+      )}
+      {...props}
+    >
       {children}
     </div>
   );

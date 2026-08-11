@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { getStopDepartures, getStopPtvId, getTramRouteIdByNumber } from "@/app/api/util";
 import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
-import { getTimestamp } from "@/app/util";
+import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
 import { RouteType } from "@/types/gtfs";
 import cache from "memory-cache";

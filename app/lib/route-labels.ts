@@ -1,4 +1,4 @@
-import { routeZOrder } from "../util";
+import { routeZOrder } from "./z-index";
 
 // Combined route-code labels for shared corridors: where several routes run the EXACT same segment,
 // emit ONE label showing all their codes as a row of small coloured boxes. "Shared" is exact and

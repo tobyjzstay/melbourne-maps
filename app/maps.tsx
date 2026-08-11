@@ -23,10 +23,12 @@ import { RailNetwork } from "./railnetwork";
 import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
+import { shapeBounds } from "./lib/geo";
+import { getRouteColors } from "./lib/routes";
+import { routeZOrder, ZIndexLayer } from "./lib/z-index";
 import {
   getMainShapes,
   getMarData,
-  getRouteColors,
   getRouteMap,
   getShapeById,
   getShapesByIds,
@@ -34,10 +36,7 @@ import {
   getStopMap,
   getTramStopNames,
   getTripsByIds,
-  routeZOrder,
-  shapeBounds,
   ShapeMeta,
-  ZIndexLayer,
 } from "./util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
@@ -27,7 +28,8 @@ import { variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
-import { formatStopName, isRailReplacementStop, shapeBounds } from "../util";
+import { shapeBounds } from "../lib/geo";
+import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
@@ -271,9 +273,9 @@ export function Information({ selected }: { selected: Selected }) {
             <Marquee className="block w-full text-xs text-ptv-mid-grey">{subtitle}</Marquee>
           </div>
           {(latLng || (trip && shapeGeom)) && (
-            <button className="hover:bg-hover rounded p-1" title="Focus" onClick={latLng ? focusPosition : focusShape}>
+            <IconButton label="Focus" onClick={latLng ? focusPosition : focusShape}>
               <Focus className="size-4" />
-            </button>
+            </IconButton>
           )}
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
@@ -358,14 +360,9 @@ export function Information({ selected }: { selected: Selected }) {
             </span>
           )}
           {false && (
-            <button
-              type="button"
-              onClick={() => url && window.open(url, "_blank")}
-              title="URL"
-              className={`shrink-0 rounded p-1 transition hover:bg-hover`}
-            >
+            <IconButton onClick={() => url && window.open(url, "_blank")} label="URL">
               <ExternalLink className="size-4" />
-            </button>
+            </IconButton>
           )}
 
           {process.env.NODE_ENV === "development" && debugMode && (

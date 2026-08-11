@@ -13,6 +13,7 @@ import {
   TrainTrack,
 } from "lucide-react";
 import React from "react";
+import { IconButton } from "../components/IconButton";
 import { MAP } from "../constants";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
 import { MapContext, SelectedContext } from "../maps";
@@ -65,112 +66,84 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
       <div className="flex items-center justify-between min-h-6">
         <h1 className="font-semibold">Melbourne Maps</h1>
         {process.env.NODE_ENV === "development" && (
-          <button
-            type="button"
+          <IconButton
             onClick={() => setDebugMode((v) => !v)}
-            aria-pressed={debugMode}
-            title={`${debugMode ? "Disable" : "Enable"} debug mode`}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${debugMode ? "" : "opacity-50"}`}
+            active={debugMode}
+            label={`${debugMode ? "Disable" : "Enable"} debug mode`}
           >
             <Bug className="size-4" />
-          </button>
+          </IconButton>
         )}
       </div>
       <div className="flex gap-1">
-        <button
-          type="button"
-          onClick={() => setShowVehicles((v) => !v)}
-          aria-pressed={showVehicles}
-          title="Vehicles"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover ${showVehicles ? "" : "opacity-50"}`}
-        >
+        <IconButton onClick={() => setShowVehicles((v) => !v)} active={showVehicles} label="Vehicles">
           <Car className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => {
             setShowVehicleLabel(false);
             setShowVehicleId((v) => !v);
           }}
           disabled={!showVehicles}
-          aria-pressed={showVehicleId}
-          title="IDs"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleId ? "" : "opacity-50"}`}
+          active={showVehicleId}
+          label="IDs"
         >
           <IdCard className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => {
             setShowVehicleId(false);
             setShowVehicleLabel((v) => !v);
           }}
           disabled={!showVehicles}
-          aria-pressed={showVehicleLabel}
-          title="Classes"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleLabel ? "" : "opacity-50"}`}
+          active={showVehicleLabel}
+          label="Classes"
         >
           <Shapes className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => setShowVehicleType((v) => !v)}
           disabled={!showVehicles}
-          aria-pressed={showVehicleType}
-          title="Types"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleType ? "" : "opacity-50"}`}
+          active={showVehicleType}
+          label="Types"
         >
           <Tag className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => setShowVehicleUpdated((v) => !v)}
           disabled={!showVehicles}
-          aria-pressed={showVehicleUpdated}
-          title="Last Updated"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showVehicleUpdated ? "" : "opacity-50"}`}
+          active={showVehicleUpdated}
+          label="Last Updated"
         >
           <CalendarArrowUp className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => setShowRouteLabels((v) => !v)}
           disabled={!labelsVisible}
-          aria-pressed={showRouteLabels}
-          title={labelsVisible ? "Labels" : "Labels (zoom in to show)"}
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showRouteLabels ? "" : "opacity-50"}`}
+          active={showRouteLabels}
+          label={labelsVisible ? "Labels" : "Labels (zoom in to show)"}
         >
           <Signpost className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => setShowArrows((v) => !v)}
           disabled={!arrowsVisible}
-          aria-pressed={showArrows}
-          title={arrowsVisible ? "Direction arrows" : "Direction arrows (zoom in to show)"}
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showArrows ? "" : "opacity-50"}`}
+          active={showArrows}
+          label={arrowsVisible ? "Direction arrows" : "Direction arrows (zoom in to show)"}
         >
           <Milestone className="size-4" />
-        </button>
-        <button
-          type="button"
+        </IconButton>
+        <IconButton
           onClick={() => setShowTicks((v) => !v)}
           disabled={!ticksVisible}
-          aria-pressed={showTicks}
-          title={ticksVisible ? "Stop ticks" : "Stop ticks (zoom in to show)"}
-          className={`shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent ${showTicks ? "" : "opacity-50"}`}
+          active={showTicks}
+          label={ticksVisible ? "Stop ticks" : "Stop ticks (zoom in to show)"}
         >
           <GitCommitHorizontal className="size-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setNightMode((v) => !v)}
-          aria-pressed={nightMode}
-          title="Night Network"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover ${nightMode ? "" : "opacity-50"}`}
-        >
+        </IconButton>
+        <IconButton onClick={() => setNightMode((v) => !v)} active={nightMode} label="Night Network">
           <Moon className="size-4" />
-        </button>
+        </IconButton>
       </div>
       <div className="flex align-center justify-between gap-1">
         <label className="flex items-center gap-1 text-xs">
@@ -188,14 +161,9 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             ))}
           </select>
         </label>
-        <button
-          type="button"
-          onClick={onCollapseAll}
-          title="Collapse all"
-          className={`shrink-0 rounded p-1 transition hover:bg-hover`}
-        >
+        <IconButton onClick={onCollapseAll} label="Collapse all">
           <ListCollapse className="size-4" />
-        </button>
+        </IconButton>
       </div>
     </div>
   );

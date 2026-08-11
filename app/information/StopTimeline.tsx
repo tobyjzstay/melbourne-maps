@@ -2,7 +2,7 @@ import { WheelchairBoarding } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { Marquee } from "../components/Marquee";
-import { formatStopName } from "../util";
+import { formatStopName } from "../lib/stop-name";
 import { AccessibleIcon } from "./AccessibleIcon";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";

@@ -7,14 +7,10 @@ import { MODES } from "./lib/modes";
 import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
-import {
-  formatStopName,
-  getRouteColors,
-  getRouteTicks,
-  getStopTimesForTrip,
-  isRailReplacementStop,
-  ZIndexLayer,
-} from "./util";
+import { getRouteColors } from "./lib/routes";
+import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
+import { ZIndexLayer } from "./lib/z-index";
+import { getRouteTicks, getStopTimesForTrip } from "./util";
 
 const SOURCE = "stops-source";
 const CIRCLE = "stops-circle";

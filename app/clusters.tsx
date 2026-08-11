@@ -5,7 +5,7 @@ import { bufferedHull, Pt, smoothClosed } from "./lib/hull";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
 import { MapContext, SelectedContext } from "./maps";
-import { ZIndexLayer } from "./util";
+import { ZIndexLayer } from "./lib/z-index";
 
 const SOURCE = "rail-clusters";
 const FILL = "rail-clusters-fill";

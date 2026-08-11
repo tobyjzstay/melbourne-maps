@@ -1,6 +1,6 @@
 import { CalendarArrowUp } from "lucide-react";
 import React from "react";
-import { num } from "../util";
+import { num } from "../lib/num";
 
 // Live "Xm Ys" counter since the selected vehicle last reported its position.
 export function LastUpdated({ timestamp }: { timestamp: unknown }) {

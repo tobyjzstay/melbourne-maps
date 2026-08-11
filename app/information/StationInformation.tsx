@@ -2,6 +2,7 @@ import { Feed } from "@/types/feed";
 import { Focus } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { FIT_PADDING } from "../constants";
@@ -39,9 +40,9 @@ export function StationInformation({ station }: { station: NonNullable<Selected[
               {station.stopIds.length} platforms
             </span>
           </div>
-          <button className="hover:bg-hover rounded p-1" title="Focus" onClick={focus}>
+          <IconButton label="Focus" onClick={focus}>
             <Focus className="size-4" />
-          </button>
+          </IconButton>
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">

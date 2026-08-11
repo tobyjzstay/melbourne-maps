@@ -1,22 +1,34 @@
 import React from "react";
+import { cn } from "../lib/cn";
 
-// Subtle icon-only button (e.g. the ✕ close on the info panel).
 export function IconButton({
   onClick,
   label,
   children,
+  active,
+  disabled,
   className = "",
 }: {
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   label: string;
   children: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
   className?: string;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
+      disabled={disabled}
+      title={label}
       aria-label={label}
-      className={`rounded-md px-2 py-1 text-xs text-zinc-400 hover:bg-white/10 hover:text-zinc-100 ${className}`}
+      aria-pressed={active}
+      className={cn(
+        "shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent",
+        active === false && "opacity-50",
+        className,
+      )}
     >
       {children}
     </button>

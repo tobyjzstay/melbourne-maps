@@ -1,5 +1,5 @@
 import { createHmac } from "crypto";
-import { getTimestamp } from "../util";
+import { getTimestamp } from "../lib/timestamp";
 
 // ─── PTV Timetable API v3 client (server-only) ─────────────────────────────
 //

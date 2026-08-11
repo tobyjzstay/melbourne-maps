@@ -1,5 +1,6 @@
 import { ChevronRight, Route as RouteIcon, TrainTrack } from "lucide-react";
 import React from "react";
+import { IconButton } from "../components/IconButton";
 import { MODES } from "../lib/modes";
 
 export function Mode({
@@ -68,34 +69,28 @@ export function Mode({
           <span className="text-xs tabular-nums opacity-80">{count}</span>
         </span>
         {onToggleTrack && (
-          <button
-            aria-label={`${trackActive ? "Hide" : "Show"} tracks`}
-            aria-pressed={trackActive}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${trackActive ? "" : "opacity-50"}`}
+          <IconButton
+            label={`${trackActive ? "Hide" : "Show"} tracks`}
+            active={trackActive}
             onClick={(e) => {
               e.stopPropagation();
               onToggleTrack();
             }}
-            title={`${trackActive ? "Hide" : "Show"} tracks`}
-            type="button"
           >
             <TrainTrack className="size-4" />
-          </button>
+          </IconButton>
         )}
         {onToggleNetwork && (
-          <button
-            aria-label={`${networkActive ? "Hide" : "Show"} network`}
-            aria-pressed={networkActive}
-            className={`shrink-0 rounded p-1 transition hover:bg-hover ${networkActive ? "" : "opacity-50"}`}
+          <IconButton
+            label={`${networkActive ? "Hide" : "Show"} network`}
+            active={networkActive}
             onClick={(e) => {
               e.stopPropagation();
               onToggleNetwork();
             }}
-            title={`${networkActive ? "Hide" : "Show"} network`}
-            type="button"
           >
             <RouteIcon className="size-4" />
-          </button>
+          </IconButton>
         )}
         <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
           <ChevronRight className={`size-4 transition ${expanded ? "rotate-90" : ""}`} />

@@ -1,5 +1,5 @@
 import { getGtfsTripContext, getRouteRunContext } from "@/app/api/util";
-import { getTimestamp } from "@/app/util";
+import { getTimestamp } from "@/app/lib/timestamp";
 import { RunPattern } from "@/types/runpattern";
 import cache from "memory-cache";
 import { gtfsToPtvRouteType, ptvConfigured } from "../../ptv";

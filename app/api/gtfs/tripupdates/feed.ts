@@ -1,4 +1,4 @@
-import { getTimestamp } from "@/app/util";
+import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
 

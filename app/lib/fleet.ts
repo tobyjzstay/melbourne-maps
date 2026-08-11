@@ -1,5 +1,5 @@
 import { RouteType } from "@/types/gtfs";
-import { once } from "../util";
+import { once } from "./once";
 
 export type Fleet = {
   accessible?: boolean;

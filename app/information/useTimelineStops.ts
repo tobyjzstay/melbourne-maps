@@ -2,7 +2,7 @@ import { Stop, StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
 import React from "react";
 import { getStopTimesForTrip } from "../util";
-import { gtfsLocalToUtcIso } from "../util/gtfs";
+import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
 

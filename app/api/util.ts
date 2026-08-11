@@ -6,7 +6,7 @@ import zlib from "node:zlib";
 import { COLORS } from "../constants";
 import { Bearing, bearing, closestPointOnShape, haversine, toCardinal } from "../lib/geo";
 import { MODES } from "../lib/modes";
-import { getTimestamp } from "../util";
+import { getTimestamp } from "../lib/timestamp";
 import { DB_PATH } from "./gtfs-data";
 
 // ─── Runtime GTFS store ────────────────────────────────────────────────────────
