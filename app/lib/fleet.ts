@@ -12,7 +12,10 @@ export type Fleet = {
 
 export type FleetId = { id: string; unit: string };
 
-export function getFleet(routeType: RouteType | undefined, vehicleId: string): Fleet | null {
+export function getFleet(
+  routeType: RouteType | undefined,
+  vehicleId: string,
+): Fleet | null {
   switch (routeType) {
     case RouteType.Tram:
       return getTramFleet(vehicleId);
@@ -37,22 +40,40 @@ function getTramFleet(vehicleId: string): Fleet | null {
   if (n >= 232 && n <= 258) return { label: "A1", image: "a" };
   if (n >= 259 && n <= 300) return { label: "A2", image: "a" };
   if (n >= 856 && n <= 1020) return { label: "W8", image: "w8" };
-  if (n >= 2003 && n <= 2132) return { label: "B2", image: "b2", airConditioned: true };
-  if (n >= 3001 && n <= 3036) return { label: "C1", image: "c1", accessible: true, airConditioned: true };
+  if (n >= 2003 && n <= 2132)
+    return { label: "B2", image: "b2", airConditioned: true };
+  if (n >= 3001 && n <= 3036)
+    return { label: "C1", image: "c1", accessible: true, airConditioned: true };
   if ([5103, 5106, 5111, 5113, 5123].includes(n))
     return { label: "C2", image: "c2", accessible: true, airConditioned: true };
-  if (n >= 3501 && n <= 3538) return { label: "D1", image: "d1", accessible: true, airConditioned: true };
-  if (n >= 5001 && n <= 5021) return { label: "D2", image: "d2", accessible: true, airConditioned: true };
+  if (n >= 3501 && n <= 3538)
+    return { label: "D1", image: "d1", accessible: true, airConditioned: true };
+  if (n >= 5001 && n <= 5021)
+    return { label: "D2", image: "d2", accessible: true, airConditioned: true };
   if (n >= 6001 && n <= 6050) {
     if ([6018, 6019, 6020, 6023, 6029, 6030, 6043].includes(n))
-      return { label: "E1.5", name: "E1", image: "e", accessible: true, airConditioned: true };
+      return {
+        label: "E1.5",
+        name: "E1",
+        image: "e",
+        accessible: true,
+        airConditioned: true,
+      };
     return { label: "E1", image: "e", accessible: true, airConditioned: true };
   }
   if (n >= 6051 && n <= 6100) {
-    if ([6059].includes(n)) return { label: "E1.5", name: "E2", image: "e", accessible: true, airConditioned: true };
+    if ([6059].includes(n))
+      return {
+        label: "E1.5",
+        name: "E2",
+        image: "e",
+        accessible: true,
+        airConditioned: true,
+      };
     return { label: "E2", image: "e", accessible: true, airConditioned: true };
   }
-  if (n >= 7001 && n <= 7100) return { label: "G1", image: "g1", accessible: true, airConditioned: true };
+  if (n >= 7001 && n <= 7100)
+    return { label: "G1", image: "g1", accessible: true, airConditioned: true };
 
   return null;
 }
@@ -69,16 +90,32 @@ function getRailFleet(vehicleId: string): Fleet | null {
       fleet: { label: "S", name: "Sprinter", airConditioned: true },
     },
     {
-      regex: /^V?(?:1[123](?:[01]\d|2[0-8]|[3-6]\d|7[0-5]|8[0-9]|9[0-2]|99)|2[123](?:[0-3]\d|4[01]))$/,
-      fleet: { label: "3VL", name: "VLocity", accessible: true, airConditioned: true },
+      regex:
+        /^V?(?:1[123](?:[01]\d|2[0-8]|[3-6]\d|7[0-5]|8[0-9]|9[0-2]|99)|2[123](?:[0-3]\d|4[01]))$/,
+      fleet: {
+        label: "3VL",
+        name: "VLocity",
+        accessible: true,
+        airConditioned: true,
+      },
     },
     {
       regex: /^V?1[123]7[6-9]$/,
-      fleet: { label: "3VR", name: "VLocity", accessible: true, airConditioned: true },
+      fleet: {
+        label: "3VR",
+        name: "VLocity",
+        accessible: true,
+        airConditioned: true,
+      },
     },
     {
       regex: /^V?(?:1[12]9[3-8]|159[3-8])$/,
-      fleet: { label: "3VS", name: "VLocity", accessible: true, airConditioned: true },
+      fleet: {
+        label: "3VS",
+        name: "VLocity",
+        accessible: true,
+        airConditioned: true,
+      },
     },
   ];
 
@@ -104,11 +141,31 @@ function getUrbanRailFleet(vehicleId: string): Fleet | null {
   const cars = vehicleId.toUpperCase().split("-").filter(Boolean);
 
   const fleetMap: Record<string, Fleet> = {
-    XT1: { label: "XT1", name: "X'Trapolis 100", accessible: true, airConditioned: true },
+    XT1: {
+      label: "XT1",
+      name: "X'Trapolis 100",
+      accessible: true,
+      airConditioned: true,
+    },
     CE: { label: "CE", name: "Comeng", airConditioned: true },
-    SM: { label: "SM", name: "Siemens", accessible: true, airConditioned: true },
-    XT2: { label: "XT2", name: "X'Trapolis 2", accessible: true, airConditioned: true },
-    HCMT: { label: "HCMT", name: "High Capacity Metro Train", accessible: true, airConditioned: true },
+    SM: {
+      label: "SM",
+      name: "Siemens",
+      accessible: true,
+      airConditioned: true,
+    },
+    XT2: {
+      label: "XT2",
+      name: "X'Trapolis 2",
+      accessible: true,
+      airConditioned: true,
+    },
+    HCMT: {
+      label: "HCMT",
+      name: "High Capacity Metro Train",
+      accessible: true,
+      airConditioned: true,
+    },
   };
 
   const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
@@ -147,13 +204,18 @@ function getUrbanRailFleet(vehicleId: string): Fleet | null {
   }
   if (!matched) return null;
 
-  type UnitMaps = { carMap: Map<string, string>; unitMap: Map<string, string[]>; strip: (c: string) => string };
+  type UnitMaps = {
+    carMap: Map<string, string>;
+    unitMap: Map<string, string[]>;
+    strip: (c: string) => string;
+  };
   let maps: UnitMaps | null = null;
   if (matched === fleetMap.CE) maps = { ...comengMaps(), strip: (c) => c };
   if (matched === fleetMap.SM) maps = { ...siemensMaps(), strip: (c) => c };
   if (matched === fleetMap.XT1) maps = { ...xt1Maps(), strip: (c) => c };
   if (matched === fleetMap.XT2) maps = { ...xt2Maps(), strip: (c) => c };
-  if (matched === fleetMap.HCMT) maps = { ...hcmtMaps(), strip: (c) => c.replace(/M$/, "") };
+  if (matched === fleetMap.HCMT)
+    maps = { ...hcmtMaps(), strip: (c) => c.replace(/M$/, "") };
 
   if (maps) {
     const { carMap, unitMap, strip } = maps;
@@ -180,10 +242,19 @@ function buildXt1Maps() {
   const carMap = new Map<string, string>();
   const unitMap = new Map<string, string[]>();
 
-  function addBatch(prefix: string, mOffset: number, tOffset: number, count: number) {
+  function addBatch(
+    prefix: string,
+    mOffset: number,
+    tOffset: number,
+    count: number,
+  ) {
     for (let n = 1; n <= count; n++) {
       const unit = `${prefix}-${String(n).padStart(2, "0")}`;
-      const cars = [`${mOffset + 2 * n - 1}M`, `${tOffset + n}T`, `${mOffset + 2 * n}M`];
+      const cars = [
+        `${mOffset + 2 * n - 1}M`,
+        `${tOffset + n}T`,
+        `${mOffset + 2 * n}M`,
+      ];
       unitMap.set(unit, cars);
       for (const car of cars) carMap.set(car, unit);
     }

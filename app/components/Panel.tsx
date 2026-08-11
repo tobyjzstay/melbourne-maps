@@ -5,7 +5,10 @@ export function Panel({
   className = "",
   children,
   ...props
-}: { className?: string; children: React.ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
+}: {
+  className?: string;
+  children: React.ReactNode;
+} & React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       className={cn(

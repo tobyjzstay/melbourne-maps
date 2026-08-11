@@ -92,8 +92,13 @@ export function Mode({
             <RouteIcon className="size-4" />
           </IconButton>
         )}
-        <span aria-label={expanded ? "Collapse" : "Expand"} className="shrink-0">
-          <ChevronRight className={`size-4 transition ${expanded ? "rotate-90" : ""}`} />
+        <span
+          aria-label={expanded ? "Collapse" : "Expand"}
+          className="shrink-0"
+        >
+          <ChevronRight
+            className={`size-4 transition ${expanded ? "rotate-90" : ""}`}
+          />
         </span>
       </div>
       {expanded && children}

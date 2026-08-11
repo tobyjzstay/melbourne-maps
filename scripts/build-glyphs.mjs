@@ -31,7 +31,9 @@ const ttf = Buffer.from(await wawoff2.decompress(woff2));
 const font = fontkit.create(ttf);
 
 // The 256-codepoint blocks the font has glyphs for (skip empty ranges).
-const blocks = [...new Set(font.characterSet.map((cp) => cp >> 8))].sort((a, b) => a - b);
+const blocks = [...new Set(font.characterSet.map((cp) => cp >> 8))].sort(
+  (a, b) => a - b,
+);
 
 fs.mkdirSync(OUT, { recursive: true });
 for (const b of blocks) {

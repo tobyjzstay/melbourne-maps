@@ -12,12 +12,28 @@ export enum Status {
   INACTIVE,
 }
 
-export function StatusDot({ status, live = status === Status.LIVE }: { status: Status; live?: boolean }) {
+export function StatusDot({
+  status,
+  live = status === Status.LIVE,
+}: {
+  status: Status;
+  live?: boolean;
+}) {
   const { className, title } = getStatusClassName(status);
 
   return (
-    <span title={title} className="relative flex size-1.5 shrink-0 items-center justify-center">
-      {live && <span className={cn("absolute inset-0 rounded-full opacity-75 animate-ping", className)} />}
+    <span
+      title={title}
+      className="relative flex size-1.5 shrink-0 items-center justify-center"
+    >
+      {live && (
+        <span
+          className={cn(
+            "absolute inset-0 rounded-full opacity-75 animate-ping",
+            className,
+          )}
+        />
+      )}
       <span className={cn("relative size-1.5 rounded-full", className)} />
     </span>
   );

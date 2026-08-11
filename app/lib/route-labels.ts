@@ -13,7 +13,11 @@ import { routeZOrder } from "./z-index";
 
 export type LabelSpec = { code: string; bg: string; text: string };
 // One shared-corridor run: its route set (ordered by RouteId) + geometry. Colour-independent.
-export type Corridor = { owner: string; routeIds: string[]; coords: [number, number][] };
+export type Corridor = {
+  owner: string;
+  routeIds: string[];
+  coords: [number, number][];
+};
 
 // Max codes shown in one combined label (busier corridors truncate to the lowest RouteIds).
 export const MAX_LABEL_SLOTS = 8;
@@ -46,7 +50,9 @@ export function buildRouteCorridors(
       const b = vk(c[i][0], c[i][1]);
       if (a === b) continue; // zero-length segment (duplicate point)
       const key = sk(a, b);
-      (segRoutes.get(key) ?? segRoutes.set(key, new Set()).get(key)!).add(f.routeId);
+      (segRoutes.get(key) ?? segRoutes.set(key, new Set()).get(key)!).add(
+        f.routeId,
+      );
     }
   }
 
@@ -75,7 +81,9 @@ export function buildRouteCorridors(
     let sig = setOf[0].slice().sort().join(",");
     const flush = (endSeg: number) => {
       const set = setOf[runStart];
-      const owner = set.reduce((a, b) => ((z.get(a) ?? Infinity) <= (z.get(b) ?? Infinity) ? a : b));
+      const owner = set.reduce((a, b) =>
+        (z.get(a) ?? Infinity) <= (z.get(b) ?? Infinity) ? a : b,
+      );
       if (owner !== f.routeId) return; // someone else emits this run
       // Sort by z-order, drop duplicate code+type boxes (keep the lowest-z of each), THEN cap — so
       // duplicates never consume label slots.
@@ -88,7 +96,11 @@ export function buildRouteCorridors(
           return seenKey.has(k) ? false : (seenKey.add(k), true);
         })
         .slice(0, MAX_LABEL_SLOTS);
-      corridors.push({ owner, routeIds, coords: c.slice(runStart, endSeg + 2) });
+      corridors.push({
+        owner,
+        routeIds,
+        coords: c.slice(runStart, endSeg + 2),
+      });
     };
     for (let i = 1; i < setOf.length; i++) {
       const s = setOf[i].slice().sort().join(",");
@@ -110,13 +122,20 @@ export function buildRouteCorridors(
 export function labelGeoJSON(
   corridors: Corridor[],
   specOf: Map<string, LabelSpec>,
-): { geojson: { type: "FeatureCollection"; features: object[] }; specs: Map<string, LabelSpec[]> } {
+): {
+  geojson: { type: "FeatureCollection"; features: object[] };
+  specs: Map<string, LabelSpec[]>;
+} {
   const specs = new Map<string, LabelSpec[]>();
   const out: object[] = [];
   for (const co of corridors) {
-    const list = co.routeIds.map((r) => specOf.get(r)).filter((s): s is LabelSpec => !!s);
+    const list = co.routeIds
+      .map((r) => specOf.get(r))
+      .filter((s): s is LabelSpec => !!s);
     if (list.length === 0) continue;
-    const icon = LABEL_ICON_PREFIX + list.map((s) => `${s.code}|${s.bg}|${s.text}`).join("~");
+    const icon =
+      LABEL_ICON_PREFIX +
+      list.map((s) => `${s.code}|${s.bg}|${s.text}`).join("~");
     if (!specs.has(icon)) specs.set(icon, list);
     out.push({
       type: "Feature",

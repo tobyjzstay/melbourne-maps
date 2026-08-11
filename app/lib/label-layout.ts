@@ -16,7 +16,12 @@ export type LabelItem = {
   coords: [number, number][]; // [lon, lat]
   bbox: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat] for viewport culling
 };
-export type PlacedLabel = { lon: number; lat: number; rotate: number; specs: LabelSpec[] };
+export type PlacedLabel = {
+  lon: number;
+  lat: number;
+  rotate: number;
+  specs: LabelSpec[];
+};
 
 type Screen = { x: number; y: number };
 
@@ -25,7 +30,8 @@ type Screen = { x: number; y: number };
 // (-90, 90] so the label is never upside down (there's no keep-upright for point placement).
 function labelRotation(a: [number, number], b: [number, number]): number {
   const latMid = (((a[1] + b[1]) / 2) * Math.PI) / 180;
-  const bearing = (Math.atan2((b[0] - a[0]) * Math.cos(latMid), b[1] - a[1]) * 180) / Math.PI;
+  const bearing =
+    (Math.atan2((b[0] - a[0]) * Math.cos(latMid), b[1] - a[1]) * 180) / Math.PI;
   let r = (((bearing - 90) % 180) + 180) % 180; // → [0, 180)
   if (r > 90) r -= 180; // → (-90, 90]
   return r;
@@ -49,13 +55,39 @@ export type LayoutOpts = {
 
 const specKey = (s: LabelSpec) => `${s.code}|${s.bg}|${s.text}`;
 
-export function layoutLabels(items: LabelItem[], project: (c: [number, number]) => Screen, opts: LayoutOpts): PlacedLabel[] {
-  const { spacingPx, maxSlots, pad, bounds, sizeOf, mergeAngleDeg, maxBendDeg } = opts;
-  const onScreen = (p: Screen) => p.x >= -pad && p.x <= bounds.w + pad && p.y >= -pad && p.y <= bounds.h + pad;
+export function layoutLabels(
+  items: LabelItem[],
+  project: (c: [number, number]) => Screen,
+  opts: LayoutOpts,
+): PlacedLabel[] {
+  const {
+    spacingPx,
+    maxSlots,
+    pad,
+    bounds,
+    sizeOf,
+    mergeAngleDeg,
+    maxBendDeg,
+  } = opts;
+  const onScreen = (p: Screen) =>
+    p.x >= -pad &&
+    p.x <= bounds.w + pad &&
+    p.y >= -pad &&
+    p.y <= bounds.h + pad;
 
   // 1. Sample anchors along each corridor at `spacingPx` in screen space, each carrying the local
   //    line bearing (to rotate the label) and its host segment (to fit-check against the curve).
-  type Anchor = { x: number; y: number; lon: number; lat: number; rotate: number; type: number; item: LabelItem; seg: number; entries: LabelEntry[] };
+  type Anchor = {
+    x: number;
+    y: number;
+    lon: number;
+    lat: number;
+    rotate: number;
+    type: number;
+    item: LabelItem;
+    seg: number;
+    entries: LabelEntry[];
+  };
   const anchors: Anchor[] = [];
   for (const it of items) {
     if (it.entries.length === 0 || it.coords.length < 2) continue;
@@ -76,8 +108,10 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
           anchors.push({
             x: p.x,
             y: p.y,
-            lon: it.coords[i - 1][0] + (it.coords[i][0] - it.coords[i - 1][0]) * t,
-            lat: it.coords[i - 1][1] + (it.coords[i][1] - it.coords[i - 1][1]) * t,
+            lon:
+              it.coords[i - 1][0] + (it.coords[i][0] - it.coords[i - 1][0]) * t,
+            lat:
+              it.coords[i - 1][1] + (it.coords[i][1] - it.coords[i - 1][1]) * t,
             rotate,
             type: it.type,
             item: it,
@@ -102,7 +136,10 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
           y: p.y,
           lon: mid[0],
           lat: mid[1],
-          rotate: labelRotation(it.coords[Math.max(0, j - 1)], it.coords[Math.min(it.coords.length - 1, j + 1)]),
+          rotate: labelRotation(
+            it.coords[Math.max(0, j - 1)],
+            it.coords[Math.min(it.coords.length - 1, j + 1)],
+          ),
           type: it.type,
           item: it,
           seg: Math.max(1, j),
@@ -113,14 +150,28 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
 
   // 2. Greedily merge anchors whose label boxes overlap. A spatial-hash grid keeps the neighbour
   // scan cheap; a new anchor joins the first existing cluster it overlaps (else seeds its own).
-  type Cluster = { x: number; y: number; lon: number; lat: number; rotate: number; type: number; item: LabelItem; seg: number; entries: LabelEntry[]; keys: Set<string> };
+  type Cluster = {
+    x: number;
+    y: number;
+    lon: number;
+    lat: number;
+    rotate: number;
+    type: number;
+    item: LabelItem;
+    seg: number;
+    entries: LabelEntry[];
+    keys: Set<string>;
+  };
   const clusters: Cluster[] = [];
   const CELL = 128;
   const grid = new Map<string, Cluster[]>();
   const overlaps = (ax: number, ay: number, an: number, c: Cluster) => {
     const a = sizeOf(an);
     const b = sizeOf(c.entries.length);
-    return Math.abs(ax - c.x) <= (a.w + b.w) / 2 + 1 && Math.abs(ay - c.y) <= (a.h + b.h) / 2 + 1;
+    return (
+      Math.abs(ax - c.x) <= (a.w + b.w) / 2 + 1 &&
+      Math.abs(ay - c.y) <= (a.h + b.h) / 2 + 1
+    );
   };
   for (const an of anchors) {
     const cx = Math.floor(an.x / CELL);
@@ -129,7 +180,11 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
     scan: for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
         for (const c of grid.get(`${cx + dx}:${cy + dy}`) ?? [])
-          if (c.type === an.type && angleDiff(an.rotate, c.rotate) < mergeAngleDeg && overlaps(an.x, an.y, an.entries.length, c)) {
+          if (
+            c.type === an.type &&
+            angleDiff(an.rotate, c.rotate) < mergeAngleDeg &&
+            overlaps(an.x, an.y, an.entries.length, c)
+          ) {
             hit = c;
             break scan;
           }
@@ -140,7 +195,18 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
           hit.entries.push(e);
         }
     } else {
-      const c: Cluster = { x: an.x, y: an.y, lon: an.lon, lat: an.lat, rotate: an.rotate, type: an.type, item: an.item, seg: an.seg, entries: [...an.entries], keys: new Set(an.entries.map((e) => specKey(e.spec))) };
+      const c: Cluster = {
+        x: an.x,
+        y: an.y,
+        lon: an.lon,
+        lat: an.lat,
+        rotate: an.rotate,
+        type: an.type,
+        item: an.item,
+        seg: an.seg,
+        entries: [...an.entries],
+        keys: new Set(an.entries.map((e) => specKey(e.spec))),
+      };
       clusters.push(c);
       const key = `${cx}:${cy}`;
       (grid.get(key) ?? grid.set(key, []).get(key)!).push(c);
@@ -153,14 +219,22 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
   const dist = (a: Screen, b: Screen) => Math.hypot(a.x - b.x, a.y - b.y);
   // Orientation of the polyline `target` px from the anchor in one direction, or null if the line
   // ends first (dir +1 walks toward the segment's far end, -1 toward its near end).
-  const reachOri = (coords: [number, number][], seg: number, dir: 1 | -1, ax: number, ay: number, target: number): number | null => {
+  const reachOri = (
+    coords: [number, number][],
+    seg: number,
+    dir: 1 | -1,
+    ax: number,
+    ay: number,
+    target: number,
+  ): number | null => {
     let cur: Screen = { x: ax, y: ay };
     let acc = 0;
     if (dir === 1) {
       for (let idx = seg; idx < coords.length; idx++) {
         const v = project(coords[idx]);
         const d = dist(cur, v);
-        if (acc + d >= target) return labelRotation(coords[idx - 1], coords[idx]);
+        if (acc + d >= target)
+          return labelRotation(coords[idx - 1], coords[idx]);
         acc += d;
         cur = v;
       }
@@ -168,7 +242,8 @@ export function layoutLabels(items: LabelItem[], project: (c: [number, number]) 
       for (let idx = seg - 1; idx >= 0; idx--) {
         const v = project(coords[idx]);
         const d = dist(cur, v);
-        if (acc + d >= target) return labelRotation(coords[idx], coords[idx + 1]);
+        if (acc + d >= target)
+          return labelRotation(coords[idx], coords[idx + 1]);
         acc += d;
         cur = v;
       }

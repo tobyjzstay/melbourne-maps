@@ -6,7 +6,8 @@ import { join } from "node:path";
 // including the derived shape structures — now lives in SQLite (no blob files).
 // Everything lives under ./data (gitignored).
 
-export const DATA_DIR = process.env.GTFS_DATA_DIR ?? join(process.cwd(), "data");
+export const DATA_DIR =
+  process.env.GTFS_DATA_DIR ?? join(process.cwd(), "data");
 export const DB_PATH = join(DATA_DIR, "gtfs.sqlite");
 export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
 

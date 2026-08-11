@@ -31,7 +31,10 @@ export function Navigation() {
   // Set up the nav-route GeoJSON source + layer once the map is ready.
   React.useEffect(() => {
     if (!map || navBuiltRef.current) return;
-    map.addSource(SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addSource(SOURCE, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] },
+    });
     // Add nav route between route lines and the selection highlight.
     map.addLayer(
       {
@@ -154,13 +157,16 @@ export function Navigation() {
         boxShadow: "0 1px 4px rgba(0,0,0,0.5)",
         cursor: "default",
       } satisfies Partial<CSSStyleDeclaration>);
-      return new maplibregl.Marker({ element: pin }).setLngLat([point.longitude, point.latitude]).addTo(map);
+      return new maplibregl.Marker({ element: pin })
+        .setLngLat([point.longitude, point.latitude])
+        .addTo(map);
     });
   }, [map, points]);
 
   if (!map) return null;
 
-  const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`);
+  const fmtDist = (m: number) =>
+    m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
   const fmtDur = (s: number) => `${Math.max(1, Math.round(s / 60))} min`;
 
   return (
@@ -195,11 +201,15 @@ export function Navigation() {
           {result && (
             <div className="mt-3 flex items-center gap-4 border-t border-white/10 pt-3">
               <div>
-                <div className="text-base font-semibold text-cyan-300">{fmtDist(result.distance_m)}</div>
+                <div className="text-base font-semibold text-cyan-300">
+                  {fmtDist(result.distance_m)}
+                </div>
                 <div className="text-zinc-500">on-track distance</div>
               </div>
               <div>
-                <div className="text-base font-semibold">~{fmtDur(result.duration_s)}</div>
+                <div className="text-base font-semibold">
+                  ~{fmtDur(result.duration_s)}
+                </div>
                 <div className="text-zinc-500">est. running time</div>
               </div>
             </div>

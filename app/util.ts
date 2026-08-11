@@ -36,7 +36,10 @@ function coordsToShapes(coords: number[]): Shape[] {
 // duplicate shape_id shares one geometry array (smaller payload + less memory).
 function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
   const shapeMap = new Map<string, Shape[]>();
-  const p = payload as { g?: number[][]; s?: Record<string, number> } & Record<string, number[]>;
+  const p = payload as { g?: number[][]; s?: Record<string, number> } & Record<
+    string,
+    number[]
+  >;
   if (Array.isArray(p.g) && p.s) {
     const geometries = p.g.map(coordsToShapes);
     for (const [shape_id, index] of Object.entries(p.s)) {
@@ -45,7 +48,9 @@ function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
     }
     return shapeMap;
   }
-  for (const [shape_id, coords] of Object.entries(p as Record<string, number[]>)) {
+  for (const [shape_id, coords] of Object.entries(
+    p as Record<string, number[]>,
+  )) {
     shapeMap.set(shape_id, coordsToShapes(coords));
   }
   return shapeMap;
@@ -79,7 +84,8 @@ export async function getMainShapes(): Promise<{
     const shapesMap = decodeCompactShapes(payload);
     const metaMap = new Map<string, ShapeMeta>();
     if (payload.m) {
-      for (const [shapeId, meta] of Object.entries(payload.m)) metaMap.set(shapeId, meta);
+      for (const [shapeId, meta] of Object.entries(payload.m))
+        metaMap.set(shapeId, meta);
     }
     return { shapesMap, metaMap };
   } catch (error) {
@@ -114,12 +120,19 @@ async function getFutureRailData(
       g?: number[][];
       s?: Record<string, number>;
       m?: Record<string, ShapeMeta>;
-      stops?: { stop_id: string; stop_name: string; lat: number; lon: number }[];
+      stops?: {
+        stop_id: string;
+        stop_name: string;
+        lat: number;
+        lon: number;
+      }[];
       stopsByRoute?: Record<string, string[]>;
     };
     const shapesMap = decodeCompactShapes(payload);
     const metaMap = new Map<string, ShapeMeta>();
-    if (payload.m) for (const [shapeId, meta] of Object.entries(payload.m)) metaMap.set(shapeId, meta);
+    if (payload.m)
+      for (const [shapeId, meta] of Object.entries(payload.m))
+        metaMap.set(shapeId, meta);
     // Stations → GTFS-shaped Stop records tagged with the mode's feed so they
     // render (in the mode colour) whenever it's enabled.
     const stops: Stop[] = (payload.stops ?? []).map((s) => ({
@@ -130,8 +143,16 @@ async function getFutureRailData(
       feed,
       modes: [feed],
     }));
-    const stopsByRoute = new Map<string, string[]>(Object.entries(payload.stopsByRoute ?? {}));
-    return { routes: payload.routes ?? [], shapesMap, metaMap, stops, stopsByRoute };
+    const stopsByRoute = new Map<string, string[]>(
+      Object.entries(payload.stopsByRoute ?? {}),
+    );
+    return {
+      routes: payload.routes ?? [],
+      shapesMap,
+      metaMap,
+      stops,
+      stopsByRoute,
+    };
   } catch (error) {
     console.error(`Unable to parse future-rail data (${url}).`, error);
     return null;
@@ -142,7 +163,9 @@ export const getSrlData = () => getFutureRailData("/api/srl", "srl");
 export const getMarData = () => getFutureRailData("/api/mar", "mar");
 
 export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
-  const response = await fetch(`/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`);
+  const response = await fetch(
+    `/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`,
+  );
   if (!response.ok) return null;
   try {
     const shapeMap = decodeCompactShapes(await response.json());
@@ -154,7 +177,9 @@ export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
 
 // Batch geometry for many shape_ids → Map<shape_id, Shape[]>. POSTed because the
 // id list can hold hundreds of live-vehicle shapes (URL-length / HTTP 431).
-export async function getShapesByIds(shapeIds: string[]): Promise<Map<string, Shape[]>> {
+export async function getShapesByIds(
+  shapeIds: string[],
+): Promise<Map<string, Shape[]>> {
   if (shapeIds.length === 0) return new Map();
   const response = await fetch("/api/gtfs/shapes", {
     method: "POST",
@@ -267,29 +292,44 @@ export type ShapeMeta = {
 };
 
 // Fetch stop-time rows for a single trip on demand.
-export async function getStopTimesForTrip(tripId: string): Promise<import("@/types/gtfs").StopTime[] | null> {
-  const res = await fetch(`/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`);
+export async function getStopTimesForTrip(
+  tripId: string,
+): Promise<import("@/types/gtfs").StopTime[] | null> {
+  const res = await fetch(
+    `/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`,
+  );
   if (!res.ok) return null;
   return res.json();
 }
 
 // Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.
 // See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
-export async function getTripStopDelays(tripId: string): Promise<{ stopSequence: number; delay: number | null }[]> {
-  const res = await fetch(`/api/gtfs/tripupdates?trip_id=${encodeURIComponent(tripId)}`);
+export async function getTripStopDelays(
+  tripId: string,
+): Promise<{ stopSequence: number; delay: number | null }[]> {
+  const res = await fetch(
+    `/api/gtfs/tripupdates?trip_id=${encodeURIComponent(tripId)}`,
+  );
   if (!res.ok) return [];
-  const data = (await res.json()) as { updates?: { stopSequence: number; delay: number | null }[] };
+  const data = (await res.json()) as {
+    updates?: { stopSequence: number; delay: number | null }[];
+  };
   return data.updates ?? [];
 }
 
 // TramTracker predicted arrivals (ISO UTC) at each upcoming GTFS stop for a physical
 // tram (fleet number = GTFS-RT vehicle.id), plus the running route-variant suffix.
 // See /api/tramtracker/run.
-export async function getTramTrackerRun(
-  tramNo: string,
-): Promise<{ stops: { stopId: string; estimated: string }[]; suffix: string; routeNo: string; up: boolean }> {
+export async function getTramTrackerRun(tramNo: string): Promise<{
+  stops: { stopId: string; estimated: string }[];
+  suffix: string;
+  routeNo: string;
+  up: boolean;
+}> {
   const empty = { stops: [], suffix: "", routeNo: "", up: false };
-  const res = await fetch(`/api/tramtracker/run?tram_no=${encodeURIComponent(tramNo)}`);
+  const res = await fetch(
+    `/api/tramtracker/run?tram_no=${encodeURIComponent(tramNo)}`,
+  );
   if (!res.ok) return empty;
   const data = (await res.json()) as {
     stops?: { stopId: string; estimated: string }[];
@@ -297,13 +337,20 @@ export async function getTramTrackerRun(
     routeNo?: string;
     up?: boolean;
   };
-  return { stops: data.stops ?? [], suffix: data.suffix ?? "", routeNo: data.routeNo ?? "", up: Boolean(data.up) };
+  return {
+    stops: data.stops ?? [],
+    suffix: data.suffix ?? "",
+    routeNo: data.routeNo ?? "",
+    up: Boolean(data.up),
+  };
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when
 // unmapped). See the debug panel. Lightweight lookup into the offline-built bridge.
 export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
-  const res = await fetch(`/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`);
+  const res = await fetch(
+    `/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`,
+  );
   if (!res.ok) return [];
   const data = (await res.json()) as { stopNos?: number[] };
   return data.stopNos ?? [];
@@ -312,7 +359,9 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
 // Full TramTracker detail for a stop (accessibility, fare zone, shelter, connecting
 // services, …). null when unmapped. See StopInfo in @/types/tramtracker.
 export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
-  const res = await fetch(`/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`);
+  const res = await fetch(
+    `/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`,
+  );
   if (!res.ok) return null;
   return (await res.json()) as StopInfo | null;
 }
@@ -321,7 +370,9 @@ export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
 export async function getStopDepartures(
   stopId: string,
 ): Promise<import("@/types/departures").StopDeparturesResponse | null> {
-  const res = await fetch(`/api/departures?stop_id=${encodeURIComponent(stopId)}`);
+  const res = await fetch(
+    `/api/departures?stop_id=${encodeURIComponent(stopId)}`,
+  );
   if (!res.ok) return null;
   return res.json();
 }
@@ -330,7 +381,9 @@ export async function getStopDepartures(
 export async function getStationDepartures(
   stopIds: string[],
 ): Promise<import("@/types/departures").StationDeparturesResponse | null> {
-  const res = await fetch(`/api/departures/station?stop_ids=${encodeURIComponent(stopIds.join(","))}`);
+  const res = await fetch(
+    `/api/departures/station?stop_ids=${encodeURIComponent(stopIds.join(","))}`,
+  );
   if (!res.ok) return null;
   return res.json();
 }

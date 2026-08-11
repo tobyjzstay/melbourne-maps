@@ -1,6 +1,10 @@
 export const dynamic = "force-dynamic";
 
-import { getStopDepartures, getStopPtvId, getTramRouteIdByNumber } from "@/app/api/util";
+import {
+  getStopDepartures,
+  getStopPtvId,
+  getTramRouteIdByNumber,
+} from "@/app/api/util";
 import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
@@ -14,7 +18,10 @@ import { gtfsToPtvRouteType, ptvConfigured, ptvGet } from "../ptv";
 const CACHE_MS = 20_000;
 
 const json = (body: string, status = 200) =>
-  new Response(body, { status, headers: { "Content-Type": "application/json" } });
+  new Response(body, {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 
 // Subset of the PTV /v3/departures response we consume.
 type PtvDeparture = {
@@ -32,23 +39,37 @@ type PtvDeparturesResponse = {
   runs?: Record<string, PtvRun>;
 };
 
-const minute = (iso: string | null | undefined) => (iso ? iso.slice(0, 16) : ""); // YYYY-MM-DDTHH:MM
-const normNum = (s: string | null | undefined) => String(s ?? "").trim().toLowerCase();
+const minute = (iso: string | null | undefined) =>
+  iso ? iso.slice(0, 16) : ""; // YYYY-MM-DDTHH:MM
+const normNum = (s: string | null | undefined) =>
+  String(s ?? "")
+    .trim()
+    .toLowerCase();
 
 // Overlay PTV estimates onto the scheduled rows, matching on departure minute
 // (a stop rarely has two same-minute departures) with a route-number tiebreak.
-async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promise<{ live: boolean; rows: StopDeparture[] }> {
+async function withEstimates(
+  stopId: string,
+  scheduled: StopDeparture[],
+): Promise<{ live: boolean; rows: StopDeparture[] }> {
   const ptvId = getStopPtvId(stopId);
   if (!ptvConfigured() || ptvId == null || scheduled.length === 0) {
     return { live: false, rows: scheduled };
   }
 
   // One PTV call per distinct mode present in the schedule (usually one).
-  const ptvTypes = [...new Set(scheduled.map((d) => gtfsToPtvRouteType(d.routeType)))];
+  const ptvTypes = [
+    ...new Set(scheduled.map((d) => gtfsToPtvRouteType(d.routeType))),
+  ];
   // minute → list of { estimated, routeNumber, vehicleNo } from PTV.
   const byMinute = new Map<
     string,
-    { estimated: string | null; routeNumber: string; vehicleNo: number | null; vehicleRef: string | null }[]
+    {
+      estimated: string | null;
+      routeNumber: string;
+      vehicleNo: number | null;
+      vehicleRef: string | null;
+    }[]
   >();
   let any = false;
   for (const t of ptvTypes) {
@@ -60,17 +81,36 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
       for (const d of res.departures ?? []) {
         const key = minute(d.scheduled_departure_utc);
         if (!key) continue;
-        const routeNumber = normNum(res.routes?.[String(d.route_id)]?.route_number);
+        const routeNumber = normNum(
+          res.routes?.[String(d.route_id)]?.route_number,
+        );
         // Fleet number off the departure's run (matches TramTracker's VehicleNo).
-        const fleet = d.run_ref ? res.runs?.[d.run_ref]?.vehicle_descriptor?.id : null;
+        const fleet = d.run_ref
+          ? res.runs?.[d.run_ref]?.vehicle_descriptor?.id
+          : null;
         const vehicleRef = fleet != null && fleet !== "" ? fleet : null;
-        const vehicleNo = vehicleRef != null && !Number.isNaN(Number(vehicleRef)) ? Number(vehicleRef) : null;
+        const vehicleNo =
+          vehicleRef != null && !Number.isNaN(Number(vehicleRef))
+            ? Number(vehicleRef)
+            : null;
         const list = byMinute.get(key) ?? [];
-        list.push({ estimated: d.estimated_departure_utc ?? null, routeNumber, vehicleNo, vehicleRef });
+        list.push({
+          estimated: d.estimated_departure_utc ?? null,
+          routeNumber,
+          vehicleNo,
+          vehicleRef,
+        });
         byMinute.set(key, list);
       }
     } catch (error) {
-      console.error(getTimestamp(), "PTV departures failed for stop", stopId, "route_type", t, error);
+      console.error(
+        getTimestamp(),
+        "PTV departures failed for stop",
+        stopId,
+        "route_type",
+        t,
+        error,
+      );
     }
   }
   if (!any) return { live: false, rows: scheduled };
@@ -84,7 +124,12 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
       candidates.find((c) => c.routeNumber && want && c.routeNumber === want) ??
       candidates.find((c) => c.estimated) ??
       candidates[0];
-    return { ...d, estimated: match.estimated, vehicleNo: match.vehicleNo, vehicleRef: match.vehicleRef };
+    return {
+      ...d,
+      estimated: match.estimated,
+      vehicleNo: match.vehicleNo,
+      vehicleRef: match.vehicleRef,
+    };
   });
   return { live: true, rows };
 }
@@ -94,7 +139,9 @@ async function withEstimates(stopId: string, scheduled: StopDeparture[]): Promis
 // the GTFS departure schedule omits — that's why our old board only showed one
 // route). Build tram rows straight from those predictions. Returns null when the
 // stop has no TramTracker mapping or the service is unavailable → PTV fallback.
-async function tramTrackerBoard(stopId: string): Promise<StopDeparture[] | null> {
+async function tramTrackerBoard(
+  stopId: string,
+): Promise<StopDeparture[] | null> {
   const preds = await getTramTrackerStopBoard(stopId);
   if (!preds || preds.length === 0) return null;
   const routeIdByNumber = getTramRouteIdByNumber();
@@ -137,16 +184,26 @@ const MATCH_TOLERANCE_MS = 180_000; // 3 min
 // difference — the "line of best fit". Returns the matched [prediction, departure] pairs; any
 // entry left unmatched is a tram with no good counterpart. Example — TT [10:59, 11:05],
 // PTV [11:04, 11:16, 11:28]: 11:05↔11:04 (1 min) matches, 10:59 (5 min off) stays unmatched.
-function alignByTime(tts: StopDeparture[], pvs: StopDeparture[]): [StopDeparture, StopDeparture][] {
+function alignByTime(
+  tts: StopDeparture[],
+  pvs: StopDeparture[],
+): [StopDeparture, StopDeparture][] {
   const T = tts.map((x) => Date.parse(x.estimatedTt ?? x.scheduled));
   const P = pvs.map((p) => Date.parse(p.scheduled));
   const m = tts.length;
   const n = pvs.length;
   type Cell = { matches: number; cost: number; from: "m" | "t" | "p" | "" };
-  const dp: Cell[][] = Array.from({ length: m + 1 }, () => Array.from({ length: n + 1 }, () => ({ matches: 0, cost: 0, from: "" as const })));
+  const dp: Cell[][] = Array.from({ length: m + 1 }, () =>
+    Array.from({ length: n + 1 }, () => ({
+      matches: 0,
+      cost: 0,
+      from: "" as const,
+    })),
+  );
   for (let i = 1; i <= m; i++) dp[i][0] = { matches: 0, cost: 0, from: "t" };
   for (let j = 1; j <= n; j++) dp[0][j] = { matches: 0, cost: 0, from: "p" };
-  const better = (a: Cell, b: Cell) => (a.matches !== b.matches ? a.matches > b.matches : a.cost < b.cost);
+  const better = (a: Cell, b: Cell) =>
+    a.matches !== b.matches ? a.matches > b.matches : a.cost < b.cost;
   for (let i = 1; i <= m; i++) {
     for (let j = 1; j <= n; j++) {
       const options: Cell[] = [
@@ -155,13 +212,17 @@ function alignByTime(tts: StopDeparture[], pvs: StopDeparture[]): [StopDeparture
       ];
       const diff = Math.abs(T[i - 1] - P[j - 1]);
       if (!Number.isNaN(diff) && diff <= MATCH_TOLERANCE_MS) {
-        options.push({ matches: dp[i - 1][j - 1].matches + 1, cost: dp[i - 1][j - 1].cost + diff * diff, from: "m" });
+        options.push({
+          matches: dp[i - 1][j - 1].matches + 1,
+          cost: dp[i - 1][j - 1].cost + diff * diff,
+          from: "m",
+        });
       }
       dp[i][j] = options.reduce((a, b) => (better(a, b) ? a : b));
     }
   }
   const pairs: [StopDeparture, StopDeparture][] = [];
-  for (let i = m, j = n; i > 0 && j > 0; ) {
+  for (let i = m, j = n; i > 0 && j > 0;) {
     const f = dp[i][j].from;
     if (f === "m") pairs.push([tts[--i], pvs[--j]]);
     else if (f === "t") i--;
@@ -179,7 +240,10 @@ function alignByTime(tts: StopDeparture[], pvs: StopDeparture[]): [StopDeparture
 //   2. Per route, a least-squares time alignment of the leftovers (see alignByTime).
 // Any PTV departure still unmatched (no assigned vehicle, or beyond TramTracker's live view) is
 // rendered as its own row. A tram therefore appears exactly once.
-function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): StopDeparture[] {
+function mergeTramBoard(
+  ttRows: StopDeparture[],
+  ptvTram: StopDeparture[],
+): StopDeparture[] {
   const base = (r: string) => r.replace(/[^0-9].*$/, ""); // "3a" → "3" (PTV uses the base number)
   const rows: StopDeparture[] = ttRows.map((tt) => ({ ...tt })); // TramTracker = source of truth
   const usedPtv = new Set<StopDeparture>();
@@ -200,8 +264,10 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
     // of these on their own (tripId "", shapeId/directionId null).
     if (!tt.tripId && p.tripId) tt.tripId = p.tripId;
     if (tt.shapeId == null && p.shapeId != null) tt.shapeId = p.shapeId;
-    if (tt.directionId == null && p.directionId != null) tt.directionId = p.directionId;
-    if (tt.serviceDate == null && p.serviceDate != null) tt.serviceDate = p.serviceDate;
+    if (tt.directionId == null && p.directionId != null)
+      tt.directionId = p.directionId;
+    if (tt.serviceDate == null && p.serviceDate != null)
+      tt.serviceDate = p.serviceDate;
   };
 
   // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
@@ -212,7 +278,8 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
     let match: StopDeparture | undefined;
     let bestDiff = Infinity;
     for (const p of ptvDep) {
-      if (usedPtv.has(p) || p.vehicleNo == null || p.vehicleNo !== tt.vehicleNo) continue;
+      if (usedPtv.has(p) || p.vehicleNo == null || p.vehicleNo !== tt.vehicleNo)
+        continue;
       const diff = Math.abs(Date.parse(p.scheduled) - ttT);
       if (diff < bestDiff) {
         bestDiff = diff;
@@ -224,19 +291,28 @@ function mergeTramBoard(ttRows: StopDeparture[], ptvTram: StopDeparture[]): Stop
 
   // 2. Least-squares time alignment per base route over what's left.
   const byTime = (x: StopDeparture, y: StopDeparture) =>
-    Date.parse(x.estimatedTt ?? x.scheduled) - Date.parse(y.estimatedTt ?? y.scheduled);
-  for (const r of new Set([...rows, ...ptvDep].map((x) => base(x.routeNumber)))) {
-    const tts = rows.filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r).sort(byTime);
-    const pvs = ptvDep.filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r).sort(byTime);
+    Date.parse(x.estimatedTt ?? x.scheduled) -
+    Date.parse(y.estimatedTt ?? y.scheduled);
+  for (const r of new Set(
+    [...rows, ...ptvDep].map((x) => base(x.routeNumber)),
+  )) {
+    const tts = rows
+      .filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r)
+      .sort(byTime);
+    const pvs = ptvDep
+      .filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r)
+      .sort(byTime);
     for (const [tt, p] of alignByTime(tts, pvs)) lend(tt, p);
   }
 
   // Every PTV departure that didn't merge into a prediction, plus every terminus row (arrivals,
   // never merged), rendered as its own row.
   for (const p of ptvDep) {
-    if (!usedPtv.has(p)) rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
+    if (!usedPtv.has(p))
+      rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   }
-  for (const p of ptvArr) rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
+  for (const p of ptvArr)
+    rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   return rows;
 }
 
@@ -258,35 +334,61 @@ export async function buildStopDepartures(
     const scheduled = getStopDepartures(stopId, { windowMin, limit });
     // PTV covers every mode from the GTFS schedule. Tag each row's estimate as PTV.
     const ptv = await withEstimates(stopId, scheduled);
-    const ptvRows = ptv.rows.map((d) => ({ ...d, estimatedPtv: d.estimated ?? null, estimatedTt: null }));
+    const ptvRows = ptv.rows.map((d) => ({
+      ...d,
+      estimatedPtv: d.estimated ?? null,
+      estimatedTt: null,
+    }));
     // For trams, PTV's estimates already come from TramTracker — dedupe the two (by route
     // + estimate time) so a tram isn't listed twice, adding only TramTracker's rows PTV
     // lacks (terminating services). Other modes stay PTV. Sort by time.
     const ttTram = await tramTrackerBoard(stopId);
     let rows: StopDeparture[] = ptvRows;
-    let source: StopDeparturesResponse["source"] = ptv.live ? "ptv" : "schedule";
+    let source: StopDeparturesResponse["source"] = ptv.live
+      ? "ptv"
+      : "schedule";
     if (ttTram) {
       const ptvTram = ptvRows.filter((d) => d.routeType === RouteType.Tram);
       const nonTram = ptvRows.filter((d) => d.routeType !== RouteType.Tram);
       rows = [...mergeTramBoard(ttTram, ptvTram), ...nonTram]
-        .sort((a, b) => (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled))
+        .sort((a, b) =>
+          (a.estimated ?? a.scheduled).localeCompare(
+            b.estimated ?? b.scheduled,
+          ),
+        )
         .slice(0, limit);
       source = "tramtracker";
     }
     const live = source !== "schedule";
-    const result = { stopId, live, source, departures: rows } satisfies StopDeparturesResponse;
+    const result = {
+      stopId,
+      live,
+      source,
+      departures: rows,
+    } satisfies StopDeparturesResponse;
     cache.put(cacheKey, JSON.stringify(result), CACHE_MS);
     return result;
   } catch (error) {
-    console.error(getTimestamp(), "Failed to build departures for stop", stopId, error);
-    return { stopId, live: false, source: "schedule", departures: [] } satisfies StopDeparturesResponse;
+    console.error(
+      getTimestamp(),
+      "Failed to build departures for stop",
+      stopId,
+      error,
+    );
+    return {
+      stopId,
+      live: false,
+      source: "schedule",
+      departures: [],
+    } satisfies StopDeparturesResponse;
   }
 }
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stopId = url.searchParams.get("stop_id");
-  if (!stopId) return json(JSON.stringify({ error: "stop_id is required" }), 400);
+  if (!stopId)
+    return json(JSON.stringify({ error: "stop_id is required" }), 400);
 
   const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
   const limit = Number(url.searchParams.get("limit") ?? 100) || 100;

@@ -5,10 +5,16 @@ import { LatLng } from "./types";
 export const PASSED_STOP_COLOR = COLORS.stale;
 
 export const stopPosition = (stop: Stop | undefined): LatLng | null =>
-  stop && stop.stop_lat != null && stop.stop_lon != null ? { lat: stop.stop_lat, lng: stop.stop_lon } : null;
+  stop && stop.stop_lat != null && stop.stop_lon != null
+    ? { lat: stop.stop_lat, lng: stop.stop_lon }
+    : null;
 
 export const hhmm = (iso: string) =>
-  new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", hour12: false });
+  new Date(iso).toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: false,
+  });
 
 export const routeBase = (r: string) => r.replace(/\D.*$/, ""); // "3a" → "3" (drop the variant suffix)
 
@@ -35,7 +41,9 @@ export function formatDays(mask: number): string {
       prev = d;
       continue;
     }
-    parts.push(start === prev ? DAY_ABBR[start] : `${DAY_ABBR[start]}–${DAY_ABBR[prev]}`);
+    parts.push(
+      start === prev ? DAY_ABBR[start] : `${DAY_ABBR[start]}–${DAY_ABBR[prev]}`,
+    );
     start = prev = d;
   }
   return parts.join(", ");
@@ -43,7 +51,10 @@ export function formatDays(mask: number): string {
 
 // GTFS date (YYYYMMDD) + time (HH:MM[:SS], hours may exceed 24 for after-midnight runs) →
 // a local Date. Rolls hours ≥ 24 into the following day(s).
-export function parseDateTime(date?: string | null, time?: string | null): Date | null {
+export function parseDateTime(
+  date?: string | null,
+  time?: string | null,
+): Date | null {
   if (!date && !time) return null;
 
   let year = 1970;

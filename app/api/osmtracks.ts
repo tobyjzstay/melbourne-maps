@@ -7,7 +7,11 @@ import { getTimestamp } from "../lib/timestamp";
 // /api/tracklayout endpoint returns; the offline builder writes the same shape so
 // the two never drift. Coords are [lat, lon].
 export type TrackLayout = {
-  ways: { oneway: boolean; service: string | null; coords: [number, number][] }[];
+  ways: {
+    oneway: boolean;
+    service: string | null;
+    coords: [number, number][];
+  }[];
   switches: [number, number][];
 };
 
@@ -31,7 +35,8 @@ export function buildTrackLayout(tracks: TramTracks): TrackLayout {
 
   const switches: [number, number][] = [];
   tracks.nodes.forEach((node) => {
-    if (node.isSwitch) switches.push([node.point.latitude, node.point.longitude]);
+    if (node.isSwitch)
+      switches.push([node.point.latitude, node.point.longitude]);
   });
 
   return { ways, switches };
@@ -77,8 +82,10 @@ export async function getTramTracks(): Promise<TramTracks> {
 }
 
 function parseOneway(value?: string): { forward: boolean; backward: boolean } {
-  if (value === "yes" || value === "true" || value === "1") return { forward: true, backward: false };
-  if (value === "-1" || value === "reverse") return { forward: false, backward: true };
+  if (value === "yes" || value === "true" || value === "1")
+    return { forward: true, backward: false };
+  if (value === "-1" || value === "reverse")
+    return { forward: false, backward: true };
   // absent, "no", "alternating" (single-track shared section) → bidirectional
   return { forward: true, backward: true };
 }

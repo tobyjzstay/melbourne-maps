@@ -1,4 +1,9 @@
-import { NonNegativeFloat, NonNegativeInteger, Text, Time } from "@/types/gtfs/common";
+import {
+  NonNegativeFloat,
+  NonNegativeInteger,
+  Text,
+  Time,
+} from "@/types/gtfs/common";
 import { Stop } from "@/types/gtfs/stop";
 import { Trip } from "@/types/gtfs/trip";
 

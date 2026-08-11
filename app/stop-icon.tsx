@@ -12,7 +12,15 @@ const RING = MAP.stroke.stop.ring;
 // exactly on the diameter and the white fill inside it reads as the hollow centre.
 const RADIUS = DIAMETER / 2 - RING / 2;
 
-export function StopIcon({ feed, rr, className }: { feed?: Feed; rr?: boolean; className?: string }) {
+export function StopIcon({
+  feed,
+  rr,
+  className,
+}: {
+  feed?: Feed;
+  rr?: boolean;
+  className?: string;
+}) {
   const { color: _color } = MODES.find((m) => m.feed === feed) || {};
   // Rail-replacement bus stops take the disruption colour (matching their route lines), not the metro
   // blue their mode would otherwise give — same override the map applies (see STROKE_COLOR_EXPR).
@@ -27,7 +35,14 @@ export function StopIcon({ feed, rr, className }: { feed?: Feed; rr?: boolean; c
       className={className}
       style={{ display: "block" }}
     >
-      <circle cx={DIAMETER / 2} cy={DIAMETER / 2} r={RADIUS} fill={COLORS.white} stroke={color} strokeWidth={RING} />
+      <circle
+        cx={DIAMETER / 2}
+        cy={DIAMETER / 2}
+        r={RADIUS}
+        fill={COLORS.white}
+        stroke={color}
+        strokeWidth={RING}
+      />
     </svg>
   );
 }

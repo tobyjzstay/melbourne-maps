@@ -21,10 +21,26 @@ type FeedConfig = { url: string; key: string | undefined; keyHeader: string };
 // Per mode: explicit trip-updates URL env var, the vehicle-positions URL to derive
 // from as a fallback, and the key env var.
 const FEED_DEFS: [tuEnv: string, vpEnv: string, keyEnv: string][] = [
-  ["PTV_GTFSR_TRIPUPDATES_URL", "PTV_GTFSR_VEHICLEPOSITIONS_URL", "PTV_GTFSR_KEY"],
-  ["PTV_GTFSR_METRO_TRIPUPDATES_URL", "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL", "PTV_GTFSR_METRO_KEY"],
-  ["PTV_GTFSR_BUS_TRIPUPDATES_URL", "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL", "PTV_GTFSR_BUS_KEY"],
-  ["PTV_GTFSR_REGIONAL_TRIPUPDATES_URL", "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL", "PTV_GTFSR_REGIONAL_KEY"],
+  [
+    "PTV_GTFSR_TRIPUPDATES_URL",
+    "PTV_GTFSR_VEHICLEPOSITIONS_URL",
+    "PTV_GTFSR_KEY",
+  ],
+  [
+    "PTV_GTFSR_METRO_TRIPUPDATES_URL",
+    "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL",
+    "PTV_GTFSR_METRO_KEY",
+  ],
+  [
+    "PTV_GTFSR_BUS_TRIPUPDATES_URL",
+    "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL",
+    "PTV_GTFSR_BUS_KEY",
+  ],
+  [
+    "PTV_GTFSR_REGIONAL_TRIPUPDATES_URL",
+    "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL",
+    "PTV_GTFSR_REGIONAL_KEY",
+  ],
 ];
 
 function getConfigs(): FeedConfig[] {
@@ -33,7 +49,9 @@ function getConfigs(): FeedConfig[] {
   const out: FeedConfig[] = [];
   for (const [tuEnv, vpEnv, keyEnv] of FEED_DEFS) {
     // Explicit override wins; otherwise derive from the vehicle-positions URL.
-    const url = process.env[tuEnv] ?? process.env[vpEnv]?.replace("vehicle-positions", "trip-updates");
+    const url =
+      process.env[tuEnv] ??
+      process.env[vpEnv]?.replace("vehicle-positions", "trip-updates");
     if (!url) continue;
     out.push({ url, key: process.env[keyEnv] ?? defaultKey, keyHeader });
   }
@@ -47,12 +65,17 @@ async function buildIndex(): Promise<Map<string, StopDelay[]>> {
   await Promise.all(
     getConfigs().map(async ({ url, key, keyHeader }) => {
       try {
-        const res = await fetch(url, { cache: "no-store", headers: key ? { [keyHeader]: key } : {} });
+        const res = await fetch(url, {
+          cache: "no-store",
+          headers: key ? { [keyHeader]: key } : {},
+        });
         if (!res.ok) {
           console.warn(getTimestamp(), "trip-updates", res.status, url);
           return;
         }
-        const feed = transit_realtime.FeedMessage.decode(new Uint8Array(await res.arrayBuffer()));
+        const feed = transit_realtime.FeedMessage.decode(
+          new Uint8Array(await res.arrayBuffer()),
+        );
         for (const entity of feed.entity ?? []) {
           const tu = entity.tripUpdate;
           const tripId = tu?.trip?.tripId;
@@ -62,7 +85,10 @@ async function buildIndex(): Promise<Map<string, StopDelay[]>> {
             // Prefer the arrival delay; fall back to departure. A set arrival/departure
             // with no explicit delay decodes as 0 (on time), which is what we want.
             const delay = stu.arrival?.delay ?? stu.departure?.delay ?? null;
-            updates.push({ stopSequence: Number(stu.stopSequence ?? 0), delay });
+            updates.push({
+              stopSequence: Number(stu.stopSequence ?? 0),
+              delay,
+            });
           }
           if (updates.length) index.set(tripId, updates);
         }

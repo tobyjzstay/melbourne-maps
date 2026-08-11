@@ -20,7 +20,8 @@ const normDest = (s: string | null | undefined): string =>
 //  • onSelectDeparture — click a row: jump to the live vehicle running it, else select its trip's
 //    stopping pattern, else (an untracked TramTracker row) open a card built from the prediction.
 export function useSelectDeparture() {
-  const { vehicleMap, tripShapeMap, shapeMetaMap } = React.useContext(MapContext);
+  const { vehicleMap, tripShapeMap, shapeMetaMap } =
+    React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
   const vehicleByTrip = React.useMemo(() => {
@@ -39,14 +40,26 @@ export function useSelectDeparture() {
   // bare `route` as a last resort. Without the headsign key, an outbound prediction would fall back to
   // the route's overall main pattern — usually the inbound one — and show the wrong direction/shape.
   const routeRep = React.useMemo(() => {
-    const best = new Map<string, { trip_id: string; shape_id: string; direction: number; score: number }>();
+    const best = new Map<
+      string,
+      { trip_id: string; shape_id: string; direction: number; score: number }
+    >();
     shapeMetaMap?.forEach((meta, shapeId) => {
       if (!meta.route_id || !meta.trip_id) return;
       const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
-      for (const key of [`${meta.route_id}:${meta.direction}`, `${meta.route_id}|hs:${normDest(meta.headsign)}`, meta.route_id]) {
+      for (const key of [
+        `${meta.route_id}:${meta.direction}`,
+        `${meta.route_id}|hs:${normDest(meta.headsign)}`,
+        meta.route_id,
+      ]) {
         const cur = best.get(key);
         if (!cur || score > cur.score)
-          best.set(key, { trip_id: meta.trip_id, shape_id: shapeId, direction: meta.direction, score });
+          best.set(key, {
+            trip_id: meta.trip_id,
+            shape_id: shapeId,
+            direction: meta.direction,
+            score,
+          });
       }
     });
     return best;
@@ -82,7 +95,9 @@ export function useSelectDeparture() {
         };
       } else {
         const rep = d.routeId
-          ? ((d.directionId != null ? routeRep.get(`${d.routeId}:${d.directionId}`) : undefined) ??
+          ? ((d.directionId != null
+              ? routeRep.get(`${d.routeId}:${d.directionId}`)
+              : undefined) ??
             routeRep.get(`${d.routeId}|hs:${normDest(d.destination)}`) ??
             routeRep.get(d.routeId))
           : undefined;
@@ -91,31 +106,43 @@ export function useSelectDeparture() {
           route_id: d.routeId as Trip["route_id"],
           shape_id: rep.shape_id,
           trip_headsign: d.destination,
-          direction_id: (d.directionId ?? rep.direction) as Direction | undefined,
+          direction_id: (d.directionId ?? rep.direction) as
+            Direction | undefined,
           service_id: "",
         };
       }
 
-      const vehicleKey = d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
+      const vehicleKey =
+        d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
       if (vehicleKey) {
         const byNo = vehicleMap?.get(vehicleKey);
         if (byNo) {
           // Pin the live vehicle (marker + focus + fleet), but show the clicked trip's details. The
           // departure rides along so the timeline can anchor to the clicked trip's service date.
-          setSelected(clickedTrip ? { vehicle: byNo, trip: clickedTrip, departure: d } : { vehicle: byNo });
+          setSelected(
+            clickedTrip
+              ? { vehicle: byNo, trip: clickedTrip, departure: d }
+              : { vehicle: byNo },
+          );
           return;
         }
       }
       const v = vehicleByTrip.get(d.tripId);
       if (v) {
-        setSelected(clickedTrip ? { vehicle: v, trip: clickedTrip, departure: d } : { vehicle: v });
+        setSelected(
+          clickedTrip
+            ? { vehicle: v, trip: clickedTrip, departure: d }
+            : { vehicle: v },
+        );
         return;
       }
       // No live vehicle. A dummy TramTracker row (no GTFS trip) still opens a card from the prediction
       // and highlights the route via its representative pattern; the departure drives the dummy card.
       if (!d.tripId) {
         if (!vehicleKey) return;
-        setSelected(clickedTrip ? { departure: d, trip: clickedTrip } : { departure: d });
+        setSelected(
+          clickedTrip ? { departure: d, trip: clickedTrip } : { departure: d },
+        );
         return;
       }
       // A scheduled row with no running vehicle: select its trip. The departure carries the service

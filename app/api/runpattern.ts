@@ -28,7 +28,9 @@ function melbOffsetMinutes(date: Date): number {
     minute: "2-digit",
     second: "2-digit",
   });
-  const p = Object.fromEntries(dtf.formatToParts(date).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(
+    dtf.formatToParts(date).map((x) => [x.type, x.value]),
+  );
   const asUtc = Date.UTC(
     +p.year,
     +p.month - 1,
@@ -54,7 +56,10 @@ function melbHM(utcIso: string): string {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** Melbourne wall-clock (YYYYMMDD + HH:MM[:SS], >24h ok) → UTC instant + normalised HH:MM. */
-function melbLocalToUtc(dateStr: string, timeStr: string): { utc: Date; hm: string } {
+function melbLocalToUtc(
+  dateStr: string,
+  timeStr: string,
+): { utc: Date; hm: string } {
   const y = +dateStr.slice(0, 4);
   const mo = +dateStr.slice(4, 6);
   const d = +dateStr.slice(6, 8);
@@ -86,19 +91,27 @@ async function getDirections(routeId: number): Promise<PtvDirection[]> {
   const key = `ptv:dirs:${routeId}`;
   const hit = cache.get(key) as PtvDirection[] | null;
   if (hit) return hit;
-  const data = await ptvGet<{ directions: PtvDirection[] }>(`/v3/directions/route/${routeId}`);
+  const data = await ptvGet<{ directions: PtvDirection[] }>(
+    `/v3/directions/route/${routeId}`,
+  );
   cache.put(key, data.directions, DAY);
   return data.directions;
 }
 
-async function getOriginStop(routeId: number, directionId: number, ptvRouteType: number): Promise<PtvStop | null> {
+async function getOriginStop(
+  routeId: number,
+  directionId: number,
+  ptvRouteType: number,
+): Promise<PtvStop | null> {
   const key = `ptv:origin:${routeId}:${directionId}:${ptvRouteType}`;
   const hit = cache.get(key) as PtvStop | null;
   if (hit) return hit;
   const data = await ptvGet<{ stops: PtvStop[] }>(
     `/v3/stops/route/${routeId}/route_type/${ptvRouteType}?direction_id=${directionId}`,
   );
-  const ordered = (data.stops ?? []).slice().sort((a, b) => a.stop_sequence - b.stop_sequence);
+  const ordered = (data.stops ?? [])
+    .slice()
+    .sort((a, b) => a.stop_sequence - b.stop_sequence);
   const origin = ordered.find((s) => s.stop_sequence > 0) ?? ordered[0] ?? null;
   if (origin) cache.put(key, origin, DAY);
   return origin;
@@ -122,14 +135,21 @@ export async function resolveRunPattern(params: {
   startTime: string;
   ptvRouteType?: number;
 }): Promise<RunPattern | null> {
-  const { routeNumber, headsign, startDate, startTime, ptvRouteType = PTV_TRAM_ROUTE_TYPE } = params;
+  const {
+    routeNumber,
+    headsign,
+    startDate,
+    startTime,
+    ptvRouteType = PTV_TRAM_ROUTE_TYPE,
+  } = params;
 
   // Trams/buses match on route_number ("19", "109"); V/Line lines have no number in
   // the PTV feed, so their GTFS short_name (the line name, e.g. "Geelong") matches
   // the PTV route_name instead. Try number first, then name (exact → prefix).
   const routes = await getRoutesForMode(ptvRouteType);
   const want = routeNumber.trim().toLowerCase();
-  const byName = (pred: (name: string) => boolean) => routes.find((r) => pred((r.route_name ?? "").trim().toLowerCase()));
+  const byName = (pred: (name: string) => boolean) =>
+    routes.find((r) => pred((r.route_name ?? "").trim().toLowerCase()));
   const route =
     routes.find((r) => r.route_number === routeNumber) ??
     byName((n) => n === want) ??
@@ -139,7 +159,9 @@ export async function resolveRunPattern(params: {
   const directions = await getDirections(route.route_id);
   // Prefer the direction whose name matches the headsign; fall back to scanning
   // all directions (headsigns and direction names don't always match exactly).
-  const preferred = directions.filter((d) => d.direction_name.trim() === headsign.trim());
+  const preferred = directions.filter(
+    (d) => d.direction_name.trim() === headsign.trim(),
+  );
   const candidates = preferred.length > 0 ? preferred : directions;
 
   const { utc, hm } = melbLocalToUtc(startDate, startTime);
@@ -155,7 +177,11 @@ export async function resolveRunPattern(params: {
   let runRef: string | null = null;
   let originScheduledUtc: string | null = null;
   for (const dir of candidates) {
-    const origin = await getOriginStop(route.route_id, dir.direction_id, ptvRouteType);
+    const origin = await getOriginStop(
+      route.route_id,
+      dir.direction_id,
+      ptvRouteType,
+    );
     if (!origin) continue;
     const deps = await ptvGet<{ departures: PtvPatternResponse["departures"] }>(
       `/v3/departures/route_type/${ptvRouteType}/stop/${origin.stop_id}` +
@@ -163,8 +189,14 @@ export async function resolveRunPattern(params: {
         `&date_utc=${encodeURIComponent(dateUtc)}&max_results=10&expand=Run`,
     );
     const hit = (deps.departures ?? [])
-      .filter((x) => x.scheduled_departure_utc && melbHM(x.scheduled_departure_utc) === hm)
-      .map((x) => ({ x, skew: Math.abs(Date.parse(x.scheduled_departure_utc!) - target) }))
+      .filter(
+        (x) =>
+          x.scheduled_departure_utc && melbHM(x.scheduled_departure_utc) === hm,
+      )
+      .map((x) => ({
+        x,
+        skew: Math.abs(Date.parse(x.scheduled_departure_utc!) - target),
+      }))
       .filter((c) => c.skew <= MAX_SKEW_MS)
       .sort((a, b) => a.skew - b.skew)[0]?.x;
     if (hit) {
@@ -180,7 +212,9 @@ export async function resolveRunPattern(params: {
       `?expand=Stop&expand=Departure`,
   );
 
-  const sortedDeps = (pattern.departures ?? []).slice().sort((a, b) => a.departure_sequence - b.departure_sequence);
+  const sortedDeps = (pattern.departures ?? [])
+    .slice()
+    .sort((a, b) => a.departure_sequence - b.departure_sequence);
   // PTV's pattern/run endpoint (unlike departures) isn't date-aware: it returns the
   // run's *next* occurrence, so a run viewed after it has finished comes back a whole
   // day (or more) ahead — every stop's scheduled time lands in the future and the
@@ -188,9 +222,15 @@ export async function resolveRunPattern(params: {
   // the day we asked for by shifting every time by the origin's known offset.
   const patternOrigin = sortedDeps[0]?.scheduled_departure_utc;
   const shiftMs =
-    originScheduledUtc && patternOrigin ? Date.parse(patternOrigin) - Date.parse(originScheduledUtc) : 0;
+    originScheduledUtc && patternOrigin
+      ? Date.parse(patternOrigin) - Date.parse(originScheduledUtc)
+      : 0;
   const realign = (iso: string | null | undefined): string | null =>
-    iso ? (shiftMs ? new Date(Date.parse(iso) - shiftMs).toISOString() : iso) : null;
+    iso
+      ? shiftMs
+        ? new Date(Date.parse(iso) - shiftMs).toISOString()
+        : iso
+      : null;
 
   const stops: RunStop[] = sortedDeps.map((d) => ({
     sequence: d.departure_sequence,

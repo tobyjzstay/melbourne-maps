@@ -38,7 +38,9 @@ export async function GET() {
     })
     .filter(Boolean);
 
-  const body = await gzip(JSON.stringify({ type: "FeatureCollection", features }));
+  const body = await gzip(
+    JSON.stringify({ type: "FeatureCollection", features }),
+  );
   return new Response(body, {
     headers: {
       "Content-Type": "application/json",

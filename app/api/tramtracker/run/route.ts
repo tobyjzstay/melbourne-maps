@@ -10,14 +10,20 @@ const CACHE_MS = 20_000;
 
 export async function GET(request: Request) {
   const tramNo = new URL(request.url).searchParams.get("tram_no");
-  if (!tramNo) return Response.json({ stops: [], suffix: "", routeNo: "", up: false });
+  if (!tramNo)
+    return Response.json({ stops: [], suffix: "", routeNo: "", up: false });
 
   const key = `tramtracker:run:${tramNo}`;
   const cached = cache.get(key) as { stops: unknown; suffix: string } | null;
   if (cached) return Response.json(cached);
 
   const run = await getTramTrackerRun(tramNo);
-  const body = { stops: run?.stops ?? [], suffix: run?.suffix ?? "", routeNo: run?.routeNo ?? "", up: run?.up ?? false };
+  const body = {
+    stops: run?.stops ?? [],
+    suffix: run?.suffix ?? "",
+    routeNo: run?.routeNo ?? "",
+    up: run?.up ?? false,
+  };
   cache.put(key, body, CACHE_MS);
   return Response.json(body);
 }

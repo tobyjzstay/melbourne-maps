@@ -10,7 +10,11 @@ const SRL_CONFIG: FutureRailConfig = {
   color: COLORS.mode.srl,
   shortName: "SRL",
   phaseOf: (way) =>
-    way.railway && way.railway !== "rail" && way.name && /^SRL/i.test(way.name) && !/stabling/i.test(way.name)
+    way.railway &&
+    way.railway !== "rail" &&
+    way.name &&
+    /^SRL/i.test(way.name) &&
+    !/stabling/i.test(way.name)
       ? way.name
       : null,
   // Announced SRL East + North alignment, in order. Existing interchanges resolve

@@ -50,9 +50,14 @@ export function Filters() {
   const routes = React.useMemo(() => {
     if (!routeMap) return [];
     const list = Array.from(routeMap.values()).filter(
-      (r) => !routeIdsWithShapes || routeIdsWithShapes.has(r.route_id) || isReplacementBus(r),
+      (r) =>
+        !routeIdsWithShapes ||
+        routeIdsWithShapes.has(r.route_id) ||
+        isReplacementBus(r),
     );
-    return list.sort((a, b) => compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""));
+    return list.sort((a, b) =>
+      compareIconText(getRouteCode(a) ?? "", getRouteCode(b) ?? ""),
+    );
   }, [routeMap, routeIdsWithShapes]);
 
   // Group routes by feed key (route.feed if set, else route_type string), and
@@ -78,11 +83,14 @@ export function Filters() {
 
   const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
   // Which mode sections are open.
-  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(() => new Set());
+  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(
+    () => new Set(),
+  );
   // Accordion: opening a mode collapses any other, so there's never more than one
   // long list — makes "collapse the current one to get back to the menu" the whole
   // navigation model between modes.
-  const toggleMode = (id: string) => setExpandedModes((prev) => (prev.has(id) ? new Set() : new Set([id])));
+  const toggleMode = (id: string) =>
+    setExpandedModes((prev) => (prev.has(id) ? new Set() : new Set([id])));
   const toggleNetwork = (id: string) =>
     setNetworkModes((prev) => {
       const next = new Set(prev);
@@ -107,7 +115,8 @@ export function Filters() {
     // route_id → its group key, so each shape's trips land in the merged group.
     const routeToGroup = new Map<string, string>();
     for (const groups of groupsByFeed.values())
-      for (const group of groups) for (const id of group.memberIds) routeToGroup.set(id, group.key);
+      for (const group of groups)
+        for (const id of group.memberIds) routeToGroup.set(id, group.key);
     // One synthetic trip per shape_id (the representative trip stored in shape-meta),
     // bucketed by group so duplicate route_ids' variants merge. buildVariants then
     // re-collapses identical stop patterns/geometries shared across the duplicates.
@@ -129,7 +138,14 @@ export function Filters() {
     }
     for (const groups of groupsByFeed.values())
       for (const group of groups)
-        m.set(group.key, buildVariants(tripsByGroup.get(group.key) ?? [], shapesMap, shapeMetaMap));
+        m.set(
+          group.key,
+          buildVariants(
+            tripsByGroup.get(group.key) ?? [],
+            shapesMap,
+            shapeMetaMap,
+          ),
+        );
     return m;
   }, [groupsByFeed, shapeMetaMap, shapesMap]);
 
@@ -235,9 +251,15 @@ export function Filters() {
           // counting them would peg the parent at indeterminate forever. Derive all/some
           // from each group's own checked state (every member shown) — the exact value
           // its child checkbox displays — so parent and children can never disagree.
-          const toggleableGroups = modeGroups.filter((g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0);
-          const shownCount = toggleableGroups.filter((g) => g.memberIds.every((id) => !hiddenIds.has(id))).length;
-          const allShown = toggleableGroups.length > 0 && shownCount === toggleableGroups.length;
+          const toggleableGroups = modeGroups.filter(
+            (g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0,
+          );
+          const shownCount = toggleableGroups.filter((g) =>
+            g.memberIds.every((id) => !hiddenIds.has(id)),
+          ).length;
+          const allShown =
+            toggleableGroups.length > 0 &&
+            shownCount === toggleableGroups.length;
           const someShown = shownCount > 0;
           const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
           return (
@@ -249,9 +271,19 @@ export function Filters() {
               indeterminate={someShown && !allShown}
               onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
               networkActive={networkModes.has(mode.feed)}
-              onToggleNetwork={NO_NETWORK_FEEDS.has(mode.feed) ? undefined : () => toggleNetwork(mode.feed)}
-              trackActive={mode.feed === String(RouteType.Tram) ? showTracks : undefined}
-              onToggleTrack={mode.feed === String(RouteType.Tram) ? () => setShowTracks((v) => !v) : undefined}
+              onToggleNetwork={
+                NO_NETWORK_FEEDS.has(mode.feed)
+                  ? undefined
+                  : () => toggleNetwork(mode.feed)
+              }
+              trackActive={
+                mode.feed === String(RouteType.Tram) ? showTracks : undefined
+              }
+              onToggleTrack={
+                mode.feed === String(RouteType.Tram)
+                  ? () => setShowTracks((v) => !v)
+                  : undefined
+              }
               expanded={expandedModes.has(mode.feed)}
               onToggle={() => toggleMode(mode.feed)}
             >

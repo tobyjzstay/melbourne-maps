@@ -16,7 +16,9 @@ import zlib from "node:zlib";
 
 // route_id value → its RouteId enum key (e.g. "aus:vic:vic-02-ALM:" → "ROUTE_02_ALM"),
 // so the generated file references RouteId members like night-routes.ts does.
-const ROUTE_KEY_BY_ID = new Map<string, string>(Object.entries(RouteId).map(([k, v]) => [v, k]));
+const ROUTE_KEY_BY_ID = new Map<string, string>(
+  Object.entries(RouteId).map(([k, v]) => [v, k]),
+);
 
 const OUT_PATH = "app/generated/train-station-routes.ts";
 
@@ -46,14 +48,15 @@ async function main() {
   for (const row of rows) {
     const key = norm(JSON.parse(row.j).stop_name ?? "");
     if (!key) continue;
-    (byStation.get(key) ?? byStation.set(key, new Set()).get(key)!).add(row.route_id);
+    (byStation.get(key) ?? byStation.set(key, new Set()).get(key)!).add(
+      row.route_id,
+    );
   }
 
   // Distinct connecting-train station names TramTracker actually reports.
-  const blob = JSON.parse(zlib.gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString()) as Record<
-    string,
-    { connectingTrains: string | null }
-  >;
+  const blob = JSON.parse(
+    zlib.gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString(),
+  ) as Record<string, { connectingTrains: string | null }>;
   const names = new Set<string>();
   for (const v of Object.values(blob)) {
     for (const part of (v.connectingTrains ?? "").split(",")) {
@@ -68,7 +71,8 @@ async function main() {
     if (exact) return [...exact].sort();
     // Fallback: a GTFS station whose normalised name starts with this one (e.g.
     // "jolimont" → "jolimontmcg"). Safer than a substring match.
-    for (const [k, v] of byStation) if (k.startsWith(key) || key.startsWith(k)) return [...v].sort();
+    for (const [k, v] of byStation)
+      if (k.startsWith(key) || key.startsWith(k)) return [...v].sort();
     return [];
   };
 
@@ -80,7 +84,9 @@ async function main() {
     // Emit RouteId enum members (RouteId.ROUTE_02_ALM), falling back to the raw literal
     // if a route somehow isn't in RouteId (which tsc would then flag).
     const value = `[${routes.map((r) => (ROUTE_KEY_BY_ID.has(r) ? `RouteId.${ROUTE_KEY_BY_ID.get(r)}` : JSON.stringify(r))).join(", ")}]`;
-    const check = routes.length ? "" : " // CHECK — no GTFS match, map manually";
+    const check = routes.length
+      ? ""
+      : " // CHECK — no GTFS match, map manually";
     return `  ${JSON.stringify(name)}: ${value},${check}`;
   });
 
@@ -95,7 +101,9 @@ ${lines.join("\n")}
 };
 `;
   await writeFile(OUT_PATH, file);
-  console.log(`Wrote ${OUT_PATH} — ${matched}/${sorted.length} stations matched (${sorted.length - matched} need manual mapping).`);
+  console.log(
+    `Wrote ${OUT_PATH} — ${matched}/${sorted.length} stations matched (${sorted.length - matched} need manual mapping).`,
+  );
 }
 
 main().catch((err) => {

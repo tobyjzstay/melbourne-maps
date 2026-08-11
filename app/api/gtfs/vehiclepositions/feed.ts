@@ -37,9 +37,18 @@ function getFeedConfigs(): FeedConfig[] {
 
   const definitions = [
     { urlEnv: "PTV_GTFSR_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_KEY" },
-    { urlEnv: "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_METRO_KEY" },
-    { urlEnv: "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_BUS_KEY" },
-    { urlEnv: "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL", keyEnv: "PTV_GTFSR_REGIONAL_KEY" },
+    {
+      urlEnv: "PTV_GTFSR_METRO_VEHICLEPOSITIONS_URL",
+      keyEnv: "PTV_GTFSR_METRO_KEY",
+    },
+    {
+      urlEnv: "PTV_GTFSR_BUS_VEHICLEPOSITIONS_URL",
+      keyEnv: "PTV_GTFSR_BUS_KEY",
+    },
+    {
+      urlEnv: "PTV_GTFSR_REGIONAL_VEHICLEPOSITIONS_URL",
+      keyEnv: "PTV_GTFSR_REGIONAL_KEY",
+    },
   ];
 
   return definitions
@@ -51,7 +60,10 @@ function getFeedConfigs(): FeedConfig[] {
     .filter((f): f is FeedConfig => !!f.url);
 }
 
-async function fetchFeed(config: FeedConfig, method: string): Promise<transit_realtime.IFeedMessage> {
+async function fetchFeed(
+  config: FeedConfig,
+  method: string,
+): Promise<transit_realtime.IFeedMessage> {
   try {
     const response = await fetch(config.url, {
       cache: "no-store",
@@ -62,7 +74,12 @@ async function fetchFeed(config: FeedConfig, method: string): Promise<transit_re
     const buffer = new Uint8Array(await response.arrayBuffer());
     return transit_realtime.FeedMessage.decode(buffer);
   } catch (error) {
-    console.error(getTimestamp(), "Failed to read GTFS-R feed.", config.url, error);
+    console.error(
+      getTimestamp(),
+      "Failed to read GTFS-R feed.",
+      config.url,
+      error,
+    );
     return EMPTY_FEED_MESSAGE;
   }
 }
@@ -71,7 +88,10 @@ async function fetchAndMerge(method: string): Promise<string> {
   const feeds = getFeedConfigs();
 
   if (feeds.length === 0) {
-    console.error(getTimestamp(), "No GTFS-R vehicle position URLs configured.");
+    console.error(
+      getTimestamp(),
+      "No GTFS-R vehicle position URLs configured.",
+    );
     return JSON.stringify(merge(EMPTY_FEED_MESSAGE));
   }
 
@@ -112,7 +132,8 @@ export function refresh(method = "GET"): Promise<string> {
 
 /** Serve the merged feed as a JSON body, refreshing only if the snapshot is stale. */
 export function getBody(method = "GET"): Promise<string> {
-  if (lastBody && Date.now() - lastFetchedAt < CACHE_MS) return Promise.resolve(lastBody);
+  if (lastBody && Date.now() - lastFetchedAt < CACHE_MS)
+    return Promise.resolve(lastBody);
   return refresh(method);
 }
 
@@ -126,11 +147,16 @@ export function getLatestFeed(): transit_realtime.IFeedMessage | null {
  * client request required. Idempotent, and a no-op when no feeds are configured.
  */
 export function startPolling(): void {
-  const globalState = globalThis as typeof globalThis & { __vpPolling?: boolean };
+  const globalState = globalThis as typeof globalThis & {
+    __vpPolling?: boolean;
+  };
   if (globalState.__vpPolling) return;
 
   if (getFeedConfigs().length === 0) {
-    console.warn(getTimestamp(), "GTFS-R vehicle positions: no feeds configured; poller disabled.");
+    console.warn(
+      getTimestamp(),
+      "GTFS-R vehicle positions: no feeds configured; poller disabled.",
+    );
     return;
   }
 
@@ -140,13 +166,20 @@ export function startPolling(): void {
     try {
       await refresh("POLL");
     } catch (error) {
-      console.error(getTimestamp(), "GTFS-R vehicle position poll failed.", error);
+      console.error(
+        getTimestamp(),
+        "GTFS-R vehicle position poll failed.",
+        error,
+      );
     }
     const timer = setTimeout(tick, POLL_MS) as { unref?: () => void };
     timer.unref?.();
   };
 
-  console.info(getTimestamp(), `GTFS-R vehicle positions: polling upstream every ${POLL_MS}ms.`);
+  console.info(
+    getTimestamp(),
+    `GTFS-R vehicle positions: polling upstream every ${POLL_MS}ms.`,
+  );
   tick();
 }
 
@@ -181,8 +214,11 @@ function deriveBearings(
     if (lat == null || lon == null || (lat === 0 && lon === 0)) continue;
 
     const vehicleId = entity.vehicle ? getVehicleId(entity.vehicle) : "";
-    const prevPos = vehicleId ? prevById.get(vehicleId)?.vehicle?.position : undefined;
-    if (!prevPos || prevPos.latitude == null || prevPos.longitude == null) continue;
+    const prevPos = vehicleId
+      ? prevById.get(vehicleId)?.vehicle?.position
+      : undefined;
+    if (!prevPos || prevPos.latitude == null || prevPos.longitude == null)
+      continue;
 
     const moved = haversine(prevPos, pos);
     if (moved >= MIN_MOVE_METERS) {
@@ -199,7 +235,9 @@ function deriveBearings(
   }
 }
 
-function merge(feedMessage: transit_realtime.IFeedMessage): transit_realtime.IFeedMessage {
+function merge(
+  feedMessage: transit_realtime.IFeedMessage,
+): transit_realtime.IFeedMessage {
   const nowSec = Math.floor(Date.now() / 1000);
 
   const prevById = new Map<string, transit_realtime.IFeedEntity>();
@@ -211,23 +249,33 @@ function merge(feedMessage: transit_realtime.IFeedMessage): transit_realtime.IFe
   deriveBearings(feedMessage.entity ?? [], prevById);
 
   const byVehicleId = new Map<string, transit_realtime.IFeedEntity>();
-  for (const entity of [...(lastMerged?.entity ?? []), ...(feedMessage.entity ?? [])]) {
+  for (const entity of [
+    ...(lastMerged?.entity ?? []),
+    ...(feedMessage.entity ?? []),
+  ]) {
     const { vehicle } = entity;
     if (!vehicle) continue;
     const vehicleId = getVehicleId(vehicle);
     if (!vehicleId) continue;
     const existing = byVehicleId.get(vehicleId);
-    if (!existing || num(vehicle.timestamp) >= num(existing.vehicle?.timestamp)) {
+    if (
+      !existing ||
+      num(vehicle.timestamp) >= num(existing.vehicle?.timestamp)
+    ) {
       byVehicleId.set(vehicleId, entity);
     }
   }
 
   for (const [key, entity] of byVehicleId) {
-    if (nowSec - num(entity.vehicle?.timestamp) > FORGET_MS / 1000) byVehicleId.delete(key);
+    if (nowSec - num(entity.vehicle?.timestamp) > FORGET_MS / 1000)
+      byVehicleId.delete(key);
   }
 
   const entity = Array.from(byVehicleId.values());
-  const timestamp = Math.max(num(feedMessage.header?.timestamp), num(lastMerged?.header?.timestamp));
+  const timestamp = Math.max(
+    num(feedMessage.header?.timestamp),
+    num(lastMerged?.header?.timestamp),
+  );
 
   return {
     header: { ...(feedMessage.header ?? EMPTY_FEED_MESSAGE.header), timestamp },

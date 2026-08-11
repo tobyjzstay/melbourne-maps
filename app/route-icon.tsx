@@ -48,14 +48,17 @@ export function RouteIcon({
   let name = routeCode + suffix;
   if (vehicle) {
     const { ids: units, label } = getFleet(route_type, vehicleId || "") || {};
-    if (showVehicleId) name = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
+    if (showVehicleId)
+      name = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
     else if (showVehicleLabel) name = label || vehicle?.label || "N/A";
   }
 
   const nightRoute = showNightRoute && isNightRoute(route);
 
   const lines = name.includes("\n") ? name.split("\n").slice(0, 2) : null;
-  const longestLine = lines ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "") : name;
+  const longestLine = lines
+    ? lines.reduce((a, b) => (a.length >= b.length ? a : b), "")
+    : name;
 
   return (
     <div
@@ -96,7 +99,8 @@ export function RouteIcon({
 function isNightRoute(route: Route): boolean {
   // Only trams and buses carry the night-route icon — the official Night Network
   // branding is applied to those modes only.
-  if (route.route_type !== RouteType.Tram && route.route_type !== RouteType.Bus) return false;
+  if (route.route_type !== RouteType.Tram && route.route_type !== RouteType.Bus)
+    return false;
   return NIGHT_ROUTE_IDS.has(route.route_id);
 }
 
@@ -109,18 +113,26 @@ export function getRouteCode(route: Route): typeof route.route_short_name {
     case RouteType.LongDistanceRail:
     case RouteType.RegionalCoach:
     case RouteType.UrbanRail:
-      routeCode = route.route_id.substring(ROUTE_ID_PREFIX.length).replace(/:$/, "").split("-")[1];
+      routeCode = route.route_id
+        .substring(ROUTE_ID_PREFIX.length)
+        .replace(/:$/, "")
+        .split("-")[1];
       break;
     case RouteType.Bus:
     case RouteType.RegionalBus:
-      if (route_short_name && route_short_name.length <= 3) routeCode = route_short_name;
+      if (route_short_name && route_short_name.length <= 3)
+        routeCode = route_short_name;
       routeCode = route.route_id.split("-")[1];
       break;
   }
   return routeCode?.toUpperCase() || route_short_name;
 }
 
-export function calculateFontSize(displayName: string, scale: number, multiLine?: boolean): number {
+export function calculateFontSize(
+  displayName: string,
+  scale: number,
+  multiLine?: boolean,
+): number {
   const max = multiLine ? 7 : 13;
   if (displayName.length < 4) return max * scale;
   if (displayName.length === 4) return Math.min(max, 12) * scale;

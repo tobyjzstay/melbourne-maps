@@ -28,10 +28,25 @@ import {
 } from "@/app/api/gtfs-data";
 import { Filename, parseRows } from "@/app/api/parser";
 import { type Point } from "@/app/lib/geo";
-import { removeRoguePoints, replaceFlaggedSegments, ROGUE_JUMP_METERS } from "@/app/lib/shape-fixes";
+import {
+  removeRoguePoints,
+  replaceFlaggedSegments,
+  ROGUE_JUMP_METERS,
+} from "@/app/lib/shape-fixes";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { Feed } from "@/types/feed";
-import type { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, Transfer, Trip } from "@/types/gtfs";
+import type {
+  Agency,
+  Calendar,
+  CalendarDate,
+  Level,
+  Pathway,
+  Route,
+  Shape,
+  Stop,
+  Transfer,
+  Trip,
+} from "@/types/gtfs";
 import { WheelchairBoarding } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
@@ -42,7 +57,8 @@ import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import { reclassifyRailStopModes } from "./reclassify-rail-stops";
 
-const GTFS_URL = process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
+const GTFS_URL =
+  process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
 const BATCH = 20_000; // rows per SQLite transaction during bulk insert
 
 const ts = () => new Date().toISOString().slice(11, 19);
@@ -58,7 +74,8 @@ async function loadEnvLocal() {
     const text = await readFile(".env.local", "utf8");
     for (const line of text.split("\n")) {
       const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-      if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
+      if (m && !(m[1] in process.env))
+        process.env[m[1]] = m[2].replace(/^["']|["']$/g, "");
     }
   } catch {
     /* no .env.local — rely on process env / default URL */
@@ -70,12 +87,18 @@ async function loadEnvLocal() {
 // wins; stops it doesn't cover keep their GTFS value (the fallback). A GTFS stop can map to
 // several TramTracker StopNos (2:1) — treat it accessible if ANY of its platforms is, matching
 // getTramTrackerStopInfo. Mutates stopsById in place; returns how many stops were updated.
-async function enrichTramStopAccess(stopsById: Map<string, Stop>): Promise<number> {
+async function enrichTramStopAccess(
+  stopsById: Map<string, Stop>,
+): Promise<number> {
   let blob: Record<string, { easyAccess?: boolean }>;
   try {
-    blob = JSON.parse(gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString());
+    blob = JSON.parse(
+      gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString(),
+    );
   } catch {
-    log("  tram stop-info blob missing — skipping tram accessibility enrichment");
+    log(
+      "  tram stop-info blob missing — skipping tram accessibility enrichment",
+    );
     return 0;
   }
   // GTFS stop_id → accessible, OR'd across every StopNo that TramTracker has for it.
@@ -84,13 +107,18 @@ async function enrichTramStopAccess(stopsById: Map<string, Stop>): Promise<numbe
     if (gtfsStopId == null) continue;
     const info = blob[stopNo];
     if (!info) continue;
-    access.set(gtfsStopId, (access.get(gtfsStopId) ?? false) || !!info.easyAccess);
+    access.set(
+      gtfsStopId,
+      (access.get(gtfsStopId) ?? false) || !!info.easyAccess,
+    );
   }
   let changed = 0;
   for (const [gtfsStopId, ok] of access) {
     const stop = stopsById.get(gtfsStopId);
     if (!stop) continue;
-    stop.wheelchair_boarding = ok ? WheelchairBoarding.Accessible : WheelchairBoarding.NotAccessible;
+    stop.wheelchair_boarding = ok
+      ? WheelchairBoarding.Accessible
+      : WheelchairBoarding.NotAccessible;
     changed++;
   }
   return changed;
@@ -126,21 +154,29 @@ async function ensureArchive(explicit?: string): Promise<string> {
 function fileLines(zip: JSZip, name: string): AsyncIterable<string> | null {
   const file = zip.file(name);
   if (!file) return null;
-  return createInterface({ input: file.nodeStream("nodebuffer"), crlfDelay: Infinity });
+  return createInterface({
+    input: file.nodeStream("nodebuffer"),
+    crlfDelay: Infinity,
+  });
 }
 
 // Most common route_type in a feed folder, as a string — the folder's canonical
 // mode (keeps each stop's mode set to one entry per folder it appears in).
 function modalRouteType(routes: Route[]): string {
   const counts = new Map<string, number>();
-  for (const r of routes) counts.set(String(r.route_type), (counts.get(String(r.route_type)) ?? 0) + 1);
+  for (const r of routes)
+    counts.set(
+      String(r.route_type),
+      (counts.get(String(r.route_type)) ?? 0) + 1,
+    );
   let best = "";
   let bestN = -1;
   for (const [k, n] of counts) if (n > bestN) ((bestN = n), (best = k));
   return best;
 }
 
-const NULLABLE = <T>(v: T | undefined): T | null => (v === undefined ? null : v);
+const NULLABLE = <T>(v: T | undefined): T | null =>
+  v === undefined ? null : v;
 
 // ─── schema ────────────────────────────────────────────────────────────────────
 function createSchema(db: DatabaseSync) {
@@ -279,7 +315,9 @@ async function ingest(archivePath: string) {
   const insRoute = db.prepare(
     `INSERT OR REPLACE INTO routes (route_id, route_type, short_name, json) VALUES (?, ?, ?, ?)`,
   );
-  const insGeom = db.prepare(`INSERT INTO geometries (idx, coords) VALUES (?, ?)`);
+  const insGeom = db.prepare(
+    `INSERT INTO geometries (idx, coords) VALUES (?, ?)`,
+  );
   const insShape = db.prepare(
     `INSERT OR REPLACE INTO shapes
        (shape_id, geom_idx, route_id, trip_id, headsign, direction, kind, is_main, pattern, pat_trips, pat_days)
@@ -289,8 +327,12 @@ async function ingest(archivePath: string) {
     `INSERT OR REPLACE INTO stops (stop_id, stop_name, stop_lat, stop_lon, parent_station, location_type, feed, json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  const insAgency = db.prepare(`INSERT INTO agency (agency_id, agency_name, json) VALUES (?, ?, ?)`);
-  const insLevel = db.prepare(`INSERT OR REPLACE INTO levels (level_id, json) VALUES (?, ?)`);
+  const insAgency = db.prepare(
+    `INSERT INTO agency (agency_id, agency_name, json) VALUES (?, ?, ?)`,
+  );
+  const insLevel = db.prepare(
+    `INSERT OR REPLACE INTO levels (level_id, json) VALUES (?, ?)`,
+  );
   const insCalendar = db.prepare(
     `INSERT INTO calendar (service_id, feed, monday, tuesday, wednesday, thursday, friday, saturday, sunday, start_date, end_date, json)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -301,7 +343,9 @@ async function ingest(archivePath: string) {
   const insPathway = db.prepare(
     `INSERT INTO pathways (pathway_id, from_stop_id, to_stop_id, json) VALUES (?, ?, ?, ?)`,
   );
-  const insTransfer = db.prepare(`INSERT INTO transfers (from_stop_id, to_stop_id, json) VALUES (?, ?, ?)`);
+  const insTransfer = db.prepare(
+    `INSERT INTO transfers (from_stop_id, to_stop_id, json) VALUES (?, ?, ?)`,
+  );
 
   // In-memory accumulators — all small (stops are ~31k; the shape dedup index is
   // bounded by the number of unique geometries). Everything is written to SQLite;
@@ -335,12 +379,19 @@ async function ingest(archivePath: string) {
     {
       const lines = fileLines(zip, "routes.txt");
       const routes: Route[] = [];
-      if (lines) for await (const r of parseRows(Filename.Routes, lines)) routes.push(r as Route);
+      if (lines)
+        for await (const r of parseRows(Filename.Routes, lines))
+          routes.push(r as Route);
       folderMode = folder === SKYBUS_FOLDER ? "skybus" : modalRouteType(routes);
       db.exec("BEGIN");
       for (const r of routes) {
         r.feed = folderMode as Feed; // folderMode is a route_type string or "skybus" — all valid Feed values
-        insRoute.run(r.route_id, r.route_type, NULLABLE(r.route_short_name), JSON.stringify(r));
+        insRoute.run(
+          r.route_id,
+          r.route_type,
+          NULLABLE(r.route_short_name),
+          JSON.stringify(r),
+        );
       }
       db.exec("COMMIT");
     }
@@ -433,9 +484,13 @@ async function ingest(archivePath: string) {
           levelById.set(l.level_id, l);
         }
       const pw = fileLines(zip, "pathways.txt");
-      if (pw) for await (const r of parseRows(Filename.Pathways, pw)) pathways.push(r as unknown as Pathway);
+      if (pw)
+        for await (const r of parseRows(Filename.Pathways, pw))
+          pathways.push(r as unknown as Pathway);
       const tr = fileLines(zip, "transfers.txt");
-      if (tr) for await (const r of parseRows(Filename.Transfers, tr)) transfers.push(r as unknown as Transfer);
+      if (tr)
+        for await (const r of parseRows(Filename.Transfers, tr))
+          transfers.push(r as unknown as Transfer);
     }
 
     // calendar / calendar_dates: every feed goes into the tables, tagged with
@@ -468,7 +523,13 @@ async function ingest(archivePath: string) {
         db.exec("BEGIN");
         for await (const r of parseRows(Filename.CalendarDates, cd)) {
           const d = r as CalendarDate;
-          insCalendarDate.run(d.service_id, folder, NULLABLE(d.date), NULLABLE(d.exception_type), JSON.stringify(d));
+          insCalendarDate.run(
+            d.service_id,
+            folder,
+            NULLABLE(d.date),
+            NULLABLE(d.exception_type),
+            JSON.stringify(d),
+          );
         }
         db.exec("COMMIT");
       }
@@ -501,11 +562,27 @@ async function ingest(archivePath: string) {
       NULLABLE(stop.feed),
       JSON.stringify(stop),
     );
-  for (const a of agencyById.values()) insAgency.run(NULLABLE(a.agency_id), NULLABLE(a.agency_name), JSON.stringify(a));
-  for (const l of levelById.values()) insLevel.run(l.level_id, JSON.stringify(l));
+  for (const a of agencyById.values())
+    insAgency.run(
+      NULLABLE(a.agency_id),
+      NULLABLE(a.agency_name),
+      JSON.stringify(a),
+    );
+  for (const l of levelById.values())
+    insLevel.run(l.level_id, JSON.stringify(l));
   for (const p of pathways)
-    insPathway.run(NULLABLE(p.pathway_id), NULLABLE(p.from_stop_id), NULLABLE(p.to_stop_id), JSON.stringify(p));
-  for (const t of transfers) insTransfer.run(NULLABLE(t.from_stop_id), NULLABLE(t.to_stop_id), JSON.stringify(t));
+    insPathway.run(
+      NULLABLE(p.pathway_id),
+      NULLABLE(p.from_stop_id),
+      NULLABLE(p.to_stop_id),
+      JSON.stringify(p),
+    );
+  for (const t of transfers)
+    insTransfer.run(
+      NULLABLE(t.from_stop_id),
+      NULLABLE(t.to_stop_id),
+      JSON.stringify(t),
+    );
   db.exec("COMMIT");
 
   log("Creating indexes…");
@@ -565,7 +642,10 @@ async function ingest(archivePath: string) {
     "trips",
   ];
   const counts = tables
-    .map((t) => `${t}=${(db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as { c: number }).c}`)
+    .map(
+      (t) =>
+        `${t}=${(db.prepare(`SELECT COUNT(*) c FROM ${t}`).get() as { c: number }).c}`,
+    )
     .join(", ");
   db.close();
   log(`Done. Tables: ${counts}, geometries=${g.length}.`);
@@ -576,7 +656,12 @@ async function ingest(archivePath: string) {
 // Stream one feed's shapes.txt: flush each shape as soon as the id changes,
 // deduping geometries into the shared g/s/byKey accumulators (no DB writes here —
 // the shape rows are written after the loop, once classification is possible).
-async function ingestShapes(zip: JSZip, g: number[][], s: Record<string, number>, byKey: Map<string, number>) {
+async function ingestShapes(
+  zip: JSZip,
+  g: number[][],
+  s: Record<string, number>,
+  byKey: Map<string, number>,
+) {
   const lines = fileLines(zip, "shapes.txt");
   if (!lines) return;
   let curId: string | null = null;
@@ -624,7 +709,9 @@ function computeShapeStops(db: DatabaseSync): Record<string, string[]> {
        GROUP BY shape_id`,
     )
     .all(BUS_FOLDER) as Array<{ shape_id: string; trip_id: string }>;
-  const stopsOfTrip = db.prepare(`SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`);
+  const stopsOfTrip = db.prepare(
+    `SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
+  );
   const result: Record<string, string[]> = {};
   for (const { shape_id, trip_id } of reps) {
     const rows = stopsOfTrip.all(trip_id) as Array<{ stop_id: string | null }>;
@@ -637,7 +724,8 @@ type ShapeKind = "main" | "depot" | "other";
 
 function isTail(sub: string[], full: string[]): boolean {
   if (sub.length === 0 || sub.length > full.length) return false;
-  for (let i = 1; i <= sub.length; i++) if (sub[sub.length - i] !== full[full.length - i]) return false;
+  for (let i = 1; i <= sub.length; i++)
+    if (sub[sub.length - i] !== full[full.length - i]) return false;
   return true;
 }
 
@@ -667,12 +755,18 @@ function classifyShapes(
       `SELECT route_id, COALESCE(direction_id, 0) AS dir, shape_id, COUNT(*) AS c FROM trips
        WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY route_id, dir, shape_id`,
     )
-    .all() as Array<{ route_id: string; dir: number; shape_id: string; c: number }>;
+    .all() as Array<{
+    route_id: string;
+    dir: number;
+    shape_id: string;
+    c: number;
+  }>;
   const bestByRouteDir = new Map<string, { shape_id: string; c: number }>();
   for (const row of counts) {
     const key = `${row.route_id}:${row.dir}`;
     const cur = bestByRouteDir.get(key);
-    if (!cur || row.c > cur.c) bestByRouteDir.set(key, { shape_id: row.shape_id, c: row.c });
+    if (!cur || row.c > cur.c)
+      bestByRouteDir.set(key, { shape_id: row.shape_id, c: row.c });
   }
   const mainIds = new Set<string>();
   const mainByRouteDir = new Map<string, string>();
@@ -687,7 +781,13 @@ function classifyShapes(
       `SELECT shape_id, route_id, COALESCE(direction_id, 0) AS dir, trip_id, headsign FROM trips
        WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`,
     )
-    .all() as Array<{ shape_id: string; route_id: string; dir: number; trip_id: string; headsign: string | null }>;
+    .all() as Array<{
+    shape_id: string;
+    route_id: string;
+    dir: number;
+    trip_id: string;
+    headsign: string | null;
+  }>;
 
   // Stop-pattern id per shape: hash the representative trip's ordered stop_ids and
   // intern each distinct sequence to a small integer. Shapes that stop at the same
@@ -695,13 +795,18 @@ function classifyShapes(
   // shapes that merely differ in geometry) collapse to one id; genuinely different
   // stopping patterns (expresses, short-workings) get distinct ids. This is what the
   // client groups variants by, so every unique stop pattern surfaces as a variant.
-  const stopsOfTrip = db.prepare(`SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`);
+  const stopsOfTrip = db.prepare(
+    `SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
+  );
   const patternIds = new Map<string, number>();
   const patternOf = (shapeId: string, tripId: string): number => {
     // Reuse the non-bus stop lists already read for classification; query the rest
     // (buses) on demand — indexed by trip_id, so cheap even across every bus shape.
     const stops =
-      shapeStops[shapeId] ?? (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map((r) => r.stop_id ?? "");
+      shapeStops[shapeId] ??
+      (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map(
+        (r) => r.stop_id ?? "",
+      );
     // Intern the ordered stop sequence. Ids are shared across routes, but the client
     // groups variants per route, so cross-route id reuse is harmless.
     const sig = stops.join(",");
@@ -718,7 +823,8 @@ function classifyShapes(
     let kind: ShapeKind;
     if (r.shape_id === mainShapeId) kind = "main";
     else if (lastStop && DEPOT_STOP_IDS.has(lastStop)) kind = "depot";
-    else if (mainShapeId) kind = isTail(stops, shapeStops[mainShapeId] ?? []) ? "main" : "other";
+    else if (mainShapeId)
+      kind = isTail(stops, shapeStops[mainShapeId] ?? []) ? "main" : "other";
     else kind = "other";
     meta.set(r.shape_id, {
       route_id: r.route_id,
@@ -747,7 +853,9 @@ function classifyShapes(
   // calendar.feed). bit0=Mon … bit6=Sun.
   const daysByService = new Map<string, number>();
   for (const r of db
-    .prepare(`SELECT feed, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday FROM calendar`)
+    .prepare(
+      `SELECT feed, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday FROM calendar`,
+    )
     .all() as Array<Record<string, number | string>>) {
     const mask =
       (r.monday ? 1 : 0) |
@@ -776,8 +884,14 @@ function classifyShapes(
   const patternTrips = new Map<number, number>();
   const patternDays = new Map<number, number>();
   for (const [shapeId, mm] of meta) {
-    patternTrips.set(mm.pattern, (patternTrips.get(mm.pattern) ?? 0) + (tripsByShape.get(shapeId) ?? 0));
-    patternDays.set(mm.pattern, (patternDays.get(mm.pattern) ?? 0) | (daysByShape.get(shapeId) ?? 0));
+    patternTrips.set(
+      mm.pattern,
+      (patternTrips.get(mm.pattern) ?? 0) + (tripsByShape.get(shapeId) ?? 0),
+    );
+    patternDays.set(
+      mm.pattern,
+      (patternDays.get(mm.pattern) ?? 0) | (daysByShape.get(shapeId) ?? 0),
+    );
   }
   for (const mm of meta.values()) {
     mm.patternTrips = patternTrips.get(mm.pattern) ?? 0;
@@ -795,10 +909,16 @@ function classifyShapes(
 // matched as a contiguous sub-sequence and swapped for a correction or deleted) and
 // drop rogue spike points.
 function correctShapes(db: DatabaseSync) {
-  const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{ idx: number; coords: string }>;
+  const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{
+    idx: number;
+    coords: string;
+  }>;
   const upd = db.prepare(`UPDATE geometries SET coords = ? WHERE idx = ?`);
   const samePts = (a: Point[], b: Point[]) =>
-    a.length === b.length && a.every((p, i) => p.latitude === b[i].latitude && p.longitude === b[i].longitude);
+    a.length === b.length &&
+    a.every(
+      (p, i) => p.latitude === b[i].latitude && p.longitude === b[i].longitude,
+    );
   let changed = 0;
   let replacedGeoms = 0;
   let removedRogue = 0;
@@ -806,14 +926,18 @@ function correctShapes(db: DatabaseSync) {
   for (const row of rows) {
     const flat = JSON.parse(row.coords) as number[];
     const pts: Point[] = [];
-    for (let i = 0; i < flat.length; i += 2) pts.push({ latitude: flat[i], longitude: flat[i + 1] });
+    for (let i = 0; i < flat.length; i += 2)
+      pts.push({ latitude: flat[i], longitude: flat[i + 1] });
     const afterSegments = replaceFlaggedSegments(pts);
     const fixed = removeRoguePoints(afterSegments, ROGUE_JUMP_METERS);
     // A replacement can keep the point count, so compare by content, not length.
     const segmentChanged = !samePts(afterSegments, pts);
     const rogueRemoved = afterSegments.length - fixed.length;
     if (segmentChanged || rogueRemoved > 0) {
-      upd.run(JSON.stringify(fixed.flatMap((p) => [p.latitude, p.longitude])), row.idx);
+      upd.run(
+        JSON.stringify(fixed.flatMap((p) => [p.latitude, p.longitude])),
+        row.idx,
+      );
       changed++;
       if (segmentChanged) replacedGeoms++;
       removedRogue += rogueRemoved;
@@ -821,7 +945,9 @@ function correctShapes(db: DatabaseSync) {
   }
   db.exec("COMMIT");
   if (changed)
-    log(`  corrected ${changed} geometr${changed === 1 ? "y" : "ies"} (${replacedGeoms} via segment replace, ${removedRogue} rogue pts)`);
+    log(
+      `  corrected ${changed} geometr${changed === 1 ? "y" : "ies"} (${replacedGeoms} via segment replace, ${removedRogue} rogue pts)`,
+    );
 }
 
 async function main() {

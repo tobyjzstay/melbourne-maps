@@ -8,16 +8,25 @@ export type Pt = [number, number];
 export function convexHull(points: Pt[]): Pt[] {
   const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (pts.length < 3) return pts;
-  const cross = (o: Pt, a: Pt, b: Pt) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const cross = (o: Pt, a: Pt, b: Pt) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
   const lower: Pt[] = [];
   for (const p of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0
+    )
+      lower.pop();
     lower.push(p);
   }
   const upper: Pt[] = [];
   for (let i = pts.length - 1; i >= 0; i--) {
     const p = pts[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0
+    )
+      upper.pop();
     upper.push(p);
   }
   lower.pop();
@@ -29,12 +38,20 @@ export function convexHull(points: Pt[]): Pt[] {
 // `segments` points at radius (lngRadius, latRadius), then the whole cloud is convex-hulled — so the
 // result pads outward and rounds the corners. Returns a closed ring (first point repeated) for use
 // as a GeoJSON Polygon's outer ring. lngRadius should already be scaled by cos(lat).
-export function bufferedHull(points: Pt[], lngRadius: number, latRadius: number, segments = 16): Pt[] {
+export function bufferedHull(
+  points: Pt[],
+  lngRadius: number,
+  latRadius: number,
+  segments = 16,
+): Pt[] {
   const cloud: Pt[] = [];
   for (const [lng, lat] of points) {
     for (let i = 0; i < segments; i++) {
       const a = (i / segments) * 2 * Math.PI;
-      cloud.push([lng + lngRadius * Math.cos(a), lat + latRadius * Math.sin(a)]);
+      cloud.push([
+        lng + lngRadius * Math.cos(a),
+        lat + latRadius * Math.sin(a),
+      ]);
     }
   }
   const hull = convexHull(cloud);
@@ -47,7 +64,9 @@ export function bufferedHull(points: Pt[], lngRadius: number, latRadius: number,
 // at map scale. Input/output are closed rings (first point repeated).
 export function smoothClosed(ring: Pt[], iterations = 2): Pt[] {
   const isClosed =
-    ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1];
+    ring.length > 1 &&
+    ring[0][0] === ring[ring.length - 1][0] &&
+    ring[0][1] === ring[ring.length - 1][1];
   let pts = isClosed ? ring.slice(0, -1) : ring.slice();
   if (pts.length < 3) return ring;
   for (let it = 0; it < iterations; it++) {

@@ -25,7 +25,11 @@ export function TrackLayout() {
     if (!map) return;
 
     if (builtRef.current) {
-      map.setLayoutProperty(LAYER, "visibility", showTracks ? "visible" : "none");
+      map.setLayoutProperty(
+        LAYER,
+        "visibility",
+        showTracks ? "visible" : "none",
+      );
       return;
     }
 

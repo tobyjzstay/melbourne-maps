@@ -1,4 +1,10 @@
-import { Id, Latitude, Longitude, NonNegativeFloat, NonNegativeInteger } from "@/types/gtfs/common";
+import {
+  Id,
+  Latitude,
+  Longitude,
+  NonNegativeFloat,
+  NonNegativeInteger,
+} from "@/types/gtfs/common";
 
 export type Shape = {
   shape_id: Id;

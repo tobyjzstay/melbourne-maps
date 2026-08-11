@@ -1,5 +1,10 @@
 import { Pathway, PathwayDirection, PathwayMode } from "@/types/gtfs";
-import { assertEnum, assertPositiveInteger, assertText, assertUniqueId } from "../validator";
+import {
+  assertEnum,
+  assertPositiveInteger,
+  assertText,
+  assertUniqueId,
+} from "../validator";
 
 export function validatePathways(data: Pathway[]): void {
   assertUniqueId(data, "pathway_id");

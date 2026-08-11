@@ -1,4 +1,10 @@
-import type { Latitude, Longitude, Text, UniqueId, Url } from "@/types/gtfs/common";
+import type {
+  Latitude,
+  Longitude,
+  Text,
+  UniqueId,
+  Url,
+} from "@/types/gtfs/common";
 import type { Level } from "@/types/gtfs/level";
 
 export type Stop = {

@@ -12,7 +12,11 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const from = parseLatLng(params.get("from"));
   const to = parseLatLng(params.get("to"));
-  if (!from || !to) return Response.json({ error: "from and to are required as 'lat,lng'" }, { status: 400 });
+  if (!from || !to)
+    return Response.json(
+      { error: "from and to are required as 'lat,lng'" },
+      { status: 400 },
+    );
 
   const result = await findRoute(from, to);
   return Response.json(result);

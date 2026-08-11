@@ -45,7 +45,8 @@ export async function parseTable(
   lines: AsyncIterable<string>,
 ): Promise<ValidationMap[typeof filename]> {
   const parsed: ValidationMap[typeof filename] = [];
-  for await (const datum of parseRows(filename, lines)) parsed.push(datum as never);
+  for await (const datum of parseRows(filename, lines))
+    parsed.push(datum as never);
   validate(filename, parsed);
   return parsed;
 }
@@ -70,7 +71,11 @@ export function parseCsvLine(line: string): string[] {
   return result;
 }
 
-export function coerce(filename: Filename, header: string, raw: string): unknown {
+export function coerce(
+  filename: Filename,
+  header: string,
+  raw: string,
+): unknown {
   const value = raw ?? "";
   switch (filename) {
     case Filename.Agency:

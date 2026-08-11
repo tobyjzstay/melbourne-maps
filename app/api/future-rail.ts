@@ -40,7 +40,12 @@ type FutureRailMeta = {
   days: number;
 };
 
-type FutureRailStop = { stop_id: string; stop_name: string; lat: number; lon: number };
+type FutureRailStop = {
+  stop_id: string;
+  stop_name: string;
+  lat: number;
+  lon: number;
+};
 
 // Wire shape matching the main-shapes payload ({ g, s, m }) plus routes + stops,
 // so the client can decode it with the same helpers.
@@ -67,7 +72,8 @@ const slugify = (name: string) =>
 function directionLabel(from: [number, number], to: [number, number]): string {
   const dLat = to[0] - from[0];
   const dLon = to[1] - from[1];
-  if (Math.abs(dLat) >= Math.abs(dLon)) return dLat >= 0 ? "Northbound" : "Southbound";
+  if (Math.abs(dLat) >= Math.abs(dLon))
+    return dLat >= 0 ? "Northbound" : "Southbound";
   return dLon >= 0 ? "Eastbound" : "Westbound";
 }
 
@@ -76,14 +82,19 @@ const DEG = Math.PI / 180;
 function haversineKm(a: [number, number], b: [number, number]): number {
   const dLat = (b[0] - a[0]) * DEG;
   const dLon = (b[1] - a[1]) * DEG;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * DEG) * Math.cos(b[0] * DEG) * Math.sin(dLon / 2) ** 2;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(a[0] * DEG) * Math.cos(b[0] * DEG) * Math.sin(dLon / 2) ** 2;
   return 2 * R_KM * Math.asin(Math.sqrt(h));
 }
 
 type Station = { name: string; lat: number; lon: number };
 
 // Nearest station to a line endpoint, or null when none is within the threshold.
-function nearestStation(pt: [number, number], stations: Station[]): string | null {
+function nearestStation(
+  pt: [number, number],
+  stations: Station[],
+): string | null {
   let best = Infinity;
   let name: string | null = null;
   for (const s of stations) {
@@ -101,9 +112,11 @@ function nearestStation(pt: [number, number], stations: Station[]): string | nul
 // extending at either end. Spurs that don't share an endpoint are dropped.
 function stitch(ways: OsmWay[]): number[] {
   if (ways.length === 0) return [];
-  const remaining = ways.slice().sort((a, b) => b.nodes.length - a.nodes.length);
+  const remaining = ways
+    .slice()
+    .sort((a, b) => b.nodes.length - a.nodes.length);
   let chain = remaining.shift()!.nodes.slice();
-  for (let extended = true; extended; ) {
+  for (let extended = true; extended;) {
     extended = false;
     for (let i = 0; i < remaining.length; i++) {
       const n = remaining[i].nodes;
@@ -126,11 +139,13 @@ function stitch(ways: OsmWay[]): number[] {
 
 // Every maximal chain, not just the seed's — used to detect dual track.
 function stitchAll(ways: OsmWay[]): number[][] {
-  const remaining = ways.slice().sort((a, b) => b.nodes.length - a.nodes.length);
+  const remaining = ways
+    .slice()
+    .sort((a, b) => b.nodes.length - a.nodes.length);
   const chains: number[][] = [];
   while (remaining.length) {
     let chain = remaining.shift()!.nodes.slice();
-    for (let extended = true; extended; ) {
+    for (let extended = true; extended;) {
       extended = false;
       for (let i = 0; i < remaining.length; i++) {
         const n = remaining[i].nodes;
@@ -153,7 +168,10 @@ function stitchAll(ways: OsmWay[]): number[][] {
   return chains;
 }
 
-function toCoords(chain: number[], nodes: Map<number, OsmNode>): [number, number][] {
+function toCoords(
+  chain: number[],
+  nodes: Map<number, OsmNode>,
+): [number, number][] {
   const out: [number, number][] = [];
   for (const id of chain) {
     const node = nodes.get(id);
@@ -164,12 +182,16 @@ function toCoords(chain: number[], nodes: Map<number, OsmNode>): [number, number
 
 function pathLenKm(coords: [number, number][]): number {
   let s = 0;
-  for (let i = 1; i < coords.length; i++) s += haversineKm(coords[i - 1], coords[i]);
+  for (let i = 1; i < coords.length; i++)
+    s += haversineKm(coords[i - 1], coords[i]);
   return s;
 }
 
 // Orient a track so its last point is the end nearest `target`.
-function orientTo(coords: [number, number][], target: [number, number]): [number, number][] {
+function orientTo(
+  coords: [number, number][],
+  target: [number, number],
+): [number, number][] {
   const head = haversineKm(coords[0], target);
   const tail = haversineKm(coords[coords.length - 1], target);
   return tail <= head ? coords : coords.slice().reverse();
@@ -205,8 +227,13 @@ function nearestOnLine(
 const LONG_WAY_KM = 0.5;
 const PARALLEL_LEN_RATIO = 0.7;
 const ENDPOINT_MATCH_KM = 2.5;
-function dualTracks(ways: OsmWay[], nodes: Map<number, OsmNode>): [[number, number][], [number, number][]] | null {
-  const long = ways.filter((w) => pathLenKm(toCoords(w.nodes, nodes)) >= LONG_WAY_KM);
+function dualTracks(
+  ways: OsmWay[],
+  nodes: Map<number, OsmNode>,
+): [[number, number][], [number, number][]] | null {
+  const long = ways.filter(
+    (w) => pathLenKm(toCoords(w.nodes, nodes)) >= LONG_WAY_KM,
+  );
   const chains = stitchAll(long)
     .map((c) => toCoords(c, nodes))
     .filter((c) => c.length >= 2)
@@ -225,7 +252,9 @@ function dualTracks(ways: OsmWay[], nodes: Map<number, OsmNode>): [[number, numb
   return [a, b];
 }
 
-export async function buildFutureRail(config: FutureRailConfig): Promise<FutureRailPayload> {
+export async function buildFutureRail(
+  config: FutureRailConfig,
+): Promise<FutureRailPayload> {
   const tracks = await getRailNetwork();
   const color = config.color.replace(/^#/, ""); // route_color is stored sans "#"
 
@@ -243,10 +272,22 @@ export async function buildFutureRail(config: FutureRailConfig): Promise<FutureR
   // approximate coord). Both the curated set and GTFS stations feed terminus
   // naming, so a new-only end (e.g. the airport) still gets its real name.
   const gtfsStations = getRailStations();
-  const gtfsByName = new Map(gtfsStations.map((s) => [s.name.toLowerCase(), [s.lat, s.lon] as [number, number]]));
+  const gtfsByName = new Map(
+    gtfsStations.map((s) => [
+      s.name.toLowerCase(),
+      [s.lat, s.lon] as [number, number],
+    ]),
+  );
   const curated = config.stations
-    .map((st) => ({ name: st.name, coord: st.coord ?? gtfsByName.get(st.name.toLowerCase()), approx: !!st.coord }))
-    .filter((st): st is { name: string; coord: [number, number]; approx: boolean } => !!st.coord);
+    .map((st) => ({
+      name: st.name,
+      coord: st.coord ?? gtfsByName.get(st.name.toLowerCase()),
+      approx: !!st.coord,
+    }))
+    .filter(
+      (st): st is { name: string; coord: [number, number]; approx: boolean } =>
+        !!st.coord,
+    );
   const terminusStations: Station[] = [
     ...gtfsStations,
     ...curated.map((c) => ({ name: c.name, lat: c.coord[0], lon: c.coord[1] })),
@@ -258,7 +299,9 @@ export async function buildFutureRail(config: FutureRailConfig): Promise<FutureR
   const m: Record<string, FutureRailMeta> = {};
   const phaseLines: { routeId: string; coords: [number, number][] }[] = [];
 
-  const phaseNames = [...byPhase.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const phaseNames = [...byPhase.keys()].sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true }),
+  );
 
   for (const name of phaseNames) {
     const ways = byPhase.get(name)!;
@@ -269,14 +312,18 @@ export async function buildFutureRail(config: FutureRailConfig): Promise<FutureR
 
     const start = centre[0];
     const end = centre[centre.length - 1];
-    const startName = nearestStation(start, terminusStations) ?? directionLabel(end, start);
-    const endName = nearestStation(end, terminusStations) ?? directionLabel(start, end);
+    const startName =
+      nearestStation(start, terminusStations) ?? directionLabel(end, start);
+    const endName =
+      nearestStation(end, terminusStations) ?? directionLabel(start, end);
 
     // Prefer real per-direction geometry where OSM maps two parallel tracks;
     // otherwise both directions share the one centreline, reversed.
     const dual = dualTracks(ways, tracks.nodes);
     const dir0Coords = dual ? orientTo(dual[0], end) : centre;
-    const dir1Coords = dual ? orientTo(dual[1], start) : centre.slice().reverse();
+    const dir1Coords = dual
+      ? orientTo(dual[1], start)
+      : centre.slice().reverse();
 
     const routeId = slugify(name);
     phaseLines.push({ routeId, coords: centre });
@@ -320,18 +367,29 @@ export async function buildFutureRail(config: FutureRailConfig): Promise<FutureR
 
   for (const station of curated) {
     const hits = phaseLines
-      .map((p) => ({ routeId: p.routeId, ...nearestOnLine(station.coord, p.coords) }))
+      .map((p) => ({
+        routeId: p.routeId,
+        ...nearestOnLine(station.coord, p.coords),
+      }))
       .filter((h) => h.distKm <= STATION_MAX_KM)
       .sort((a, b) => a.distKm - b.distKm);
     if (hits.length === 0) continue;
 
     const pos = station.approx ? hits[0].vertex : station.coord;
     const stopId = `${config.feed}-${slugify(station.name)}`;
-    stops.push({ stop_id: stopId, stop_name: station.name, lat: pos[0], lon: pos[1] });
-    for (const h of hits) (ordering[h.routeId] ??= []).push({ id: stopId, along: h.alongKm });
+    stops.push({
+      stop_id: stopId,
+      stop_name: station.name,
+      lat: pos[0],
+      lon: pos[1],
+    });
+    for (const h of hits)
+      (ordering[h.routeId] ??= []).push({ id: stopId, along: h.alongKm });
   }
   for (const [routeId, list] of Object.entries(ordering)) {
-    stopsByRoute[routeId] = list.sort((a, b) => a.along - b.along).map((x) => x.id);
+    stopsByRoute[routeId] = list
+      .sort((a, b) => a.along - b.along)
+      .map((x) => x.id);
   }
 
   return { routes, g, s, m, stops, stopsByRoute };

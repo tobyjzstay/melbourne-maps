@@ -35,7 +35,9 @@ export function DepartureRow({
   // when present, else derive it from the trip's shape.
   const depKind = d.shapeId ? variantKinds?.get(d.shapeId) : undefined;
   const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
-  const suffix = route ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain)) : "";
+  const suffix = route
+    ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain))
+    : "";
   // Accessibility from the physical vehicle's fleet class, for any mode — getFleet resolves
   // tram/metro/V-Line from the raw vehicle id. Resolve that id exactly as the click does: the
   // row's own vehicleRef/number, else the live vehicle matched by trip (so a clickable arrival
@@ -63,9 +65,15 @@ export function DepartureRow({
       }}
     >
       {route && <RouteIcon route={route} suffix={suffix} />}
-      <Marquee className="min-w-0 flex-1 font-semibold text-xs">{d.destination || d.routeNumber}</Marquee>
+      <Marquee className="min-w-0 flex-1 font-semibold text-xs">
+        {d.destination || d.routeNumber}
+      </Marquee>
       {accessible && <AccessibleIcon />}
-      <StopTimes scheduled={d.scheduled} estimatedTt={d.estimatedTt} estimatedPtv={d.estimatedPtv} />
+      <StopTimes
+        scheduled={d.scheduled}
+        estimatedTt={d.estimatedTt}
+        estimatedPtv={d.estimatedPtv}
+      />
     </li>
   );
 }
@@ -115,7 +123,9 @@ function DeparturesView({
           <Loader2 className="animate-spin" />
         </div>
       ) : departures.length === 0 && arrivals.length === 0 ? (
-        <div className="flex h-20 items-center justify-center text-xs text-zinc-500">No upcoming services</div>
+        <div className="flex h-20 items-center justify-center text-xs text-zinc-500">
+          No upcoming services
+        </div>
       ) : (
         <>
           {/* Each board renders only when it has services. Both size to their content and
@@ -131,7 +141,9 @@ function DeparturesView({
                 </div>
               </Heading>
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
-              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">{departures.map(row)}</ol>
+              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+                {departures.map(row)}
+              </ol>
             </Section>
           )}
           {arrivals.length > 0 && (
@@ -142,7 +154,9 @@ function DeparturesView({
                   <SourceBadge rows={arrivals} />
                 </div>
               </Heading>
-              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">{arrivals.map(row)}</ol>
+              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+                {arrivals.map(row)}
+              </ol>
             </Section>
           )}
         </>
@@ -152,16 +166,29 @@ function DeparturesView({
 }
 
 // Departures board for a bare stop selection.
-export const DeparturesBoard = React.memo(function DeparturesBoard({ stopId, ...view }: ViewProps & { stopId: string }) {
+export const DeparturesBoard = React.memo(function DeparturesBoard({
+  stopId,
+  ...view
+}: ViewProps & { stopId: string }) {
   const { data, loading } = useStopDepartures(stopId);
-  return <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />;
+  return (
+    <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />
+  );
 });
 
 // Merged departures board across all platforms of a rail station (cluster selection).
-export const StationDeparturesBoard = React.memo(function StationDeparturesBoard({
-  stopIds,
-  ...view
-}: ViewProps & { stopIds: string[] }) {
-  const { data, loading } = useStationDepartures(stopIds);
-  return <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />;
-});
+export const StationDeparturesBoard = React.memo(
+  function StationDeparturesBoard({
+    stopIds,
+    ...view
+  }: ViewProps & { stopIds: string[] }) {
+    const { data, loading } = useStationDepartures(stopIds);
+    return (
+      <DeparturesView
+        rows={data?.departures ?? []}
+        loading={loading}
+        {...view}
+      />
+    );
+  },
+);

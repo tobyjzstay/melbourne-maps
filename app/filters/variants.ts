@@ -16,7 +16,13 @@ export function buildVariants(
   // (loaded shapes) or headsign+direction (unloaded), matching the old behaviour.
   const groups = new Map<
     string,
-    { trip: Trip; shapeIds: string[]; tripCount: number; hasMain: boolean; days: number }
+    {
+      trip: Trip;
+      shapeIds: string[];
+      tripCount: number;
+      hasMain: boolean;
+      days: number;
+    }
   >();
   const fpCache = new Map<string, string>();
 
@@ -30,7 +36,8 @@ export function buildVariants(
       const coords = shapesMap.get(trip.shape_id);
       if (coords) {
         let fp = fpCache.get(trip.shape_id);
-        if (fp === undefined) fpCache.set(trip.shape_id, (fp = shapeFingerprint(coords)));
+        if (fp === undefined)
+          fpCache.set(trip.shape_id, (fp = shapeFingerprint(coords)));
         key = `f:${fp}`;
       } else {
         key = `u:${trip.direction_id ?? 0}:${trip.trip_headsign ?? ""}`;
@@ -40,7 +47,13 @@ export function buildVariants(
     const days = meta?.days ?? 0;
     const group = groups.get(key);
     if (!group) {
-      groups.set(key, { trip, shapeIds: [trip.shape_id], tripCount: 1, hasMain: isMain, days });
+      groups.set(key, {
+        trip,
+        shapeIds: [trip.shape_id],
+        tripCount: 1,
+        hasMain: isMain,
+        days,
+      });
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
@@ -74,8 +87,13 @@ export function makeVariantComparator(shapeMetaMap?: Map<string, ShapeMeta>) {
   return (a: Variant, b: Variant) => {
     const { trip_headsign: aHeadsign = "" } = a.trip;
     const { trip_headsign: bHeadsign = "" } = b.trip;
-    const aTrips = shapeMetaMap?.get(a.trip.shape_id ?? "")?.trips ?? a.tripCount;
-    const bTrips = shapeMetaMap?.get(b.trip.shape_id ?? "")?.trips ?? b.tripCount;
-    return aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) || bTrips - aTrips;
+    const aTrips =
+      shapeMetaMap?.get(a.trip.shape_id ?? "")?.trips ?? a.tripCount;
+    const bTrips =
+      shapeMetaMap?.get(b.trip.shape_id ?? "")?.trips ?? b.tripCount;
+    return (
+      aHeadsign.localeCompare(bHeadsign, undefined, { numeric: true }) ||
+      bTrips - aTrips
+    );
   };
 }

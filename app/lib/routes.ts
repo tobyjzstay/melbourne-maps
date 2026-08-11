@@ -3,7 +3,8 @@ import { COLORS } from "../constants";
 
 // Route colours, normalised to "#rrggbb" (the GTFS values omit the "#"), with PTV fallbacks.
 export function getRouteColors(route: Route) {
-  const norm = (c?: string) => (c ? (c.startsWith("#") ? c : `#${c}`) : undefined);
+  const norm = (c?: string) =>
+    c ? (c.startsWith("#") ? c : `#${c}`) : undefined;
   const color = norm(route.route_color) ?? COLORS.unknownRoute;
   const textColor = norm(route.route_text_color) ?? COLORS.white;
   return {
@@ -24,6 +25,7 @@ export function routeNumber(routeId?: string): string {
 export function compareRouteNumber(a: Route, b: Route): number {
   const na = parseInt(a.route_short_name ?? "", 10);
   const nb = parseInt(b.route_short_name ?? "", 10);
-  if (na !== nb) return (isNaN(na) ? Infinity : na) - (isNaN(nb) ? Infinity : nb);
+  if (na !== nb)
+    return (isNaN(na) ? Infinity : na) - (isNaN(nb) ? Infinity : nb);
   return (a.route_short_name ?? "").localeCompare(b.route_short_name ?? "");
 }

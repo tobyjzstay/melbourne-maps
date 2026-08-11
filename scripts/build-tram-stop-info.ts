@@ -6,7 +6,10 @@
 //
 //   pnpm run generate:tram-stop-info
 import { TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
-import { getTramTrackerStopInformation, TramStopInfo } from "@/app/api/tramtracker";
+import {
+  getTramTrackerStopInformation,
+  TramStopInfo,
+} from "@/app/api/tramtracker";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -34,7 +37,9 @@ async function main() {
   const stopNos = Object.keys(TRAM_STOP_MAP)
     .map(Number)
     .sort((a, b) => a - b);
-  console.log(`Fetching TramTracker stop information for ${stopNos.length} StopNos…`);
+  console.log(
+    `Fetching TramTracker stop information for ${stopNos.length} StopNos…`,
+  );
 
   const info: Record<string, TramStopInfo> = {};
   let done = 0;

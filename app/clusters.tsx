@@ -17,7 +17,11 @@ const LABEL_SEL = "rail-clusters-label-selected";
 // The selected station's outline, kept visible at any zoom (the base OUTLINE has a minzoom).
 // No fill — the selection isn't re-shaded, just outlined. Filtered to the selected station_id.
 const SEL_OUTLINE = "rail-clusters-selected-outline";
-const HIDDEN_STATION = ["in", ["get", "station_id"], ["literal", []]] as maplibregl.FilterSpecification;
+const HIDDEN_STATION = [
+  "in",
+  ["get", "station_id"],
+  ["literal", []],
+] as maplibregl.FilterSpecification;
 
 // Rail-station clustering (PTV-style): a shaded hull with a solid outline around each multi-platform
 // rail/regional station's platforms. Clicking the shaded background (not an individual platform
@@ -31,7 +35,10 @@ export function RailClusters() {
 
   // Lookup for the click handler (station_id → cluster), kept in a ref so the handler — registered
   // once when the layers are first added — always sees the latest clusters without re-registering.
-  const clusterMap = React.useMemo(() => new Map((clusters ?? []).map((c) => [c.id, c])), [clusters]);
+  const clusterMap = React.useMemo(
+    () => new Map((clusters ?? []).map((c) => [c.id, c])),
+    [clusters],
+  );
   const clusterMapRef = React.useRef(clusterMap);
   React.useEffect(() => {
     clusterMapRef.current = clusterMap;
@@ -42,10 +49,14 @@ export function RailClusters() {
     if (!map || !clusters) return;
 
     const features = clusters.flatMap((c) => {
-      const pts: Pt[] = c.stops.map((s) => [s.stop_lon as number, s.stop_lat as number]);
+      const pts: Pt[] = c.stops.map((s) => [
+        s.stop_lon as number,
+        s.stop_lat as number,
+      ]);
       const lat = pts.reduce((a, p) => a + p[1], 0) / pts.length;
       const latRadius = MAP.cluster.bufferMeters / 111320;
-      const lngRadius = MAP.cluster.bufferMeters / (111320 * Math.cos((lat * Math.PI) / 180));
+      const lngRadius =
+        MAP.cluster.bufferMeters / (111320 * Math.cos((lat * Math.PI) / 180));
       const ring = smoothClosed(bufferedHull(pts, lngRadius, latRadius), 2);
       if (ring.length < 4) return [];
       return [
@@ -73,7 +84,10 @@ export function RailClusters() {
         type: "fill",
         source: SOURCE,
         minzoom: MAP.zoom.stop,
-        paint: { "fill-color": COLORS.mode.train, "fill-opacity": MAP.cluster.fillOpacity },
+        paint: {
+          "fill-color": COLORS.mode.train,
+          "fill-opacity": MAP.cluster.fillOpacity,
+        },
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
@@ -117,28 +131,52 @@ export function RailClusters() {
     };
     const namePaint = { "text-color": COLORS.map.text };
     map.addLayer(
-      { id: LABEL, type: "symbol", source: SOURCE, minzoom: MAP.zoom.stopLabel, layout: nameLayout, paint: namePaint },
+      {
+        id: LABEL,
+        type: "symbol",
+        source: SOURCE,
+        minzoom: MAP.zoom.stopLabel,
+        layout: nameLayout,
+        paint: namePaint,
+      },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
     map.addLayer(
-      { id: LABEL_SEL, type: "symbol", source: SOURCE, layout: nameLayout, paint: namePaint, filter: HIDDEN_STATION },
+      {
+        id: LABEL_SEL,
+        type: "symbol",
+        source: SOURCE,
+        layout: nameLayout,
+        paint: namePaint,
+        filter: HIDDEN_STATION,
+      },
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
     // Click the shaded background → select the whole station. If a platform circle is under the
     // pointer, defer to its own click handler (a platform selection wins over the cluster).
     const onClick = (e: maplibregl.MapLayerMouseEvent) => {
-      if (map.getLayer("stops-circle") && map.queryRenderedFeatures(e.point, { layers: ["stops-circle"] }).length > 0)
+      if (
+        map.getLayer("stops-circle") &&
+        map.queryRenderedFeatures(e.point, { layers: ["stops-circle"] })
+          .length > 0
+      )
         return;
       const id = e.features?.[0]?.properties?.station_id as string | undefined;
       const cluster = id ? clusterMapRef.current.get(id) : undefined;
       if (!cluster) return;
       setSelected({
-        station: { id: cluster.id, name: cluster.name, stopIds: cluster.stops.map((s) => s.stop_id), stops: cluster.stops },
+        station: {
+          id: cluster.id,
+          name: cluster.name,
+          stopIds: cluster.stops.map((s) => s.stop_id),
+          stops: cluster.stops,
+        },
       });
       // Fit the station's platforms into view.
       const bounds = new maplibregl.LngLatBounds();
-      for (const s of cluster.stops) bounds.extend([s.stop_lon as number, s.stop_lat as number]);
+      for (const s of cluster.stops)
+        bounds.extend([s.stop_lon as number, s.stop_lat as number]);
       map.fitBounds(bounds, { padding: 120, maxZoom: 17 });
     };
     const onEnter = () => void (map.getCanvas().style.cursor = "pointer");
@@ -170,16 +208,20 @@ export function RailClusters() {
   React.useEffect(() => {
     if (!map || !map.getLayer(FILL)) return;
     const routeSelected = !!(selected.trip || selected.vehicle);
-    const visible = !routeSelected && [...RAIL_MODES].some((m) => activeFeeds?.has(m));
+    const visible =
+      !routeSelected && [...RAIL_MODES].some((m) => activeFeeds?.has(m));
     // The hull, its outline and the browse name label share the same gate.
-    for (const id of [FILL, OUTLINE, LABEL]) map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
+    for (const id of [FILL, OUTLINE, LABEL])
+      map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
   }, [map, activeFeeds, clusters, selected]);
 
   // Selected station's outline + name label → shown at any zoom (like a selected stop).
   React.useEffect(() => {
     if (!map || !map.getLayer(LABEL_SEL)) return;
     const id = selected.station?.id;
-    const filter = id ? (["==", ["get", "station_id"], id] as maplibregl.FilterSpecification) : HIDDEN_STATION;
+    const filter = id
+      ? (["==", ["get", "station_id"], id] as maplibregl.FilterSpecification)
+      : HIDDEN_STATION;
     map.setFilter(LABEL_SEL, filter);
     if (map.getLayer(SEL_OUTLINE)) map.setFilter(SEL_OUTLINE, filter);
   }, [map, selected, clusters]);

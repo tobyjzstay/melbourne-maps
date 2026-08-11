@@ -22,7 +22,10 @@ import { DB_PATH } from "../app/api/gtfs-data";
 const RAIL_TYPES = [2, 102, 400] as const;
 const RAIL_FEEDS = new Set(RAIL_TYPES.map(String));
 
-export function reclassifyRailStopModes(db: DatabaseSync): { changed: number; served: number } {
+export function reclassifyRailStopModes(db: DatabaseSync): {
+  changed: number;
+  served: number;
+} {
   // Rail route_types actually serving each stop, via the trips that call there.
   db.exec("DROP TABLE IF EXISTS _rail_trips");
   db.exec(
@@ -47,7 +50,9 @@ export function reclassifyRailStopModes(db: DatabaseSync): { changed: number; se
   const update = db.prepare("UPDATE stops SET json = ? WHERE stop_id = ?");
   let changed = 0;
   db.exec("BEGIN");
-  for (const row of db.prepare("SELECT stop_id, json FROM stops").iterate() as Iterable<{
+  for (const row of db
+    .prepare("SELECT stop_id, json FROM stops")
+    .iterate() as Iterable<{
     stop_id: string;
     json: string;
   }>) {
@@ -56,7 +61,12 @@ export function reclassifyRailStopModes(db: DatabaseSync): { changed: number; se
     const railServed = served.get(row.stop_id);
     // Only touch stops that either are rail-served or currently carry a rail mode.
     if (!railServed && !existing.some((m) => RAIL_FEEDS.has(m))) continue;
-    const modes = [...new Set([...existing.filter((m) => !RAIL_FEEDS.has(m)), ...(railServed ?? [])])];
+    const modes = [
+      ...new Set([
+        ...existing.filter((m) => !RAIL_FEEDS.has(m)),
+        ...(railServed ?? []),
+      ]),
+    ];
     if (JSON.stringify(modes) === JSON.stringify(existing)) continue;
     s.modes = modes;
     update.run(JSON.stringify(s), row.stop_id);
@@ -73,5 +83,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   console.info(`Reclassifying rail stop modes in ${DB_PATH} …`);
   const { changed, served } = reclassifyRailStopModes(db);
   db.close();
-  console.info(`Done: ${served} rail-served stops, ${changed} stops updated, in ${((Date.now() - started) / 1000).toFixed(1)}s.`);
+  console.info(
+    `Done: ${served} rail-served stops, ${changed} stops updated, in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
+  );
 }

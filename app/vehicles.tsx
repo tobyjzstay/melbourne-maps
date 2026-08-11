@@ -5,7 +5,13 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "./constants";
-import { Bearing, bearingAlongShape, Cardinal, Point, toCardinal } from "./lib/geo";
+import {
+  Bearing,
+  bearingAlongShape,
+  Cardinal,
+  Point,
+  toCardinal,
+} from "./lib/geo";
 import { MODES } from "./lib/modes";
 import { VariantKind, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
@@ -15,9 +21,13 @@ import { getRouteColors } from "./lib/routes";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { ShapeMeta } from "./util";
 
-const MODE_COLORS: Map<string, string> = new Map(MODES.map((m) => [m.feed, m.color]));
+const MODE_COLORS: Map<string, string> = new Map(
+  MODES.map((m) => [m.feed, m.color]),
+);
 // feed → mode pictogram name (the same roundels the filter mode headers use).
-const MODE_IMAGES: Map<string, string | undefined> = new Map(MODES.map((m) => [m.feed, m.image]));
+const MODE_IMAGES: Map<string, string | undefined> = new Map(
+  MODES.map((m) => [m.feed, m.image]),
+);
 
 // Sorted {lat,lon} path per shape geometry, cached so headings for hundreds of
 // live vehicles don't re-sort and re-allocate the full polyline every render.
@@ -76,7 +86,9 @@ function resolveRoute(
   // send the route *number* (short_name), which is ambiguous and not a route_id —
   // so only trust the feed value when it is itself a known route_id.
   const feedRouteId = vehicle.trip?.routeId ?? undefined;
-  const routeId = viaShape ?? (feedRouteId && routeMap.has(feedRouteId) ? feedRouteId : undefined);
+  const routeId =
+    viaShape ??
+    (feedRouteId && routeMap.has(feedRouteId) ? feedRouteId : undefined);
   return routeId ? (routeMap.get(routeId) ?? null) : null;
 }
 
@@ -92,14 +104,20 @@ type HeadingCacheEntry = {
 // fraction of the viewport on each side so a small pan reveals neighbours without
 // waiting for the next recull (which happens on moveend).
 const VIEWPORT_MARGIN = 0.25;
-function inViewport(lon: number, lat: number, b: maplibregl.LngLatBounds): boolean {
+function inViewport(
+  lon: number,
+  lat: number,
+  b: maplibregl.LngLatBounds,
+): boolean {
   const w = b.getWest();
   const e = b.getEast();
   const s = b.getSouth();
   const n = b.getNorth();
   const padX = (e - w) * VIEWPORT_MARGIN;
   const padY = (n - s) * VIEWPORT_MARGIN;
-  return lon >= w - padX && lon <= e + padX && lat >= s - padY && lat <= n + padY;
+  return (
+    lon >= w - padX && lon <= e + padX && lat >= s - padY && lat <= n + padY
+  );
 }
 
 export const Vehicles = React.memo(function Vehicles({
@@ -130,12 +148,19 @@ export const Vehicles = React.memo(function Vehicles({
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   variantKinds: Map<string, VariantKind>;
 }) {
-  const { networkModes, activeFeeds, nightMode, showVehicles, showVehicleUpdated, mainShapeIds } =
-    React.useContext(MapContext);
+  const {
+    networkModes,
+    activeFeeds,
+    nightMode,
+    showVehicles,
+    showVehicleUpdated,
+    mainShapeIds,
+  } = React.useContext(MapContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Recomputed on moveend so we only render markers inside the current viewport.
-  const [viewport, setViewport] = React.useState<maplibregl.LngLatBounds | null>(null);
+  const [viewport, setViewport] =
+    React.useState<maplibregl.LngLatBounds | null>(null);
   React.useEffect(() => {
     if (!map) return;
     const update = () => setViewport(map.getBounds());
@@ -164,12 +189,14 @@ export const Vehicles = React.memo(function Vehicles({
     if (!showVehicleUpdated) return;
     const id = setInterval(() => {
       const now = Math.floor(Date.now() / 1000);
-      document.querySelectorAll<HTMLElement>(".vehicle-updated").forEach((el) => {
-        const ts = Number(el.dataset.ts);
-        if (!ts) return;
-        const text = formatAge(now - ts);
-        if (el.textContent !== text) el.textContent = text;
-      });
+      document
+        .querySelectorAll<HTMLElement>(".vehicle-updated")
+        .forEach((el) => {
+          const ts = Number(el.dataset.ts);
+          if (!ts) return;
+          const text = formatAge(now - ts);
+          if (el.textContent !== text) el.textContent = text;
+        });
     }, 1000);
     return () => clearInterval(id);
   }, [showVehicleUpdated]);
@@ -183,12 +210,15 @@ export const Vehicles = React.memo(function Vehicles({
   // Pattern of the selected variant's shape (a "variant" = one pattern, whose several service-period
   // shape_ids all share it). null when no route/variant is selected; -1 when the shape has no pattern.
   const selectedPattern =
-    selectedShapeId != null && shapeMetaMap ? (shapeMetaMap.get(selectedShapeId)?.pattern ?? -1) : null;
+    selectedShapeId != null && shapeMetaMap
+      ? (shapeMetaMap.get(selectedShapeId)?.pattern ?? -1)
+      : null;
 
   return (
     <>
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
-        if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap) return null;
+        if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap)
+          return null;
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
         if (lat == null || lon == null) return null;
@@ -199,16 +229,27 @@ export const Vehicles = React.memo(function Vehicles({
         // The explicitly-selected vehicle is always shown at its current position — the hide filters
         // below are for decluttering the browse view, so selecting an upcoming departure (whose vehicle
         // the feed may have already assigned to that future trip) must still reveal where it is now.
-        const isSelected = selectedVehicleId != null && vehicleId === selectedVehicleId;
+        const isSelected =
+          selectedVehicleId != null && vehicleId === selectedVehicleId;
         // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
         // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
         // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.
         // (startTime is Melbourne local; convert to UTC to compare with the UTC position timestamp.)
         const { startDate, startTime } = vehicle.trip ?? {};
-        const startIso = startDate && startTime ? gtfsLocalToUtcIso(startDate, startTime) : null;
+        const startIso =
+          startDate && startTime
+            ? gtfsLocalToUtcIso(startDate, startTime)
+            : null;
         const startMs = startIso ? Date.parse(startIso) : null;
-        const updatedMs = vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
-        if (!isSelected && startMs != null && updatedMs != null && updatedMs < startMs) return null;
+        const updatedMs =
+          vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
+        if (
+          !isSelected &&
+          startMs != null &&
+          updatedMs != null &&
+          updatedMs < startMs
+        )
+          return null;
         // ...and drop vehicles whose journey finished long ago and have gone quiet. End ≈ start + the
         // pattern's scheduled duration; hide once we're hideSeconds past that AND the vehicle has stopped
         // reporting (staleSeconds). The stale guard is deliberate: a vehicle still MID-JOURNEY — even one
@@ -216,9 +257,11 @@ export const Vehicles = React.memo(function Vehicles({
         // rendering (either now is still before its end, or it's still reporting), and a new journey
         // (fresh start/reports) resets both checks.
         const durationSec = vehicle.trip?.tripId
-          ? shapeMetaMap.get(tripShapeMap.get(vehicle.trip.tripId) ?? "")?.duration
+          ? shapeMetaMap.get(tripShapeMap.get(vehicle.trip.tripId) ?? "")
+              ?.duration
           : undefined;
-        const endMs = startMs != null && durationSec ? startMs + durationSec * 1000 : null;
+        const endMs =
+          startMs != null && durationSec ? startMs + durationSec * 1000 : null;
         if (
           !isSelected &&
           endMs != null &&
@@ -231,11 +274,18 @@ export const Vehicles = React.memo(function Vehicles({
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
         // moment later; the rest are live trips absent from the static GTFS.
-        const route = resolveRoute(vehicle, routeMap, tripShapeMap, shapeMetaMap);
+        const route = resolveRoute(
+          vehicle,
+          routeMap,
+          tripShapeMap,
+          shapeMetaMap,
+        );
         if (!route) return null;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
-        const shapeId = vehicle.trip?.tripId ? tripShapeMap.get(vehicle.trip.tripId) : undefined;
+        const shapeId = vehicle.trip?.tripId
+          ? tripShapeMap.get(vehicle.trip.tripId)
+          : undefined;
         const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
         let heading: number | null;
@@ -249,10 +299,20 @@ export const Vehicles = React.memo(function Vehicles({
           heading = cached.heading;
         } else {
           heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
-          headingCache.current.set(vehicleId, { shapeId, lat, lon, bearing, heading });
+          headingCache.current.set(vehicleId, {
+            shapeId,
+            lat,
+            lon,
+            bearing,
+            heading,
+          });
         }
         const vehicleKind = shapeId ? variantKinds.get(shapeId) : undefined;
-        const suffix = variantSuffix(vehicleKind, route.route_type, !!shapeId && mainShapeIds.has(shapeId));
+        const suffix = variantSuffix(
+          vehicleKind,
+          route.route_type,
+          !!shapeId && mainShapeIds.has(shapeId),
+        );
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked).
         if (!activeFeeds.has(routeFeed)) return null;
@@ -270,7 +330,9 @@ export const Vehicles = React.memo(function Vehicles({
             ? vehicleId === selectedVehicleId
             : selectedShapeId != null
               ? shapeId === selectedShapeId ||
-                (selectedPattern != null && selectedPattern >= 0 && shapeMetaMap.get(shapeId ?? "")?.pattern === selectedPattern)
+                (selectedPattern != null &&
+                  selectedPattern >= 0 &&
+                  shapeMetaMap.get(shapeId ?? "")?.pattern === selectedPattern)
               : getVisibility(route.route_id);
         // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
         // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so
@@ -309,7 +371,13 @@ function Marker({
   suffix: string;
   networkColor?: string;
 }) {
-  const { map, showVehicleId, showVehicleLabel, showVehicleType, showVehicleUpdated } = React.useContext(MapContext);
+  const {
+    map,
+    showVehicleId,
+    showVehicleLabel,
+    showVehicleType,
+    showVehicleUpdated,
+  } = React.useContext(MapContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
@@ -333,25 +401,43 @@ function Marker({
   const { latitude, longitude } = position || {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { polylineColor, textColor } = getRouteColors(route);
-  const stale = Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) > VEHICLES.staleSeconds;
+  const stale =
+    Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) >
+    VEHICLES.staleSeconds;
   const effectiveColor = stale ? COLORS.stale : (networkColor ?? polylineColor);
-  const effectiveTextColor = stale ? COLORS.staleText : networkColor ? COLORS.white : textColor;
+  const effectiveTextColor = stale
+    ? COLORS.staleText
+    : networkColor
+      ? COLORS.white
+      : textColor;
 
   // Vehicle-type pictogram: the mode roundel (by route_type/feed) shown at the
   // marker's bottom-left corner — the same pictograms the filter mode headers use.
   const modeImage = MODE_IMAGES.get(route.feed ?? String(route.route_type));
-  const pictogram = showVehicleType && modeImage ? `/pictograms/${modeImage}.svg` : null;
+  const pictogram =
+    showVehicleType && modeImage ? `/pictograms/${modeImage}.svg` : null;
 
   React.useEffect(() => {
-    if (!map || !markersMap?.current || latitude === undefined || longitude === undefined) return;
+    if (
+      !map ||
+      !markersMap?.current ||
+      latitude === undefined ||
+      longitude === undefined
+    )
+      return;
 
-    const zIndex = getZIndex(routeZOrder(route_id), stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER);
+    const zIndex = getZIndex(
+      routeZOrder(route_id),
+      stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER,
+    );
 
     if (latitude === 0 && longitude === 0) return; // null island
 
-    let markerContent = markerRef.current?.getElement() as HTMLDivElement | null;
+    let markerContent =
+      markerRef.current?.getElement() as HTMLDivElement | null;
     const displayChanged =
-      showVehicleId !== renderedDisplayRef.current[0] || showVehicleLabel !== renderedDisplayRef.current[1];
+      showVehicleId !== renderedDisplayRef.current[0] ||
+      showVehicleLabel !== renderedDisplayRef.current[1];
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
@@ -393,13 +479,19 @@ function Marker({
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
     renderBearingArrow(markerContent, heading, effectiveColor);
     renderVehicleType(markerContent, pictogram);
-    renderLastUpdated(markerContent, showVehicleUpdated ? Number(timestamp ?? 0) : 0);
+    renderLastUpdated(
+      markerContent,
+      showVehicleUpdated ? Number(timestamp ?? 0) : 0,
+    );
 
     if (!markerRef.current) {
       // subpixelPositioning keeps the marker at its exact projected position at all
       // times. Without it, maplibre rounds the position to whole pixels on moveend,
       // so every marker jumps up to ~1px the instant a pan/zoom stops.
-      markerRef.current = new maplibregl.Marker({ element: markerContent, subpixelPositioning: true })
+      markerRef.current = new maplibregl.Marker({
+        element: markerContent,
+        subpixelPositioning: true,
+      })
         .setLngLat([longitude, latitude])
         .addTo(map);
       markerContent.addEventListener("click", (e) => {
@@ -407,7 +499,13 @@ function Marker({
         onClickRef.current();
       });
     } else {
-      updateMarker(markerRef.current, markerContent, zIndex, latitude, longitude);
+      updateMarker(
+        markerRef.current,
+        markerContent,
+        zIndex,
+        latitude,
+        longitude,
+      );
     }
 
     markersMap.current.set(vehicleId, [markerRef.current]);
@@ -453,7 +551,15 @@ const updateMarker = (
   const startLat = startLL.lat;
   const startLng = startLL.lng;
   requestAnimationFrame((timestamp) => {
-    stepAnimationPosition(marker, startTime, timestamp, startLat, startLng, endLat, endLng);
+    stepAnimationPosition(
+      marker,
+      startTime,
+      timestamp,
+      startLat,
+      startLng,
+      endLat,
+      endLng,
+    );
   });
 };
 
@@ -475,7 +581,17 @@ function stepAnimationPosition(
   marker.setLngLat([lng, lat]);
 
   if (progress < 1)
-    requestAnimationFrame((next) => stepAnimationPosition(marker, startTime, next, startLat, startLng, endLat, endLng));
+    requestAnimationFrame((next) =>
+      stepAnimationPosition(
+        marker,
+        startTime,
+        next,
+        startLat,
+        startLng,
+        endLat,
+        endLng,
+      ),
+    );
 }
 
 function easeInOutQuad(t: number) {
@@ -484,7 +600,11 @@ function easeInOutQuad(t: number) {
 
 // ─── Marker color override ────────────────────────────────────────────────
 
-function renderMarkerColor(markerContent: HTMLElement, bgColor: string, fgColor: string) {
+function renderMarkerColor(
+  markerContent: HTMLElement,
+  bgColor: string,
+  fgColor: string,
+) {
   const iconEl = markerContent.firstElementChild as HTMLElement | null;
   if (!iconEl) return;
   iconEl.style.backgroundColor = bgColor;
@@ -502,7 +622,9 @@ const PICTOGRAM_SIZE = 16; // px, square (the roundels have a 1:1 viewBox)
 // Append/update/remove the mode pictogram <img>, straddling the marker's
 // bottom-right corner (its centre sits on the corner, so it reads as a badge).
 function renderVehicleType(markerContent: HTMLElement, src: string | null) {
-  let el = markerContent.querySelector(".vehicle-pictogram") as HTMLImageElement | null;
+  let el = markerContent.querySelector(
+    ".vehicle-pictogram",
+  ) as HTMLImageElement | null;
   if (!src) {
     el?.remove();
     return;
@@ -538,7 +660,9 @@ function formatAge(seconds: number): string {
 // marker's bottom-LEFT corner (mirrors the vehicle-type pictogram at bottom-right).
 // `data-ts` lets the shared 1s interval tick the text without a React re-render.
 function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
-  let el = markerContent.querySelector(".vehicle-updated") as HTMLDivElement | null;
+  let el = markerContent.querySelector(
+    ".vehicle-updated",
+  ) as HTMLDivElement | null;
   if (!timestamp) {
     el?.remove();
     return;
@@ -568,7 +692,12 @@ function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
 
 // ─── Cardinal bearing arrow ────────────────────────────────────────────────
 
-const ARROW_ROTATION: Record<Cardinal, number> = { North: 0, East: 90, South: 180, West: 270 };
+const ARROW_ROTATION: Record<Cardinal, number> = {
+  North: 0,
+  East: 90,
+  South: 180,
+  West: 270,
+};
 const MARKER_BOX = iconBox();
 // Bearing arrow: a right-isosceles triangle whose right angle points in the travel
 // direction and whose hypotenuse (the base) sits on the marker edge. A right-
@@ -622,8 +751,14 @@ function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   }
 }
 
-function renderBearingArrow(markerContent: HTMLElement, heading: number | null, color: string) {
-  let div = markerContent.querySelector(".vehicle-bearing") as HTMLDivElement | null;
+function renderBearingArrow(
+  markerContent: HTMLElement,
+  heading: number | null,
+  color: string,
+) {
+  let div = markerContent.querySelector(
+    ".vehicle-bearing",
+  ) as HTMLDivElement | null;
   if (heading === null) {
     div?.remove();
     return;

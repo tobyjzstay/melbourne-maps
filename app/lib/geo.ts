@@ -15,8 +15,18 @@ export type Cardinal = (typeof CARDINAL)[number];
 export type Intercardinal = (typeof INTERCARDINAL)[number];
 export type Point = { latitude: number; longitude: number };
 
-const CARDINAL = [Bearing.North, Bearing.East, Bearing.South, Bearing.West] as const;
-const INTERCARDINAL = [Bearing.NorthEast, Bearing.SouthEast, Bearing.SouthWest, Bearing.NorthWest] as const;
+const CARDINAL = [
+  Bearing.North,
+  Bearing.East,
+  Bearing.South,
+  Bearing.West,
+] as const;
+const INTERCARDINAL = [
+  Bearing.NorthEast,
+  Bearing.SouthEast,
+  Bearing.SouthWest,
+  Bearing.NorthWest,
+] as const;
 
 const EARTH_RADIUS_METERS = 6371000;
 
@@ -24,8 +34,11 @@ export function bearing(pointA: Point, pointB: Point) {
   const dLon = toRadians(pointB.longitude - pointA.longitude);
   const y = Math.sin(dLon) * Math.cos(toRadians(pointB.latitude));
   const x =
-    Math.cos(toRadians(pointA.latitude)) * Math.sin(toRadians(pointB.latitude)) -
-    Math.sin(toRadians(pointA.latitude)) * Math.cos(toRadians(pointB.latitude)) * Math.cos(dLon);
+    Math.cos(toRadians(pointA.latitude)) *
+      Math.sin(toRadians(pointB.latitude)) -
+    Math.sin(toRadians(pointA.latitude)) *
+      Math.cos(toRadians(pointB.latitude)) *
+      Math.cos(dLon);
   return (Math.atan2(y, x) * 180) / Math.PI;
 }
 
@@ -56,12 +69,14 @@ export function bearingAlongShape(point: Point, path: Point[]): number | null {
     const segmentDeltaX = endPointX - startPointX;
     const segmentDeltaY = endPointY - startPointY;
 
-    const segmentLengthSquared = segmentDeltaX * segmentDeltaX + segmentDeltaY * segmentDeltaY;
+    const segmentLengthSquared =
+      segmentDeltaX * segmentDeltaX + segmentDeltaY * segmentDeltaY;
 
     let projectionRatio =
       segmentLengthSquared === 0
         ? 0
-        : ((projectedPointX - startPointX) * segmentDeltaX + (projectedPointY - startPointY) * segmentDeltaY) /
+        : ((projectedPointX - startPointX) * segmentDeltaX +
+            (projectedPointY - startPointY) * segmentDeltaY) /
           segmentLengthSquared;
 
     projectionRatio = Math.max(0, Math.min(1, projectionRatio));
@@ -69,7 +84,9 @@ export function bearingAlongShape(point: Point, path: Point[]): number | null {
     const closestPointX = startPointX + projectionRatio * segmentDeltaX;
     const closestPointY = startPointY + projectionRatio * segmentDeltaY;
 
-    const distanceSquared = (projectedPointX - closestPointX) ** 2 + (projectedPointY - closestPointY) ** 2;
+    const distanceSquared =
+      (projectedPointX - closestPointX) ** 2 +
+      (projectedPointY - closestPointY) ** 2;
 
     if (distanceSquared < closestDistanceSquared) {
       closestDistanceSquared = distanceSquared;
@@ -77,7 +94,10 @@ export function bearingAlongShape(point: Point, path: Point[]): number | null {
     }
   }
 
-  return (bearing(path[closestSegmentIndex], path[closestSegmentIndex + 1]) + 360) % 360;
+  return (
+    (bearing(path[closestSegmentIndex], path[closestSegmentIndex + 1]) + 360) %
+    360
+  );
 }
 
 export function haversine(pointA: Point, pointB: Point) {
@@ -89,9 +109,12 @@ export function haversine(pointA: Point, pointB: Point) {
 
   const haversineValue =
     Math.sin(latitudeDelta / 2) ** 2 +
-    Math.cos(toRadians(latitudeA)) * Math.cos(toRadians(latitudeB)) * Math.sin(longitudeDelta / 2) ** 2;
+    Math.cos(toRadians(latitudeA)) *
+      Math.cos(toRadians(latitudeB)) *
+      Math.sin(longitudeDelta / 2) ** 2;
 
-  const angularDistance = 2 * Math.atan2(Math.sqrt(haversineValue), Math.sqrt(1 - haversineValue));
+  const angularDistance =
+    2 * Math.atan2(Math.sqrt(haversineValue), Math.sqrt(1 - haversineValue));
 
   return EARTH_RADIUS_METERS * angularDistance;
 }
@@ -99,8 +122,14 @@ export function haversine(pointA: Point, pointB: Point) {
 export const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
 
 export function toCardinal(bearing: number): Cardinal;
-export function toCardinal(bearing: number, intercardinal: true): Cardinal | Intercardinal;
-export function toCardinal(bearing: number, intercardinal = false): Cardinal | Intercardinal {
+export function toCardinal(
+  bearing: number,
+  intercardinal: true,
+): Cardinal | Intercardinal;
+export function toCardinal(
+  bearing: number,
+  intercardinal = false,
+): Cardinal | Intercardinal {
   const normalizedBearing = ((bearing % 360) + 360) % 360;
 
   return intercardinal
@@ -127,7 +156,10 @@ export function closestPointOnShape(point: Point, path: Point[]): Point | null {
     const dx = bx - ax;
     const dy = by - ay;
     const lengthSquared = dx * dx + dy * dy;
-    let t = lengthSquared === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / lengthSquared;
+    let t =
+      lengthSquared === 0
+        ? 0
+        : ((px - ax) * dx + (py - ay) * dy) / lengthSquared;
     t = Math.max(0, Math.min(1, t));
 
     const cx = ax + t * dx;
@@ -141,7 +173,9 @@ export function closestPointOnShape(point: Point, path: Point[]): Point | null {
   return best;
 }
 
-export function shapeBounds(shapes: Shape[]): [[number, number], [number, number]] | null {
+export function shapeBounds(
+  shapes: Shape[],
+): [[number, number], [number, number]] | null {
   let minLng = Infinity,
     maxLng = -Infinity,
     minLat = Infinity,

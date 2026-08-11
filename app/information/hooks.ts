@@ -1,4 +1,7 @@
-import { StationDeparturesResponse, StopDeparturesResponse } from "@/types/departures";
+import {
+  StationDeparturesResponse,
+  StopDeparturesResponse,
+} from "@/types/departures";
 import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
@@ -110,7 +113,9 @@ export function useStopDepartures(stopId: string) {
 // on the joined ids so it refetches only when the station changes.
 export function useStationDepartures(stopIds: string[]) {
   const key = stopIds.join(",");
-  const [data, setData] = React.useState<StationDeparturesResponse | null>(null);
+  const [data, setData] = React.useState<StationDeparturesResponse | null>(
+    null,
+  );
   const [loading, setLoading] = React.useState(false);
 
   React.useEffect(() => {
@@ -145,7 +150,9 @@ export function useStationDepartures(stopIds: string[]) {
 // open. These fill in estimated times where the PTV run pattern has none — most
 // importantly trams, for which PTV exposes no real-time in the pattern endpoint.
 export function useTripStopDelays(tripId: string | null | undefined) {
-  const [delays, setDelays] = React.useState<{ stopSequence: number; delay: number | null }[]>([]);
+  const [delays, setDelays] = React.useState<
+    { stopSequence: number; delay: number | null }[]
+  >([]);
   React.useEffect(() => {
     if (!tripId) {
       setDelays([]);
@@ -175,9 +182,17 @@ export function useTripStopDelays(tripId: string | null | undefined) {
 // source for trams — preferred over PTV and the GTFS-R delay overlay. Refreshed every
 // 20s while a tram is selected.
 export function useTramTrackerRun(tramNo: string | null | undefined) {
-  const [run, setRun] = React.useState<{ byStop: Map<string, string>; suffix: string; routeNo: string; up: boolean }>(
-    () => ({ byStop: new Map<string, string>(), suffix: "", routeNo: "", up: false }),
-  );
+  const [run, setRun] = React.useState<{
+    byStop: Map<string, string>;
+    suffix: string;
+    routeNo: string;
+    up: boolean;
+  }>(() => ({
+    byStop: new Map<string, string>(),
+    suffix: "",
+    routeNo: "",
+    up: false,
+  }));
   React.useEffect(() => {
     if (!tramNo) {
       setRun({ byStop: new Map(), suffix: "", routeNo: "", up: false });
@@ -187,9 +202,16 @@ export function useTramTrackerRun(tramNo: string | null | undefined) {
     const load = async () => {
       try {
         const { stops, suffix, routeNo, up } = await getTramTrackerRun(tramNo);
-        if (!cancelled) setRun({ byStop: new Map(stops.map((s) => [s.stopId, s.estimated])), suffix, routeNo, up });
+        if (!cancelled)
+          setRun({
+            byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
+            suffix,
+            routeNo,
+            up,
+          });
       } catch {
-        if (!cancelled) setRun({ byStop: new Map(), suffix: "", routeNo: "", up: false });
+        if (!cancelled)
+          setRun({ byStop: new Map(), suffix: "", routeNo: "", up: false });
       }
     };
     load();
@@ -223,7 +245,9 @@ export function useTramTrackerStopNos(stopId: string | null | undefined) {
 
 // The full TramTracker detail for a selected stop (accessibility, fare zone, shelter,
 // connecting services, …). null while loading / when unmapped.
-export function useStopInfo(stopId: string | null | undefined): StopInfo | null {
+export function useStopInfo(
+  stopId: string | null | undefined,
+): StopInfo | null {
   const [info, setInfo] = React.useState<StopInfo | null>(null);
   React.useEffect(() => {
     if (!stopId) {

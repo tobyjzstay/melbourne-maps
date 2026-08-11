@@ -16,7 +16,9 @@ export function shapeFingerprint(coords: Shape[]): string {
 function computeFingerprint(coords: Shape[]): string {
   const n = coords.length;
   if (n === 0) return "";
-  const sorted = coords.slice().sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
+  const sorted = coords
+    .slice()
+    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
   const mid = sorted[Math.floor(n / 2)];
   return [
     sorted[0].shape_pt_lat,
@@ -48,18 +50,29 @@ export const MAIN_SHAPE_IDS = new Set<string>();
  *  because PTV sometimes tags a less-served shape as is_main while a different pattern runs more
  *  trips (e.g. route 59). Memoise on shapeMetaMap; a shape not in the set gets the "a" suffix. */
 export function computeMainShapeIds(
-  shapeMetaMap: Map<string, { route_id: string; direction: number; pattern: number; trips: number; isMain: boolean }>,
+  shapeMetaMap: Map<
+    string,
+    {
+      route_id: string;
+      direction: number;
+      pattern: number;
+      trips: number;
+      isMain: boolean;
+    }
+  >,
 ): Set<string> {
   const best = new Map<string, { trips: number; pattern: number }>(); // (route|dir) → busiest pattern
   for (const m of shapeMetaMap.values()) {
     const key = `${m.route_id}|${m.direction}`;
     const cur = best.get(key);
-    if (!cur || m.trips > cur.trips) best.set(key, { trips: m.trips, pattern: m.pattern });
+    if (!cur || m.trips > cur.trips)
+      best.set(key, { trips: m.trips, pattern: m.pattern });
   }
   const main = new Set<string>();
   for (const [sid, m] of shapeMetaMap) {
     const b = best.get(`${m.route_id}|${m.direction}`);
-    if (m.isMain || (b && m.pattern === b.pattern) || MAIN_SHAPE_IDS.has(sid)) main.add(sid);
+    if (m.isMain || (b && m.pattern === b.pattern) || MAIN_SHAPE_IDS.has(sid))
+      main.add(sid);
   }
   return main;
 }
@@ -67,7 +80,11 @@ export function computeMainShapeIds(
 /** Suffix appended to a route number for a variant. The main route (`isMain`) gets no suffix; a
  *  depot variant keeps "d"; anything else is an alternative and gets "a". Only trams are suffixed;
  *  other modes return "". */
-export function variantSuffix(kind: VariantKind | undefined, routeType: number, isMain: boolean): string {
+export function variantSuffix(
+  kind: VariantKind | undefined,
+  routeType: number,
+  isMain: boolean,
+): string {
   if (routeType !== RouteType.Tram) return "";
   if (isMain) return "";
   return kind === "depot" ? "d" : "a";

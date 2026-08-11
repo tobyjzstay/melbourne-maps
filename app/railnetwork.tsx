@@ -13,9 +13,17 @@ const LAYER_SERVICE = "rail-network-service-line";
 // Filters splitting the source into main running lines vs service tracks (sidings,
 // yards), each ANDed with the selected category so only that category is drawn.
 const mainFilter = (cat: RailCategory) =>
-  ["all", railFilter(cat), ["==", ["get", "service"], null]] as unknown as maplibregl.FilterSpecification;
+  [
+    "all",
+    railFilter(cat),
+    ["==", ["get", "service"], null],
+  ] as unknown as maplibregl.FilterSpecification;
 const serviceFilter = (cat: RailCategory) =>
-  ["all", railFilter(cat), ["!=", ["get", "service"], null]] as unknown as maplibregl.FilterSpecification;
+  [
+    "all",
+    railFilter(cat),
+    ["!=", ["get", "service"], null],
+  ] as unknown as maplibregl.FilterSpecification;
 
 export function RailNetwork() {
   const { map, railNetwork } = React.useContext(MapContext);

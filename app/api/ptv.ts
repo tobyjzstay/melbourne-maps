@@ -24,14 +24,22 @@ export const PTV_TRAM_ROUTE_TYPE = 1;
  */
 export function gtfsToPtvRouteType(gtfsRouteType: number): number {
   switch (gtfsRouteType) {
-    case 0:   return 1; // Tram
-    case 400: return 0; // Metro Train (UrbanRail)
-    case 2:   return 3; // Rail → V/Line
-    case 102: return 3; // LongDistanceRail → V/Line
-    case 204: return 3; // RegionalCoach → V/Line
-    case 3:   return 2; // Bus
-    case 701: return 2; // RegionalBus
-    default:  return 2;
+    case 0:
+      return 1; // Tram
+    case 400:
+      return 0; // Metro Train (UrbanRail)
+    case 2:
+      return 3; // Rail → V/Line
+    case 102:
+      return 3; // LongDistanceRail → V/Line
+    case 204:
+      return 3; // RegionalCoach → V/Line
+    case 3:
+      return 2; // Bus
+    case 701:
+      return 2; // RegionalBus
+    default:
+      return 2;
   }
 }
 
@@ -46,14 +54,19 @@ export function ptvConfigured(): boolean {
 function signPtvUrl(pathWithQuery: string): string {
   const sep = pathWithQuery.includes("?") ? "&" : "?";
   const request = `${pathWithQuery}${sep}devid=${DEV_ID}`;
-  const signature = createHmac("sha1", KEY!).update(request).digest("hex").toUpperCase();
+  const signature = createHmac("sha1", KEY!)
+    .update(request)
+    .digest("hex")
+    .toUpperCase();
   return `${BASE}${request}&signature=${signature}`;
 }
 
 /** GET a Timetable API endpoint and parse JSON. Throws on transport/HTTP error. */
 export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
   if (!ptvConfigured()) {
-    throw new Error("PTV Timetable API not configured (set PTV_DEV_ID and PTV_API_KEY).");
+    throw new Error(
+      "PTV Timetable API not configured (set PTV_DEV_ID and PTV_API_KEY).",
+    );
   }
   const res = await fetch(signPtvUrl(pathWithQuery), { cache: "no-store" });
   // Log the unsigned path only — never the signature or key.

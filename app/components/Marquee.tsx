@@ -11,11 +11,26 @@ export function Marquee({
   className?: string;
   auto?: boolean;
 }) {
-  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([children]);
+  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([
+    children,
+  ]);
 
   return (
-    <span ref={ref} className={cn("relative truncate", !auto && "group-hover:text-clip", className)}>
-      <span key={animationKey} className={cn("marquee", overflowing && (auto ? "animate-auto" : "animate"))}>
+    <span
+      ref={ref}
+      className={cn(
+        "relative truncate",
+        !auto && "group-hover:text-clip",
+        className,
+      )}
+    >
+      <span
+        key={animationKey}
+        className={cn(
+          "marquee",
+          overflowing && (auto ? "animate-auto" : "animate"),
+        )}
+      >
         {children}
       </span>
     </span>

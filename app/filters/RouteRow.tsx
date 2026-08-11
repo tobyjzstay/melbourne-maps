@@ -45,19 +45,33 @@ export function RouteRow({
 
   const suffixOf = (variant: Variant) =>
     variantSuffix(
-      variant.trip.shape_id ? variantKinds.get(variant.trip.shape_id) : undefined,
+      variant.trip.shape_id
+        ? variantKinds.get(variant.trip.shape_id)
+        : undefined,
       route.route_type,
       variant.shapeIds.some((id) => mainShapeIds.has(id)),
     );
 
-  const iconText = (variant: Variant) => (getRouteCode(route) ?? "") + suffixOf(variant);
+  const iconText = (variant: Variant) =>
+    (getRouteCode(route) ?? "") + suffixOf(variant);
 
   const compareVariants = makeVariantComparator();
-  const byIcon = (a: Variant, b: Variant) => compareIconText(iconText(a), iconText(b)) || compareVariants(a, b);
+  const byIcon = (a: Variant, b: Variant) =>
+    compareIconText(iconText(a), iconText(b)) || compareVariants(a, b);
 
   const sections = [
-    { label: "Outbound", variants: variants.filter((v) => v.direction === Direction.Outbound).sort(byIcon) },
-    { label: "Inbound", variants: variants.filter((v) => v.direction === Direction.Inbound).sort(byIcon) },
+    {
+      label: "Outbound",
+      variants: variants
+        .filter((v) => v.direction === Direction.Outbound)
+        .sort(byIcon),
+    },
+    {
+      label: "Inbound",
+      variants: variants
+        .filter((v) => v.direction === Direction.Inbound)
+        .sort(byIcon),
+    },
   ].filter(({ variants }) => variants.length > 0);
 
   return (
@@ -86,8 +100,12 @@ export function RouteRow({
           <Marquee className="w-0 flex-1 font-semibold text-xs">{name}</Marquee>
           {variants.length > 0 && (
             <div className="flex items-center gap-1">
-              <ChevronRight className={`size-4 shrink-0 transition ${expanded ? "rotate-90" : ""}`} />
-              <StatusDot status={routeStatus(variants, liveShapeIds, todayBit)} />
+              <ChevronRight
+                className={`size-4 shrink-0 transition ${expanded ? "rotate-90" : ""}`}
+              />
+              <StatusDot
+                status={routeStatus(variants, liveShapeIds, todayBit)}
+              />
             </div>
           )}
         </button>

@@ -10,6 +10,13 @@ export async function GET() {
     return Response.json(await getMarData());
   } catch {
     // Overpass unavailable — empty payload; the MAR mode just stays empty.
-    return Response.json({ routes: [], g: [], s: {}, m: {}, stops: [], stopsByRoute: {} });
+    return Response.json({
+      routes: [],
+      g: [],
+      s: {},
+      m: {},
+      stops: [],
+      stopsByRoute: {},
+    });
   }
 }

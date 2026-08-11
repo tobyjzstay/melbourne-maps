@@ -101,7 +101,8 @@ export const FIT_PADDING = {
 // tint of Network Grey — the tinted greys computed below.
 function tint(hex: string, fraction: number): string {
   const n = parseInt(hex.slice(1), 16);
-  const channel = (shift: number) => Math.round(255 + (((n >> shift) & 0xff) - 255) * fraction);
+  const channel = (shift: number) =>
+    Math.round(255 + (((n >> shift) & 0xff) - 255) * fraction);
   const to2 = (v: number) => v.toString(16).padStart(2, "0");
   return `#${to2(channel(16))}${to2(channel(8))}${to2(channel(0))}`;
 }

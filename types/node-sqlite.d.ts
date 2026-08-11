@@ -7,7 +7,10 @@ declare module "node:sqlite" {
   type SQLRow = Record<string, unknown>;
 
   export class StatementSync {
-    run(...params: SQLParam[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+    run(...params: SQLParam[]): {
+      changes: number | bigint;
+      lastInsertRowid: number | bigint;
+    };
     get(...params: SQLParam[]): SQLRow | undefined;
     all(...params: SQLParam[]): SQLRow[];
     iterate(...params: SQLParam[]): IterableIterator<SQLRow>;

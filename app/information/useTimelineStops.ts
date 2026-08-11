@@ -63,30 +63,35 @@ export function useTimelineStops({
   }, []);
 
   // PTV stops sorted by departure sequence, used for the estimated-time overlay.
-  const ptvSorted = React.useMemo(() => [...(pattern?.stops ?? [])].sort((a, b) => a.sequence - b.sequence), [pattern]);
+  const ptvSorted = React.useMemo(
+    () => [...(pattern?.stops ?? [])].sort((a, b) => a.sequence - b.sequence),
+    [pattern],
+  );
 
   const timelineStops: TimelineStop[] = React.useMemo(() => {
-    const gtfsSorted = [...(gtfsData ?? [])].sort((a, b) => a.stop_sequence - b.stop_sequence);
+    const gtfsSorted = [...(gtfsData ?? [])].sort(
+      (a, b) => a.stop_sequence - b.stop_sequence,
+    );
     let rows: TimelineStop[];
     if (gtfsSorted.length === 0) {
       // GTFS not loaded yet — show PTV-only stops so something appears immediately.
-      rows = ptvSorted.map(
-        (ps, i): TimelineStop => ({
-          key: `ptv-${i}`,
-          name: ps.stopName,
-          scheduled: ps.scheduled,
-          estimated: ps.estimated,
-          estimatedTt: null,
-          estimatedPtv: ps.estimated,
-          utcAnchor: ps.scheduled,
-          position: null,
-          wheelchairBoarding: null, // PTV-only stops carry no GTFS accessibility
-        }),
-      );
+      rows = ptvSorted.map((ps, i): TimelineStop => ({
+        key: `ptv-${i}`,
+        name: ps.stopName,
+        scheduled: ps.scheduled,
+        estimated: ps.estimated,
+        estimatedTt: null,
+        estimatedPtv: ps.estimated,
+        utcAnchor: ps.scheduled,
+        position: null,
+        wheelchairBoarding: null, // PTV-only stops carry no GTFS accessibility
+      }));
     } else {
       // Applicable delay for a stop = the last TripUpdate at or before its sequence
       // (GTFS-RT propagates a delay forward until the next update). Sorted once here.
-      const sortedDelays = [...tripStopDelays].sort((a, b) => a.stopSequence - b.stopSequence);
+      const sortedDelays = [...tripStopDelays].sort(
+        (a, b) => a.stopSequence - b.stopSequence,
+      );
       const delayForSeq = (seq: number): number | null => {
         let applicable: (typeof sortedDelays)[number] | null = null;
         for (const u of sortedDelays) {
@@ -104,7 +109,10 @@ export function useTimelineStops({
         // time + service date) so it matches `estimated`'s format. Only meaningful for live runs
         // (serviceDate present) — a static trip's schedule would be misleading without a date.
         const scheduledUtc =
-          ptv?.scheduled ?? (serviceDate && gtfsTime ? gtfsLocalToUtcIso(serviceDate, gtfsTime) : null);
+          ptv?.scheduled ??
+          (serviceDate && gtfsTime
+            ? gtfsLocalToUtcIso(serviceDate, gtfsTime)
+            : null);
         // Two live sources, shown side by side: TramTracker (trams' default, keyed by
         // stop_id) and PTV (run pattern, else GTFS-R TripUpdates delay on the schedule).
         const delay = delayForSeq(st.stop_sequence);
@@ -112,7 +120,9 @@ export function useTimelineStops({
         const estimatedPtv =
           ptv?.estimated ??
           (scheduledUtc && delay != null
-            ? new Date(new Date(scheduledUtc).getTime() + delay * 1000).toISOString()
+            ? new Date(
+                new Date(scheduledUtc).getTime() + delay * 1000,
+              ).toISOString()
             : null);
         // Primary (progress tracking): TramTracker preferred, else PTV.
         const estimated = estimatedTt ?? estimatedPtv;
@@ -140,11 +150,27 @@ export function useTimelineStops({
     // schedule — but only when we actually have scheduled times (an estimate-only tram has nothing to
     // fall back to, so it keeps its predictions).
     const firstT = rows[0]?.estimated ?? rows[0]?.scheduled ?? null;
-    const departed = firstT != null && Math.floor(new Date(firstT).getTime() / 60000) <= Math.floor(now / 60000);
+    const departed =
+      firstT != null &&
+      Math.floor(new Date(firstT).getTime() / 60000) <= Math.floor(now / 60000);
     const hasScheduled = rows.some((r) => r.scheduled != null);
     if (departed || !hasScheduled) return rows;
-    return rows.map((r) => ({ ...r, estimated: null, estimatedTt: null, estimatedPtv: null, utcAnchor: r.scheduled }));
-  }, [gtfsData, ptvSorted, stopMap, serviceDate, tripStopDelays, tramTrackerByStop, now]);
+    return rows.map((r) => ({
+      ...r,
+      estimated: null,
+      estimatedTt: null,
+      estimatedPtv: null,
+      utcAnchor: r.scheduled,
+    }));
+  }, [
+    gtfsData,
+    ptvSorted,
+    stopMap,
+    serviceDate,
+    tripStopDelays,
+    tramTrackerByStop,
+    now,
+  ]);
 
   // hasTimes drives progress tracking (passed/current stop highlight): true whenever any stop
   // has a UTC anchor — either from PTV or derived from GTFS scheduled times + service date.

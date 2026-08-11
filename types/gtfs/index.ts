@@ -10,4 +10,3 @@ export * from "./stop";
 export * from "./stop-time";
 export * from "./transfer";
 export * from "./trip";
-

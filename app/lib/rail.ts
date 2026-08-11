@@ -11,14 +11,17 @@ export const RAIL_CATEGORIES: { value: RailCategory; label: string }[] = [
 ];
 
 // Normalise an OSM `gauge` tag (mm, may be a `;`-joined dual value) to a bucket.
-export function gaugeBucket(gauge: string | undefined): "broad" | "standard" | "dual" | "narrow" | "other" {
+export function gaugeBucket(
+  gauge: string | undefined,
+): "broad" | "standard" | "dual" | "narrow" | "other" {
   if (!gauge) return "other";
   const has1600 = gauge.includes("1600");
   const has1435 = gauge.includes("1435");
   if (has1600 && has1435) return "dual";
   if (has1600) return "broad";
   if (has1435) return "standard";
-  if (gauge.includes("1067") || gauge.includes("1000") || gauge.includes("762")) return "narrow";
+  if (gauge.includes("1067") || gauge.includes("1000") || gauge.includes("762"))
+    return "narrow";
   return "other";
 }
 
@@ -32,9 +35,19 @@ export function railFilter(cat: RailCategory): unknown[] {
   const existing = ["==", ["get", "status"], "existing"];
   switch (cat) {
     case "standard":
-      return ["all", existing, ["match", ["get", "gauge"], ["standard", "dual"], true, false], notTourist];
+      return [
+        "all",
+        existing,
+        ["match", ["get", "gauge"], ["standard", "dual"], true, false],
+        notTourist,
+      ];
     case "broad":
-      return ["all", existing, ["match", ["get", "gauge"], ["broad", "dual"], true, false], notTourist];
+      return [
+        "all",
+        existing,
+        ["match", ["get", "gauge"], ["broad", "dual"], true, false],
+        notTourist,
+      ];
     case "all":
     default:
       return ["all", existing, notTourist];

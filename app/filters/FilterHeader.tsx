@@ -76,7 +76,11 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
         )}
       </div>
       <div className="flex gap-1">
-        <IconButton onClick={() => setShowVehicles((v) => !v)} active={showVehicles} label="Vehicles">
+        <IconButton
+          onClick={() => setShowVehicles((v) => !v)}
+          active={showVehicles}
+          label="Vehicles"
+        >
           <Car className="size-4" />
         </IconButton>
         <IconButton
@@ -129,7 +133,11 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           onClick={() => setShowArrows((v) => !v)}
           disabled={!arrowsVisible}
           active={showArrows}
-          label={arrowsVisible ? "Direction arrows" : "Direction arrows (zoom in to show)"}
+          label={
+            arrowsVisible
+              ? "Direction arrows"
+              : "Direction arrows (zoom in to show)"
+          }
         >
           <Milestone className="size-4" />
         </IconButton>
@@ -141,16 +149,24 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
         >
           <GitCommitHorizontal className="size-4" />
         </IconButton>
-        <IconButton onClick={() => setNightMode((v) => !v)} active={nightMode} label="Night Network">
+        <IconButton
+          onClick={() => setNightMode((v) => !v)}
+          active={nightMode}
+          label="Night Network"
+        >
           <Moon className="size-4" />
         </IconButton>
       </div>
       <div className="flex align-center justify-between gap-1">
         <label className="flex items-center gap-1 text-xs">
-          <TrainTrack className={`shrink-0 rounded p-1 transition ${railNetwork ? "" : "opacity-50"}`} />
+          <TrainTrack
+            className={`shrink-0 rounded p-1 transition ${railNetwork ? "" : "opacity-50"}`}
+          />
           <select
             value={railNetwork ?? ""}
-            onChange={(e) => setRailNetwork((e.target.value || null) as RailCategory | null)}
+            onChange={(e) =>
+              setRailNetwork((e.target.value || null) as RailCategory | null)
+            }
             className="rounded bg-white/10 px-1.5 py-1 text-xs outline-none"
           >
             <option value="">Off</option>

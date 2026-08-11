@@ -22,7 +22,10 @@ const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
 // Returns the ID of the lowest existing MapLibre layer at or above `tier`,
 // for use as `beforeId` in map.addLayer(). Returns undefined when no such
 // layer exists yet — new layer is then appended on top of the current stack.
-export function insertMapLayerBefore(map: maplibregl.Map, tier: ZIndexLayer): string | undefined {
+export function insertMapLayerBefore(
+  map: maplibregl.Map,
+  tier: ZIndexLayer,
+): string | undefined {
   for (const [layerTier, id] of LAYER_TIERS) {
     if (layerTier >= tier && map.getLayer(id)) return id;
   }

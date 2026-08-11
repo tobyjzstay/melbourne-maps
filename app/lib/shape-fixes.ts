@@ -1544,7 +1544,10 @@ export const ROGUE_JUMP_METERS = 1000;
 // when it's > `maxJumpMeters` from BOTH the previous (last-kept) and next point AND
 // those two are within `maxJumpMeters` of each other — so a genuinely sparse straight
 // run (where consecutive points are legitimately far apart) is never collapsed.
-export function removeRoguePoints(pts: Point[], maxJumpMeters: number = ROGUE_JUMP_METERS): Point[] {
+export function removeRoguePoints(
+  pts: Point[],
+  maxJumpMeters: number = ROGUE_JUMP_METERS,
+): Point[] {
   if (pts.length < 3) return pts;
   const out: Point[] = [pts[0]];
   for (let i = 1; i < pts.length - 1; i++) {
@@ -1575,7 +1578,10 @@ export function replaceFlaggedSegments(pts: Point[]): Point[] {
     const next: Point[] = [];
     let i = 0;
     while (i < out.length) {
-      if (i + match.length <= out.length && match.every((sp, k) => same(out[i + k], sp))) {
+      if (
+        i + match.length <= out.length &&
+        match.every((sp, k) => same(out[i + k], sp))
+      ) {
         next.push(...replacement);
         i += match.length;
       } else {

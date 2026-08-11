@@ -14,6 +14,8 @@ import { DB_PATH } from "../app/api/gtfs-data";
 const db = new DatabaseSync(DB_PATH); // read-write
 const started = Date.now();
 console.info(`Creating idx_stop_times_stop on ${DB_PATH} …`);
-db.exec("CREATE INDEX IF NOT EXISTS idx_stop_times_stop ON stop_times(stop_id);");
+db.exec(
+  "CREATE INDEX IF NOT EXISTS idx_stop_times_stop ON stop_times(stop_id);",
+);
 db.close();
 console.info(`Done in ${((Date.now() - started) / 1000).toFixed(1)}s.`);

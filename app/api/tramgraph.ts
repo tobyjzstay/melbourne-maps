@@ -28,7 +28,13 @@ async function getGraph(): Promise<Graph> {
   graphPending = (async () => {
     const tracks = await getTramTracks();
     const adj = new Map<number, Edge[]>();
-    const add = (a: number, b: number, len: number, mps: number, way: number) => {
+    const add = (
+      a: number,
+      b: number,
+      len: number,
+      mps: number,
+      way: number,
+    ) => {
       let list = adj.get(a);
       if (!list) adj.set(a, (list = []));
       list.push({ to: b, len, mps, way });
@@ -64,11 +70,16 @@ export async function findRoute(from: Point, to: Point): Promise<RouteResult> {
   const graph = await getGraph();
   const startNodes = nodesNear(graph.tracks, from, SNAP_RADIUS_M);
   const endNodes = nodesNear(graph.tracks, to, SNAP_RADIUS_M);
-  if (!startNodes.length || !endNodes.length) return { found: false, path: [], distance_m: 0, duration_s: 0 };
+  if (!startNodes.length || !endNodes.length)
+    return { found: false, path: [], distance_m: 0, duration_s: 0 };
   return dijkstra(graph, startNodes, new Set(endNodes));
 }
 
-function dijkstra(graph: Graph, startNodes: number[], endSet: Set<number>): RouteResult {
+function dijkstra(
+  graph: Graph,
+  startNodes: number[],
+  endSet: Set<number>,
+): RouteResult {
   const { adj, tracks } = graph;
   const coord = (id: number) => tracks.nodes.get(id)!;
 
@@ -116,11 +127,16 @@ function dijkstra(graph: Graph, startNodes: number[], endSet: Set<number>): Rout
     const vIsSwitch = tracks.nodes.get(v)?.isSwitch ?? false;
     for (const e of adj.get(v) ?? []) {
       if (e.to === u) continue; // straight back down the same segment
-      const deviation = bearingDiff(headingIn, bearing(coord(v).point, coord(e.to).point));
+      const deviation = bearingDiff(
+        headingIn,
+        bearing(coord(v).point, coord(e.to).point),
+      );
       // A track-change (different way) is only physical at a switch, or when the
       // ways are near-collinear (one track split across several OSM ways).
-      if (e.way !== wayIn && !vIsSwitch && deviation > STRAIGHT_THRESHOLD_DEG) continue;
-      const penalty = deviation > REVERSAL_THRESHOLD_DEG ? REVERSAL_PENALTY_M : 0;
+      if (e.way !== wayIn && !vIsSwitch && deviation > STRAIGHT_THRESHOLD_DEG)
+        continue;
+      const penalty =
+        deviation > REVERSAL_THRESHOLD_DEG ? REVERSAL_PENALTY_M : 0;
       const nk = `${v}:${e.to}:${e.way}`;
       const nc = cost + e.len + penalty;
       if (nc < (dist.get(nk) ?? Infinity)) {
@@ -215,8 +231,10 @@ class MinHeap {
         const l = 2 * i + 1;
         const r = l + 1;
         let smallest = i;
-        if (l < items.length && items[l].cost < items[smallest].cost) smallest = l;
-        if (r < items.length && items[r].cost < items[smallest].cost) smallest = r;
+        if (l < items.length && items[l].cost < items[smallest].cost)
+          smallest = l;
+        if (r < items.length && items[r].cost < items[smallest].cost)
+          smallest = r;
         if (smallest === i) break;
         [items[smallest], items[i]] = [items[i], items[smallest]];
         i = smallest;

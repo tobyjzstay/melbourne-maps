@@ -1,4 +1,16 @@
-import { Agency, Calendar, CalendarDate, Level, Pathway, Route, Shape, Stop, StopTime, Transfer, Trip } from "@/types/gtfs";
+import {
+  Agency,
+  Calendar,
+  CalendarDate,
+  Level,
+  Pathway,
+  Route,
+  Shape,
+  Stop,
+  StopTime,
+  Transfer,
+  Trip,
+} from "@/types/gtfs";
 import { Filename } from "./parser";
 import { validateAgency } from "./validators/agency";
 import { validateCalendar } from "./validators/calendar";
@@ -70,12 +82,18 @@ export function assertText<T>(data: T[], key: keyof T, optional = false): void {
       continue;
     }
     if (typeof value !== "string" || value.trim() === "") {
-      console.warn(`Expected non-empty string for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected non-empty string for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertUniqueId<T>(data: T[], key: keyof T, optional = false): void {
+export function assertUniqueId<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   const seen = new Set<unknown>();
   for (const item of data) {
     const value = item[key];
@@ -84,7 +102,9 @@ export function assertUniqueId<T>(data: T[], key: keyof T, optional = false): vo
       continue;
     }
     if (seen.has(value)) {
-      console.warn(`Duplicate value for "${String(key)}": ${JSON.stringify(value)}`);
+      console.warn(
+        `Duplicate value for "${String(key)}": ${JSON.stringify(value)}`,
+      );
     }
     seen.add(value);
   }
@@ -92,8 +112,15 @@ export function assertUniqueId<T>(data: T[], key: keyof T, optional = false): vo
 
 // For numeric enums, Object.values() includes both the string keys (from the
 // reverse mapping) and the numeric values. Filter to numbers only.
-export function assertEnum<T>(data: T[], key: keyof T, enumObj: object, optional = false): void {
-  const valid = new Set<unknown>(Object.values(enumObj).filter((v) => typeof v === "number"));
+export function assertEnum<T>(
+  data: T[],
+  key: keyof T,
+  enumObj: object,
+  optional = false,
+): void {
+  const valid = new Set<unknown>(
+    Object.values(enumObj).filter((v) => typeof v === "number"),
+  );
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -101,12 +128,18 @@ export function assertEnum<T>(data: T[], key: keyof T, enumObj: object, optional
       continue;
     }
     if (!valid.has(value)) {
-      console.warn(`Invalid enum value for "${String(key)}": ${JSON.stringify(value)}`);
+      console.warn(
+        `Invalid enum value for "${String(key)}": ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertFloat<T>(data: T[], key: keyof T, optional = false): void {
+export function assertFloat<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -114,51 +147,87 @@ export function assertFloat<T>(data: T[], key: keyof T, optional = false): void 
       continue;
     }
     if (typeof value !== "number" || isNaN(value as number)) {
-      console.warn(`Expected number for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected number for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertNonNegativeFloat<T>(data: T[], key: keyof T, optional = false): void {
+export function assertNonNegativeFloat<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
       if (!optional) console.warn(`Missing required field "${String(key)}"`);
       continue;
     }
-    if (typeof value !== "number" || isNaN(value as number) || (value as number) < 0) {
-      console.warn(`Expected non-negative number for "${String(key)}", got: ${JSON.stringify(value)}`);
+    if (
+      typeof value !== "number" ||
+      isNaN(value as number) ||
+      (value as number) < 0
+    ) {
+      console.warn(
+        `Expected non-negative number for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertNonNegativeInteger<T>(data: T[], key: keyof T, optional = false): void {
+export function assertNonNegativeInteger<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
       if (!optional) console.warn(`Missing required field "${String(key)}"`);
       continue;
     }
-    if (typeof value !== "number" || !Number.isInteger(value as number) || (value as number) < 0) {
-      console.warn(`Expected non-negative integer for "${String(key)}", got: ${JSON.stringify(value)}`);
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value as number) ||
+      (value as number) < 0
+    ) {
+      console.warn(
+        `Expected non-negative integer for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertPositiveInteger<T>(data: T[], key: keyof T, optional = false): void {
+export function assertPositiveInteger<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
       if (!optional) console.warn(`Missing required field "${String(key)}"`);
       continue;
     }
-    if (typeof value !== "number" || !Number.isInteger(value as number) || (value as number) <= 0) {
-      console.warn(`Expected positive integer for "${String(key)}", got: ${JSON.stringify(value)}`);
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value as number) ||
+      (value as number) <= 0
+    ) {
+      console.warn(
+        `Expected positive integer for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertLatitude<T>(data: T[], key: keyof T, optional = false): void {
+export function assertLatitude<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -167,12 +236,18 @@ export function assertLatitude<T>(data: T[], key: keyof T, optional = false): vo
     }
     const n = value as number;
     if (typeof value !== "number" || isNaN(n) || n < -90 || n > 90) {
-      console.warn(`Expected latitude in [-90, 90] for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected latitude in [-90, 90] for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertLongitude<T>(data: T[], key: keyof T, optional = false): void {
+export function assertLongitude<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -181,7 +256,9 @@ export function assertLongitude<T>(data: T[], key: keyof T, optional = false): v
     }
     const n = value as number;
     if (typeof value !== "number" || isNaN(n) || n < -180 || n > 180) {
-      console.warn(`Expected longitude in [-180, 180] for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected longitude in [-180, 180] for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
@@ -196,25 +273,40 @@ export function assertUrl<T>(data: T[], key: keyof T, optional = false): void {
     try {
       new URL(value as string);
     } catch {
-      console.warn(`Invalid URL for "${String(key)}": ${JSON.stringify(value)}`);
+      console.warn(
+        `Invalid URL for "${String(key)}": ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertTimezone<T>(data: T[], key: keyof T, optional = false): void {
+export function assertTimezone<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
       if (!optional) console.warn(`Missing required field "${String(key)}"`);
       continue;
     }
-    if (typeof value !== "string" || !Intl.supportedValuesOf("timeZone").includes(value as string)) {
-      console.warn(`Invalid IANA timezone for "${String(key)}": ${JSON.stringify(value)}`);
+    if (
+      typeof value !== "string" ||
+      !Intl.supportedValuesOf("timeZone").includes(value as string)
+    ) {
+      console.warn(
+        `Invalid IANA timezone for "${String(key)}": ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
-export function assertLanguageCode<T>(data: T[], key: keyof T, optional = false): void {
+export function assertLanguageCode<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -222,14 +314,20 @@ export function assertLanguageCode<T>(data: T[], key: keyof T, optional = false)
       continue;
     }
     if (!/^[a-z]{2}(-[A-Z]{2})?$/.test(value as string)) {
-      console.warn(`Invalid BCP-47 language code for "${String(key)}": ${JSON.stringify(value)}`);
+      console.warn(
+        `Invalid BCP-47 language code for "${String(key)}": ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
 // GTFS date strings are YYYYMMDD (e.g. "20240101"). Hours > 23 are valid in
 // GTFS for times that roll past midnight, so time format is \d+:MM:SS.
-export function assertDateString<T>(data: T[], key: keyof T, optional = false): void {
+export function assertDateString<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -237,7 +335,9 @@ export function assertDateString<T>(data: T[], key: keyof T, optional = false): 
       continue;
     }
     if (!/^\d{8}$/.test(value as string)) {
-      console.warn(`Expected YYYYMMDD date string for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected YYYYMMDD date string for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
@@ -250,14 +350,20 @@ export function assertTime<T>(data: T[], key: keyof T, optional = false): void {
       continue;
     }
     if (!/^\d+:\d{2}:\d{2}$/.test(value as string)) {
-      console.warn(`Expected HH:MM:SS time for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected HH:MM:SS time for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }
 
 // Color is a 6-digit hex string without a leading "#". An empty string is valid
 // per the GTFS spec (defaults to white for route_color, black for route_text_color).
-export function assertColor<T>(data: T[], key: keyof T, optional = false): void {
+export function assertColor<T>(
+  data: T[],
+  key: keyof T,
+  optional = false,
+): void {
   for (const item of data) {
     const value = item[key];
     if (value == null) {
@@ -265,7 +371,9 @@ export function assertColor<T>(data: T[], key: keyof T, optional = false): void 
       continue;
     }
     if (value !== "" && !/^[0-9A-Fa-f]{6}$/.test(value as string)) {
-      console.warn(`Expected 6-digit hex color for "${String(key)}", got: ${JSON.stringify(value)}`);
+      console.warn(
+        `Expected 6-digit hex color for "${String(key)}", got: ${JSON.stringify(value)}`,
+      );
     }
   }
 }

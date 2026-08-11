@@ -10,13 +10,19 @@ export type RailCluster = { id: string; name: string; stops: Stop[] };
 
 // Trim a platform stop name to the station name as a fallback when the parent station record isn't
 // in stopMap (e.g. "Southern Cross Station/Platform 1" → "Southern Cross Station").
-const stationNameFrom = (name: string | undefined) => (name ?? "").split("/")[0].replace(/\s+Platform.*$/i, "").trim();
+const stationNameFrom = (name: string | undefined) =>
+  (name ?? "")
+    .split("/")[0]
+    .replace(/\s+Platform.*$/i, "")
+    .trim();
 
 // Group boardable rail/regional platforms by parent_station, keeping multi-platform stations. Shared
 // by the cluster hull (app/clusters.tsx) and the stop layer (app/stops.tsx, to label cluster
 // platforms as "Platform X" instead of repeating the station name). Rail-replacement bus stops are
 // excluded so they never widen a hull or count as platforms.
-export function buildRailClusters(stopMap: Map<string, Stop> | null | undefined): RailCluster[] {
+export function buildRailClusters(
+  stopMap: Map<string, Stop> | null | undefined,
+): RailCluster[] {
   if (!stopMap) return [];
   const groups = new Map<string, Stop[]>();
   stopMap.forEach((s) => {
@@ -31,7 +37,8 @@ export function buildRailClusters(stopMap: Map<string, Stop> | null | undefined)
   const out: RailCluster[] = [];
   for (const [id, stops] of groups) {
     if (stops.length < 2) continue;
-    const name = stopMap.get(id)?.stop_name || stationNameFrom(stops[0].stop_name);
+    const name =
+      stopMap.get(id)?.stop_name || stationNameFrom(stops[0].stop_name);
     out.push({ id, name, stops });
   }
   return out;

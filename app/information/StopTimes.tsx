@@ -18,17 +18,30 @@ export function StopTimes({
 }) {
   const estimated = estimatedTt ?? estimatedPtv ?? null;
   if (!scheduled && !estimated) return null;
-  const isDelayed = estimated != null && scheduled != null && hhmm(estimated) !== hhmm(scheduled);
+  const isDelayed =
+    estimated != null &&
+    scheduled != null &&
+    hhmm(estimated) !== hhmm(scheduled);
   return (
     <span className="flex shrink-0 items-center gap-1 text-right text-xs leading-none tabular-nums">
-      {isDelayed && scheduled != null && <span className="text-inactive line-through">{hhmm(scheduled)}</span>}
+      {isDelayed && scheduled != null && (
+        <span className="text-inactive line-through">{hhmm(scheduled)}</span>
+      )}
       {estimatedTt != null ? (
         <>
           <TramFront className="size-4 shrink-0 text-live" />
           <span className="text-live">{hhmm(estimated ?? scheduled!)}</span>
         </>
       ) : (
-        <span className={passed ? "text-inactive" : estimated ? "text-live" : "text-scheduled"}>
+        <span
+          className={
+            passed
+              ? "text-inactive"
+              : estimated
+                ? "text-live"
+                : "text-scheduled"
+          }
+        >
           {hhmm(estimated ?? scheduled!)}
         </span>
       )}

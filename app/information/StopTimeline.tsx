@@ -66,9 +66,24 @@ function StopRow({
           stop's line colour, so the line runs continuously and stays centred at any row height. Middle
           stops get a perpendicular tick toward the label; the first/last (termini) get a flat cap
           across the line's end. `text-xs` sets the font so `ex` (= x) resolves to the label x-height. */}
-      <div className="relative flex flex-none flex-col items-center text-xs" style={{ width: `calc(${X} * 7 / 3)` }}>
-        <span className="flex-1" style={{ width: X, backgroundColor: first ? "transparent" : lineColor }} />
-        <span className="flex-1" style={{ width: X, backgroundColor: last ? "transparent" : lineColor }} />
+      <div
+        className="relative flex flex-none flex-col items-center text-xs"
+        style={{ width: `calc(${X} * 7 / 3)` }}
+      >
+        <span
+          className="flex-1"
+          style={{
+            width: X,
+            backgroundColor: first ? "transparent" : lineColor,
+          }}
+        />
+        <span
+          className="flex-1"
+          style={{
+            width: X,
+            backgroundColor: last ? "transparent" : lineColor,
+          }}
+        />
         {first || last ? (
           // Terminus cap: a flat line perpendicular to the route, capping its end. It fills the marker
           // column (left:0/right:0) so it's exactly symmetric about the centred line — 2/3·x past each
@@ -100,7 +115,9 @@ function StopRow({
           />
         )}
       </div>
-      <div className={`flex min-w-0 flex-1 items-center gap-2 ${passed ? "text-inactive" : "text-scheduled"}`}>
+      <div
+        className={`flex min-w-0 flex-1 items-center gap-2 ${passed ? "text-inactive" : "text-scheduled"}`}
+      >
         <span
           className="flex min-w-0 px-1 py-0.25 -mx-1 -my-0.25"
           style={{
@@ -114,7 +131,9 @@ function StopRow({
         </span>
         {/* Icon + times pinned right (ml-auto), never shrinking — the pill yields space instead. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {stop.wheelchairBoarding === WheelchairBoarding.Accessible && <AccessibleIcon />}
+          {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
+            <AccessibleIcon />
+          )}
           <StopTimes
             scheduled={stop.scheduled}
             estimatedTt={stop.estimatedTt}
@@ -168,7 +187,10 @@ export const StopTimeline = React.memo(function StopTimeline({
   // estimate IS the next stop — a direct, live progress marker. When present it wins outright: it's
   // authoritative about where the tram actually is, unlike the time heuristic which misfires on an
   // early/late-running tram. -1 when no stop has a TramTracker estimate.
-  const firstTt = React.useMemo(() => (hasTimes ? stops.findIndex((s) => s.estimatedTt != null) : -1), [stops, hasTimes]);
+  const firstTt = React.useMemo(
+    () => (hasTimes ? stops.findIndex((s) => s.estimatedTt != null) : -1),
+    [stops, hasTimes],
+  );
   const firstColor = React.useMemo(() => {
     if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
     if (firstTt >= 0) return firstTt; // TramTracker: current stop = first stop it still predicts
@@ -190,8 +212,11 @@ export const StopTimeline = React.memo(function StopTimeline({
   // schedule-only future trip that isn't actually en route yet).
   const originTime = stops[0]?.estimated ?? stops[0]?.utcAnchor;
   const originPending =
-    firstTt < 0 && firstColor === 0 && (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
-  const currentIndex = hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
+    firstTt < 0 &&
+    firstColor === 0 &&
+    (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
+  const currentIndex =
+    hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
 
   // Scroll the current stop into view synchronously on the first render after
   // data lands for this focusKey, before the browser paints (no visible jump).
@@ -211,7 +236,11 @@ export const StopTimeline = React.memo(function StopTimeline({
     const list = listRef.current;
     const el = currentRef.current;
     if (!list || !el) return;
-    if (focusKey === lastScrolledKey.current && list === lastScrolledList.current) return;
+    if (
+      focusKey === lastScrolledKey.current &&
+      list === lastScrolledList.current
+    )
+      return;
     lastScrolledKey.current = focusKey;
     lastScrolledList.current = list;
     el.scrollIntoView({ block: "center" });
@@ -225,7 +254,10 @@ export const StopTimeline = React.memo(function StopTimeline({
           <Loader2 className="animate-spin" />
         </div>
       ) : (
-        <ol ref={listRef} className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+        <ol
+          ref={listRef}
+          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+        >
           {stops.map((s, i) => (
             <StopRow
               key={s.key}

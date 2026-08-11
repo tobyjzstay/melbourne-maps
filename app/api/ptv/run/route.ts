@@ -12,7 +12,10 @@ import { resolveRunPattern } from "../../runpattern";
 const CACHE_MS = 20_000;
 
 const json = (body: string, status = 200) =>
-  new Response(body, { status, headers: { "Content-Type": "application/json" } });
+  new Response(body, {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
@@ -24,7 +27,10 @@ export async function GET(request: Request) {
   const startTime = url.searchParams.get("start_time");
 
   if (!tripId || !date) {
-    return json(JSON.stringify({ error: "trip_id and date are required" }), 400);
+    return json(
+      JSON.stringify({ error: "trip_id and date are required" }),
+      400,
+    );
   }
   if (!ptvConfigured()) {
     return json(JSON.stringify({ pattern: null }));
@@ -36,7 +42,8 @@ export async function GET(request: Request) {
 
   try {
     const ctx =
-      (await getGtfsTripContext(tripId)) ?? (routeId && startTime ? getRouteRunContext(routeId, startTime) : null);
+      (await getGtfsTripContext(tripId)) ??
+      (routeId && startTime ? getRouteRunContext(routeId, startTime) : null);
     if (!ctx) return json(JSON.stringify({ pattern: null }));
 
     const pattern: RunPattern | null = await resolveRunPattern({
@@ -50,7 +57,12 @@ export async function GET(request: Request) {
     cache.put(cacheKey, body, CACHE_MS);
     return json(body);
   } catch (error) {
-    console.error(getTimestamp(), "Failed to resolve PTV run pattern for trip", tripId, error);
+    console.error(
+      getTimestamp(),
+      "Failed to resolve PTV run pattern for trip",
+      tripId,
+      error,
+    );
     return json(JSON.stringify({ pattern: null }));
   }
 }

@@ -1,4 +1,7 @@
-export function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | null {
+export function gtfsLocalToUtcIso(
+  dateStr: string,
+  timeStr: string,
+): string | null {
   const parts = timeStr.split(":");
   if (parts.length < 2) return null;
   const hh = parseInt(parts[0], 10);
@@ -23,7 +26,16 @@ export function gtfsLocalToUtcIso(dateStr: string, timeStr: string): string | nu
     minute: "2-digit",
     second: "2-digit",
   });
-  const p = Object.fromEntries(dtf.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
+  const p = Object.fromEntries(
+    dtf.formatToParts(new Date(guess)).map((x) => [x.type, x.value]),
+  );
+  const asUtc = Date.UTC(
+    +p.year,
+    +p.month - 1,
+    +p.day,
+    p.hour === "24" ? 0 : +p.hour,
+    +p.minute,
+    +p.second,
+  );
   return new Date(guess - (asUtc - guess)).toISOString();
 }

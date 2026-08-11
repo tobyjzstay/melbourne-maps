@@ -65,7 +65,11 @@ const LABEL_JUSTIFY_EXPR = [
 ] as unknown as maplibregl.ExpressionSpecification;
 
 type Filter = Parameters<maplibregl.Map["setFilter"]>[1];
-const HIDDEN: maplibregl.FilterSpecification = ["in", ["get", "stop_id"], ["literal", []]];
+const HIDDEN: maplibregl.FilterSpecification = [
+  "in",
+  ["get", "stop_id"],
+  ["literal", []],
+];
 
 // MapLibre match expression: stop circle border colour by transport mode.
 // Pairs are [feed (= route_type string), color] from MODES, with a grey fallback.
@@ -91,7 +95,9 @@ const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 
 // Feed → single mode colour, for the "service network" view (mirrors MODE_COLORS in maps.tsx). Used
 // to recolour direction ticks to the mode colour when their mode is toggled to the network view.
-const MODE_NETWORK_COLOR = new Map<string, string>(MODES.map((m) => [m.feed, m.color]));
+const MODE_NETWORK_COLOR = new Map<string, string>(
+  MODES.map((m) => [m.feed, m.color]),
+);
 
 // ─── Stop direction ticks (experimental) ────────────────────────────────────────
 // A small tick drawn on every route polyline at the point nearest each of its stops, pointing from
@@ -132,7 +138,10 @@ type GeoJSONData = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
 // Filled-rectangle SDF (MapLibre alpha convention: edge → 0.5, inside → >0.5) so icon-color can tint
 // each bar to the route colour. Solid over the whole image (`width` × `len`). Box signed-distance:
 // outside = distance to the nearest edge, negative inside.
-function makeBarImage(len: number, width: number = TICK_W): { width: number; height: number; data: Uint8Array } {
+function makeBarImage(
+  len: number,
+  width: number = TICK_W,
+): { width: number; height: number; data: Uint8Array } {
   const w = Math.max(1, Math.round(width * TICK_SS));
   const h = Math.max(1, Math.round(len * TICK_SS));
   const radius = TICK_SS / 2;
@@ -143,8 +152,13 @@ function makeBarImage(len: number, width: number = TICK_W): { width: number; hei
     for (let x = 0; x < w; x++) {
       const qx = Math.abs(x + 0.5 - halfW) - halfW;
       const qy = Math.abs(y + 0.5 - halfH) - halfH;
-      const signed = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0);
-      const a = Math.max(0, Math.min(255, Math.round(255 * (0.5 - signed / (2 * radius)))));
+      const signed =
+        Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) +
+        Math.min(Math.max(qx, qy), 0);
+      const a = Math.max(
+        0,
+        Math.min(255, Math.round(255 * (0.5 - signed / (2 * radius)))),
+      );
       const i = (y * w + x) * 4;
       data[i] = data[i + 1] = data[i + 2] = 255;
       data[i + 3] = a;
@@ -156,10 +170,15 @@ function makeBarImage(len: number, width: number = TICK_W): { width: number; hei
 // Build the stops GeoJSON: one feature per (stop, mode), stacked at the same coordinate so each mode
 // can be filtered independently. `dirs` (stop_id → "N"/"E"/"S"/"W", from /api/route-ticks) sets each
 // label's placement side; absent → "S" (below), the old fixed placement, until the ticks payload loads.
-function buildStopFeatures(stopMap: Map<string, Stop>, dirs?: Record<string, string> | null): object[] {
+function buildStopFeatures(
+  stopMap: Map<string, Stop>,
+  dirs?: Record<string, string> | null,
+): object[] {
   // Stops that belong to a multi-platform rail cluster — labelled "Platform X" and given the
   // station's name via the cluster hull, instead of repeating the station name per platform.
-  const clusterStopIds = new Set(buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)));
+  const clusterStopIds = new Set(
+    buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)),
+  );
   const features: object[] = [];
   stopMap.forEach((stop, id) => {
     if (stop.stop_lat == null || stop.stop_lon == null) return;
@@ -196,10 +215,16 @@ function buildStopFeatures(stopMap: Map<string, Stop>, dirs?: Record<string, str
           // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
           // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
           // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
-          platform: !rr && RAIL_MODES.has(mode) && stop.platform_code ? `Platform ${stop.platform_code}` : "",
+          platform:
+            !rr && RAIL_MODES.has(mode) && stop.platform_code
+              ? `Platform ${stop.platform_code}`
+              : "",
           sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
         },
-        geometry: { type: "Point", coordinates: [stop.stop_lon, stop.stop_lat] },
+        geometry: {
+          type: "Point",
+          coordinates: [stop.stop_lon, stop.stop_lat],
+        },
       });
     }
   });
@@ -235,7 +260,8 @@ export function Stops() {
         // picking a sparse short-working as the route's representative.
         const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
         const cur = best.get(meta.route_id);
-        if (!cur || score > cur.score) best.set(meta.route_id, { trip: meta.trip_id, score });
+        if (!cur || score > cur.score)
+          best.set(meta.route_id, { trip: meta.trip_id, score });
       }
     const m = new Map<string, string>();
     for (const [rid, v] of best) m.set(rid, v.trip);
@@ -245,43 +271,64 @@ export function Stops() {
   // When a vehicle is selected without an explicit trip, resolve the shape/route
   // via tripShapeMap → shapeMetaMap so stops highlight correctly.
   const vehicleTripId = !trip ? vehicle?.trip?.tripId : undefined;
-  const vehicleShapeId = vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined;
-  const vehicleMeta = vehicleShapeId ? shapeMetaMap?.get(vehicleShapeId) : undefined;
+  const vehicleShapeId = vehicleTripId
+    ? tripShapeMap?.get(vehicleTripId)
+    : undefined;
+  const vehicleMeta = vehicleShapeId
+    ? shapeMetaMap?.get(vehicleShapeId)
+    : undefined;
 
   // V/Line (regional) live trip_ids reference a service period absent from the static
   // feed, so they never resolve to a static trip/shape. The feed still carries a real
   // route_id for rail, so fall back to it and to that route's representative trip.
   const feedRouteId = vehicle?.trip?.routeId ?? undefined;
-  const knownFeedRoute = feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined;
+  const knownFeedRoute =
+    feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined;
 
-  const resolvedRouteId = trip?.route_id ?? vehicleMeta?.route_id ?? knownFeedRoute;
+  const resolvedRouteId =
+    trip?.route_id ?? vehicleMeta?.route_id ?? knownFeedRoute;
   const resolvedTripId =
-    trip?.trip_id ?? vehicleMeta?.trip_id ?? (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
+    trip?.trip_id ??
+    vehicleMeta?.trip_id ??
+    (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
   // The selected variant's shape — an explicit trip's shape, the vehicle's shape, else the resolved
   // trip's. Direction ticks filter to this exact shape so a selected variant shows its own ticks
   // (including its terminus at its end), not the whole route's.
-  const resolvedShapeId = trip?.shape_id ?? vehicleShapeId ?? (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
+  const resolvedShapeId =
+    trip?.shape_id ??
+    vehicleShapeId ??
+    (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
 
   // Future lines (SRL, MAR) have no GTFS stop_times; their served stations come
   // from the curated per-phase list instead of a stop-times fetch.
-  const futureStopIds = resolvedRouteId ? futureStopsByRoute?.get(resolvedRouteId) : undefined;
+  const futureStopIds = resolvedRouteId
+    ? futureStopsByRoute?.get(resolvedRouteId)
+    : undefined;
 
-  const token = resolvedTripId ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}` : null;
+  const token = resolvedTripId
+    ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}`
+    : null;
 
   const routeColor = React.useMemo(() => {
-    const route = resolvedRouteId && routeMap ? routeMap.get(resolvedRouteId) : undefined;
+    const route =
+      resolvedRouteId && routeMap ? routeMap.get(resolvedRouteId) : undefined;
     return route ? getRouteColors(route).polylineColor : null;
   }, [resolvedRouteId, routeMap]);
 
   // Resolve stop IDs for the selected route/vehicle by fetching the trip's stop
   // times on demand (GTFS stop_times, ordered by sequence) — no upfront map.
-  const [stored, setStored] = React.useState<{ token: string; ids: Set<string> } | null>(null);
+  const [stored, setStored] = React.useState<{
+    token: string;
+    ids: Set<string>;
+  } | null>(null);
   React.useEffect(() => {
     if (!token || !resolvedTripId || futureStopIds) return; // SRL uses its curated list, no fetch
     let cancelled = false;
     getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
       if (cancelled || !stopTimes) return;
-      const ids = stopTimes.map((st) => st.stop_id).filter((id): id is string => !!id);
+      const ids = stopTimes
+        .map((st) => st.stop_id)
+        .filter((id): id is string => !!id);
       // No stop times for this trip → leave renderIds null so the browse-mode
       // filter stays active rather than hiding all stops.
       if (ids.length === 0) return;
@@ -293,7 +340,12 @@ export function Stops() {
   }, [token, resolvedTripId, futureStopIds]);
 
   const renderIds = React.useMemo(
-    () => (futureStopIds ? new Set(futureStopIds) : stored && stored.token === token ? stored.ids : null),
+    () =>
+      futureStopIds
+        ? new Set(futureStopIds)
+        : stored && stored.token === token
+          ? stored.ids
+          : null,
     [futureStopIds, stored, token],
   );
 
@@ -309,7 +361,9 @@ export function Stops() {
 
     map.addSource(SOURCE, {
       type: "geojson",
-      data: { type: "FeatureCollection", features } as Parameters<maplibregl.GeoJSONSource["setData"]>[0],
+      data: { type: "FeatureCollection", features } as Parameters<
+        maplibregl.GeoJSONSource["setData"]
+      >[0],
     });
 
     map.addLayer(
@@ -421,7 +475,12 @@ export function Stops() {
         source: SOURCE,
         layout: {
           // "Platform X" for a rail platform (the `platform` prop), else the stop/station name.
-          "text-field": ["case", ["!=", ["get", "platform"], ""], ["get", "platform"], ["get", "name"]],
+          "text-field": [
+            "case",
+            ["!=", ["get", "platform"], ""],
+            ["get", "platform"],
+            ["get", "name"],
+          ],
           "text-font": [MAP.font],
           "text-size": LABEL_SIZE,
           "text-anchor": LABEL_ANCHOR_EXPR,
@@ -439,7 +498,8 @@ export function Stops() {
     // Click → select the stop and pan/zoom to it (like focusing it in the panel).
     const onMove = (e: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = "pointer";
-      map.getCanvas().title = (e.features?.[0]?.properties?.name as string | undefined) ?? "";
+      map.getCanvas().title =
+        (e.features?.[0]?.properties?.name as string | undefined) ?? "";
     };
     const onLeave = () => {
       map.getCanvas().style.cursor = "";
@@ -452,7 +512,10 @@ export function Stops() {
       setSelected({ stop: s });
       if (s.stop_lat != null && s.stop_lon != null) {
         // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in).
-        map.flyTo({ center: [s.stop_lon, s.stop_lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop) });
+        map.flyTo({
+          center: [s.stop_lon, s.stop_lat],
+          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+        });
       }
     };
     map.on("mousemove", CIRCLE, onMove);
@@ -497,7 +560,11 @@ export function Stops() {
     } else {
       // No route selected: show stops whose mode still has a visible route, coloured by mode. A stop
       // shared across modes has one feature per mode, so it stays visible while any mode is active.
-      const modeFilter: Filter = ["in", ["get", "mode"], ["literal", [...activeFeeds]]];
+      const modeFilter: Filter = [
+        "in",
+        ["get", "mode"],
+        ["literal", [...activeFeeds]],
+      ];
       map.setFilter(CIRCLE, modeFilter);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MAP.zoom.stop, 24);
@@ -507,11 +574,28 @@ export function Stops() {
       const nothingSelected = !stop && !selected.station;
       const nonCluster: Filter = ["all", modeFilter, ["!", ["get", "cluster"]]];
       map.setFilter(LABEL, nothingSelected ? nonCluster : HIDDEN);
-      map.setLayerZoomRange(LABEL, nothingSelected ? MAP.zoom.stopLabel : 24, 24);
+      map.setLayerZoomRange(
+        LABEL,
+        nothingSelected ? MAP.zoom.stopLabel : 24,
+        24,
+      );
       // Cluster platforms show "Platform X" from MAP.zoom.stopLabel in (matches the cluster name).
-      map.setFilter(PLATFORM, ["all", modeFilter, ["get", "cluster"]] as Filter);
+      map.setFilter(PLATFORM, [
+        "all",
+        modeFilter,
+        ["get", "cluster"],
+      ] as Filter);
     }
-  }, [map, stopMap, renderIds, routeColor, activeFeeds, token, stop, selected.station]);
+  }, [
+    map,
+    stopMap,
+    renderIds,
+    routeColor,
+    activeFeeds,
+    token,
+    stop,
+    selected.station,
+  ]);
 
   // ─── Selected stop / station → keep its circle(s) + platform number(s) shown at any zoom ─────
   React.useEffect(() => {
@@ -522,17 +606,26 @@ export function Stops() {
     const circleIds = stationIds ?? (stop?.stop_id ? [stop.stop_id] : []);
     map.setFilter(
       SELECTED_CIRCLE,
-      circleIds.length ? (["in", ["get", "stop_id"], ["literal", circleIds]] as Filter) : HIDDEN,
+      circleIds.length
+        ? (["in", ["get", "stop_id"], ["literal", circleIds]] as Filter)
+        : HIDDEN,
     );
     // "Platform X" labels only for a selected station's children (the cluster's platforms).
     if (map.getLayer(SELECTED_PLATFORM))
       map.setFilter(
         SELECTED_PLATFORM,
-        stationIds?.length ? (["in", ["get", "stop_id"], ["literal", stationIds]] as Filter) : HIDDEN,
+        stationIds?.length
+          ? (["in", ["get", "stop_id"], ["literal", stationIds]] as Filter)
+          : HIDDEN,
       );
     // The name label is only for a single selected stop — not every platform of a station.
     if (map.getLayer(SELECTED_LABEL))
-      map.setFilter(SELECTED_LABEL, stop?.stop_id ? (["==", ["get", "stop_id"], stop.stop_id] as Filter) : HIDDEN);
+      map.setFilter(
+        SELECTED_LABEL,
+        stop?.stop_id
+          ? (["==", ["get", "stop_id"], stop.stop_id] as Filter)
+          : HIDDEN,
+      );
   }, [map, stop, selected.station]);
 
   // ─── Direction ticks: add the source + symbol layer once (experimental) ──────────
@@ -544,32 +637,54 @@ export function Stops() {
   // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────
   // The per-stop directions ride along with the ticks payload (stopDirs). Once loaded, rebuild the
   // stops source with each feature's `dir` set; until then labels default to "S" (below), as before.
-  const stopDirs = (routeTicks as unknown as { stopDirs?: Record<string, string> } | null)?.stopDirs ?? null;
+  const stopDirs =
+    (routeTicks as unknown as { stopDirs?: Record<string, string> } | null)
+      ?.stopDirs ?? null;
   React.useEffect(() => {
     if (!map || !stopMap || !stopDirs) return;
     const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
-    src.setData({ type: "FeatureCollection", features: buildStopFeatures(stopMap, stopDirs) } as GeoJSONData);
+    src.setData({
+      type: "FeatureCollection",
+      features: buildStopFeatures(stopMap, stopDirs),
+    } as GeoJSONData);
   }, [map, stopMap, stopDirs]);
 
   React.useEffect(() => {
     if (!map || map.getLayer(TICK_LAYER)) return;
     if (!map.hasImage(TICK_IMAGE_ID))
-      map.addImage(TICK_IMAGE_ID, makeBarImage(TICK_LEN), { pixelRatio: TICK_SS, sdf: true });
+      map.addImage(TICK_IMAGE_ID, makeBarImage(TICK_LEN), {
+        pixelRatio: TICK_SS,
+        sdf: true,
+      });
     if (!map.hasImage(CAP_IMAGE_ID))
-      map.addImage(CAP_IMAGE_ID, makeBarImage(CAP_LEN), { pixelRatio: TICK_SS, sdf: true });
+      map.addImage(CAP_IMAGE_ID, makeBarImage(CAP_LEN), {
+        pixelRatio: TICK_SS,
+        sdf: true,
+      });
     if (!map.hasImage(TICK_SEL_IMAGE_ID))
-      map.addImage(TICK_SEL_IMAGE_ID, makeBarImage(TICK_LEN * SEL_SCALE, TICK_W * SEL_SCALE), {
-        pixelRatio: TICK_SS,
-        sdf: true,
-      });
+      map.addImage(
+        TICK_SEL_IMAGE_ID,
+        makeBarImage(TICK_LEN * SEL_SCALE, TICK_W * SEL_SCALE),
+        {
+          pixelRatio: TICK_SS,
+          sdf: true,
+        },
+      );
     if (!map.hasImage(CAP_SEL_IMAGE_ID))
-      map.addImage(CAP_SEL_IMAGE_ID, makeBarImage(CAP_LEN * SEL_SCALE, TICK_W * SEL_SCALE), {
-        pixelRatio: TICK_SS,
-        sdf: true,
-      });
+      map.addImage(
+        CAP_SEL_IMAGE_ID,
+        makeBarImage(CAP_LEN * SEL_SCALE, TICK_W * SEL_SCALE),
+        {
+          pixelRatio: TICK_SS,
+          sdf: true,
+        },
+      );
     if (!map.getSource(TICK_SOURCE))
-      map.addSource(TICK_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } as GeoJSONData });
+      map.addSource(TICK_SOURCE, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] } as GeoJSONData,
+      });
     map.addLayer(
       {
         id: TICK_LAYER,
@@ -586,7 +701,12 @@ export function Stops() {
           // route's mark wins — matching the visible line colour.
           "icon-rotate": ["get", "bearing"],
           "icon-rotation-alignment": "map",
-          "icon-anchor": ["case", ["==", ["get", "terminus"], true], "center", "bottom"],
+          "icon-anchor": [
+            "case",
+            ["==", ["get", "terminus"], true],
+            "center",
+            "bottom",
+          ],
           "icon-allow-overlap": true,
           "icon-ignore-placement": true,
           "icon-size": 1,
@@ -612,7 +732,8 @@ export function Stops() {
   // ─── Direction ticks: load the precomputed all-polyline points once available ────
   React.useEffect(() => {
     if (!map || !routeTicks) return;
-    const src = map.getSource(TICK_SOURCE) as maplibregl.GeoJSONSource | undefined;
+    const src = map.getSource(TICK_SOURCE) as
+      maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(routeTicks);
   }, [map, routeTicks]);
 
@@ -627,7 +748,10 @@ export function Stops() {
         ? [
             "match",
             ["get", "feed"],
-            ...networked.flatMap((f) => [f, MODE_NETWORK_COLOR.get(f) ?? "#000000"]),
+            ...networked.flatMap((f) => [
+              f,
+              MODE_NETWORK_COLOR.get(f) ?? "#000000",
+            ]),
             ["get", "color"],
           ]
         : ["get", "color"]
@@ -639,7 +763,11 @@ export function Stops() {
   // zoom appearance, like the direction arrows. ──────────────────────────────────────────────────
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    map.setLayoutProperty(TICK_LAYER, "visibility", showTicks ? "visible" : "none");
+    map.setLayoutProperty(
+      TICK_LAYER,
+      "visibility",
+      showTicks ? "visible" : "none",
+    );
   }, [map, showTicks]);
 
   // ─── Direction ticks: follow what the route lines render. Selected route/variant → only that exact
@@ -650,7 +778,11 @@ export function Stops() {
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
     if (renderIds) {
-      map.setFilter(TICK_LAYER, ["==", ["get", "shape_id"], resolvedShapeId ?? ""] as Filter);
+      map.setFilter(TICK_LAYER, [
+        "==",
+        ["get", "shape_id"],
+        resolvedShapeId ?? "",
+      ] as Filter);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(true)); // larger ticks on the selected route
     } else if (token) {
       // A selection is active but its stops haven't resolved yet — keep the current filter rather than
@@ -661,7 +793,12 @@ export function Stops() {
         ["==", ["get", "is_main"], true],
         ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
       ];
-      if (nightMode) browse.push(["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]);
+      if (nightMode)
+        browse.push([
+          "in",
+          ["get", "route_id"],
+          ["literal", [...NIGHT_ROUTE_IDS]],
+        ]);
       map.setFilter(TICK_LAYER, ["all", ...browse] as Filter);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(false));
     }

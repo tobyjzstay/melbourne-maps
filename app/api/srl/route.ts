@@ -11,6 +11,13 @@ export async function GET() {
     return Response.json(payload);
   } catch {
     // Overpass unavailable — return an empty payload; the SRL mode just stays empty.
-    return Response.json({ routes: [], g: [], s: {}, m: {}, stops: [], stopsByRoute: {} });
+    return Response.json({
+      routes: [],
+      g: [],
+      s: {},
+      m: {},
+      stops: [],
+      stopsByRoute: {},
+    });
   }
 }

@@ -32,8 +32,19 @@ import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
-import { directionLabels, formatDays, parseDateTime, routeBase } from "./format";
-import { useRunPattern, useStopInfo, useTramTrackerRun, useTramTrackerStopNos, useTripStopDelays } from "./hooks";
+import {
+  directionLabels,
+  formatDays,
+  parseDateTime,
+  routeBase,
+} from "./format";
+import {
+  useRunPattern,
+  useStopInfo,
+  useTramTrackerRun,
+  useTramTrackerStopNos,
+  useTripStopDelays,
+} from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
@@ -45,8 +56,18 @@ import { useTimelineStops } from "./useTimelineStops";
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 export function Information({ selected }: { selected: Selected }) {
-  const { map, routeMap, stopMap, shapesMap, shapeMetaMap, tripShapeMap, variantKinds, mainShapeIds, vehicleMap, debugMode } =
-    React.useContext(MapContext);
+  const {
+    map,
+    routeMap,
+    stopMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    variantKinds,
+    mainShapeIds,
+    vehicleMap,
+    debugMode,
+  } = React.useContext(MapContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_code, stop_id: _stopId, stop_url } = stop || {};
@@ -56,26 +77,42 @@ export function Information({ selected }: { selected: Selected }) {
   // Re-read the live entry from vehicleMap (same key the map keys markers by) so Focus recentres on
   // where the vehicle is NOW, and the last-updated badge stays current. Falls back to the snapshot for
   // a dummy departure with no live marker.
-  const liveVehicle = vehicle ? (vehicleMap.get(_vehicle?.id ?? _vehicleTrip?.tripId ?? "") ?? vehicle) : undefined;
+  const liveVehicle = vehicle
+    ? (vehicleMap.get(_vehicle?.id ?? _vehicleTrip?.tripId ?? "") ?? vehicle)
+    : undefined;
   const { position, timestamp } = liveVehicle || {};
   const { startDate, startTime } = _vehicleTrip || {};
-  const startDateTime = startDate && startTime ? parseDateTime(startDate, startTime) : null;
+  const startDateTime =
+    startDate && startTime ? parseDateTime(startDate, startTime) : null;
   const url = stop_url;
   const stopId = _stopId;
   const tripId = _tripId || _vehicleTrip?.tripId;
   // A TramTracker departure with no live marker still carries the physical tram number,
   // which drives the fleet lookup (class/accessibility/image/id) just like a live vehicle id.
   const vehicleId =
-    _vehicle?.id ?? departure?.vehicleRef ?? (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
+    _vehicle?.id ??
+    departure?.vehicleRef ??
+    (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
 
   const shapeId = _shapeId || (tripId ? tripShapeMap?.get(tripId) : undefined);
   const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
 
-  const routeId = trip?.route_id ?? vehicleMeta?.route_id ?? _vehicleTrip?.routeId ?? departure?.routeId;
+  const routeId =
+    trip?.route_id ??
+    vehicleMeta?.route_id ??
+    _vehicleTrip?.routeId ??
+    departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
-  const { route_color: _route_color, route_long_name, route_text_color: _route_text_color, route_type } = route || {};
+  const {
+    route_color: _route_color,
+    route_long_name,
+    route_text_color: _route_text_color,
+    route_type,
+  } = route || {};
   const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
-  const routeTextColor = _route_text_color ? `#${_route_text_color}` : COLORS.white;
+  const routeTextColor = _route_text_color
+    ? `#${_route_text_color}`
+    : COLORS.white;
 
   // Departures-board selection (jump to the live vehicle / trip / prediction) + the trip→vehicle map
   // for per-row accessibility. Shared with the station-cluster panel — see useSelectDeparture.
@@ -92,7 +129,8 @@ export function Information({ selected }: { selected: Selected }) {
         if (!m.route_id || !m.trip_id) continue;
         const score = (m.kind === "main" ? 1e6 : 0) + (m.trips ?? 0);
         const cur = best.get(m.route_id);
-        if (!cur || score > cur.score) best.set(m.route_id, { trip: m.trip_id, score });
+        if (!cur || score > cur.score)
+          best.set(m.route_id, { trip: m.trip_id, score });
       }
     const out = new Map<string, string>();
     for (const [rid, v] of best) out.set(rid, v.trip);
@@ -101,9 +139,11 @@ export function Information({ selected }: { selected: Selected }) {
 
   // The trip whose static stop_times drive the timeline: an explicit selection, the
   // live trip when it resolves (metro/tram), else the route's representative trip.
-  const gtfsTripId = tripId ?? (routeId ? routeRepTrip.get(routeId) : undefined);
+  const gtfsTripId =
+    tripId ?? (routeId ? routeRepTrip.get(routeId) : undefined);
 
-  const direction_id = trip?.direction_id ?? (vehicleMeta?.direction as Direction);
+  const direction_id =
+    trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   // Variant rollups (shared by every shape of the pattern): trip count + the days
   // it runs. Resolved from the selected shape's meta for both trip and vehicle
   // selections.
@@ -130,7 +170,13 @@ export function Information({ selected }: { selected: Selected }) {
 
   // Live run pattern (needs trip_id + service date). Resolved before the header so a
   // V/Line run's destination can supply the headsign when the live trip isn't static.
-  const { pattern, loading: patternLoading } = useRunPattern(tripId, startDate, vehicleId || null, routeId, startTime);
+  const { pattern, loading: patternLoading } = useRunPattern(
+    tripId,
+    startDate,
+    vehicleId || null,
+    routeId,
+    startTime,
+  );
 
   // Live per-stop delays for the selected vehicle's trip — fills estimated times the
   // PTV run pattern lacks (trams have none). Only meaningful for a live vehicle.
@@ -153,7 +199,8 @@ export function Information({ selected }: { selected: Selected }) {
   // positive mismatch — missing route/direction data leaves the overlay on.
   const onSelectedTrip =
     ttRun.routeNo === "" ||
-    ((route?.route_short_name == null || routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
+    ((route?.route_short_name == null ||
+      routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
       (direction_id == null || ttRun.up === (Number(direction_id) === 1)));
   // Per-stop TramTracker estimates for the timeline: the tram's live run when it's currently on this
   // trip, else nothing. (We deliberately don't splice in the board's own boarding-stop estimate: for a
@@ -176,13 +223,23 @@ export function Information({ selected }: { selected: Selected }) {
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);
-  const { cityDirection, easyAccess, flagStopNo, name: _name, shelter, ytShelter } = stopInfo || {};
+  const {
+    cityDirection,
+    easyAccess,
+    flagStopNo,
+    name: _name,
+    shelter,
+    ytShelter,
+  } = stopInfo || {};
   const stopNumber = flagStopNo || stop_code;
 
   // Accessibility for the header chip: the selected vehicle's fleet class, else the stop's own
   // accessibility — TramTracker's easyAccess, then GTFS wheelchair_boarding (rail platforms, and
   // trams via the ingest overlay). A stop is only ever set for a bare stop selection.
-  const accessible = _accessible ?? easyAccess ?? stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
+  const accessible =
+    _accessible ??
+    easyAccess ??
+    stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
   const title = trip_headsign || formatStopName(_name ?? stop?.stop_name);
@@ -190,15 +247,25 @@ export function Information({ selected }: { selected: Selected }) {
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
   const platformText =
-    stop?.platform_code && !isRailReplacementStop(stop.stop_name) ? `Platform ${stop.platform_code}` : null;
-  const subtitle = [route_long_name ?? cityDirection, platformText].filter(Boolean).join(" · ");
+    stop?.platform_code && !isRailReplacementStop(stop.stop_name)
+      ? `Platform ${stop.platform_code}`
+      : null;
+  const subtitle = [route_long_name ?? cityDirection, platformText]
+    .filter(Boolean)
+    .join(" · ");
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
   const selectedKind = shapeId ? variantKinds.get(shapeId) : undefined;
   const iconSuffix =
     tramTrackerSuffix ||
     departure?.suffix ||
-    (shapeId ? variantSuffix(selectedKind, route ? route.route_type : RouteType.Bus, mainShapeIds.has(shapeId)) : "");
+    (shapeId
+      ? variantSuffix(
+          selectedKind,
+          route ? route.route_type : RouteType.Bus,
+          mainShapeIds.has(shapeId),
+        )
+      : "");
 
   const latLng = React.useMemo(() => {
     if (!stop && !position) return null;
@@ -214,7 +281,10 @@ export function Information({ selected }: { selected: Selected }) {
     const minZoom = stop ? MAP.zoom.focus.stop : MAP.zoom.focus.vehicle;
     // flyTo animates pan + zoom together, so it eases in smoothly even from a far
     // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
-    map.flyTo({ center: [latLng.lng, latLng.lat], zoom: Math.max(map.getZoom() ?? 0, minZoom) });
+    map.flyTo({
+      center: [latLng.lng, latLng.lat],
+      zoom: Math.max(map.getZoom() ?? 0, minZoom),
+    });
   }, [map, latLng, stop]);
 
   // Fit the whole route shape into view — same result as clicking its line on the map.
@@ -228,7 +298,10 @@ export function Information({ selected }: { selected: Selected }) {
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
-      map.flyTo({ center: [lng, lat], zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop) });
+      map.flyTo({
+        center: [lng, lat],
+        zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+      });
     },
     [map],
   );
@@ -276,10 +349,15 @@ export function Information({ selected }: { selected: Selected }) {
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
             </Marquee>
-            <Marquee className="block w-full text-xs text-ptv-mid-grey">{subtitle}</Marquee>
+            <Marquee className="block w-full text-xs text-ptv-mid-grey">
+              {subtitle}
+            </Marquee>
           </div>
           {(latLng || (trip && shapeGeom)) && (
-            <IconButton label="Focus" onClick={latLng ? focusPosition : focusShape}>
+            <IconButton
+              label="Focus"
+              onClick={latLng ? focusPosition : focusShape}
+            >
               <Focus className="size-4" />
             </IconButton>
           )}
@@ -304,13 +382,19 @@ export function Information({ selected }: { selected: Selected }) {
             </div>
           )}
           {ids && (
-            <div className="flex items-center gap-1" title={"ID" + (ids.includes(",") ? "s" : "")}>
+            <div
+              className="flex items-center gap-1"
+              title={"ID" + (ids.includes(",") ? "s" : "")}
+            >
               <IdCard className="size-4 shrink-0" />
               {ids}
             </div>
           )}
           {tramTrackerStopNos.length > 0 && (
-            <div className="flex items-center gap-1" title="TramTracker StopNo(s)">
+            <div
+              className="flex items-center gap-1"
+              title="TramTracker StopNo(s)"
+            >
               <IdCard className="size-4" />
               {tramTrackerStopNos.join(", ")}
             </div>
@@ -322,7 +406,10 @@ export function Information({ selected }: { selected: Selected }) {
             </div>
           )}
           {units && (
-            <div className="flex items-center gap-1" title={"Unit" + (units.includes(",") ? "s" : "")}>
+            <div
+              className="flex items-center gap-1"
+              title={"Unit" + (units.includes(",") ? "s" : "")}
+            >
               <TrainFront className="size-4 shrink-0" />
               {units}
             </div>
@@ -351,7 +438,10 @@ export function Information({ selected }: { selected: Selected }) {
               </div>
               <div className="flex items-center gap-1" title="Start time">
                 <Clock1 className="size-4" />
-                {startDateTime.toLocaleTimeString(undefined, { hour: "numeric", minute: "numeric" })}
+                {startDateTime.toLocaleTimeString(undefined, {
+                  hour: "numeric",
+                  minute: "numeric",
+                })}
               </div>
             </>
           )}
@@ -366,7 +456,10 @@ export function Information({ selected }: { selected: Selected }) {
             </span>
           )}
           {false && (
-            <IconButton onClick={() => url && window.open(url, "_blank")} label="URL">
+            <IconButton
+              onClick={() => url && window.open(url, "_blank")}
+              label="URL"
+            >
               <ExternalLink className="size-4" />
             </IconButton>
           )}
@@ -409,7 +502,11 @@ export function Information({ selected }: { selected: Selected }) {
         {image && (
           <div className="flex w-fit items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={`/trams/${image}.png`} alt={label} className="block h-8" />
+            <img
+              src={`/trams/${image}.png`}
+              alt={label}
+              className="block h-8"
+            />
           </div>
         )}
       </div>
@@ -433,7 +530,9 @@ export function Information({ selected }: { selected: Selected }) {
             />
           </div>
         )}
-        {isStopOnly && stopId && <Connections info={stopInfo} routeMap={routeMap} />}
+        {isStopOnly && stopId && (
+          <Connections info={stopInfo} routeMap={routeMap} />
+        )}
         {isStopOnly && stopId && (
           <DeparturesBoard
             stopId={stopId}

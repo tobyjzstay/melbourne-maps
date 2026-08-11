@@ -1,4 +1,10 @@
-import type { LanguageCode, Text, Timezone, UniqueId, Url } from "@/types/gtfs/common";
+import type {
+  LanguageCode,
+  Text,
+  Timezone,
+  UniqueId,
+  Url,
+} from "@/types/gtfs/common";
 
 export interface Agency {
   agency_id?: UniqueId;

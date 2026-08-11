@@ -18,10 +18,15 @@ export function Connections({
 
   const { buses, trains, trams } = info;
 
-  const resolve = (ids: string[]) => ids.map((id) => routeMap?.get(id)).filter((route): route is Route => !!route);
-  const routes = [...resolve(trams), ...resolve(trains), ...resolve(buses)].sort(
-    (a, b) => routeZOrder(a.route_id) - routeZOrder(b.route_id),
-  );
+  const resolve = (ids: string[]) =>
+    ids
+      .map((id) => routeMap?.get(id))
+      .filter((route): route is Route => !!route);
+  const routes = [
+    ...resolve(trams),
+    ...resolve(trains),
+    ...resolve(buses),
+  ].sort((a, b) => routeZOrder(a.route_id) - routeZOrder(b.route_id));
   if (routes.length === 0) return null;
 
   return (

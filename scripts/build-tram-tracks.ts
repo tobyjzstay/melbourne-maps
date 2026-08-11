@@ -21,7 +21,9 @@ async function fetchWithRetry() {
     } catch (err) {
       if (attempt === RETRIES) throw err;
       // Public Overpass is frequently busy; back off and retry.
-      console.warn(`  Overpass fetch failed (attempt ${attempt}/${RETRIES}): ${err}. Retrying…`);
+      console.warn(
+        `  Overpass fetch failed (attempt ${attempt}/${RETRIES}): ${err}. Retrying…`,
+      );
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
     }
   }

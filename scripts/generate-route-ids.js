@@ -49,17 +49,24 @@ function getRouteIdParts(route) {
     case 102: // Long Distance Rail
     case 204: // Regional Coach
     case 400: // Urban Rail
-      parts = route.route_id.substring(ROUTE_ID_PREFIX.length).replace(/:$/, "").split("-");
+      parts = route.route_id
+        .substring(ROUTE_ID_PREFIX.length)
+        .replace(/:$/, "")
+        .split("-");
       break;
     case 3: // Bus
     case 701: // Regional Bus
       parts = route.route_id.split("-");
       break;
     default:
-      throw new Error(`Unsupported route_type ${route.route_type} for "${route.route_id}"`);
+      throw new Error(
+        `Unsupported route_type ${route.route_type} for "${route.route_id}"`,
+      );
   }
 
-  return parts.map((part, index) => (index === 0 ? part.toUpperCase().padStart(2, "0") : part.toUpperCase()));
+  return parts.map((part, index) =>
+    index === 0 ? part.toUpperCase().padStart(2, "0") : part.toUpperCase(),
+  );
 }
 
 function compareParts(a, b) {

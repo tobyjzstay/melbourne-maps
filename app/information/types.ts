@@ -27,4 +27,8 @@ export type TimelineStop = {
 };
 
 // The estimate fields a departure/timeline row exposes — the minimum SourceBadge needs.
-export type EstimateFields = { estimatedTt?: string | null; estimatedPtv?: string | null; estimated?: string | null };
+export type EstimateFields = {
+  estimatedTt?: string | null;
+  estimatedPtv?: string | null;
+  estimated?: string | null;
+};

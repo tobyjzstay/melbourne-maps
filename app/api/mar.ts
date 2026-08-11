@@ -13,8 +13,13 @@ const MAR_CONFIG: FutureRailConfig = {
   color: COLORS.mode.mar,
   shortName: "MAR",
   phaseOf: (way) =>
-    way.railway && way.railway !== "rail" && way.name && MAR_NAME.test(way.name) ? "Melbourne Airport Rail" : null,
-  stations: [{ name: "Sunshine" }, { name: "Melbourne Airport", coord: [-37.669, 144.849] }],
+    way.railway && way.railway !== "rail" && way.name && MAR_NAME.test(way.name)
+      ? "Melbourne Airport Rail"
+      : null,
+  stations: [
+    { name: "Sunshine" },
+    { name: "Melbourne Airport", coord: [-37.669, 144.849] },
+  ],
 };
 
 export const getMarData = () => buildFutureRail(MAR_CONFIG);

@@ -19,7 +19,9 @@ import { getRouteIdByNumber } from "./util";
 // is neither the GTFS stop_id nor the PTV id, so a coordinate-matched bridge
 // (data/tram-stops.json.gz, built offline) maps between them.
 
-const BASE = process.env.TRAMTRACKER_URL ?? "https://ws3.tramtracker.com.au/TramTracker/RestService";
+const BASE =
+  process.env.TRAMTRACKER_URL ??
+  "https://ws3.tramtracker.com.au/TramTracker/RestService";
 const AID = process.env.TRAMTRACKER_AID ?? "TTIOSJSON";
 const CID = process.env.TRAMTRACKER_CID ?? "2";
 // Device tokens expire server-side well before this, but the per-call retry below
@@ -27,17 +29,25 @@ const CID = process.env.TRAMTRACKER_CID ?? "2";
 // token minting rare, which avoids upstream rate-limiting).
 const TOKEN_TTL_MS = 30 * 60 * 1000;
 
-type TtEnvelope<T> = { hasError: boolean; errorMessage: string | null; responseObject: T };
+type TtEnvelope<T> = {
+  hasError: boolean;
+  errorMessage: string | null;
+  responseObject: T;
+};
 
 let tokenCache: { token: string; at: number } | null = null;
 let tokenPending: Promise<string> | null = null;
 
 async function fetchToken(): Promise<string> {
-  const res = await fetch(`${BASE}/GetDeviceToken/?aid=${AID}&devInfo=melbourne-maps`, { cache: "no-store" });
+  const res = await fetch(
+    `${BASE}/GetDeviceToken/?aid=${AID}&devInfo=melbourne-maps`,
+    { cache: "no-store" },
+  );
   console.info(getTimestamp(), "GET", res.status, `${BASE}/GetDeviceToken`);
   if (!res.ok) throw new Error(`TramTracker GetDeviceToken ${res.status}`);
   const data = (await res.json()) as TtEnvelope<{ DeviceToken: string }[]>;
-  if (data.hasError) throw new Error(`TramTracker GetDeviceToken: ${data.errorMessage}`);
+  if (data.hasError)
+    throw new Error(`TramTracker GetDeviceToken: ${data.errorMessage}`);
   const token = data.responseObject?.[0]?.DeviceToken;
   if (!token) throw new Error("TramTracker: no device token returned");
   tokenCache = { token, at: Date.now() };
@@ -45,9 +55,11 @@ async function fetchToken(): Promise<string> {
 }
 
 async function getToken(force = false): Promise<string> {
-  if (!force && tokenCache && Date.now() - tokenCache.at < TOKEN_TTL_MS) return tokenCache.token;
+  if (!force && tokenCache && Date.now() - tokenCache.at < TOKEN_TTL_MS)
+    return tokenCache.token;
   // Coalesce concurrent refreshes so a burst of calls mints one token, not many.
-  if (!tokenPending) tokenPending = fetchToken().finally(() => (tokenPending = null));
+  if (!tokenPending)
+    tokenPending = fetchToken().finally(() => (tokenPending = null));
   return tokenPending;
 }
 
@@ -67,16 +79,23 @@ async function ttGet<T>(path: string): Promise<T> {
   };
   let data = await call(await getToken());
   if (data.hasError && /token/i.test(data.errorMessage ?? "")) {
-    console.info(getTimestamp(), "TramTracker token rejected, re-minting:", data.errorMessage);
+    console.info(
+      getTimestamp(),
+      "TramTracker token rejected, re-minting:",
+      data.errorMessage,
+    );
     data = await call(await getToken(true));
   }
-  if (data.hasError) throw new Error(`TramTracker ${path}: ${data.errorMessage}`);
+  if (data.hasError)
+    throw new Error(`TramTracker ${path}: ${data.errorMessage}`);
   return data.responseObject;
 }
 
 // TramTracker times are .NET JSON dates: "/Date(1785625956000+1000)/". The epoch
 // milliseconds prefix is absolute UTC, so the trailing offset can be ignored.
-export function parseDotNetDate(value: string | null | undefined): string | null {
+export function parseDotNetDate(
+  value: string | null | undefined,
+): string | null {
   if (!value) return null;
   const m = /\/Date\((\d+)/.exec(value);
   return m ? new Date(Number(m[1])).toISOString() : null;
@@ -114,7 +133,9 @@ async function loadBridge(): Promise<TramStopBridge> {
 
 // The TramTracker StopNo(s) mapped to a GTFS stop_id (may be >1 for a 2:1 mapping;
 // empty when unmapped). Used by the debug panel to surface the bridge.
-export async function getTramTrackerStopNos(gtfsStopId: string): Promise<number[]> {
+export async function getTramTrackerStopNos(
+  gtfsStopId: string,
+): Promise<number[]> {
   const bridge = await loadBridge();
   return bridge.byGtfs[gtfsStopId] ?? [];
 }
@@ -129,8 +150,12 @@ export type TtStopPrediction = {
 };
 
 // Predicted next trams for a single TramTracker StopNo.
-async function fetchStopPredictions(stopNo: number): Promise<TtStopPrediction[]> {
-  const rows = await ttGet<Record<string, unknown>[]>(`GetNextPredictedRoutesCollection/${stopNo}/0/false`);
+async function fetchStopPredictions(
+  stopNo: number,
+): Promise<TtStopPrediction[]> {
+  const rows = await ttGet<Record<string, unknown>[]>(
+    `GetNextPredictedRoutesCollection/${stopNo}/0/false`,
+  );
   return (rows ?? []).map((x) => ({
     // HeadBoardRouteNo is the displayed number and carries the variant suffix
     // ("67a" for a short-working); RouteNo is the bare base ("67"). Prefer the former.
@@ -148,16 +173,22 @@ async function fetchStopPredictions(stopNo: number): Promise<TtStopPrediction[]>
 function mergePredictions(lists: TtStopPrediction[][]): TtStopPrediction[] {
   const seen = new Map<string, TtStopPrediction>();
   for (const p of lists.flat()) {
-    const key = p.vehicleNo ? `v:${p.vehicleNo}:${p.routeNo}` : `t:${p.routeNo}:${p.predicted}`;
+    const key = p.vehicleNo
+      ? `v:${p.vehicleNo}:${p.routeNo}`
+      : `t:${p.routeNo}:${p.predicted}`;
     if (!seen.has(key)) seen.set(key, p);
   }
-  return [...seen.values()].sort((a, b) => (a.predicted ?? "").localeCompare(b.predicted ?? ""));
+  return [...seen.values()].sort((a, b) =>
+    (a.predicted ?? "").localeCompare(b.predicted ?? ""),
+  );
 }
 
 // Predicted next trams at a GTFS stop. A single-platform stop can carry several
 // TramTracker StopNos (2:1) — query them all and merge. Returns null when the stop
 // has no TramTracker mapping or the service is unavailable → the caller falls back to PTV.
-export async function getTramTrackerStopBoard(gtfsStopId: string): Promise<TtStopPrediction[] | null> {
+export async function getTramTrackerStopBoard(
+  gtfsStopId: string,
+): Promise<TtStopPrediction[] | null> {
   const bridge = await loadBridge();
   const stopNos = bridge.byGtfs[gtfsStopId];
   if (!stopNos || stopNos.length === 0) return null;
@@ -165,7 +196,12 @@ export async function getTramTrackerStopBoard(gtfsStopId: string): Promise<TtSto
     const lists = await Promise.all(stopNos.map(fetchStopPredictions));
     return mergePredictions(lists);
   } catch (error) {
-    console.error(getTimestamp(), "TramTracker stop board failed for", gtfsStopId, error);
+    console.error(
+      getTimestamp(),
+      "TramTracker stop board failed for",
+      gtfsStopId,
+      error,
+    );
     return null;
   }
 }
@@ -185,7 +221,9 @@ export type TramTrackerRun = {
 
 // The selected tram's run from TramTracker (its fleet number = GTFS-RT vehicle.id).
 // Null when unavailable.
-export async function getTramTrackerRun(tramNo: string): Promise<TramTrackerRun | null> {
+export async function getTramTrackerRun(
+  tramNo: string,
+): Promise<TramTrackerRun | null> {
   const bridge = await loadBridge();
   if (!bridge) return null;
   try {
@@ -193,8 +231,13 @@ export async function getTramTrackerRun(tramNo: string): Promise<TramTrackerRun 
       HeadBoardRouteNo?: string;
       RouteNo?: string;
       Up?: boolean;
-      NextPredictedStopsDetails?: { StopNo: number; PredictedArrivalDateTime: string }[];
-    }>(`GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`);
+      NextPredictedStopsDetails?: {
+        StopNo: number;
+        PredictedArrivalDateTime: string;
+      }[];
+    }>(
+      `GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`,
+    );
     const stops: { stopId: string; estimated: string }[] = [];
     for (const d of obj?.NextPredictedStopsDetails ?? []) {
       const stopId = bridge.byStopNo[String(d.StopNo)];
@@ -203,19 +246,37 @@ export async function getTramTrackerRun(tramNo: string): Promise<TramTrackerRun 
     }
     // The non-numeric tail of the headboard route number is the variant suffix.
     const suffix = String(obj?.HeadBoardRouteNo ?? "").replace(/^\d+/, "");
-    const routeNo = String(obj?.RouteNo ?? obj?.HeadBoardRouteNo ?? "").replace(/\D.*$/, "");
+    const routeNo = String(obj?.RouteNo ?? obj?.HeadBoardRouteNo ?? "").replace(
+      /\D.*$/,
+      "",
+    );
     return { stops, suffix, routeNo, up: Boolean(obj?.Up) };
   } catch (error) {
-    console.error(getTimestamp(), "TramTracker run failed for tram", tramNo, error);
+    console.error(
+      getTimestamp(),
+      "TramTracker run failed for tram",
+      tramNo,
+      error,
+    );
     return null;
   }
 }
 
 // ─── Low-level directory calls (used by the offline bridge builder) ─────────────
-export type TtRouteStop = { stopNo: number; lat: number; lon: number; name: string };
+export type TtRouteStop = {
+  stopNo: number;
+  lat: number;
+  lon: number;
+  name: string;
+};
 
-export async function getTramTrackerRouteStops(routeNo: string, up: boolean): Promise<TtRouteStop[]> {
-  const rows = await ttGet<Record<string, unknown>[]>(`GetListOfStopsByRouteNoAndDirection/${routeNo}/${up}`);
+export async function getTramTrackerRouteStops(
+  routeNo: string,
+  up: boolean,
+): Promise<TtRouteStop[]> {
+  const rows = await ttGet<Record<string, unknown>[]>(
+    `GetListOfStopsByRouteNoAndDirection/${routeNo}/${up}`,
+  );
   return (rows ?? [])
     .map((x) => ({
       stopNo: Number(x.StopNo ?? 0),
@@ -223,7 +284,9 @@ export async function getTramTrackerRouteStops(routeNo: string, up: boolean): Pr
       lon: Number(x.Longitude ?? 0),
       name: String(x.Name ?? ""),
     }))
-    .filter((s) => s.stopNo > 0 && Number.isFinite(s.lat) && Number.isFinite(s.lon));
+    .filter(
+      (s) => s.stopNo > 0 && Number.isFinite(s.lat) && Number.isFinite(s.lon),
+    );
 }
 
 // Full detail for one tram stop from TramTracker's GetStopInformation — richer than the
@@ -251,10 +314,14 @@ export type TramStopInfo = {
 
 // Full stop detail for one TramTracker StopNo. null when the stop doesn't exist (a
 // permanent condition — skip it); transient errors propagate so the caller can retry.
-export async function getTramTrackerStopInformation(stopNo: number): Promise<TramStopInfo | null> {
+export async function getTramTrackerStopInformation(
+  stopNo: number,
+): Promise<TramStopInfo | null> {
   let rows: Record<string, unknown>[];
   try {
-    rows = await ttGet<Record<string, unknown>[]>(`GetStopInformation/${stopNo}`);
+    rows = await ttGet<Record<string, unknown>[]>(
+      `GetStopInformation/${stopNo}`,
+    );
   } catch (error) {
     if (/does not exist/i.test((error as Error).message)) return null;
     throw error;
@@ -288,7 +355,10 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
   if (stopInfoCache !== undefined) return stopInfoCache;
   try {
     const buf = await readFile(TRAM_STOP_INFO_PATH);
-    stopInfoCache = JSON.parse(zlib.gunzipSync(buf).toString()) as Record<string, TramStopInfo>;
+    stopInfoCache = JSON.parse(zlib.gunzipSync(buf).toString()) as Record<
+      string,
+      TramStopInfo
+    >;
   } catch {
     stopInfoCache = {}; // blob not built — connections simply come back empty
   }
@@ -299,7 +369,9 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
 // physical-stop attributes are OR'd/maxed/unioned across a 2:1 mapping's two platforms, and
 // connecting tram/bus route numbers + train station names are resolved to GTFS route_ids
 // (trains via the hand-editable TRAIN_STATION_ROUTES). null when the stop isn't mapped.
-export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopInfo | null> {
+export async function getTramTrackerStopInfo(
+  gtfsStopId: string,
+): Promise<StopInfo | null> {
   const bridge = await loadBridge();
   const stopNos = bridge.byGtfs[gtfsStopId] ?? [];
   if (stopNos.length === 0) return null;
@@ -367,7 +439,8 @@ export async function getTramTrackerStopInfo(gtfsStopId: string): Promise<StopIn
   }
   if (!found) return null;
 
-  const byNumber = (a: string, b: string) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
+  const byNumber = (a: string, b: string) =>
+    (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
   // Resolve connecting tram/bus route numbers to GTFS route_ids (trains are already route_ids),
   // so every field is a consistent route_id list. A number with no GTFS route drops out.
   const byTram = getRouteIdByNumber(RouteType.Tram);

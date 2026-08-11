@@ -4,7 +4,13 @@ import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { COLORS } from "../constants";
-import { Bearing, bearing, closestPointOnShape, haversine, toCardinal } from "../lib/geo";
+import {
+  Bearing,
+  bearing,
+  closestPointOnShape,
+  haversine,
+  toCardinal,
+} from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getTimestamp } from "../lib/timestamp";
 import { DB_PATH } from "./gtfs-data";
@@ -25,7 +31,8 @@ const ONE_DAY = 86_400_000;
 // the native node:sqlite connection (every DB route then 500s until a restart).
 const dbHolder = globalThis as unknown as { __gtfsDb?: DatabaseSync };
 function getDb(): DatabaseSync {
-  if (!dbHolder.__gtfsDb) dbHolder.__gtfsDb = new DatabaseSync(DB_PATH, { readOnly: true });
+  if (!dbHolder.__gtfsDb)
+    dbHolder.__gtfsDb = new DatabaseSync(DB_PATH, { readOnly: true });
   return dbHolder.__gtfsDb;
 }
 
@@ -34,9 +41,14 @@ function getDb(): DatabaseSync {
 // record — actual railway stations, not the bus stops that merely have "Station St"
 // in their name — and the "… Railway Station" suffix is trimmed to the suburb name.
 // Cached — the scan parses the whole stops table.
-export function getRailStations(): { name: string; lat: number; lon: number }[] {
+export function getRailStations(): {
+  name: string;
+  lat: number;
+  lon: number;
+}[] {
   const key = "rail-stations:v2"; // bump when the selection/cleaning below changes
-  const hit = cache.get(key) as { name: string; lat: number; lon: number }[] | null;
+  const hit = cache.get(key) as
+    { name: string; lat: number; lon: number }[] | null;
   if (hit) return hit;
   const out: { name: string; lat: number; lon: number }[] = [];
   for (const row of getDb().prepare("SELECT json FROM stops").iterate()) {
@@ -64,7 +76,9 @@ export function getRouteIdByNumber(routeType: number): Map<string, string> {
   if (hit) return hit;
   const map = new Map<string, string>();
   for (const row of getDb()
-    .prepare("SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''")
+    .prepare(
+      "SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''",
+    )
     .iterate(routeType)) {
     const r = row as { route_id: string; short_name: string };
     if (!map.has(r.short_name)) map.set(r.short_name, r.route_id);
@@ -79,9 +93,15 @@ export function getTramRouteIdByNumber(): Map<string, string> {
 }
 
 const gzipResponse = (body: BodyInit | Buffer) =>
-  new Response(body as BodyInit, { headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" } });
+  new Response(body as BodyInit, {
+    headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+  });
 
-const notFound = () => new Response("null", { status: 404, headers: { "Content-Type": "application/json" } });
+const notFound = () =>
+  new Response("null", {
+    status: 404,
+    headers: { "Content-Type": "application/json" },
+  });
 
 // Maps the endpoint path segment (…/api/gtfs/<segment>) to its SQLite table.
 const SEGMENT_TO_TABLE: Record<string, string> = {
@@ -119,7 +139,13 @@ export async function getData(request: Request): Promise<Response> {
   const segment = pathname.split("/").filter(Boolean).pop() ?? "";
   const table = SEGMENT_TO_TABLE[segment];
   if (!table) {
-    console.warn(getTimestamp(), request.method, 404, request.url, "(unknown table)");
+    console.warn(
+      getTimestamp(),
+      request.method,
+      404,
+      request.url,
+      "(unknown table)",
+    );
     return gzipResponse(await gzip("[]"));
   }
 
@@ -133,10 +159,20 @@ export async function getData(request: Request): Promise<Response> {
       .filter(Boolean);
     if (ids.length === 0) return gzipResponse(await gzip("[]"));
     const rows = getDb()
-      .prepare(`SELECT json FROM ${table} WHERE ${idCol} IN (${ids.map(() => "?").join(",")})`)
+      .prepare(
+        `SELECT json FROM ${table} WHERE ${idCol} IN (${ids.map(() => "?").join(",")})`,
+      )
       .all(...ids) as Array<{ json: string }>;
-    console.info(getTimestamp(), request.method, 200, request.url, `(${rows.length} by ${idCol})`);
-    return gzipResponse(await gzip("[" + rows.map((r) => r.json).join(",") + "]"));
+    console.info(
+      getTimestamp(),
+      request.method,
+      200,
+      request.url,
+      `(${rows.length} by ${idCol})`,
+    );
+    return gzipResponse(
+      await gzip("[" + rows.map((r) => r.json).join(",") + "]"),
+    );
   }
 
   const body = await gzippedTable(table);
@@ -169,7 +205,9 @@ async function gzippedTable(table: string): Promise<Buffer> {
   gz.write("[");
   let first = true;
   const where = TABLE_WHERE[table] ? ` WHERE ${TABLE_WHERE[table]}` : "";
-  for (const row of getDb().prepare(`SELECT json FROM ${table}${where}`).iterate()) {
+  for (const row of getDb()
+    .prepare(`SELECT json FROM ${table}${where}`)
+    .iterate()) {
     if (!gz.write((first ? "" : ",") + (row as { json: string }).json)) {
       await new Promise((r) => gz.once("drain", r));
     }
@@ -189,12 +227,16 @@ export async function getAllShapesData(): Promise<Response> {
   if (hit) return gzipResponse(hit);
   const db = getDb();
   const g: number[][] = [];
-  for (const row of db.prepare("SELECT idx, coords FROM geometries ORDER BY idx").iterate()) {
+  for (const row of db
+    .prepare("SELECT idx, coords FROM geometries ORDER BY idx")
+    .iterate()) {
     const r = row as { idx: number; coords: string };
     g[r.idx] = JSON.parse(r.coords);
   }
   const s: Record<string, number> = {};
-  for (const row of db.prepare("SELECT shape_id, geom_idx FROM shapes").iterate()) {
+  for (const row of db
+    .prepare("SELECT shape_id, geom_idx FROM shapes")
+    .iterate()) {
     const r = row as { shape_id: string; geom_idx: number };
     s[r.shape_id] = r.geom_idx;
   }
@@ -212,17 +254,23 @@ export async function getMainShapesData(): Promise<Response> {
   const db = getDb();
 
   const geomByIdx = new Map<number, number[]>();
-  for (const row of db.prepare("SELECT idx, coords FROM geometries").iterate()) {
+  for (const row of db
+    .prepare("SELECT idx, coords FROM geometries")
+    .iterate()) {
     const r = row as { idx: number; coords: string };
     geomByIdx.set(r.idx, JSON.parse(r.coords));
   }
 
   // Keep geometry only for main shapes, remapping to a compact index range.
-  const mainRows = db.prepare("SELECT shape_id, geom_idx FROM shapes WHERE is_main = 1").all() as Array<{
+  const mainRows = db
+    .prepare("SELECT shape_id, geom_idx FROM shapes WHERE is_main = 1")
+    .all() as Array<{
     shape_id: string;
     geom_idx: number;
   }>;
-  const used = [...new Set(mainRows.map((r) => r.geom_idx))].sort((a, b) => a - b);
+  const used = [...new Set(mainRows.map((r) => r.geom_idx))].sort(
+    (a, b) => a - b,
+  );
   const remap = new Map<number, number>();
   const g: number[][] = [];
   for (const old of used) {
@@ -239,7 +287,8 @@ export async function getMainShapesData(): Promise<Response> {
     "SELECT MIN(COALESCE(departure_time, arrival_time)) mn, MAX(COALESCE(departure_time, arrival_time)) mx FROM stop_times WHERE trip_id = ?",
   );
   const durationOf = (tripId: string): number => {
-    const span = tripSpan.get(tripId) as { mn: string | null; mx: string | null } | undefined;
+    const span = tripSpan.get(tripId) as
+      { mn: string | null; mx: string | null } | undefined;
     const mn = span?.mn ? gtfsTimeToSec(span.mn) : null;
     const mx = span?.mx ? gtfsTimeToSec(span.mx) : null;
     return mn != null && mx != null && mx > mn ? mx - mn : 0;
@@ -308,20 +357,37 @@ export async function getRouteTicks(): Promise<Response> {
 
   // Geometry per idx (flat [lat, lon, …], shared across shapes) and route colour per route_id.
   const geomByIdx = new Map<number, number[]>();
-  for (const row of db.prepare("SELECT idx, coords FROM geometries").iterate()) {
+  for (const row of db
+    .prepare("SELECT idx, coords FROM geometries")
+    .iterate()) {
     const r = row as { idx: number; coords: string };
     geomByIdx.set(r.idx, JSON.parse(r.coords));
   }
   // Route colour + feed (mode) per route_id. `feed` is derived exactly as buildRoutesGeoJSON does
   // (route.feed ?? route_type) so the tick stacking key below matches the polylines'.
-  const routeInfo = new Map<string, { color: string; feed: string; routeType: number }>();
-  for (const row of db.prepare("SELECT route_id, route_type, json FROM routes").iterate()) {
-    const r = row as { route_id: string; route_type: number | string; json: string };
+  const routeInfo = new Map<
+    string,
+    { color: string; feed: string; routeType: number }
+  >();
+  for (const row of db
+    .prepare("SELECT route_id, route_type, json FROM routes")
+    .iterate()) {
+    const r = row as {
+      route_id: string;
+      route_type: number | string;
+      json: string;
+    };
     let color: string = COLORS.unknownRoute;
     let feed = String(r.route_type);
     try {
-      const j = JSON.parse(r.json) as { route_color?: string; feed?: string | number };
-      if (j.route_color) color = j.route_color.startsWith("#") ? j.route_color : `#${j.route_color}`;
+      const j = JSON.parse(r.json) as {
+        route_color?: string;
+        feed?: string | number;
+      };
+      if (j.route_color)
+        color = j.route_color.startsWith("#")
+          ? j.route_color
+          : `#${j.route_color}`;
       if (j.feed != null) feed = String(j.feed);
     } catch {
       // Unparseable route json — defaults above.
@@ -333,7 +399,9 @@ export async function getRouteTicks(): Promise<Response> {
   // 100000 > any within-mode z-order), then route z-order; negated because MapLibre draws higher
   // sort keys on top. Carried on each tick so overlapping ticks stack like — and under — the lines.
   const modeRank = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
-  const routeZ = new Map<string, number>(Object.values(RouteId).map((id, i) => [id as string, i]));
+  const routeZ = new Map<string, number>(
+    Object.values(RouteId).map((id, i) => [id as string, i]),
+  );
 
   // Each shape's stops, in sequence, via its trip.
   const stopsForTrip = db.prepare(
@@ -344,8 +412,16 @@ export async function getRouteTicks(): Promise<Response> {
   // plus every tram shape (its variants). So ticks — including per-variant terminus caps — exist for
   // each rendered polyline; the client filters to the visible/selected ones.
   const shapes = db
-    .prepare("SELECT shape_id, geom_idx, route_id, trip_id, is_main FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL")
-    .all() as Array<{ shape_id: string; geom_idx: number; route_id: string | null; trip_id: string | null; is_main: number }>;
+    .prepare(
+      "SELECT shape_id, geom_idx, route_id, trip_id, is_main FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL",
+    )
+    .all() as Array<{
+    shape_id: string;
+    geom_idx: number;
+    route_id: string | null;
+    trip_id: string | null;
+    is_main: number;
+  }>;
 
   const features: object[] = [];
   // Per-stop label direction: the cardinal the name label is placed (away from the line, toward the
@@ -360,12 +436,22 @@ export async function getRouteTicks(): Promise<Response> {
     const coords = geomByIdx.get(sh.geom_idx);
     if (!coords || coords.length < 4) continue;
     const path: { latitude: number; longitude: number }[] = [];
-    for (let i = 0; i < coords.length; i += 2) path.push({ latitude: coords[i], longitude: coords[i + 1] });
+    for (let i = 0; i < coords.length; i += 2)
+      path.push({ latitude: coords[i], longitude: coords[i + 1] });
     const color = info?.color ?? COLORS.unknownRoute;
-    const sortKey = -((modeRank.get(info?.feed ?? "") ?? MODES.length) * 100000 + (routeZ.get(sh.route_id ?? "") ?? routeZ.size));
-    const stopRows = stopsForTrip.all(sh.trip_id) as Array<{ stop_id: string; json: string }>;
+    const sortKey = -(
+      (modeRank.get(info?.feed ?? "") ?? MODES.length) * 100000 +
+      (routeZ.get(sh.route_id ?? "") ?? routeZ.size)
+    );
+    const stopRows = stopsForTrip.all(sh.trip_id) as Array<{
+      stop_id: string;
+      json: string;
+    }>;
     for (let idx = 0; idx < stopRows.length; idx++) {
-      const stop = JSON.parse(stopRows[idx].json) as { stop_lat?: number; stop_lon?: number };
+      const stop = JSON.parse(stopRows[idx].json) as {
+        stop_lat?: number;
+        stop_lon?: number;
+      };
       if (stop.stop_lat == null || stop.stop_lon == null) continue;
       const s = { latitude: stop.stop_lat, longitude: stop.stop_lon };
       const foot = closestPointOnShape(s, path);
@@ -412,7 +498,10 @@ export async function getRouteTicks(): Promise<Response> {
         },
         geometry: {
           type: "Point",
-          coordinates: [Math.round(markPt.longitude * 1e6) / 1e6, Math.round(markPt.latitude * 1e6) / 1e6],
+          coordinates: [
+            Math.round(markPt.longitude * 1e6) / 1e6,
+            Math.round(markPt.latitude * 1e6) / 1e6,
+          ],
         },
       });
     }
@@ -421,9 +510,12 @@ export async function getRouteTicks(): Promise<Response> {
   // Snap each stop's label bearing to a cardinal letter (N/E/S/W) — the same 4-way snap the vehicle
   // markers use (toCardinal) — for a compact stop_id → side map the client bakes onto the labels.
   const stopDirs: Record<string, string> = {};
-  for (const [id, v] of stopDir) stopDirs[id] = CARDINAL_LETTER[toCardinal(v.bearing)];
+  for (const [id, v] of stopDir)
+    stopDirs[id] = CARDINAL_LETTER[toCardinal(v.bearing)];
 
-  const buf = await gzip(JSON.stringify({ type: "FeatureCollection", features, stopDirs }));
+  const buf = await gzip(
+    JSON.stringify({ type: "FeatureCollection", features, stopDirs }),
+  );
   cache.put(key, buf, ONE_DAY);
   return gzipResponse(buf);
 }
@@ -439,17 +531,23 @@ const CARDINAL_LETTER: Record<string, string> = {
 // Single shape geometry, on demand — indexed lookup, no full table in memory.
 export async function getShapeByIdData(shapeId: string): Promise<Response> {
   const row = getDb()
-    .prepare("SELECT g.coords AS coords FROM shapes sh JOIN geometries g ON g.idx = sh.geom_idx WHERE sh.shape_id = ?")
+    .prepare(
+      "SELECT g.coords AS coords FROM shapes sh JOIN geometries g ON g.idx = sh.geom_idx WHERE sh.shape_id = ?",
+    )
     .get(shapeId) as { coords: string } | undefined;
   if (!row) return notFound();
   const coords = JSON.parse(row.coords) as number[];
-  return gzipResponse(await gzip(JSON.stringify({ g: [coords], s: { [shapeId]: 0 } })));
+  return gzipResponse(
+    await gzip(JSON.stringify({ g: [coords], s: { [shapeId]: 0 } })),
+  );
 }
 
 // Geometry for a batch of shape_ids as the deduped {g,s} structure. Used to
 // resolve headings/bounds for live vehicles running non-main shape variants,
 // whose geometry isn't in the main-shapes payload.
-export async function getShapesByIdsData(shapeIds: string[]): Promise<Response> {
+export async function getShapesByIdsData(
+  shapeIds: string[],
+): Promise<Response> {
   if (shapeIds.length === 0) return gzipResponse(await gzip('{"g":[],"s":{}}'));
   const placeholders = shapeIds.map(() => "?").join(",");
   const rows = getDb()
@@ -458,7 +556,11 @@ export async function getShapesByIdsData(shapeIds: string[]): Promise<Response> 
        FROM shapes sh JOIN geometries gm ON gm.idx = sh.geom_idx
        WHERE sh.shape_id IN (${placeholders})`,
     )
-    .all(...shapeIds) as Array<{ shape_id: string; geom_idx: number; coords: string }>;
+    .all(...shapeIds) as Array<{
+    shape_id: string;
+    geom_idx: number;
+    coords: string;
+  }>;
   const g: number[][] = [];
   const posByGeom = new Map<number, number>();
   const s: Record<string, number> = {};
@@ -475,7 +577,9 @@ export async function getShapesByIdsData(shapeIds: string[]): Promise<Response> 
 }
 
 // One or more trips by id — returns the same Trip[] shape as the full endpoint.
-export async function getFilteredTripData(tripIds: string[]): Promise<Response> {
+export async function getFilteredTripData(
+  tripIds: string[],
+): Promise<Response> {
   if (tripIds.length === 0) return gzipResponse(await gzip("[]"));
   const placeholders = tripIds.map(() => "?").join(",");
   const rows = getDb()
@@ -489,7 +593,10 @@ export async function getFilteredTripData(tripIds: string[]): Promise<Response> 
 // client fetches this per selected vehicle, so payloads are tiny.
 export async function getStopTimeData(request: Request): Promise<Response> {
   const tripId = new URL(request.url).searchParams.get("trip_id");
-  if (!tripId) return new Response("[]", { headers: { "Content-Type": "application/json" } });
+  if (!tripId)
+    return new Response("[]", {
+      headers: { "Content-Type": "application/json" },
+    });
   const rows = getDb()
     .prepare(
       `SELECT stop_id, stop_sequence, arrival_time, departure_time, stop_headsign, pickup_type, drop_off_type
@@ -500,7 +607,9 @@ export async function getStopTimeData(request: Request): Promise<Response> {
       const row = r as Record<string, unknown>;
       return { trip_id: tripId, ...row };
     });
-  return new Response(JSON.stringify(rows), { headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(rows), {
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 // ─── Next departures at a stop (schedule) ───────────────────────────────────────
@@ -513,9 +622,21 @@ export async function getStopTimeData(request: Request): Promise<Response> {
 
 const MELB_TZ = "Australia/Melbourne";
 const DAY_SECS = 86_400;
-const WEEKDAY_COL = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+const WEEKDAY_COL = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
 
-type MelbParts = { dateStr: string; sec: number; weekday: (typeof WEEKDAY_COL)[number] };
+type MelbParts = {
+  dateStr: string;
+  sec: number;
+  weekday: (typeof WEEKDAY_COL)[number];
+};
 
 // Melbourne wall-clock parts for an instant: YYYYMMDD, seconds-since-midnight, and
 // the calendar weekday column name.
@@ -531,9 +652,14 @@ function melbParts(d: Date): MelbParts {
     minute: "2-digit",
     second: "2-digit",
   });
-  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
+  const p = Object.fromEntries(
+    f.formatToParts(d).map((x) => [x.type, x.value]),
+  );
   const hour = p.hour === "24" ? 0 : Number(p.hour);
-  const wd = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[p.weekday as string] ?? 0;
+  const wd =
+    { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }[
+      p.weekday as string
+    ] ?? 0;
   return {
     dateStr: `${p.year}${p.month}${p.day}`,
     sec: hour * 3600 + Number(p.minute) * 60 + Number(p.second),
@@ -553,8 +679,17 @@ function melbOffsetMin(d: Date): number {
     minute: "2-digit",
     second: "2-digit",
   });
-  const p = Object.fromEntries(f.formatToParts(d).map((x) => [x.type, x.value]));
-  const asUtc = Date.UTC(+p.year, +p.month - 1, +p.day, p.hour === "24" ? 0 : +p.hour, +p.minute, +p.second);
+  const p = Object.fromEntries(
+    f.formatToParts(d).map((x) => [x.type, x.value]),
+  );
+  const asUtc = Date.UTC(
+    +p.year,
+    +p.month - 1,
+    +p.day,
+    p.hour === "24" ? 0 : +p.hour,
+    +p.minute,
+    +p.second,
+  );
   return (asUtc - d.getTime()) / 60_000;
 }
 
@@ -591,8 +726,14 @@ function activeServices(dateStr: string, weekday: string): Set<string> {
     active.add(`${r.feed}|${r.service_id}`);
   }
   for (const r of db
-    .prepare(`SELECT feed, service_id, exception_type FROM calendar_dates WHERE date = ?`)
-    .all(dateStr) as Array<{ feed: string; service_id: string; exception_type: number }>) {
+    .prepare(
+      `SELECT feed, service_id, exception_type FROM calendar_dates WHERE date = ?`,
+    )
+    .all(dateStr) as Array<{
+    feed: string;
+    service_id: string;
+    exception_type: number;
+  }>) {
     const key = `${r.feed}|${r.service_id}`;
     if (r.exception_type === 1) active.add(key);
     else if (r.exception_type === 2) active.delete(key);
@@ -652,9 +793,21 @@ export function getStopDepartures(
 
   // Two service-day frames: today (offset 0) and yesterday's ≥24:00 tail (offset a
   // day back, so those trips land in this morning). A trip belongs to exactly one.
-  const frames: Array<{ dateStr: string; services: Set<string>; offsetSec: number }> = [
-    { dateStr: today.dateStr, services: activeServices(today.dateStr, today.weekday), offsetSec: 0 },
-    { dateStr: yesterday.dateStr, services: activeServices(yesterday.dateStr, yesterday.weekday), offsetSec: DAY_SECS },
+  const frames: Array<{
+    dateStr: string;
+    services: Set<string>;
+    offsetSec: number;
+  }> = [
+    {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+      offsetSec: 0,
+    },
+    {
+      dateStr: yesterday.dateStr,
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+      offsetSec: DAY_SECS,
+    },
   ];
 
   const out: import("@/types/departures").StopDeparture[] = [];
@@ -679,7 +832,8 @@ export function getStopDepartures(
         serviceDate: frame.dateStr, // the GTFS day this trip's stop_times anchor to
         estimated: null,
         // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
-        dropOffOnly: row.seq != null && row.max_seq != null && row.seq === row.max_seq,
+        dropOffOnly:
+          row.seq != null && row.max_seq != null && row.seq === row.max_seq,
       });
       break; // matched its frame
     }
@@ -693,9 +847,13 @@ export function getStopDepartures(
 // This is the static id bridge the departures board uses to fetch live estimates;
 // null when the stop carries no PTV url (→ schedule-only for that stop).
 export function getStopPtvId(stopId: string): number | null {
-  const row = getDb().prepare("SELECT json FROM stops WHERE stop_id = ?").get(stopId) as { json: string } | undefined;
+  const row = getDb()
+    .prepare("SELECT json FROM stops WHERE stop_id = ?")
+    .get(stopId) as { json: string } | undefined;
   if (!row) return null;
-  const url = String((JSON.parse(row.json) as { stop_url?: string }).stop_url ?? "");
+  const url = String(
+    (JSON.parse(row.json) as { stop_url?: string }).stop_url ?? "",
+  );
   const m = /\/stop\/(\d+)\//.exec(url);
   return m ? Number(m[1]) : null;
 }
@@ -707,21 +865,31 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   startTime: string;
   routeType: number;
 } | null> {
-  const trip = getDb().prepare("SELECT route_id, headsign FROM trips WHERE trip_id = ?").get(tripId) as
-    | { route_id: string | null; headsign: string | null }
-    | undefined;
+  const trip = getDb()
+    .prepare("SELECT route_id, headsign FROM trips WHERE trip_id = ?")
+    .get(tripId) as
+    { route_id: string | null; headsign: string | null } | undefined;
   if (!trip || !trip.route_id) return null;
-  const route = getDb().prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?").get(trip.route_id) as
-    | { route_type: number | null; short_name: string | null }
-    | undefined;
+  const route = getDb()
+    .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
+    .get(trip.route_id) as
+    { route_type: number | null; short_name: string | null } | undefined;
   const routeNumber = route?.short_name ? String(route.short_name) : "";
   if (!routeNumber) return null;
   const firstStop = getDb()
-    .prepare("SELECT departure_time, arrival_time FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1")
-    .get(tripId) as { departure_time: string | null; arrival_time: string | null } | undefined;
+    .prepare(
+      "SELECT departure_time, arrival_time FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1",
+    )
+    .get(tripId) as
+    { departure_time: string | null; arrival_time: string | null } | undefined;
   const startTime = firstStop?.departure_time ?? firstStop?.arrival_time ?? "";
   if (!startTime) return null;
-  return { routeNumber, headsign: trip.headsign ?? "", startTime, routeType: route?.route_type ?? 3 };
+  return {
+    routeNumber,
+    headsign: trip.headsign ?? "",
+    startTime,
+    routeType: route?.route_type ?? 3,
+  };
 }
 
 // Fallback PTV-run context from a route_id + run start time, for live trips absent
@@ -732,11 +900,22 @@ export function getRouteRunContext(
   routeId: string,
   startTime: string,
   headsign = "",
-): { routeNumber: string; headsign: string; startTime: string; routeType: number } | null {
-  const route = getDb().prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?").get(routeId) as
-    | { route_type: number | null; short_name: string | null }
-    | undefined;
+): {
+  routeNumber: string;
+  headsign: string;
+  startTime: string;
+  routeType: number;
+} | null {
+  const route = getDb()
+    .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
+    .get(routeId) as
+    { route_type: number | null; short_name: string | null } | undefined;
   const routeNumber = route?.short_name ? String(route.short_name) : "";
   if (!routeNumber || !startTime) return null;
-  return { routeNumber, headsign, startTime, routeType: route?.route_type ?? 3 };
+  return {
+    routeNumber,
+    headsign,
+    startTime,
+    routeType: route?.route_type ?? 3,
+  };
 }
