@@ -20,6 +20,7 @@ import React from "react";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
@@ -365,61 +366,50 @@ export function Information({ selected }: { selected: Selected }) {
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
           {direction && (
-            <div className="flex items-center gap-1" title="Direction">
-              <Icon icon={Milestone} />
+            <InfoChip icon={Milestone} title="Direction">
               {direction}
-            </div>
+            </InfoChip>
           )}
           {!!variantTrips && variantTrips > 0 && (
-            <div className="flex items-center gap-1" title="Weekly trips">
-              <Icon icon={Repeat} />
+            <InfoChip icon={Repeat} title="Weekly trips">
               {variantTrips}
-            </div>
+            </InfoChip>
           )}
           {variantDays && (
-            <div className="flex items-center gap-1" title="Trip days">
-              <Icon icon={CalendarRange} />
+            <InfoChip icon={CalendarRange} title="Trip days">
               {variantDays}
-            </div>
+            </InfoChip>
           )}
           {ids && (
-            <div
-              className="flex items-center gap-1"
+            <InfoChip
+              icon={IdCard}
               title={"ID" + (ids.includes(",") ? "s" : "")}
             >
-              <Icon icon={IdCard} />
               {ids}
-            </div>
+            </InfoChip>
           )}
           {tramTrackerStopNos.length > 0 && (
-            <div
-              className="flex items-center gap-1"
-              title="TramTracker StopNo(s)"
-            >
-              <Icon icon={IdCard} />
+            <InfoChip icon={IdCard} title="TramTracker StopNo(s)">
               {tramTrackerStopNos.join(", ")}
-            </div>
+            </InfoChip>
           )}
           {stopNumber && (
-            <div className="flex items-center gap-1" title="Number">
-              <Icon icon={Hash} />
+            <InfoChip icon={Hash} title="Number">
               {stopNumber}
-            </div>
+            </InfoChip>
           )}
           {units && (
-            <div
-              className="flex items-center gap-1"
+            <InfoChip
+              icon={TrainFront}
               title={"Unit" + (units.includes(",") ? "s" : "")}
             >
-              <Icon icon={TrainFront} />
               {units}
-            </div>
+            </InfoChip>
           )}
           {labelName && (
-            <div className="flex items-center gap-1" title="Class">
-              <Icon icon={Shapes} />
+            <InfoChip icon={Shapes} title="Class">
               {labelName}
-            </div>
+            </InfoChip>
           )}
           {accessible && <Icon icon={Accessibility} label="Accessible" />}
           {airConditioned && (
@@ -427,24 +417,18 @@ export function Information({ selected }: { selected: Selected }) {
           )}
           {false && startDateTime && (
             <>
-              <div className="flex items-center gap-1" title="Start date">
-                <Icon icon={Calendar1} />
+              <InfoChip icon={Calendar1} title="Start date">
                 {startDateTime.toLocaleDateString()}
-              </div>
-              <div className="flex items-center gap-1" title="Start time">
-                <Icon icon={Clock1} />
+              </InfoChip>
+              <InfoChip icon={Clock1} title="Start time">
                 {startDateTime.toLocaleTimeString(undefined, {
                   hour: "numeric",
                   minute: "numeric",
                 })}
-              </div>
+              </InfoChip>
             </>
           )}
-          {timestamp && (
-            <span title="Last updated">
-              <LastUpdated timestamp={timestamp} />
-            </span>
-          )}
+          {timestamp && <LastUpdated timestamp={timestamp} />}
           {(shelter || ytShelter) && <Icon icon={Umbrella} label="Shelter" />}
           {false && (
             <IconButton
@@ -458,34 +442,29 @@ export function Information({ selected }: { selected: Selected }) {
           {process.env.NODE_ENV === "development" && debugMode && (
             <>
               {routeId && (
-                <div className="flex items-center gap-1" title="Route ID">
-                  <Icon icon={Bug} />
+                <InfoChip icon={Bug} title="Route ID">
                   {routeId}
-                </div>
+                </InfoChip>
               )}
               {shapeId && (
-                <div className="flex items-center gap-1" title="Shape ID">
-                  <Icon icon={Bug} />
+                <InfoChip icon={Bug} title="Shape ID">
                   {shapeId}
-                </div>
+                </InfoChip>
               )}
               {stopId && (
-                <div className="flex items-center gap-1" title="Stop ID">
-                  <Icon icon={Bug} />
+                <InfoChip icon={Bug} title="Stop ID">
                   {stopId}
-                </div>
+                </InfoChip>
               )}
               {tripId && (
-                <div className="flex items-center gap-1" title="Trip ID">
-                  <Icon icon={Bug} />
+                <InfoChip icon={Bug} title="Trip ID">
                   {tripId}
-                </div>
+                </InfoChip>
               )}
               {vehicleId && (
-                <div className="flex items-center gap-1" title="Vehicle ID">
-                  <Icon icon={Bug} />
+                <InfoChip icon={Bug} title="Vehicle ID">
                   {vehicleId}
-                </div>
+                </InfoChip>
               )}
             </>
           )}
