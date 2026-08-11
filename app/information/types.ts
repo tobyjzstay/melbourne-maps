@@ -20,6 +20,9 @@ export type TimelineStop = {
    *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
   utcAnchor: string | null;
   position: LatLng | null;
+  /** True for a station the trip passes WITHOUT stopping (express run) — rendered as a muted,
+   *  dashed "does not stop here" row with no times. Derived from the `skips` table (build-skips.ts). */
+  skipped?: boolean;
   /** Stop accessibility from GTFS `wheelchair_boarding` (Accessible/NotAccessible/Unknown).
    *  Populated for trains; PTV's GTFS leaves tram/bus stops Unknown (0), so those show
    *  nothing until enriched from another source (e.g. TramTracker easyAccess). */

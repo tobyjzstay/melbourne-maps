@@ -302,6 +302,27 @@ export async function getStopTimesForTrip(
   return res.json();
 }
 
+// Stations the trip passes without stopping (express runs), grouped by the served stop_sequence they
+// follow — see app/api/util.ts getSkipsData. Empty for all-stops trips.
+export type TripSkip = {
+  afterStopSequence: number;
+  stops: {
+    stop_id: string;
+    stop_name: string;
+    stop_lat: number | null;
+    stop_lon: number | null;
+    wheelchair_boarding: number | null;
+  }[];
+};
+
+export async function getSkipsForTrip(tripId: string): Promise<TripSkip[]> {
+  const res = await fetch(
+    `/api/gtfs/skips?trip_id=${encodeURIComponent(tripId)}`,
+  );
+  if (!res.ok) return [];
+  return res.json();
+}
+
 // Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.
 // See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
 export async function getTripStopDelays(

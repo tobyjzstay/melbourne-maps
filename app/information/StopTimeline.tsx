@@ -45,22 +45,35 @@ function StopRow({
   // size is expressed in x, replacing the STROKE.route we used before.
   const X = "1ex";
 
+  // A station the trip passes without stopping (express run): rendered exactly like a served stop
+  // (tick, name, accessibility) but in the inactive colour and with no times — see useTimelineStops.
+  const skipped = !!stop.skipped;
+
   return (
     <li
       // px-2 aligns with the padded header; the row fill spans full-width because the <ol> is
       // bled past the container p-2 (-mx-2 there). Fixed height keeps every row identical
-      // regardless of a live row's extra time/icon content.
-      className="group flex h-6 cursor-pointer items-stretch gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
-      onClick={onClick}
+      // regardless of a live row's extra time/icon content. A skipped station isn't selectable
+      // (the trip doesn't stop there), so its row is non-interactive.
+      className={`group flex h-6 items-stretch gap-2 rounded px-2 ${
+        skipped
+          ? "cursor-default"
+          : "cursor-pointer hover:bg-hover focus:bg-focus"
+      }`}
+      onKeyDown={
+        skipped
+          ? undefined
+          : (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+      }
+      onClick={skipped ? undefined : onClick}
       ref={rowRef}
-      role="button"
-      tabIndex={0}
+      role={skipped ? undefined : "button"}
+      tabIndex={skipped ? undefined : 0}
     >
       {/* Vertical centre line (PTV MSG p.165): two flex-1 rail segments meet at the stop, each in the
           stop's line colour, so the line runs continuously and stays centred at any row height. Middle
@@ -101,22 +114,25 @@ function StopRow({
             }}
           />
         ) : (
-          // Station tick: thickness x, reach 2/3·x past the line's right edge toward the label.
-          <span
-            className="absolute"
-            style={{
-              top: "50%",
-              left: `calc(50% + ${X} / 2)`,
-              width: `calc(${X} * 2 / 3)`,
-              height: X,
-              transform: "translateY(-50%)",
-              backgroundColor: lineColor,
-            }}
-          />
+          // Station tick: thickness x, reach 2/3·x past the line's right edge toward the label. A
+          // skipped (pass-through) station keeps the tick but draws it in the inactive colour.
+          !skipped && (
+            <span
+              className="absolute"
+              style={{
+                top: "50%",
+                left: `calc(50% + ${X} / 2)`,
+                width: `calc(${X} * 2 / 3)`,
+                height: X,
+                transform: "translateY(-50%)",
+                backgroundColor: lineColor,
+              }}
+            />
+          )
         )}
       </div>
       <div
-        className={`flex min-w-0 flex-1 items-center gap-2 ${passed ? "text-inactive" : "text-scheduled"}`}
+        className={`flex min-w-0 flex-1 items-center gap-2 ${skipped || passed ? "text-inactive" : "text-scheduled"}`}
       >
         <span
           className="flex min-w-0 px-1 py-0.25 -mx-1 -my-0.25"
@@ -125,11 +141,15 @@ function StopRow({
             color: current ? textColor : "inherit",
           }}
         >
-          <Marquee className="min-w-0 font-semibold text-xs" auto={current}>
+          <Marquee
+            className={`min-w-0 text-xs font-semibold ${skipped ? "text-inactive" : ""}`}
+            auto={current}
+          >
             {formatStopName(stop.name)}{" "}
           </Marquee>
         </span>
-        {/* Icon + times pinned right (ml-auto), never shrinking — the pill yields space instead. */}
+        {/* Icon + times pinned right (ml-auto), rendered the same as a served stop — a skipped station
+            still shows its accessibility, and StopTimes self-hides since it has no times. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
             <Icon icon={Accessibility} label="Accessible" />
@@ -215,8 +235,14 @@ export const StopTimeline = React.memo(function StopTimeline({
     firstTt < 0 &&
     firstColor === 0 &&
     (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
-  const currentIndex =
-    hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
+  // A skipped station (express pass-through) can never be the "current" stop — advance to the next
+  // served stop so the emerald highlight + scroll target land on a real stop.
+  const currentIndex = React.useMemo(() => {
+    let idx =
+      hasTimes && firstColor < stops.length && !originPending ? firstColor : -1;
+    while (idx >= 0 && idx < stops.length && stops[idx].skipped) idx++;
+    return idx >= stops.length ? -1 : idx;
+  }, [hasTimes, firstColor, originPending, stops]);
 
   // Scroll the current stop into view synchronously on the first render after
   // data lands for this focusKey, before the browser paints (no visible jump).

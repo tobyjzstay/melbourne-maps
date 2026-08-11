@@ -1,7 +1,7 @@
 import { Stop, StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
 import React from "react";
-import { getStopTimesForTrip } from "../util";
+import { getSkipsForTrip, getStopTimesForTrip, TripSkip } from "../util";
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
@@ -27,12 +27,15 @@ export function useTimelineStops({
   // day, so static route/variant selections get no past/current/next highlighting.
   serviceDate: string | null;
 }): { timelineStops: TimelineStop[]; hasTimes: boolean; loading: boolean } {
-  // Fetch GTFS scheduled stops for the selected trip on demand.
+  // Fetch the trip's GTFS scheduled stops + the stations it passes without stopping (express runs)
+  // together, on demand.
   const [gtfsData, setGtfsData] = React.useState<StopTime[] | null>(null);
+  const [skips, setSkips] = React.useState<TripSkip[]>([]);
   const [loading, setLoading] = React.useState(false);
   React.useEffect(() => {
     if (!gtfsTripId) {
       setGtfsData(null);
+      setSkips([]);
       return;
     }
     let cancelled = false;
@@ -49,6 +52,13 @@ export function useTimelineStops({
           setGtfsData(null);
           setLoading(false);
         }
+      });
+    getSkipsForTrip(gtfsTripId)
+      .then((s) => {
+        if (!cancelled) setSkips(s);
+      })
+      .catch(() => {
+        if (!cancelled) setSkips([]);
       });
     return () => {
       cancelled = true;
@@ -154,14 +164,46 @@ export function useTimelineStops({
       firstT != null &&
       Math.floor(new Date(firstT).getTime() / 60000) <= Math.floor(now / 60000);
     const hasScheduled = rows.some((r) => r.scheduled != null);
-    if (departed || !hasScheduled) return rows;
-    return rows.map((r) => ({
-      ...r,
-      estimated: null,
-      estimatedTt: null,
-      estimatedPtv: null,
-      utcAnchor: r.scheduled,
-    }));
+    const gated =
+      departed || !hasScheduled
+        ? rows
+        : rows.map((r) => ({
+            ...r,
+            estimated: null,
+            estimatedTt: null,
+            estimatedPtv: null,
+            utcAnchor: r.scheduled,
+          }));
+
+    // Interleave skipped stations (express runs) after the served stop they follow. Only in the GTFS
+    // branch, where `gated` aligns 1:1 with `gtfsSorted` so `afterStopSequence` resolves by index.
+    if (skips.length === 0 || gtfsSorted.length === 0) return gated;
+    const skipsBySeq = new Map(
+      skips.map((s) => [s.afterStopSequence, s.stops]),
+    );
+    const merged: TimelineStop[] = [];
+    for (let i = 0; i < gated.length; i++) {
+      merged.push(gated[i]);
+      const skipped = skipsBySeq.get(gtfsSorted[i].stop_sequence);
+      if (skipped)
+        for (const s of skipped)
+          merged.push({
+            key: `skip-${s.stop_id}-${gtfsSorted[i].stop_sequence}`,
+            name: s.stop_name,
+            scheduled: null,
+            estimated: null,
+            estimatedTt: null,
+            estimatedPtv: null,
+            utcAnchor: null,
+            position:
+              s.stop_lat != null && s.stop_lon != null
+                ? { lat: s.stop_lat, lng: s.stop_lon }
+                : null,
+            wheelchairBoarding: s.wheelchair_boarding,
+            skipped: true,
+          });
+    }
+    return merged;
   }, [
     gtfsData,
     ptvSorted,
@@ -169,6 +211,7 @@ export function useTimelineStops({
     serviceDate,
     tripStopDelays,
     tramTrackerByStop,
+    skips,
     now,
   ]);
 

@@ -612,6 +612,97 @@ export async function getStopTimeData(request: Request): Promise<Response> {
   });
 }
 
+// Stations a trip passes WITHOUT stopping (express/limited runs), from the precomputed `skips` table
+// (scripts/build-skips.ts). Returns skipped stations grouped by where they fall in the served
+// sequence — `afterStopSequence` is the served stop they come after — with names/coords ready to
+// render, so the timeline can interleave "does not stop here" rows. Empty for all-stops trips.
+export function getSkipsData(request: Request): Response {
+  const json = (v: unknown) =>
+    new Response(JSON.stringify(v), {
+      headers: { "Content-Type": "application/json" },
+    });
+  const tripId = new URL(request.url).searchParams.get("trip_id");
+  if (!tripId) return json([]);
+  const db = getDb();
+  const trip = db
+    .prepare("SELECT route_id, direction_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as
+    { route_id: string; direction_id: number | null } | undefined;
+  if (!trip || trip.direction_id == null) return json([]);
+
+  const served = db
+    .prepare(
+      "SELECT stop_id, stop_sequence FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
+    )
+    .all(tripId) as Array<{ stop_id: string; stop_sequence: number }>;
+  if (served.length < 2) return json([]);
+
+  const parentStmt = db.prepare(
+    "SELECT parent_station FROM stops WHERE stop_id = ?",
+  );
+  const norm = (id: string): string =>
+    (parentStmt.get(id) as { parent_station: string | null } | undefined)
+      ?.parent_station ?? id;
+  const skipStmt = db.prepare(
+    "SELECT skipped FROM skips WHERE route_id = ? AND direction = ? AND from_stop = ? AND to_stop = ?",
+  );
+  // A skip id is the parent station itself (platforms were collapsed via parent_station when the table
+  // was built), so its own record is the accurate station-level source for name/coords/accessibility —
+  // no need to pick a representative platform. The raw name (e.g. "… Railway Station (Suburb)") is
+  // returned as-is; the client's formatStopName normalises it like every other stop name.
+  const stationStmt = db.prepare(
+    "SELECT stop_name, stop_lat, stop_lon, json FROM stops WHERE stop_id = ?",
+  );
+
+  const out: Array<{
+    afterStopSequence: number;
+    stops: Array<{
+      stop_id: string;
+      stop_name: string;
+      stop_lat: number | null;
+      stop_lon: number | null;
+      wheelchair_boarding: number | null;
+    }>;
+  }> = [];
+  for (let i = 0; i < served.length - 1; i++) {
+    const u = norm(served[i].stop_id);
+    const v = norm(served[i + 1].stop_id);
+    if (u === v) continue;
+    const row = skipStmt.get(trip.route_id, trip.direction_id, u, v) as
+      { skipped: string } | undefined;
+    if (!row) continue;
+    const stops = (JSON.parse(row.skipped) as string[]).map((id) => {
+      const s = stationStmt.get(id) as
+        | {
+            stop_name: string | null;
+            stop_lat: number | null;
+            stop_lon: number | null;
+            json: string | null;
+          }
+        | undefined;
+      let wheelchair: number | null = null;
+      try {
+        wheelchair = s?.json
+          ? ((JSON.parse(s.json) as { wheelchair_boarding?: number })
+              .wheelchair_boarding ?? null)
+          : null;
+      } catch {
+        wheelchair = null;
+      }
+      return {
+        stop_id: id,
+        stop_name: s?.stop_name ?? id,
+        stop_lat: s?.stop_lat ?? null,
+        stop_lon: s?.stop_lon ?? null,
+        wheelchair_boarding: wheelchair,
+      };
+    });
+    if (stops.length)
+      out.push({ afterStopSequence: served[i].stop_sequence, stops });
+  }
+  return json(out);
+}
+
 // ─── Next departures at a stop (schedule) ───────────────────────────────────────
 // GTFS "service day" arithmetic for a TramTracker-style board: list the next
 // departures at a stop from the static timetable. Two things make this fiddly —
