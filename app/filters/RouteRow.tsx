@@ -79,7 +79,7 @@ export function RouteRow({
 
   return (
     <li>
-      <div className="flex items-center gap-2 rounded px-2 py-1 hover:bg-hover">
+      <div className="flex items-center gap-2 rounded px-2 py-1 max-h-6 hover:bg-hover">
         {variants.length > 0 ? (
           <input
             type="checkbox"

@@ -6,6 +6,7 @@ import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
+import { SectionDivider } from "../components/SectionDivider";
 import { Status, StatusDot } from "../components/StatusDot";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
@@ -14,7 +15,7 @@ import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
-import { useSecondaryMaxHeight } from "./useSecondaryMaxHeight";
+import { useResizableSecondary } from "./useResizableSecondary";
 
 export function DepartureRow({
   d,
@@ -84,7 +85,7 @@ export function DepartureRow({
       ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
+      className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-1 max-h-6 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -133,24 +134,34 @@ type ViewProps = {
 function DeparturesView({
   rows,
   loading,
+  resetKey,
   routeMap,
   shapeMetaMap,
   mainShapeIds,
   tripVehicleId,
   onSelectDeparture,
-}: ViewProps & { rows: StopDeparture[]; loading: boolean }) {
+}: ViewProps & {
+  rows: StopDeparture[];
+  loading: boolean;
+  // Identity of the selected stop/station — resets a manual divider split when the selection changes.
+  resetKey: string;
+}) {
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
-  // Departures (primary) fills; Arrivals (secondary) is capped at h-40 but grows past the cap into
-  // any space Departures doesn't need. See useSecondaryMaxHeight.
+  // Departures (primary) fills; Arrivals (secondary) is capped but grows past the cap into any space
+  // Departures doesn't need, until the user drags the divider between them. See useResizableSecondary.
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const departuresRef = React.useRef<HTMLDivElement>(null);
-  const arrivalsMaxHeight = useSecondaryMaxHeight(
-    bodyRef,
-    departuresRef,
-    `${departures.length}:${arrivals.length}`,
-  );
+  const arrivalsRef = React.useRef<HTMLDivElement>(null);
+  const { secondaryStyle: arrivalsStyle, dividerProps: arrivalsDividerProps } =
+    useResizableSecondary(
+      bodyRef,
+      departuresRef,
+      arrivalsRef,
+      `${departures.length}:${arrivals.length}`,
+      resetKey,
+    );
 
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
@@ -193,17 +204,19 @@ function DeparturesView({
               </ol>
             </Section>
           )}
+          {departures.length > 0 && arrivals.length > 0 && (
+            <SectionDivider
+              onPointerDown={arrivalsDividerProps.onPointerDown}
+            />
+          )}
           {arrivals.length > 0 && (
             // With no Departures above, Arrivals is the only content and fills the panel itself.
             <Section
+              ref={arrivalsRef}
               className={
                 departures.length > 0 ? "min-h-0 shrink-0" : "min-h-0 flex-1"
               }
-              style={
-                departures.length > 0
-                  ? { maxHeight: arrivalsMaxHeight }
-                  : undefined
-              }
+              style={departures.length > 0 ? arrivalsStyle : undefined}
             >
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
@@ -229,7 +242,12 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
 }: ViewProps & { stopId: string }) {
   const { data, loading } = useStopDepartures(stopId);
   return (
-    <DeparturesView rows={data?.departures ?? []} loading={loading} {...view} />
+    <DeparturesView
+      rows={data?.departures ?? []}
+      loading={loading}
+      resetKey={stopId}
+      {...view}
+    />
   );
 });
 
@@ -244,6 +262,7 @@ export const StationDeparturesBoard = React.memo(
       <DeparturesView
         rows={data?.departures ?? []}
         loading={loading}
+        resetKey={stopIds.join(",")}
         {...view}
       />
     );

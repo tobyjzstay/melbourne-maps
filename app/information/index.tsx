@@ -24,6 +24,7 @@ import { IconButton } from "../components/IconButton";
 import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
+import { SectionDivider } from "../components/SectionDivider";
 import { COLORS, FIT_PADDING, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
@@ -54,7 +55,7 @@ import { SourceBadge } from "./SourceBadge";
 import { ServicesBoard } from "./ServicesBoard";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
-import { useSecondaryMaxHeight } from "./useSecondaryMaxHeight";
+import { useResizableSecondary } from "./useResizableSecondary";
 import { useSelectDeparture } from "./useSelectDeparture";
 import { useTimelineStops } from "./useTimelineStops";
 
@@ -353,17 +354,25 @@ export function Information({ selected }: { selected: Selected }) {
   });
   const timelineLoading = patternLoading || gtfsLoading;
 
-  // Stops (primary) and Services (secondary) share the panel body. Stops fills; Services is capped at
-  // h-40 but grows past the cap into any space Stops doesn't need — measured from the two lists'
-  // natural content. Re-measures when either list's row count changes.
+  // Stops (primary) and Services (secondary) share the panel body with a draggable divider. Stops
+  // fills; Services is capped but grows past the cap into space Stops doesn't need, until the user
+  // drags the divider (then the split is fixed, and reset on the next selection).
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const stopsSectionRef = React.useRef<HTMLDivElement>(null);
-  const servicesMaxHeight = useSecondaryMaxHeight(
+  const servicesSectionRef = React.useRef<HTMLDivElement>(null);
+  const {
+    secondaryStyle: servicesStyle,
+    dividerProps: servicesDividerProps,
+    isManual: servicesManual,
+  } = useResizableSecondary(
     bodyRef,
     stopsSectionRef,
+    servicesSectionRef,
     // Re-measure when the stops list mounts (loading spinner → <ol>) even if the row count is
     // unchanged, and when either list's length changes.
     `${timelineStops.length}:${serviceRows.length}:${timelineLoading}`,
+    // Reset a manual split when the selected variant changes.
+    shapeId,
   );
 
   // A station-cluster selection is rendered by StationInformation instead (merged departures board).
@@ -547,21 +556,30 @@ export function Information({ selected }: { selected: Selected }) {
           </div>
         )}
         {isRouteSelection && serviceRows.length > 0 && (
-          <div
-            className="flex min-h-0 shrink-0 flex-col gap-1"
-            style={{ maxHeight: servicesMaxHeight }}
-          >
-            <Heading>Services</Heading>
-            <ServicesBoard
-              rows={serviceRows}
-              routeMap={routeMap}
-              shapeMetaMap={shapeMetaMap}
-              mainShapeIds={mainShapeIds}
-              tripVehicleId={tripVehicleId}
-              onSelect={onSelectDeparture}
-              focusKey={shapeId ?? ""}
-            />
-          </div>
+          <>
+            {tripId && timelineStops.length > 0 && (
+              <SectionDivider
+                onPointerDown={servicesDividerProps.onPointerDown}
+              />
+            )}
+            <div
+              ref={servicesSectionRef}
+              className="flex min-h-0 shrink-0 flex-col gap-1"
+              style={servicesStyle}
+            >
+              <Heading>Services</Heading>
+              <ServicesBoard
+                rows={serviceRows}
+                routeMap={routeMap}
+                shapeMetaMap={shapeMetaMap}
+                mainShapeIds={mainShapeIds}
+                tripVehicleId={tripVehicleId}
+                onSelect={onSelectDeparture}
+                focusKey={shapeId ?? ""}
+                recenterOnResize={!servicesManual}
+              />
+            </div>
+          </>
         )}
         {isStopOnly && stopId && (
           <Connections info={stopInfo} routeMap={routeMap} />

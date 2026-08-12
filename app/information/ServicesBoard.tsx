@@ -19,6 +19,7 @@ export function ServicesBoard({
   tripVehicleId,
   onSelect,
   focusKey,
+  recenterOnResize = true,
 }: {
   rows: StopDeparture[];
   routeMap: Map<string, Route> | null | undefined;
@@ -27,6 +28,9 @@ export function ServicesBoard({
   tripVehicleId: Map<string, string> | null | undefined;
   onSelect: (d: StopDeparture) => void;
   focusKey: string; // changes when the selection changes → re-scroll to the next service
+  // Re-center the next service when the list is resized (the section height settles asynchronously).
+  // Disabled once the user drags the divider, so manual resizing doesn't yank the scroll position.
+  recenterOnResize?: boolean;
 }) {
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
@@ -49,7 +53,7 @@ export function ServicesBoard({
   // Scroll the target service into view once per selection (mirrors StopTimeline). No dependency array —
   // the guard re-scrolls when the <ol> is a new DOM node (re-mount) even if focusKey is unchanged, but
   // not on every "now" tick. It also re-scrolls when the list's box (clientHeight) or content
-  // (scrollHeight) changes: the section height is measured asynchronously (useSecondaryMaxHeight) and,
+  // (scrollHeight) changes: the section height is measured asynchronously (useResizableSecondary) and,
   // on first selection, the rows stream in and settle their heights after the first scroll — both would
   // otherwise leave the target off-centre. clientHeight/scrollHeight only change on layout, never on a
   // user scroll, so this doesn't fight manual scrolling, and neither changes on the "now" tick.
@@ -62,15 +66,18 @@ export function ServicesBoard({
     const el = nextRef.current;
     if (!list || !el) return;
     const size = `${list.clientHeight}:${list.scrollHeight}`;
+    // Track size every render so toggling recenterOnResize (drag start) can't itself trigger a scroll;
+    // only an actual change re-centers, and only while recentering is enabled.
+    const sizeChanged = recenterOnResize && size !== lastScrolledSize.current;
+    lastScrolledSize.current = size;
     if (
       focusKey === lastScrolledKey.current &&
       list === lastScrolledList.current &&
-      size === lastScrolledSize.current
+      !sizeChanged
     )
       return;
     lastScrolledKey.current = focusKey;
     lastScrolledList.current = list;
-    lastScrolledSize.current = size;
     el.scrollIntoView({ block: "center" });
   });
 
