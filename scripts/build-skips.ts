@@ -82,7 +82,12 @@ function geom(idx: number): [number, number][] {
 }
 
 // ─── Graph + skip detection ──────────────────────────────────────────────────
-type Pattern = { stops: string[]; geomIdx: number };
+type Pattern = {
+  pattern: number;
+  stops: string[];
+  geomIdx: number;
+  headsign: string;
+};
 
 const patternsStmt = db.prepare(
   `SELECT pattern, MIN(trip_id) trip_id, MIN(geom_idx) geom_idx FROM shapes
@@ -91,10 +96,12 @@ const patternsStmt = db.prepare(
 const tripStopsStmt = db.prepare(
   "SELECT stop_id FROM stop_times WHERE trip_id=? ORDER BY stop_sequence",
 );
+const headsignStmt = db.prepare("SELECT headsign FROM trips WHERE trip_id=?");
 
 function patternsFor(routeId: string, direction: number): Pattern[] {
   return (
     patternsStmt.all(routeId, direction) as Array<{
+      pattern: number;
       trip_id: string;
       geom_idx: number;
     }>
@@ -102,10 +109,15 @@ function patternsFor(routeId: string, direction: number): Pattern[] {
     const raw = (
       tripStopsStmt.all(r.trip_id) as Array<{ stop_id: string }>
     ).map((x) => norm(x.stop_id));
+    const hs = (
+      headsignStmt.get(r.trip_id) as { headsign?: string } | undefined
+    )?.headsign;
     return {
-      stops: raw.filter((id, i) => id !== raw[i - 1]),
+      pattern: r.pattern,
+      stops: raw.filter((id, i) => id !== raw[i - 1]), // collapse consecutive same-station
       geomIdx: r.geom_idx,
-    }; // collapse consecutive same-station
+      headsign: hs ?? "",
+    };
   });
 }
 
@@ -238,6 +250,20 @@ const insert = db.prepare(
   "INSERT OR REPLACE INTO skips (route_id, direction, from_stop, to_stop, skipped) VALUES (?, ?, ?, ?, ?)",
 );
 
+// merge_group: variants (patterns) that traverse the same physical path (stops WITH skips reinserted)
+// AND share a headsign collapse to one variant. Stored as the lowest pattern id in the group (NULL when
+// a pattern merges with nothing — the client then falls back to `pattern`). Global pattern ids mean two
+// route_ids reissuing the same pattern get the same merge_group. Column may pre-exist (fresh ingest).
+try {
+  db.exec("ALTER TABLE shapes ADD COLUMN merge_group INTEGER");
+} catch {
+  // already present
+}
+db.exec("UPDATE shapes SET merge_group=NULL");
+const setMerge = db.prepare(
+  "UPDATE shapes SET merge_group=? WHERE route_id=? AND direction=? AND pattern=?",
+);
+
 const rd = db
   .prepare(
     "SELECT DISTINCT route_id, direction FROM shapes WHERE pattern IS NOT NULL AND pattern>=0 AND direction IS NOT NULL",
@@ -246,7 +272,8 @@ const rd = db
 
 let routes = 0,
   edges = 0,
-  cycles = 0;
+  cycles = 0,
+  merged = 0;
 db.exec("BEGIN");
 for (const { route_id, direction } of rd) {
   routes++;
@@ -257,16 +284,55 @@ for (const { route_id, direction } of rd) {
     cycles++;
     continue;
   } // cyclic (loop/one-way pair with a genuine cycle) — skip; rare
+
+  // Detect skips per edge, keeping a lookup so a pattern's full physical path can be reconstructed.
+  const skipMap = new Map<string, string[]>();
   for (const [u, vs] of next)
     for (const v of vs) {
       const inter = longestAltPath(next, order, u, v);
       if (!inter?.length) continue;
       const kept = geoFilter(u, v, inter, edgeGeom.get(`${u}\t${v}`)!);
       if (kept.length) {
+        skipMap.set(`${u}\t${v}`, kept);
         insert.run(route_id, direction, u, v, JSON.stringify(kept));
         edges++;
       }
     }
+
+  // Group patterns by (headsign, full physical path). Full path = stopped stations with skipped
+  // stations reinserted between each consecutive pair. Groups of ≥2 get a shared merge_group.
+  const groups = new Map<string, Array<{ pattern: number; stops: number }>>();
+  for (const p of patterns) {
+    if (p.stops.length < 1) continue;
+    const full: string[] = [];
+    for (let i = 0; i < p.stops.length - 1; i++) {
+      full.push(p.stops[i]);
+      const sk = skipMap.get(`${p.stops[i]}\t${p.stops[i + 1]}`);
+      if (sk) full.push(...sk);
+    }
+    full.push(p.stops[p.stops.length - 1]);
+    const key = `${p.headsign}${full.join("")}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push({
+      pattern: p.pattern,
+      stops: p.stops.length,
+    });
+  }
+  for (const members of groups.values()) {
+    if (members.length < 2) continue;
+    // merge_group = the "all-stops" member: the pattern stopping at the most stations (ties → lowest
+    // pattern id). Doubles as the group key AND the canonical representative — its stop_times cover
+    // every stop in the merged variant, so the timeline shows them all, not an express's skips.
+    let canon = members[0];
+    for (const m of members)
+      if (
+        m.stops > canon.stops ||
+        (m.stops === canon.stops && m.pattern < canon.pattern)
+      )
+        canon = m;
+    for (const m of members)
+      setMerge.run(canon.pattern, route_id, direction, m.pattern);
+    merged++;
+  }
 }
 db.exec("COMMIT");
 db.exec(
@@ -275,5 +341,5 @@ db.exec(
 db.close();
 
 console.info(
-  `Built skips: ${edges} skip edges across ${routes} route/direction pairs (${cycles} cyclic skipped) in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
+  `Built skips: ${edges} skip edges, ${merged} variant merge groups across ${routes} route/direction pairs (${cycles} cyclic skipped) in ${((Date.now() - started) / 1000).toFixed(1)}s.`,
 );

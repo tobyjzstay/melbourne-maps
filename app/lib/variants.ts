@@ -77,6 +77,40 @@ export function computeMainShapeIds(
   return main;
 }
 
+type VariantMeta = {
+  route_id: string;
+  direction: number;
+  pattern: number;
+  mergeGroup?: number | null;
+};
+
+/** Stable key for the variant a shape belongs to AFTER merging: its merge group when it has one
+ *  (express/all-stops + reissued shapes that share a full physical path + headsign collapse together),
+ *  otherwise its stop-pattern. null when the shape has no usable pattern (then it groups by exact
+ *  shape id only). This is the single key the filter list, map highlight, vehicle filter and services
+ *  all group by, so a merged variant behaves as one everywhere. */
+export function variantKeyOf(m: VariantMeta | undefined): string | null {
+  if (!m) return null;
+  if (m.mergeGroup != null) return `mg:${m.mergeGroup}`;
+  return m.pattern >= 0 ? `p:${m.pattern}` : null;
+}
+
+/** Every shape_id in the same merged variant as `shapeId` (itself included) — one selection fans out
+ *  to all its shapes' geometry, vehicles and services. Falls back to just `[shapeId]` when it has no
+ *  groupable pattern. Matched globally (not route-scoped) so PTV's split-across-route_id variants
+ *  still collapse, mirroring the existing pattern match. */
+export function mergeGroupShapeIds(
+  shapeId: string | null | undefined,
+  meta: Map<string, VariantMeta>,
+): string[] {
+  if (!shapeId) return [];
+  const key = variantKeyOf(meta.get(shapeId));
+  if (key == null) return [shapeId];
+  const out: string[] = [];
+  for (const [sid, m] of meta) if (variantKeyOf(m) === key) out.push(sid);
+  return out.length ? out : [shapeId];
+}
+
 /** Suffix appended to a route number for a variant. The main route (`isMain`) gets no suffix; a
  *  depot variant keeps "d"; anything else is an alternative and gets "a". Only trams are suffixed;
  *  other modes return "". */

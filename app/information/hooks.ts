@@ -18,20 +18,23 @@ import {
 
 // Upcoming scheduled trips running the selected shape (variant) — the "Services" list. Refreshed
 // periodically so departed trips fall off. `shapeId` undefined → no fetch (empty).
-export function useShapeTrips(shapeId: string | undefined) {
+export function useShapeTrips(shapeIds: string | string[] | undefined) {
   const [data, setData] = React.useState<ShapeTrip[]>([]);
   const [loading, setLoading] = React.useState(false);
+  // A merged variant passes several shapes; a comma-joined key is both a stable effect dep and the
+  // exact `shape_id` param the server splits back apart.
+  const key = Array.isArray(shapeIds) ? shapeIds.join(",") : (shapeIds ?? "");
 
   React.useEffect(() => {
     let cancelled = false;
     const load = async (initial: boolean) => {
-      if (!shapeId) {
+      if (!key) {
         if (!cancelled) setData([]);
         return;
       }
       if (initial) setLoading(true);
       try {
-        const d = await getShapeTrips(shapeId);
+        const d = await getShapeTrips(key);
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);
@@ -40,12 +43,12 @@ export function useShapeTrips(shapeId: string | undefined) {
       }
     };
     queueMicrotask(() => load(true));
-    const id = shapeId ? setInterval(() => load(false), 30_000) : undefined;
+    const id = key ? setInterval(() => load(false), 30_000) : undefined;
     return () => {
       cancelled = true;
       if (id) clearInterval(id);
     };
-  }, [shapeId]);
+  }, [key]);
 
   return { data, loading };
 }

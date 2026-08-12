@@ -30,7 +30,7 @@ import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
-import { variantSuffix } from "../lib/variants";
+import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
@@ -61,6 +61,24 @@ import { useTimelineStops } from "./useTimelineStops";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
+
+// Debug-chip formatting: ids of a merged variant share a long prefix (e.g. many "3-59-vpt-…" shapes),
+// so render them as "<common prefix>: <tail>, <tail>, …" to make the varying tails easy to compare.
+// The prefix is trimmed back to the last delimiter so a token is never split mid-run; with no useful
+// shared prefix (or a single id) the ids just join with ", ".
+const ID_DELIM = /[-._:]/;
+function joinIds(ids: string[]): string {
+  if (ids.length <= 1) return ids.join(", ");
+  let end = 0;
+  outer: for (; end < ids[0].length; end++) {
+    const c = ids[0][end];
+    for (const id of ids) if (id[end] !== c) break outer;
+  }
+  let cut = 0; // last delimiter boundary within the common prefix
+  for (let i = 0; i < end; i++) if (ID_DELIM.test(ids[0][i])) cut = i + 1;
+  if (cut < 3) return ids.join(", ");
+  return `${ids[0].slice(0, cut)}: ${ids.map((id) => id.slice(cut)).join(", ")}`;
+}
 
 export function Information({ selected }: { selected: Selected }) {
   const {
@@ -143,19 +161,46 @@ export function Information({ selected }: { selected: Selected }) {
     return out;
   }, [shapeMetaMap]);
 
-  // The trip whose static stop_times drive the timeline: an explicit selection, the
-  // live trip when it resolves (metro/tram), else the route's representative trip.
+  const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
+  // A bare variant selection (not a live vehicle or a specific departure — those have their own trip).
+  const isBareVariant = !!trip && !vehicle && !departure && !stop;
+  // The merge group of the selected shape, if any. merge_group is the "all-stops" member's pattern id,
+  // so it doubles as both the group key and the id of the canonical (fullest-stopping) pattern.
+  const selMergeGroup = selectedMeta?.mergeGroup ?? null;
+
+  // For a merged variant, aggregate across its DISTINCT patterns (pat_trips/pat_days are per-pattern,
+  // shared by every reissued shape, so dedupe by pattern): total trips + OR-ed weekday mask, and note
+  // whether it's actually merged (≥2 patterns) so the timeline can be driven by the stop union.
+  let variantTripsTotal = selectedMeta?.trips ?? 0;
+  let variantDaysMask = selectedMeta?.days ?? 0;
+  let mergedPatternCount = 0;
+  if (isBareVariant && selMergeGroup != null && shapeMetaMap) {
+    const byPattern = new Map<number, { trips: number; days: number }>();
+    for (const m of shapeMetaMap.values()) {
+      if (m.mergeGroup !== selMergeGroup) continue;
+      byPattern.set(m.pattern, { trips: m.trips, days: m.days });
+    }
+    mergedPatternCount = byPattern.size;
+    variantTripsTotal = 0;
+    variantDaysMask = 0;
+    for (const v of byPattern.values()) {
+      variantTripsTotal += v.trips;
+      variantDaysMask |= v.days;
+    }
+  }
+  // A merged variant spans ≥2 patterns; its timeline uses the union of the group's stops (below).
+  const isMergedVariant = mergedPatternCount >= 2;
+
+  // The trip whose static stop_times drive the timeline for a NON-merged selection: an explicit
+  // selection, else the route's representative trip. Merged variants use the stop union instead.
   const gtfsTripId =
     tripId ?? (routeId ? routeRepTrip.get(routeId) : undefined);
 
   const direction_id =
     trip?.direction_id ?? (vehicleMeta?.direction as Direction);
-  // Variant rollups (shared by every shape of the pattern): trip count + the days
-  // it runs. Resolved from the selected shape's meta for both trip and vehicle
-  // selections.
-  const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
-  const variantTrips = !vehicle && selectedMeta?.trips;
-  const variantDays = formatDays(selectedMeta?.days ?? 0);
+  // Variant rollups: trip count + the days it runs — totalled across a merged variant's patterns.
+  const variantTrips = !vehicle && variantTripsTotal;
+  const variantDays = formatDays(variantDaysMask);
 
   const {
     accessible: _accessible,
@@ -231,9 +276,12 @@ export function Information({ selected }: { selected: Selected }) {
   // departure, not a stop): show the shape's upcoming "Services". Clicking one opens that trip (via
   // onSelectDeparture, which sets a `departure`), so this flips off and the trip's timeline takes over.
   const isRouteSelection = !!trip && !vehicle && !departure && !stop;
-  const { data: shapeTrips } = useShapeTrips(
-    isRouteSelection ? shapeId : undefined,
-  );
+  // A merged variant's services combine every shape in its group (express + all-stops + reissues).
+  const serviceShapeIds =
+    isRouteSelection && shapeId
+      ? mergeGroupShapeIds(shapeId, shapeMetaMap ?? new Map())
+      : undefined;
+  const { data: shapeTrips } = useShapeTrips(serviceShapeIds);
   // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
   // (icon + destination + time, and onSelectDeparture) is reused verbatim.
   const serviceRows: StopDeparture[] = routeId
@@ -346,6 +394,7 @@ export function Information({ selected }: { selected: Selected }) {
     loading: gtfsLoading,
   } = useTimelineStops({
     gtfsTripId,
+    variantShapeIds: isMergedVariant ? serviceShapeIds : undefined,
     pattern,
     tripStopDelays,
     tramTrackerByStop,
@@ -495,21 +544,41 @@ export function Information({ selected }: { selected: Selected }) {
                   {routeId}
                 </InfoChip>
               )}
-              {shapeId && (
-                <InfoChip icon={Bug} title="Shape ID">
-                  {shapeId}
-                </InfoChip>
-              )}
+              {/* For a merged variant, join every shape in the group and each shape's representative
+                  trip (mergeGroupShapeIds) with ", "; otherwise the single selected shape/trip. */}
+              {(() => {
+                const shapeIds =
+                  isRouteSelection && serviceShapeIds?.length
+                    ? serviceShapeIds
+                    : shapeId
+                      ? [shapeId]
+                      : [];
+                return shapeIds.length ? (
+                  <InfoChip icon={Bug} title="Shape ID">
+                    {joinIds(shapeIds)}
+                  </InfoChip>
+                ) : null;
+              })()}
               {stopId && (
                 <InfoChip icon={Bug} title="Stop ID">
                   {stopId}
                 </InfoChip>
               )}
-              {tripId && (
-                <InfoChip icon={Bug} title="Trip ID">
-                  {tripId}
-                </InfoChip>
-              )}
+              {(() => {
+                const tripIds =
+                  isRouteSelection && serviceShapeIds?.length
+                    ? serviceShapeIds
+                        .map((sid) => shapeMetaMap?.get(sid)?.trip_id)
+                        .filter((t): t is string => !!t)
+                    : tripId
+                      ? [tripId]
+                      : [];
+                return tripIds.length ? (
+                  <InfoChip icon={Bug} title="Trip ID">
+                    {joinIds(tripIds)}
+                  </InfoChip>
+                ) : null;
+              })()}
               {vehicleId && (
                 <InfoChip icon={Bug} title="Vehicle ID">
                   {vehicleId}

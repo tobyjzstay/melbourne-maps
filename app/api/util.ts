@@ -307,11 +307,12 @@ export async function getMainShapesData(): Promise<Response> {
       days: number;
       duration: number;
       isMain: boolean;
+      mergeGroup: number | null;
     }
   > = {};
   for (const row of db
     .prepare(
-      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main FROM shapes WHERE kind IS NOT NULL",
+      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main, merge_group FROM shapes WHERE kind IS NOT NULL",
     )
     .iterate()) {
     const r = row as {
@@ -325,6 +326,7 @@ export async function getMainShapesData(): Promise<Response> {
       pat_trips: number | null;
       pat_days: number | null;
       is_main: number | null;
+      merge_group: number | null;
     };
     m[r.shape_id] = {
       route_id: r.route_id ?? "",
@@ -337,6 +339,7 @@ export async function getMainShapesData(): Promise<Response> {
       days: r.pat_days ?? 0,
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
+      mergeGroup: r.merge_group ?? null,
     };
   }
 
@@ -610,6 +613,119 @@ export async function getStopTimeData(request: Request): Promise<Response> {
   return new Response(JSON.stringify(rows), {
     headers: { "Content-Type": "application/json" },
   });
+}
+
+// The UNION of stops served by a merged variant's patterns, in physical order — for the stop timeline
+// of a merged selection. A single representative trip is wrong: an express skips stops that other
+// members of the group stop at, so they'd show greyed. Instead, merge every group pattern's stop
+// sequence into one order via a station graph (collapse platforms to parent_station, then topo-sort
+// the "immediately-followed-by" edges — the same trick as build-skips), emitting one representative
+// actual stop per station. All returned stops are served (no skips to grey), and times are omitted
+// (a bare variant has no service date, so the timeline shows none anyway). Shaped as StopTime[] so the
+// existing timeline consumes it unchanged.
+export function getVariantStops(
+  shapeIds: string[],
+): { trip_id: string; stop_id: string; stop_sequence: number }[] {
+  const db = getDb();
+  const metaStmt = db.prepare(
+    "SELECT route_id, direction, pattern FROM shapes WHERE shape_id = ?",
+  );
+  // Distinct patterns across the input shapes = the merged variant's patterns.
+  const patterns = new Map<number, { routeId: string; direction: number }>();
+  for (const sid of shapeIds) {
+    const r = metaStmt.get(sid) as
+      | {
+          route_id: string | null;
+          direction: number | null;
+          pattern: number | null;
+        }
+      | undefined;
+    if (
+      r &&
+      r.pattern != null &&
+      r.pattern >= 0 &&
+      r.route_id != null &&
+      r.direction != null
+    )
+      patterns.set(r.pattern, { routeId: r.route_id, direction: r.direction });
+  }
+  if (patterns.size === 0) return [];
+
+  const repTripStmt = db.prepare(
+    "SELECT MIN(trip_id) t FROM shapes WHERE route_id=? AND direction=? AND pattern=?",
+  );
+  const stopsStmt = db.prepare(
+    "SELECT stop_id FROM stop_times WHERE trip_id=? ORDER BY stop_sequence",
+  );
+  const parentStmt = db.prepare(
+    "SELECT parent_station FROM stops WHERE stop_id=?",
+  );
+  const parentCache = new Map<string, string>();
+  const norm = (id: string): string => {
+    let p = parentCache.get(id);
+    if (p === undefined) {
+      const r = parentStmt.get(id) as
+        { parent_station: string | null } | undefined;
+      p = r?.parent_station ?? id;
+      parentCache.set(id, p);
+    }
+    return p;
+  };
+
+  const rep = new Map<string, string>(); // station → a representative actual stop_id
+  const next = new Map<string, Set<string>>();
+  const nodes = new Set<string>();
+  const seqs: string[][] = []; // per-pattern station sequences (cycle fallback)
+  for (const [pat, ctx] of patterns) {
+    const t = (
+      repTripStmt.get(ctx.routeId, ctx.direction, pat) as
+        { t: string | null } | undefined
+    )?.t;
+    if (!t) continue;
+    const raw = (stopsStmt.all(t) as Array<{ stop_id: string }>).map(
+      (r) => r.stop_id,
+    );
+    const seq: string[] = [];
+    let prev: string | null = null;
+    for (const actual of raw) {
+      const p = norm(actual);
+      if (!rep.has(p)) rep.set(p, actual);
+      if (p === prev) continue; // collapse consecutive same-station (platforms)
+      nodes.add(p);
+      if (prev != null)
+        (next.get(prev) ?? next.set(prev, new Set()).get(prev)!).add(p);
+      prev = p;
+      seq.push(p);
+    }
+    seqs.push(seq);
+  }
+
+  // Topological order = the union in physical order (a station waits for every earlier one via
+  // in-degree, so an express's shortcut edge can't pull it ahead of the stops it skips). On a cycle
+  // (rare loop route) fall back to the longest single pattern so the timeline still renders.
+  const indeg = new Map<string, number>([...nodes].map((n) => [n, 0]));
+  for (const vs of next.values())
+    for (const v of vs) indeg.set(v, (indeg.get(v) ?? 0) + 1);
+  const q = [...nodes].filter((n) => indeg.get(n) === 0);
+  const order: string[] = [];
+  while (q.length) {
+    const u = q.shift()!;
+    order.push(u);
+    for (const v of next.get(u) ?? []) {
+      indeg.set(v, indeg.get(v)! - 1);
+      if (indeg.get(v) === 0) q.push(v);
+    }
+  }
+  const union =
+    order.length === nodes.size
+      ? order
+      : seqs.reduce((a, b) => (b.length > a.length ? b : a), [] as string[]);
+
+  return union.map((p, i) => ({
+    trip_id: "",
+    stop_id: rep.get(p)!,
+    stop_sequence: i,
+  }));
 }
 
 // Stations a trip passes WITHOUT stopping (express/limited runs), from the precomputed `skips` table
@@ -947,7 +1063,7 @@ export type ShapeTrip = {
 // services plus yesterday's after-midnight (≥24:00) tail, ordered by departure. Returns the whole
 // day (past + upcoming) — the client greys already-departed rows and scrolls to the next one.
 export function getShapeTrips(
-  shapeId: string,
+  shapeIdOrIds: string | string[],
   opts: { now?: Date; limit?: number } = {},
 ): ShapeTrip[] {
   const now = opts.now ?? new Date();
@@ -958,36 +1074,46 @@ export function getShapeTrips(
 
   // A "variant" spans several reissued shape_ids — PTV reissues the geometry per service period, and
   // today's service often runs on a different reissue than the representative shape passed in. Expand
-  // to every shape sharing its (route, direction, pattern) — the same grouping the filter uses — so
-  // the trips actually running today are included (querying the one shape alone usually returns a
-  // future/past service period, which the active-service filter then drops → an empty list).
-  const meta = getDb()
-    .prepare(
-      "SELECT route_id, direction, pattern FROM shapes WHERE shape_id = ?",
-    )
-    .get(shapeId) as
-    | {
-        route_id: string | null;
-        direction: number | null;
-        pattern: number | null;
-      }
-    | undefined;
-  const shapeIds =
-    meta &&
-    meta.pattern != null &&
-    meta.pattern >= 0 &&
-    meta.route_id != null &&
-    meta.direction != null
-      ? (
-          getDb()
-            .prepare(
-              "SELECT shape_id FROM shapes WHERE route_id = ? AND direction = ? AND pattern = ?",
-            )
-            .all(meta.route_id, meta.direction, meta.pattern) as Array<{
-            shape_id: string;
-          }>
-        ).map((r) => r.shape_id)
-      : [shapeId];
+  // each input shape to every shape sharing its (route, direction, pattern) — the same grouping the
+  // filter uses — so the trips actually running today are included (querying the one shape alone
+  // usually returns a future/past service period, which the active-service filter then drops → empty).
+  // Multiple inputs arrive when a MERGED variant (express + all-stops + …) is selected — their unioned
+  // shapes give one combined services list.
+  const inputs = Array.isArray(shapeIdOrIds) ? shapeIdOrIds : [shapeIdOrIds];
+  const metaStmt = getDb().prepare(
+    "SELECT route_id, direction, pattern FROM shapes WHERE shape_id = ?",
+  );
+  const familyStmt = getDb().prepare(
+    "SELECT shape_id FROM shapes WHERE route_id = ? AND direction = ? AND pattern = ?",
+  );
+  const shapeSet = new Set<string>();
+  for (const sid of inputs) {
+    const meta = metaStmt.get(sid) as
+      | {
+          route_id: string | null;
+          direction: number | null;
+          pattern: number | null;
+        }
+      | undefined;
+    if (
+      meta &&
+      meta.pattern != null &&
+      meta.pattern >= 0 &&
+      meta.route_id != null &&
+      meta.direction != null
+    ) {
+      for (const r of familyStmt.all(
+        meta.route_id,
+        meta.direction,
+        meta.pattern,
+      ) as Array<{ shape_id: string }>)
+        shapeSet.add(r.shape_id);
+    } else {
+      shapeSet.add(sid);
+    }
+  }
+  const shapeIds = [...shapeSet];
+  if (shapeIds.length === 0) return [];
 
   // Every trip on any of the variant's shapes, with its first-stop departure time + service context.
   const rows = getDb()

@@ -1,7 +1,12 @@
 import { Stop, StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
 import React from "react";
-import { getSkipsForTrip, getStopTimesForTrip, TripSkip } from "../util";
+import {
+  getSkipsForTrip,
+  getStopTimesForTrip,
+  getVariantStops,
+  TripSkip,
+} from "../util";
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
@@ -12,6 +17,7 @@ import { TimelineStop } from "./types";
 // for `gtfsTripId` and falls back to PTV-only stops until they load.
 export function useTimelineStops({
   gtfsTripId,
+  variantShapeIds,
   pattern,
   tripStopDelays,
   tramTrackerByStop,
@@ -19,6 +25,9 @@ export function useTimelineStops({
   serviceDate,
 }: {
   gtfsTripId: string | undefined;
+  // When a MERGED variant is selected, the union of its group's stops (all patterns) drives the
+  // timeline instead of one trip — so every stop shows as served, not an express member's skips greyed.
+  variantShapeIds?: string[];
   pattern: RunPattern | null;
   tripStopDelays: { stopSequence: number; delay: number | null }[];
   tramTrackerByStop: Map<string, string>;
@@ -32,13 +41,36 @@ export function useTimelineStops({
   const [gtfsData, setGtfsData] = React.useState<StopTime[] | null>(null);
   const [skips, setSkips] = React.useState<TripSkip[]>([]);
   const [loading, setLoading] = React.useState(false);
+  // Stable dep + fetch param for the merged case.
+  const variantKey = variantShapeIds?.length ? variantShapeIds.join(",") : "";
   React.useEffect(() => {
+    let cancelled = false;
+    // Merged variant: fetch the union of the group's served stops (no skips — they're all served).
+    if (variantKey) {
+      setLoading(true);
+      setSkips([]);
+      getVariantStops(variantKey.split(","))
+        .then((d) => {
+          if (!cancelled) {
+            setGtfsData(d);
+            setLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setGtfsData(null);
+            setLoading(false);
+          }
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     if (!gtfsTripId) {
       setGtfsData(null);
       setSkips([]);
       return;
     }
-    let cancelled = false;
     setLoading(true);
     getStopTimesForTrip(gtfsTripId)
       .then((d) => {
@@ -63,7 +95,7 @@ export function useTimelineStops({
     return () => {
       cancelled = true;
     };
-  }, [gtfsTripId]);
+  }, [gtfsTripId, variantKey]);
 
   // "now" (ticked) so the estimate gate below re-evaluates as time passes without a Date.now() in render.
   const [now, setNow] = React.useState(() => Date.now());

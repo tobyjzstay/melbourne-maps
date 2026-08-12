@@ -232,7 +232,10 @@ function createSchema(db: DatabaseSync) {
                            -- sequence share it (PTV reissues one pattern under many
                            -- shape_ids); this is how the client groups variants
       pat_trips INTEGER,   -- total trips across all shapes sharing this pattern
-      pat_days  INTEGER    -- weekday bitmask (bit0=Mon … bit6=Sun) the pattern runs
+      pat_days  INTEGER,   -- weekday bitmask (bit0=Mon … bit6=Sun) the pattern runs
+      merge_group INTEGER  -- variant-merge group (populated by build-skips): lowest pattern id of
+                           -- patterns that share this pattern full physical path + headsign; null
+                           -- when it merges with nothing (client falls back to pattern)
     );
     CREATE TABLE stops (
       stop_id        TEXT PRIMARY KEY,

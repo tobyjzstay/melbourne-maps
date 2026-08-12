@@ -13,7 +13,7 @@ import {
   toCardinal,
 } from "./lib/geo";
 import { MODES } from "./lib/modes";
-import { variantSuffix } from "./lib/variants";
+import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, RouteIcon } from "./route-icon";
 import { gtfsLocalToUtcIso } from "./lib/gtfs";
@@ -205,11 +205,12 @@ export const Vehicles = React.memo(function Vehicles({
   // poll even with all vehicles hidden.
   if (!showVehicles || activeFeeds.size === 0) return null;
 
-  // Pattern of the selected variant's shape (a "variant" = one pattern, whose several service-period
-  // shape_ids all share it). null when no route/variant is selected; -1 when the shape has no pattern.
-  const selectedPattern =
+  // Variant key of the selected shape (its merge group, else its pattern). null when nothing/ungroupable
+  // is selected. Every shape sharing this key belongs to the same (possibly merged) variant, so all of
+  // its vehicles show — across service-period reissues AND the express/all-stops shapes we merged.
+  const selectedVariantKey =
     selectedShapeId != null && shapeMetaMap
-      ? (shapeMetaMap.get(selectedShapeId)?.pattern ?? -1)
+      ? variantKeyOf(shapeMetaMap.get(selectedShapeId))
       : null;
 
   return (
@@ -323,16 +324,17 @@ export const Vehicles = React.memo(function Vehicles({
             : undefined;
         // Selection overrides browse visibility (like the stops/ticks): a pinned vehicle shows only
         // itself; a selected route/variant shows only vehicles running that variant — the vehicle's
-        // shape's pattern matches the selected shape's (which also catches the exact shape, and covers
-        // service-period reissues that share the pattern); otherwise browse.
+        // shape shares the selected shape's variant key (its merge group or pattern, catching the exact
+        // shape, service-period reissues, AND the express/all-stops shapes merged into one variant);
+        // otherwise browse.
         const visible =
           selectedVehicleId != null
             ? vehicleId === selectedVehicleId
             : selectedShapeId != null
               ? shapeId === selectedShapeId ||
-                (selectedPattern != null &&
-                  selectedPattern >= 0 &&
-                  shapeMetaMap.get(shapeId ?? "")?.pattern === selectedPattern)
+                (selectedVariantKey != null &&
+                  variantKeyOf(shapeMetaMap.get(shapeId ?? "")) ===
+                    selectedVariantKey)
               : getVisibility(route.route_id);
         // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
         // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so

@@ -22,7 +22,7 @@ import {
   LabelSpec,
   MAX_LABEL_SLOTS,
 } from "./lib/route-labels";
-import { computeMainShapeIds } from "./lib/variants";
+import { computeMainShapeIds, mergeGroupShapeIds } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
 import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
@@ -1399,23 +1399,17 @@ function Maps() {
     const shapeId =
       selected.trip?.shape_id ??
       (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
-    const shapes = shapeId ? vehicleShapesMap?.get(shapeId) : undefined;
-    if (!shapeId || !shapes) {
+    if (!shapeId) {
       clear();
       return;
     }
 
-    const coordinates = lineCoords(shapes);
-    if (coordinates.length < 2) {
-      clear();
-      return;
-    }
-
-    // Log the selected shape's points for debugging.
-    console.log(
-      `selected shape ${shapeId} (${coordinates.length} points)`,
-      coordinates,
-    );
+    // A merged variant highlights ALL of its shapes (express + all-stops + reissues). Selecting a live
+    // vehicle stays on its own shape only. Fall back to the single shape when nothing merges.
+    const groupShapeIds =
+      selected.trip && !selected.vehicle && shapeMetaMap
+        ? mergeGroupShapeIds(shapeId, shapeMetaMap)
+        : [shapeId];
 
     const routeId =
       selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
@@ -1423,30 +1417,41 @@ function Maps() {
     const color = route
       ? getRouteColors(route).polylineColor
       : COLORS.unknownRoute;
-    // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
-    // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
-    // "Main" = mainShapeIds (the a/d suffix's set), so this matches the a/d the user sees.
-    const hatched =
-      route?.route_type === RouteType.Tram && !mainShapeIds.has(shapeId);
+
+    const features = [];
+    for (const sid of groupShapeIds) {
+      const shapes = vehicleShapesMap?.get(sid);
+      const coordinates = shapes ? lineCoords(shapes) : [];
+      if (coordinates.length < 2) continue;
+      // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
+      // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
+      // Per-shape so a merged group's main + alt members each render correctly.
+      const hatched =
+        route?.route_type === RouteType.Tram && !mainShapeIds.has(sid);
+      features.push({
+        type: "Feature",
+        properties: { color, hatched },
+        geometry: { type: "LineString", coordinates },
+      });
+    }
+    if (features.length === 0) {
+      clear();
+      return;
+    }
 
     source.setData({
       type: "FeatureCollection",
-      features: [
-        {
-          type: "Feature",
-          properties: { color, hatched },
-          geometry: { type: "LineString", coordinates },
-        },
-      ],
+      features,
     } as Parameters<typeof source.setData>[0]);
 
-    // Debug: one numbered dot per shape vertex (index = position in the ordered
-    // point list). Opt-in — otherwise the layer stays empty.
+    // Debug: one numbered dot per vertex of the primary selected shape. Opt-in — otherwise empty.
+    const primary = vehicleShapesMap?.get(shapeId);
+    const primaryCoords = primary ? lineCoords(primary) : [];
     debugSource?.setData(
       debugMode
         ? {
             type: "FeatureCollection",
-            features: coordinates.map((coord, index) => ({
+            features: primaryCoords.map((coord, index) => ({
               type: "Feature",
               properties: { index },
               geometry: { type: "Point", coordinates: coord },

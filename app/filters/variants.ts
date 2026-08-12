@@ -30,7 +30,11 @@ export function buildVariants(
     if (!trip.shape_id) continue;
     const meta = shapeMetaMap.get(trip.shape_id);
     let key: string;
-    if (meta && meta.pattern >= 0) {
+    if (meta && meta.mergeGroup != null) {
+      // Variants sharing a full physical path + headsign (express/all-stops, reissued shapes) merge
+      // into one entry — the group id already spans every pattern involved. See build-skips.
+      key = `mg:${meta.mergeGroup}`;
+    } else if (meta && meta.pattern >= 0) {
       key = `p:${meta.pattern}`;
     } else {
       const coords = shapesMap.get(trip.shape_id);

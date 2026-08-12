@@ -289,6 +289,11 @@ export type ShapeMeta = {
   // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
   // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
   isMain: boolean;
+  // Variant-merge group (from build-skips): the lowest pattern id of the patterns that share this
+  // one's full physical path (stops with skips reinserted) AND headsign — express/all-stops and
+  // reissued-per-service-period variants collapse to one. null when it merges with nothing (the
+  // client then groups by `pattern`). See [[variant-merge-feature]].
+  mergeGroup?: number | null;
 };
 
 // Fetch stop-time rows for a single trip on demand.
@@ -299,6 +304,18 @@ export async function getStopTimesForTrip(
     `/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`,
   );
   if (!res.ok) return null;
+  return res.json();
+}
+
+// The UNION of stops served by a merged variant's shapes (all group patterns), in physical order —
+// so a merged variant's timeline shows every stop as served, not an express member's skips greyed.
+export async function getVariantStops(
+  shapeIds: string[],
+): Promise<import("@/types/gtfs").StopTime[]> {
+  const res = await fetch(
+    `/api/gtfs/stop-times?shapes=${encodeURIComponent(shapeIds.join(","))}`,
+  );
+  if (!res.ok) return [];
   return res.json();
 }
 
@@ -333,9 +350,13 @@ export type ShapeTrip = {
   serviceDate: string;
 };
 
-export async function getShapeTrips(shapeId: string): Promise<ShapeTrip[]> {
+// A single shape, or several (a merged variant) whose trips are combined into one list.
+export async function getShapeTrips(
+  shapeId: string | string[],
+): Promise<ShapeTrip[]> {
+  const param = Array.isArray(shapeId) ? shapeId.join(",") : shapeId;
   const res = await fetch(
-    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(shapeId)}`,
+    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}`,
   );
   if (!res.ok) return [];
   return res.json();
