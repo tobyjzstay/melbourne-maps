@@ -117,12 +117,16 @@ export function useSelectDeparture() {
       if (vehicleKey) {
         const byNo = vehicleMap?.get(vehicleKey);
         if (byNo) {
-          // Pin the live vehicle (marker + focus + fleet), but show the clicked trip's details. The
-          // departure rides along so the timeline can anchor to the clicked trip's service date.
+          // Pin the live vehicle (marker + focus + fleet). For a GTFS row, show the clicked trip. For a
+          // dummy TramTracker row (no GTFS trip — e.g. a full-route live run whose journey has no
+          // matching schedule, only a short-working), show the VEHICLE's OWN trip instead of the route's
+          // representative pattern: the representative can be any trip of the day (often the wrong time),
+          // giving a schedule that mismatches the vehicle's live times. Omitting `trip` makes the panel
+          // fall back to the vehicle's current trip — the same timeline as clicking the vehicle.
           setSelected(
-            clickedTrip
+            d.tripId
               ? { vehicle: byNo, trip: clickedTrip, departure: d }
-              : { vehicle: byNo },
+              : { vehicle: byNo, departure: d },
           );
           return;
         }

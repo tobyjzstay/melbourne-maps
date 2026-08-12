@@ -77,11 +77,13 @@ export function DepartureRow({
   const hasLivePosition =
     (vehicleKey != null && !!vehicleMap?.has(vehicleKey)) ||
     (d.tripId != null && !!tripVehicleId?.has(d.tripId));
-  // Ongoing = the service is running now: it has started (past its origin) and not yet ended. For a
-  // Departures/Arrivals row `originScheduled` is the trip's first stop; for a Services row (no
-  // originScheduled) `scheduled` already IS the trip's start. `endMs` needs the trip duration; when
-  // it's unknown we treat the trip as not-yet-ended — fine for a departure/arrival board (it only
-  // lists upcoming stops, so the trip can't have finished), while Services rows carry a duration.
+  // Ongoing = the TIMETABLE says the service is mid-journey now: started (past its origin) and not yet
+  // ended, i.e. now ∈ [start, start + duration). A real-time prediction does NOT count — a TramTracker
+  // estimate is an upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
+  // `originScheduled` is the trip's first stop; for a Services row (no originScheduled) `scheduled`
+  // already IS the trip's start. `endMs` needs the trip duration; unknown ⇒ not-yet-ended (a board only
+  // lists upcoming stops, so it can't have finished). A dummy TramTracker row with no matched trip has
+  // neither origin nor duration, so it can't be shown mid-journey — correctly, it gets no dot.
   const startMs = Date.parse(d.originScheduled ?? d.scheduled);
   const endMs = meta?.duration ? startMs + meta.duration * 1000 : null;
   const started = now != null && now >= startMs;
