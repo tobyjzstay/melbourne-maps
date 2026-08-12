@@ -351,7 +351,11 @@ export async function buildFutureRail(
         headsign: label,
         direction: dir,
         kind: "main",
-        pattern: dir, // unique within the phase → one variant per direction
+        // No stop-pattern id: these are synthetic (not GTFS). `dir` (0/1) is NOT a real interned
+        // pattern — it collides with whatever real shapes hold those ids (ABY holds 0/1) and with every
+        // other phase, so grouping by pattern would merge unrelated lines. -1 leaves each phase its own
+        // variant (the client falls back to geometry fingerprint — distinct per phase and direction).
+        pattern: -1,
         trips: 0, // not operational — no scheduled trips
         days: 0,
       };
