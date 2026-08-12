@@ -323,6 +323,24 @@ export async function getSkipsForTrip(tripId: string): Promise<TripSkip[]> {
   return res.json();
 }
 
+// Upcoming scheduled trips running a shape (variant) — the "trip list" for a selected variant.
+// On-demand: fetched only when a shape is selected, so nothing is held resident. See getShapeTrips.
+export type ShapeTrip = {
+  tripId: string;
+  destination: string;
+  directionId: number | null;
+  scheduled: string;
+  serviceDate: string;
+};
+
+export async function getShapeTrips(shapeId: string): Promise<ShapeTrip[]> {
+  const res = await fetch(
+    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(shapeId)}`,
+  );
+  if (!res.ok) return [];
+  return res.json();
+}
+
 // Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.
 // See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
 export async function getTripStopDelays(

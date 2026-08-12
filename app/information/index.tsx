@@ -1,3 +1,4 @@
+import { StopDeparture } from "@/types/departures";
 import { Direction, RouteType, WheelchairBoarding } from "@/types/gtfs";
 import {
   Accessibility,
@@ -42,6 +43,7 @@ import {
 } from "./format";
 import {
   useRunPattern,
+  useShapeTrips,
   useStopInfo,
   useTramTrackerRun,
   useTramTrackerStopNos,
@@ -49,8 +51,10 @@ import {
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { SourceBadge } from "./SourceBadge";
+import { ServicesBoard } from "./ServicesBoard";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
+import { useSecondaryMaxHeight } from "./useSecondaryMaxHeight";
 import { useSelectDeparture } from "./useSelectDeparture";
 import { useTimelineStops } from "./useTimelineStops";
 
@@ -221,6 +225,30 @@ export function Information({ selected }: { selected: Selected }) {
     pattern?.destination?.replace(/\s+Railway Station$/i, "") ??
     departure?.destination;
   const isStopOnly = !!stop && !trip && !vehicle;
+
+  // A bare route/variant selection (a trip picked from the map/filter, no live vehicle, no clicked
+  // departure, not a stop): show the shape's upcoming "Services". Clicking one opens that trip (via
+  // onSelectDeparture, which sets a `departure`), so this flips off and the trip's timeline takes over.
+  const isRouteSelection = !!trip && !vehicle && !departure && !stop;
+  const { data: shapeTrips } = useShapeTrips(
+    isRouteSelection ? shapeId : undefined,
+  );
+  // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
+  // (icon + destination + time, and onSelectDeparture) is reused verbatim.
+  const serviceRows: StopDeparture[] = routeId
+    ? shapeTrips.map((t) => ({
+        tripId: t.tripId,
+        routeId,
+        routeType: route?.route_type ?? -1,
+        routeNumber: route?.route_short_name ?? "",
+        destination: t.destination,
+        directionId: t.directionId,
+        shapeId: shapeId ?? null,
+        scheduled: t.scheduled,
+        serviceDate: t.serviceDate,
+        estimated: null,
+      }))
+    : [];
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);
@@ -324,6 +352,19 @@ export function Information({ selected }: { selected: Selected }) {
     serviceDate: departure?.serviceDate ?? startDate ?? null,
   });
   const timelineLoading = patternLoading || gtfsLoading;
+
+  // Stops (primary) and Services (secondary) share the panel body. Stops fills; Services is capped at
+  // h-40 but grows past the cap into any space Stops doesn't need — measured from the two lists'
+  // natural content. Re-measures when either list's row count changes.
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const stopsSectionRef = React.useRef<HTMLDivElement>(null);
+  const servicesMaxHeight = useSecondaryMaxHeight(
+    bodyRef,
+    stopsSectionRef,
+    // Re-measure when the stops list mounts (loading spinner → <ol>) even if the row count is
+    // unchanged, and when either list's length changes.
+    `${timelineStops.length}:${serviceRows.length}:${timelineLoading}`,
+  );
 
   // A station-cluster selection is rendered by StationInformation instead (merged departures board).
   if (selected.station) return null;
@@ -479,9 +520,15 @@ export function Information({ selected }: { selected: Selected }) {
           </div>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
+      <div
+        ref={bodyRef}
+        className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0"
+      >
         {tripId && timelineStops.length > 0 && (
-          <div className="flex min-h-0 flex-1 flex-col gap-1">
+          <div
+            ref={stopsSectionRef}
+            className="flex min-h-0 flex-1 flex-col gap-1"
+          >
             <Heading>
               <div className="flex w-full items-center justify-between gap-1">
                 <span>Stops</span>
@@ -496,6 +543,23 @@ export function Information({ selected }: { selected: Selected }) {
               color={routeColor}
               textColor={routeTextColor}
               onFocus={onFocusStop}
+            />
+          </div>
+        )}
+        {isRouteSelection && serviceRows.length > 0 && (
+          <div
+            className="flex min-h-0 shrink-0 flex-col gap-1"
+            style={{ maxHeight: servicesMaxHeight }}
+          >
+            <Heading>Services</Heading>
+            <ServicesBoard
+              rows={serviceRows}
+              routeMap={routeMap}
+              shapeMetaMap={shapeMetaMap}
+              mainShapeIds={mainShapeIds}
+              tripVehicleId={tripVehicleId}
+              onSelect={onSelectDeparture}
+              focusKey={shapeId ?? ""}
             />
           </div>
         )}

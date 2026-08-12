@@ -934,6 +934,122 @@ export function getStopDepartures(
   return out.slice(0, limit);
 }
 
+export type ShapeTrip = {
+  tripId: string;
+  destination: string; // headsign
+  directionId: number | null;
+  scheduled: string; // UTC ISO of the trip's first-stop departure
+  serviceDate: string; // the GTFS service day this trip anchors to (YYYYMMDD)
+};
+
+// Today's scheduled trips that run a given shape (variant), from the static timetable — the "trip
+// list" for a selected variant. Same service-day handling as getStopDepartures: today's active
+// services plus yesterday's after-midnight (≥24:00) tail, ordered by departure. Returns the whole
+// day (past + upcoming) — the client greys already-departed rows and scrolls to the next one.
+export function getShapeTrips(
+  shapeId: string,
+  opts: { now?: Date; limit?: number } = {},
+): ShapeTrip[] {
+  const now = opts.now ?? new Date();
+  const limit = opts.limit ?? 200;
+
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+
+  // A "variant" spans several reissued shape_ids — PTV reissues the geometry per service period, and
+  // today's service often runs on a different reissue than the representative shape passed in. Expand
+  // to every shape sharing its (route, direction, pattern) — the same grouping the filter uses — so
+  // the trips actually running today are included (querying the one shape alone usually returns a
+  // future/past service period, which the active-service filter then drops → an empty list).
+  const meta = getDb()
+    .prepare(
+      "SELECT route_id, direction, pattern FROM shapes WHERE shape_id = ?",
+    )
+    .get(shapeId) as
+    | {
+        route_id: string | null;
+        direction: number | null;
+        pattern: number | null;
+      }
+    | undefined;
+  const shapeIds =
+    meta &&
+    meta.pattern != null &&
+    meta.pattern >= 0 &&
+    meta.route_id != null &&
+    meta.direction != null
+      ? (
+          getDb()
+            .prepare(
+              "SELECT shape_id FROM shapes WHERE route_id = ? AND direction = ? AND pattern = ?",
+            )
+            .all(meta.route_id, meta.direction, meta.pattern) as Array<{
+            shape_id: string;
+          }>
+        ).map((r) => r.shape_id)
+      : [shapeId];
+
+  // Every trip on any of the variant's shapes, with its first-stop departure time + service context.
+  const rows = getDb()
+    .prepare(
+      `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
+              t.service_id AS service_id, t.feed AS feed,
+              (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
+                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep
+       FROM trips t WHERE t.shape_id IN (${shapeIds.map(() => "?").join(",")})`,
+    )
+    .all(...shapeIds) as Array<{
+    trip_id: string;
+    th: string | null;
+    direction_id: number | null;
+    service_id: string | null;
+    feed: string;
+    dep: string | null;
+  }>;
+
+  const frames: Array<{
+    dateStr: string;
+    services: Set<string>;
+    offsetSec: number;
+  }> = [
+    {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+      offsetSec: 0,
+    },
+    {
+      dateStr: yesterday.dateStr,
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+      offsetSec: DAY_SECS,
+    },
+  ];
+
+  const out: ShapeTrip[] = [];
+  for (const row of rows) {
+    if (row.service_id == null) continue;
+    const key = `${row.feed}|${row.service_id}`;
+    const sec = gtfsTimeToSec(row.dep);
+    if (sec == null) continue;
+    for (const frame of frames) {
+      if (!frame.services.has(key)) continue;
+      // Keep the whole service day (past + upcoming): localSec ≥ 0 means it belongs to today (for the
+      // yesterday frame this admits only its ≥24:00 after-midnight tail). The client greys past rows
+      // and scrolls to the next one.
+      if (sec - frame.offsetSec < 0) continue;
+      out.push({
+        tripId: row.trip_id,
+        destination: (row.th ?? "").trim(),
+        directionId: row.direction_id ?? null,
+        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        serviceDate: frame.dateStr,
+      });
+      break;
+    }
+  }
+  out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  return out.slice(0, limit);
+}
+
 // A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).
 // This is the static id bridge the departures board uses to fetch live estimates;
 // null when the stop carries no PTV url (→ schedule-only for that stop).

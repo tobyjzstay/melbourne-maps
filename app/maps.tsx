@@ -1833,7 +1833,13 @@ function Maps() {
     (selected.departure?.vehicleNo != null
       ? String(selected.departure.vehicleNo)
       : null) ??
-    null;
+    // A specific service (a clicked departure) with no live vehicle: isolate to its trip id — which
+    // matches no marker — so we render ONLY its vehicle (none here), never every vehicle on the
+    // variant. A bare route/variant selection has no departure, so this stays null and selectedShapeId
+    // (below) shows all the variant's vehicles instead.
+    (selected.departure
+      ? (selected.departure.tripId ?? selected.trip?.trip_id ?? null)
+      : null);
   // A route/variant picked with no vehicle id (map line / filter panel) shows only the vehicles running
   // that exact variant — not every vehicle on the route. Vehicles.tsx matches by the shape's *pattern*
   // (a variant), because PTV reissues one pattern's geometry under several shape_ids per service period,

@@ -6,6 +6,7 @@ import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
+import { Status, StatusDot } from "../components/StatusDot";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { RouteIcon } from "../route-icon";
@@ -13,6 +14,7 @@ import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
+import { useSecondaryMaxHeight } from "./useSecondaryMaxHeight";
 
 export function DepartureRow({
   d,
@@ -21,6 +23,10 @@ export function DepartureRow({
   mainShapeIds,
   tripVehicleId,
   onSelect,
+  passed,
+  rowRef,
+  showLive,
+  now,
 }: {
   d: StopDeparture;
   routeMap: Map<string, Route> | null | undefined;
@@ -30,14 +36,21 @@ export function DepartureRow({
   // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
   tripVehicleId: Map<string, string> | null | undefined;
   onSelect: (d: StopDeparture) => void;
+  // Already-departed row (Services trip list): greyed. rowRef targets the "next" row for auto-scroll.
+  passed?: boolean;
+  rowRef?: React.Ref<HTMLLIElement>;
+  // Show a progress dot before the time (Services list): live (tracked) or scheduled (mid-journey,
+  // no position). `now` (ms, ticked by the parent) drives the mid-journey check.
+  showLive?: boolean;
+  now?: number;
 }) {
   const route = routeMap?.get(d.routeId);
+  const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
-  const depKind = d.shapeId ? shapeMetaMap?.get(d.shapeId)?.kind : undefined;
   const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
   const suffix = route
-    ? (d.suffix ?? variantSuffix(depKind, route.route_type, isMain))
+    ? (d.suffix ?? variantSuffix(meta?.kind, route.route_type, isMain))
     : "";
   // Accessibility from the physical vehicle's fleet class, for any mode — getFleet resolves
   // tram/metro/V-Line from the raw vehicle id. Resolve that id exactly as the click does: the
@@ -49,12 +62,29 @@ export function DepartureRow({
     (d.tripId ? tripVehicleId?.get(d.tripId) : null) ??
     null;
   const accessible = !!fleetId && !!getFleet(d.routeType, fleetId)?.accessible;
+  // Progress dot before the time (Services list): a resolved fleet id → a tracked live vehicle
+  // (LIVE, pulsing). Otherwise, if the timetable says the service is mid-journey — departed but not
+  // yet due at its last stop (start + the pattern's duration) — it's running with no position
+  // (SCHEDULED, static). Neither → no dot.
+  const hasLive = !!fleetId;
+  const startMs = Date.parse(d.scheduled);
+  const endMs = meta?.duration ? startMs + meta.duration * 1000 : null;
+  const inJourney =
+    !hasLive && now != null && endMs != null && now >= startMs && now < endMs;
+  const dotStatus = !showLive
+    ? undefined
+    : hasLive
+      ? Status.LIVE
+      : inJourney
+        ? Status.SCHEDULED
+        : undefined;
   const select = () => onSelect(d);
   return (
     <li
+      ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      className="group flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -70,10 +100,16 @@ export function DepartureRow({
         {d.destination || d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
+      {dotStatus !== undefined && (
+        <span className="mr-1">
+          <StatusDot status={dotStatus} />
+        </span>
+      )}
       <StopTimes
         scheduled={d.scheduled}
         estimatedTt={d.estimatedTt}
         estimatedPtv={d.estimatedPtv}
+        passed={passed}
       />
     </li>
   );
@@ -106,6 +142,16 @@ function DeparturesView({
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
+  // Departures (primary) fills; Arrivals (secondary) is capped at h-40 but grows past the cap into
+  // any space Departures doesn't need. See useSecondaryMaxHeight.
+  const bodyRef = React.useRef<HTMLDivElement>(null);
+  const departuresRef = React.useRef<HTMLDivElement>(null);
+  const arrivalsMaxHeight = useSecondaryMaxHeight(
+    bodyRef,
+    departuresRef,
+    `${departures.length}:${arrivals.length}`,
+  );
+
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
       key={`${d.tripId}-${i}`}
@@ -119,7 +165,7 @@ function DeparturesView({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2">
       {loading ? (
         <div className="flex h-20 items-center justify-center">
           <Loader2 className="animate-spin" />
@@ -130,12 +176,11 @@ function DeparturesView({
         </div>
       ) : (
         <>
-          {/* Each board renders only when it has services. Both size to their content and
-              share leftover room, but Departures keeps priority: Arrivals shrinks first (huge
-              flex-shrink) so a short Departures list shows in full while Arrivals absorbs the
-              overflow and scrolls; Departures only scrolls once Arrivals has collapsed. */}
+          {/* Each board renders only when it has services. Departures (primary) fills the panel and
+              scrolls; Arrivals (secondary) sizes to its content but is capped at h-40 — unless
+              Departures is short, in which case it grows past the cap into the freed space. */}
           {departures.length > 0 && (
-            <Section className="min-h-0 grow shrink basis-auto">
+            <Section ref={departuresRef} className="min-h-0 flex-1">
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Departures
@@ -149,7 +194,17 @@ function DeparturesView({
             </Section>
           )}
           {arrivals.length > 0 && (
-            <Section className="min-h-40 grow shrink-[9999] basis-auto">
+            // With no Departures above, Arrivals is the only content and fills the panel itself.
+            <Section
+              className={
+                departures.length > 0 ? "min-h-0 shrink-0" : "min-h-0 flex-1"
+              }
+              style={
+                departures.length > 0
+                  ? { maxHeight: arrivalsMaxHeight }
+                  : undefined
+              }
+            >
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Arrivals

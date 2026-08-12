@@ -6,13 +6,49 @@ import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import {
+  getShapeTrips,
   getStationDepartures,
   getStopDepartures,
   getStopInfo,
   getTramTrackerRun,
   getTramTrackerStopNos,
   getTripStopDelays,
+  ShapeTrip,
 } from "../util";
+
+// Upcoming scheduled trips running the selected shape (variant) — the "Services" list. Refreshed
+// periodically so departed trips fall off. `shapeId` undefined → no fetch (empty).
+export function useShapeTrips(shapeId: string | undefined) {
+  const [data, setData] = React.useState<ShapeTrip[]>([]);
+  const [loading, setLoading] = React.useState(false);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const load = async (initial: boolean) => {
+      if (!shapeId) {
+        if (!cancelled) setData([]);
+        return;
+      }
+      if (initial) setLoading(true);
+      try {
+        const d = await getShapeTrips(shapeId);
+        if (!cancelled) setData(d);
+      } catch {
+        if (!cancelled) setData([]);
+      } finally {
+        if (initial && !cancelled) setLoading(false);
+      }
+    };
+    queueMicrotask(() => load(true));
+    const id = shapeId ? setInterval(() => load(false), 30_000) : undefined;
+    return () => {
+      cancelled = true;
+      if (id) clearInterval(id);
+    };
+  }, [shapeId]);
+
+  return { data, loading };
+}
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.
 // Calls /api/ptv/run which resolves the GTFS→PTV bridge server-side.
