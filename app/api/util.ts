@@ -963,6 +963,7 @@ type StopTimeRow = {
   short_name: string | null;
   seq: number | null; // this call's stop_sequence
   max_seq: number | null; // the trip's final stop_sequence — equal ⇒ terminus (drop-off only)
+  first_dep: string | null; // the trip's origin (first-stop) departure time — for the "active" flag
 };
 
 /**
@@ -989,6 +990,8 @@ export function getStopDepartures(
       `SELECT st.trip_id AS trip_id, st.departure_time AS dep, st.arrival_time AS arr, st.stop_headsign AS sh,
               st.stop_sequence AS seq,
               (SELECT MAX(s2.stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id) AS max_seq,
+              (SELECT COALESCE(s3.departure_time, s3.arrival_time) FROM stop_times s3
+                 WHERE s3.trip_id = st.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS first_dep,
               t.route_id AS route_id, t.headsign AS th, t.service_id AS service_id, t.feed AS feed,
               t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, r.short_name AS short_name
        FROM stop_times st
@@ -1027,6 +1030,14 @@ export function getStopDepartures(
       if (!frame.services.has(key)) continue;
       const localSec = sec - frame.offsetSec; // seconds-since-midnight of *today*
       if (localSec < nowSec || localSec > nowSec + windowSec) continue;
+      // The trip's origin (first-stop) departure time. Lets the board tell whether the service is
+      // currently running — now within [origin, origin + duration] — which drives the SCHEDULED dot,
+      // exactly as the Services board does with a trip's start time (there d.scheduled IS the origin).
+      const firstSec = gtfsTimeToSec(row.first_dep);
+      const originScheduled =
+        firstSec != null
+          ? melbServiceTimeToUtc(frame.dateStr, firstSec)
+          : undefined;
       out.push({
         tripId: row.trip_id,
         routeId: row.route_id,
@@ -1038,6 +1049,7 @@ export function getStopDepartures(
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
         serviceDate: frame.dateStr, // the GTFS day this trip's stop_times anchor to
         estimated: null,
+        originScheduled,
         // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
         dropOffOnly:
           row.seq != null && row.max_seq != null && row.seq === row.max_seq,

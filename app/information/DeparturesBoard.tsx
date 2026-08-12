@@ -10,6 +10,7 @@ import { SectionDivider } from "../components/SectionDivider";
 import { Status, StatusDot } from "../components/StatusDot";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
+import { MapContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
@@ -26,7 +27,7 @@ export function DepartureRow({
   onSelect,
   passed,
   rowRef,
-  showLive,
+  statusDot,
   now,
 }: {
   d: StopDeparture;
@@ -40,11 +41,17 @@ export function DepartureRow({
   // Already-departed row (Services trip list): greyed. rowRef targets the "next" row for auto-scroll.
   passed?: boolean;
   rowRef?: React.Ref<HTMLLIElement>;
-  // Show a progress dot before the time (Services list): live (tracked) or scheduled (mid-journey,
-  // no position). `now` (ms, ticked by the parent) drives the mid-journey check.
-  showLive?: boolean;
+  // Show the status dot before the time (Services / Departures / Arrivals — same rules everywhere):
+  //   LIVE      — a real-time vehicle POSITION matches this trip: exactly the vehicle a click pins
+  //               (the assigned vehicle if it's on the live map, even mid a different trip it hasn't
+  //               finished, else a positioned vehicle currently reporting this trip).
+  //   SCHEDULED — the journey is ongoing (now within [origin, origin+duration]) but no live position.
+  //   none      — otherwise (not started yet, or already completed).
+  // `now` (ms, ticked by the parent) drives the ongoing check.
+  statusDot?: boolean;
   now?: number;
 }) {
+  const { vehicleMap } = React.useContext(MapContext);
   const route = routeMap?.get(d.routeId);
   const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
@@ -53,30 +60,38 @@ export function DepartureRow({
   const suffix = route
     ? (d.suffix ?? variantSuffix(meta?.kind, route.route_type, isMain))
     : "";
+  // The vehicle key a click resolves: the row's own assigned vehicle (vehicleRef/number).
+  const vehicleKey =
+    d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
   // Accessibility from the physical vehicle's fleet class, for any mode — getFleet resolves
-  // tram/metro/V-Line from the raw vehicle id. Resolve that id exactly as the click does: the
-  // row's own vehicleRef/number, else the live vehicle matched by trip (so a clickable arrival
-  // shows the same accessibility its info card would). Same source the info panel uses.
+  // tram/metro/V-Line from the raw vehicle id. Falls back to the live vehicle matched by trip so a
+  // clickable arrival shows the same accessibility its info card would. Same source the panel uses.
   const fleetId =
-    d.vehicleRef ??
-    (d.vehicleNo != null ? String(d.vehicleNo) : null) ??
-    (d.tripId ? tripVehicleId?.get(d.tripId) : null) ??
-    null;
+    vehicleKey ?? (d.tripId ? tripVehicleId?.get(d.tripId) : null);
   const accessible = !!fleetId && !!getFleet(d.routeType, fleetId)?.accessible;
-  // Progress dot before the time (Services list): a resolved fleet id → a tracked live vehicle
-  // (LIVE, pulsing). Otherwise, if the timetable says the service is mid-journey — departed but not
-  // yet due at its last stop (start + the pattern's duration) — it's running with no position
-  // (SCHEDULED, static). Neither → no dot.
-  const hasLive = !!fleetId;
-  const startMs = Date.parse(d.scheduled);
+
+  // LIVE = a click would pin a live vehicle position (mirrors onSelectDeparture): the assigned vehicle
+  // is on the live map (any current trip — it may still be finishing a prior run before this one), OR
+  // a positioned vehicle is currently reporting this trip. A mere real-time estimate does NOT count —
+  // there must be a position to show.
+  const hasLivePosition =
+    (vehicleKey != null && !!vehicleMap?.has(vehicleKey)) ||
+    (d.tripId != null && !!tripVehicleId?.has(d.tripId));
+  // Ongoing = the service is running now: it has started (past its origin) and not yet ended. For a
+  // Departures/Arrivals row `originScheduled` is the trip's first stop; for a Services row (no
+  // originScheduled) `scheduled` already IS the trip's start. `endMs` needs the trip duration; when
+  // it's unknown we treat the trip as not-yet-ended — fine for a departure/arrival board (it only
+  // lists upcoming stops, so the trip can't have finished), while Services rows carry a duration.
+  const startMs = Date.parse(d.originScheduled ?? d.scheduled);
   const endMs = meta?.duration ? startMs + meta.duration * 1000 : null;
-  const inJourney =
-    !hasLive && now != null && endMs != null && now >= startMs && now < endMs;
-  const dotStatus = !showLive
+  const started = now != null && now >= startMs;
+  const ended = endMs != null && now != null && now >= endMs;
+  const ongoing = started && !ended;
+  const dotStatus = !statusDot
     ? undefined
-    : hasLive
+    : hasLivePosition
       ? Status.LIVE
-      : inJourney
+      : ongoing
         ? Status.SCHEDULED
         : undefined;
   const select = () => onSelect(d);
@@ -163,6 +178,14 @@ function DeparturesView({
       resetKey,
     );
 
+  // "now" (ticked) drives the SCHEDULED (ongoing) dot without a Date.now() in render — same as the
+  // Services board.
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
       key={`${d.tripId}-${i}`}
@@ -172,6 +195,8 @@ function DeparturesView({
       mainShapeIds={mainShapeIds}
       tripVehicleId={tripVehicleId}
       onSelect={onSelectDeparture}
+      statusDot
+      now={now}
     />
   );
 

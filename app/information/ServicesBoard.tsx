@@ -94,7 +94,7 @@ export function ServicesBoard({
           onSelect={onSelect}
           passed={nextIndex < 0 || i < nextIndex}
           rowRef={i === scrollIndex ? nextRef : undefined}
-          showLive
+          statusDot
           now={now}
         />
       ))}

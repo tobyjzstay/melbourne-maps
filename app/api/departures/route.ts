@@ -268,6 +268,10 @@ function mergeTramBoard(
       tt.directionId = p.directionId;
     if (tt.serviceDate == null && p.serviceDate != null)
       tt.serviceDate = p.serviceDate;
+    // Borrow the trip's origin time too, so the row's status dot knows whether the service is
+    // currently running (mid-journey) — a TramTracker prediction has no schedule of its own.
+    if (tt.originScheduled == null && p.originScheduled != null)
+      tt.originScheduled = p.originScheduled;
   };
 
   // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City

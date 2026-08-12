@@ -38,6 +38,11 @@ export type StopDeparture = {
    *  so getFleet can derive class/accessibility for any mode, and it matches the live
    *  vehicleMap key (GTFS-RT vehicle.id) for trains too. */
   vehicleRef?: string | null;
+  /** The trip's origin (first-stop) departure, ISO UTC. With the trip's duration it bounds the
+   *  running window [origin, origin+duration], so the board shows the SCHEDULED dot only while the
+   *  service is actually en route — matching the Services board (there a row's `scheduled` IS the
+   *  origin). Absent for rows built without a schedule (pure TramTracker predictions). */
+  originScheduled?: string;
   /** True when this stop is the service's terminus (its last stop): a drop-off only, so it
    *  belongs on the "Arrivals" board rather than "Departures". */
   dropOffOnly?: boolean;
