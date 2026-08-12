@@ -410,6 +410,7 @@ export function Information({ selected }: { selected: Selected }) {
   const stopsSectionRef = React.useRef<HTMLDivElement>(null);
   const servicesSectionRef = React.useRef<HTMLDivElement>(null);
   const {
+    primaryStyle: stopsStyle,
     secondaryStyle: servicesStyle,
     dividerProps: servicesDividerProps,
     isManual: servicesManual,
@@ -606,6 +607,7 @@ export function Information({ selected }: { selected: Selected }) {
           <div
             ref={stopsSectionRef}
             className="flex min-h-0 flex-1 flex-col gap-1"
+            style={stopsStyle}
           >
             <Heading>
               <div className="flex w-full items-center justify-between gap-1">

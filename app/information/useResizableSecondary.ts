@@ -24,6 +24,10 @@ function sectionParts(
 }
 
 type Result = {
+  // Spread onto the PRIMARY section element (a flex-1 flex-col). In Auto mode it's undefined (the
+  // section keeps its flex-1 class); in Manual mode it's an explicit height so the two panes' combined
+  // height stays fixed — dragging only redistributes, never changes the panel's total height.
+  primaryStyle: React.CSSProperties | undefined;
   // Spread onto the secondary section element (a shrink-0 flex-col whose list is flex-1/overflow-y-auto).
   secondaryStyle: React.CSSProperties;
   // Spread onto the divider handle rendered between the two sections.
@@ -39,9 +43,11 @@ type Result = {
 //     the cap lifts to fill any space the primary's natural content doesn't need — `maxHeight =
 //     max(secondaryHeading + h-36, available − primaryContent − overhead)` — while still sizing to its
 //     own content. A short primary frees room for a taller secondary; a tall primary keeps it at h-36.
-//   - Manual: once the divider is dragged, the secondary gets a fixed `height` and the flex-1 primary
-//     takes the rest. The chosen split is ephemeral React state — it is never persisted, and it resets
-//     to Auto whenever `resetKey` changes (a new selection).
+//   - Manual: once the divider is dragged, the two sections' combined height is LOCKED (captured at
+//     drag start) and the divider only redistributes it — the secondary gets a fixed `height` and the
+//     primary gets `total − overhead − secondary`, so the panel's overall height never changes. The
+//     chosen split is ephemeral React state — never persisted, and it resets to Auto whenever
+//     `resetKey` changes (a new selection).
 //
 // Stability (no per-frame feedback loop) comes from measuring `available` against the PANEL's fixed max
 // bottom (its offsetParent — an absolute, max-height container), not the body's live height, and from
@@ -58,8 +64,15 @@ export function useResizableSecondary(
   const [autoMax, setAutoMax] = React.useState(PANE_FLOOR);
   // The manual split is intentionally not stored anywhere: it's tagged with the selection it was made
   // for, so it reads back as null (Auto) the moment the selection changes — no reset effect needed.
-  const [split, setSplit] = React.useState<{ key: unknown; h: number }>();
-  const manual = split && split.key === resetKey ? split.h : null;
+  // `total`/`overhead` are captured at drag start: the two sections' combined height is LOCKED, so the
+  // divider only redistributes it (primary = total − overhead − secondary) and the panel never resizes.
+  const [split, setSplit] = React.useState<{
+    key: unknown;
+    h: number;
+    total: number;
+    overhead: number;
+  }>();
+  const manual = split && split.key === resetKey ? split : null;
   // Latest geometry, read by the (non-reactive) drag handler to clamp the drag.
   const geom = React.useRef({ available: 0, overhead: 0 });
 
@@ -128,25 +141,43 @@ export function useResizableSecondary(
 
   const onPointerDown = (e: React.PointerEvent) => {
     const secondary = secondaryRef.current;
-    if (!secondary || e.button !== 0) return;
+    const primary = primaryRef.current;
+    if (!secondary || !primary || e.button !== 0) return;
     e.preventDefault();
     const startY = e.clientY;
     const startHeight = secondary.offsetHeight;
-    const { available, overhead } = geom.current;
-    // Each pane's floor = its heading (free) + at least PANE_FLOOR of list rows, or all rows if fewer.
-    // So shrinking keeps h-36 of departures/stops visible without counting the header as taking space.
-    // Dragging down shrinks the secondary to its floor; dragging up grows it until the primary hits its.
+    const { overhead } = geom.current;
+    // Lock the two sections' combined height (their span, top of primary → bottom of secondary) at
+    // drag start. Dragging redistributes within this fixed total, so the panel's overall height — and
+    // the primary, which grows exactly as the secondary shrinks — never changes.
+    const total =
+      secondary.getBoundingClientRect().bottom -
+      primary.getBoundingClientRect().top;
+    // Each pane's floor = its heading (free) + at least PANE_FLOOR of list rows, or all rows if fewer,
+    // so shrinking keeps h-36 of list visible. Its content = the full natural height (heading + rows).
     const paneFloor = (section: HTMLElement | null) => {
       const parts = section ? sectionParts(section) : null;
       return parts
         ? parts.chrome + Math.min(parts.rows, PANE_FLOOR)
         : PANE_FLOOR;
     };
-    const minSecondary = paneFloor(secondary);
-    const maxSecondary = Math.max(
-      minSecondary,
-      available - overhead - paneFloor(primaryRef.current),
+    const paneContent = (section: HTMLElement | null) => {
+      const parts = section ? sectionParts(section) : null;
+      return parts ? parts.chrome + parts.rows : Infinity;
+    };
+    // Redistribute only OVERFLOW — never leave blank space. The secondary can't grow past its own
+    // content, and can't shrink so far that the primary would grow past ITS content; each also keeps
+    // its floor. When the two contents already fit within the locked total, this range collapses (no
+    // overflow to move) and the divider does nothing.
+    const minSecondary = Math.max(
+      paneFloor(secondary),
+      total - overhead - paneContent(primary),
     );
+    const maxSecondary = Math.min(
+      paneContent(secondary),
+      total - overhead - paneFloor(primary),
+    );
+    if (maxSecondary - minSecondary < 1) return;
     const prevSelect = document.body.style.userSelect;
     const prevCursor = document.body.style.cursor;
     document.body.style.userSelect = "none";
@@ -157,7 +188,7 @@ export function useResizableSecondary(
       const h = Math.round(
         Math.min(maxSecondary, Math.max(minSecondary, next)),
       );
-      setSplit({ key: resetKey, h });
+      setSplit({ key: resetKey, h, total, overhead });
     };
     const onUp = () => {
       document.body.style.userSelect = prevSelect;
@@ -169,10 +200,20 @@ export function useResizableSecondary(
     window.addEventListener("pointerup", onUp);
   };
 
-  const secondaryStyle: React.CSSProperties =
-    manual != null ? { height: manual } : { maxHeight: autoMax };
+  const secondaryStyle: React.CSSProperties = manual
+    ? { height: manual.h }
+    : { maxHeight: autoMax };
+  // In Manual mode the primary takes the rest of the locked total (flex-none so the explicit height
+  // sticks, overriding its flex-1 class); in Auto mode it stays flex-1.
+  const primaryStyle: React.CSSProperties | undefined = manual
+    ? {
+        height: Math.max(0, manual.total - manual.overhead - manual.h),
+        flex: "0 0 auto",
+      }
+    : undefined;
 
   return {
+    primaryStyle,
     secondaryStyle,
     dividerProps: { onPointerDown },
     isManual: manual != null,

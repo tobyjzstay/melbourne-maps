@@ -169,14 +169,17 @@ function DeparturesView({
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const departuresRef = React.useRef<HTMLDivElement>(null);
   const arrivalsRef = React.useRef<HTMLDivElement>(null);
-  const { secondaryStyle: arrivalsStyle, dividerProps: arrivalsDividerProps } =
-    useResizableSecondary(
-      bodyRef,
-      departuresRef,
-      arrivalsRef,
-      `${departures.length}:${arrivals.length}`,
-      resetKey,
-    );
+  const {
+    primaryStyle: departuresStyle,
+    secondaryStyle: arrivalsStyle,
+    dividerProps: arrivalsDividerProps,
+  } = useResizableSecondary(
+    bodyRef,
+    departuresRef,
+    arrivalsRef,
+    `${departures.length}:${arrivals.length}`,
+    resetKey,
+  );
 
   // "now" (ticked) drives the SCHEDULED (ongoing) dot without a Date.now() in render — same as the
   // Services board.
@@ -216,7 +219,11 @@ function DeparturesView({
               scrolls; Arrivals (secondary) sizes to its content but is capped at h-40 — unless
               Departures is short, in which case it grows past the cap into the freed space. */}
           {departures.length > 0 && (
-            <Section ref={departuresRef} className="min-h-0 flex-1">
+            <Section
+              ref={departuresRef}
+              className="min-h-0 flex-1"
+              style={departuresStyle}
+            >
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Departures
