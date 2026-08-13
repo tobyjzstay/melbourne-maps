@@ -10,6 +10,9 @@ export const DATA_DIR =
   process.env.GTFS_DATA_DIR ?? join(process.cwd(), "data");
 export const DB_PATH = join(DATA_DIR, "gtfs.sqlite");
 export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
+// Optional synthetic feed (SRL / Melbourne Airport Rail), built by generate:future-rail. A zip-of-
+// zips like the PTV archive (srl/google_transit.zip, mar/google_transit.zip); ingested if present.
+export const FUTURE_ZIP = join(DATA_DIR, "source", "future.zip");
 
 // Pre-built OSM tram track layout, gzipped. Generated offline by
 // scripts/build-tram-tracks.ts so /api/tracklayout serves it instantly instead of

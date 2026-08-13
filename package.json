@@ -14,6 +14,7 @@
     "generate:tram-stops": "tsx scripts/build-tram-stops.ts",
     "generate:tram-stop-info": "tsx scripts/build-tram-stop-info.ts",
     "generate:train-station-routes": "tsx scripts/build-train-station-routes.ts",
+    "generate:future-rail": "tsx scripts/build-future-rail-gtfs.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "ingest": "tsx scripts/ingest-gtfs.ts",

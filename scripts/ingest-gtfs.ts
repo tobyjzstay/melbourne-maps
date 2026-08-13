@@ -22,6 +22,7 @@ import {
   DATA_DIR,
   DB_PATH,
   DEPOT_STOP_IDS,
+  FUTURE_ZIP,
   SKYBUS_FOLDER,
   SOURCE_ZIP,
   TRAM_STOP_INFO_PATH,
@@ -50,6 +51,7 @@ import type {
 import { WheelchairBoarding } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -365,16 +367,41 @@ async function ingest(archivePath: string) {
   const pathways: Pathway[] = [];
   const transfers: Transfer[] = [];
 
+  const foldersOf = (e: Record<string, unknown>) =>
+    Object.keys(e)
+      .map((n) => /^([^/]+)\/google_transit\.zip$/.exec(n)?.[1])
+      .filter((f): f is string => !!f)
+      .sort((a, b) => Number(a) - Number(b));
+
   const outer = new StreamZip.async({ file: archivePath });
-  const entries = await outer.entries();
-  const folders = Object.keys(entries)
-    .map((n) => /^([^/]+)\/google_transit\.zip$/.exec(n)?.[1])
-    .filter((f): f is string => !!f)
-    .sort((a, b) => Number(a) - Number(b));
+  const folders = foldersOf(await outer.entries());
   log(`Found ${folders.length} feed folders:`, folders.join(", "));
 
-  for (const folder of folders) {
-    const innerBuf = await outer.entryData(`${folder}/google_transit.zip`);
+  // Optional synthetic feed (SRL / Melbourne Airport Rail) — a second zip-of-zips. Each folder's
+  // routes get feed = the folder name (srl/mar) rather than their route_type, like the SkyBus branch
+  // below, so route_type-900 lines still land under their own mode filter.
+  type Archive = InstanceType<typeof StreamZip.async>;
+  let futureArchive: Archive | undefined;
+  let futureFolders: string[] = [];
+  if (existsSync(FUTURE_ZIP)) {
+    futureArchive = new StreamZip.async({ file: FUTURE_ZIP });
+    futureFolders = foldersOf(await futureArchive.entries());
+    log(`Found ${futureFolders.length} synthetic feed folders:`, futureFolders.join(", ")); // prettier-ignore
+  }
+
+  const jobs: { folder: string; archive: Archive; feedOverride?: string }[] = [
+    ...folders.map((folder) => ({ folder, archive: outer })),
+    ...futureFolders.map((folder) => ({
+      folder,
+      archive: futureArchive!,
+      feedOverride: folder,
+    })),
+  ];
+
+  const syntheticRouteIds: string[] = []; // routes from the future feed(s) — forced is_main below
+
+  for (const { folder, archive, feedOverride } of jobs) {
+    const innerBuf = await archive.entryData(`${folder}/google_transit.zip`);
     const zip = await new JSZip().loadAsync(innerBuf);
 
     // routes.txt (small) — sets the folder's canonical mode.
@@ -385,7 +412,11 @@ async function ingest(archivePath: string) {
       if (lines)
         for await (const r of parseRows(Filename.Routes, lines))
           routes.push(r as Route);
-      folderMode = folder === SKYBUS_FOLDER ? "skybus" : modalRouteType(routes);
+      folderMode =
+        feedOverride ??
+        (folder === SKYBUS_FOLDER ? "skybus" : modalRouteType(routes));
+      if (feedOverride)
+        syntheticRouteIds.push(...routes.map((r) => r.route_id));
       db.exec("BEGIN");
       for (const r of routes) {
         r.feed = folderMode as Feed; // folderMode is a route_type string or "skybus" — all valid Feed values
@@ -539,6 +570,7 @@ async function ingest(archivePath: string) {
     }
   }
   await outer.close();
+  await futureArchive?.close();
 
   // Attach accumulated mode sets to the surviving stop records.
   for (const [id, stop] of stopsById) {
@@ -608,7 +640,11 @@ async function ingest(archivePath: string) {
   db.exec("COMMIT");
 
   const shapeStops = computeShapeStops(db); // feeds kind classification only
-  const { meta, mainIds } = classifyShapes(db, shapeStops);
+  const { meta, mainIds } = classifyShapes(
+    db,
+    shapeStops,
+    new Set(syntheticRouteIds),
+  );
 
   db.exec("BEGIN");
   for (const shapeId of Object.keys(s)) {
@@ -628,6 +664,19 @@ async function ingest(archivePath: string) {
     );
   }
   db.exec("COMMIT");
+
+  // Synthetic feeds (SRL/MAR) are single alignments whose divergent branches + construction stages
+  // must ALL draw, not just the busiest pattern per direction — force every such shape to is_main.
+  // (`feed` lives in routes.json, not a column, so target the collected synthetic route_ids directly.)
+  if (syntheticRouteIds.length) {
+    const placeholders = syntheticRouteIds.map(() => "?").join(",");
+    const res = db
+      .prepare(
+        `UPDATE shapes SET is_main = 1 WHERE route_id IN (${placeholders})`,
+      )
+      .run(...syntheticRouteIds);
+    log(`  forced is_main on ${res.changes} synthetic-feed shapes`);
+  }
 
   correctShapes(db);
 
@@ -751,6 +800,9 @@ type ShapeMeta = {
 function classifyShapes(
   db: DatabaseSync,
   shapeStops: Record<string, string[]>,
+  // Routes whose variants should be split by headsign as well as stop sequence (the synthetic
+  // SRL/MAR feed, where alternative alignments share stops but not headsign).
+  futureRouteIds: Set<string>,
 ): { meta: Map<string, ShapeMeta>; mainIds: Set<string> } {
   // Trip count per (route_id, direction, shape_id) → the main shape per route+dir.
   const counts = db
@@ -802,7 +854,11 @@ function classifyShapes(
     `SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
   );
   const patternIds = new Map<string, number>();
-  const patternOf = (shapeId: string, tripId: string): number => {
+  const patternOf = (
+    shapeId: string,
+    tripId: string,
+    headsignKey: string | null,
+  ): number => {
     // Reuse the non-bus stop lists already read for classification; query the rest
     // (buses) on demand — indexed by trip_id, so cheap even across every bus shape.
     const stops =
@@ -811,8 +867,14 @@ function classifyShapes(
         (r) => r.stop_id ?? "",
       );
     // Intern the ordered stop sequence. Ids are shared across routes, but the client
-    // groups variants per route, so cross-route id reuse is harmless.
-    const sig = stops.join(",");
+    // groups variants per route, so cross-route id reuse is harmless. Synthetic feeds
+    // (SRL/MAR) fold the headsign in (headsignKey non-null) so two alternative alignments
+    // that serve the SAME stops (SRL North's Stage 2A/2B) stay DISTINCT variants; real
+    // feeds pass null, so their same-stops reissues still collapse to one pattern.
+    const sig =
+      headsignKey != null
+        ? `${headsignKey}\x1f${stops.join(",")}`
+        : stops.join(",");
     let id = patternIds.get(sig);
     if (id === undefined) patternIds.set(sig, (id = patternIds.size));
     return id;
@@ -835,7 +897,11 @@ function classifyShapes(
       headsign: r.headsign ?? "",
       direction: r.dir,
       kind,
-      pattern: patternOf(r.shape_id, r.trip_id),
+      pattern: patternOf(
+        r.shape_id,
+        r.trip_id,
+        futureRouteIds.has(r.route_id) ? (r.headsign ?? "") : null,
+      ),
       patternTrips: 0, // filled below once every shape's pattern is known
       patternDays: 0,
     });

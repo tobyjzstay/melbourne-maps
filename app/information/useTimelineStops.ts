@@ -111,7 +111,7 @@ export function useTimelineStops({
   );
 
   const timelineStops: TimelineStop[] = React.useMemo(() => {
-    const gtfsSorted = [...(gtfsData ?? [])].sort(
+    const gtfsSorted: StopTime[] = [...(gtfsData ?? [])].sort(
       (a, b) => a.stop_sequence - b.stop_sequence,
     );
     let rows: TimelineStop[];

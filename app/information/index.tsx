@@ -469,7 +469,7 @@ export function Information({ selected }: { selected: Selected }) {
               {direction}
             </InfoChip>
           )}
-          {!!variantTrips && variantTrips > 0 && (
+          {!!variantTrips && variantTrips > 0 && variantDaysMask !== 0 && (
             <InfoChip icon={Repeat} title="Weekly trips">
               {variantTrips}
             </InfoChip>

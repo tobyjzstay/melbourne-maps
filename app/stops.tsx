@@ -239,7 +239,6 @@ export function Stops() {
     shapeMetaMap,
     tripShapeMap,
     activeFeeds,
-    futureStopsByRoute,
     networkModes,
     showTicks,
     hiddenIds,
@@ -299,12 +298,6 @@ export function Stops() {
     vehicleShapeId ??
     (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
 
-  // Future lines (SRL, MAR) have no GTFS stop_times; their served stations come
-  // from the curated per-phase list instead of a stop-times fetch.
-  const futureStopIds = resolvedRouteId
-    ? futureStopsByRoute?.get(resolvedRouteId)
-    : undefined;
-
   const token = resolvedTripId
     ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}`
     : null;
@@ -322,7 +315,7 @@ export function Stops() {
     ids: Set<string>;
   } | null>(null);
   React.useEffect(() => {
-    if (!token || !resolvedTripId || futureStopIds) return; // SRL uses its curated list, no fetch
+    if (!token || !resolvedTripId) return;
     let cancelled = false;
     getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
       if (cancelled || !stopTimes) return;
@@ -337,16 +330,11 @@ export function Stops() {
     return () => {
       cancelled = true;
     };
-  }, [token, resolvedTripId, futureStopIds]);
+  }, [token, resolvedTripId]);
 
   const renderIds = React.useMemo(
-    () =>
-      futureStopIds
-        ? new Set(futureStopIds)
-        : stored && stored.token === token
-          ? stored.ids
-          : null,
-    [futureStopIds, stored, token],
+    () => (stored && stored.token === token ? stored.ids : null),
+    [stored, token],
   );
 
   // ─── Add stops source + layers once when stopMap loads ───────────────────────

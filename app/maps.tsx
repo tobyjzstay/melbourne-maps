@@ -33,11 +33,9 @@ import { getRouteColors } from "./lib/routes";
 import { routeZOrder, ZIndexLayer } from "./lib/z-index";
 import {
   getMainShapes,
-  getMarData,
   getRouteMap,
   getShapeById,
   getShapesByIds,
-  getSrlData,
   getStopMap,
   getTramStopNames,
   getTripsByIds,
@@ -79,9 +77,6 @@ export const MapContext = React.createContext<{
   // Live vehicles, keyed by vehicle id (values carry trip.tripId) — lets the stop
   // departures board jump to the vehicle running a listed service.
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
-  // Future-line phase route_id → its stop_ids in order (SRL/MAR have no GTFS
-  // stop_times, so the stops layer uses this to highlight a variant's stations).
-  futureStopsByRoute: Map<string, string[]>;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -206,6 +201,10 @@ function lineCoords(shapes: Shape[]): [number, number][] {
 // Build the GeoJSON for all route lines. One line feature per unique (route,
 // geometry) pair — deduplicated via the shared array reference that the server
 // sends in compact dedup format.
+// Synthetic future-rail routes (SRL/MAR) — see FUTURE_ROUTE_TYPE in app/api/future-rail.ts. Kept as a
+// literal here so the client bundle never imports the server module.
+const FUTURE_ROUTE_TYPE = 900;
+
 function buildRoutesGeoJSON(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
@@ -248,6 +247,9 @@ function buildRoutesGeoJSON(
       feed,
       color: polylineColor,
       is_main: isMain,
+      // Future lines are single alignments drawn once per direction (overlapping), so a per-line
+      // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
+      is_future: (route.route_type as number) === FUTURE_ROUTE_TYPE,
     };
 
     features.push({
@@ -690,7 +692,13 @@ function Maps() {
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
         {
           variants: ["outer"],
-          filter: ["==", ["get", "is_main"], true],
+          // Main lines only, excluding future rail (single alignments — their both-way overlap would
+          // draw opposing arrows; direction shows via the white selected-route arrow instead).
+          filter: [
+            "all",
+            ["==", ["get", "is_main"], true],
+            ["!=", ["get", "is_future"], true],
+          ],
           sortByKey: true,
         },
       );
@@ -867,12 +875,6 @@ function Maps() {
   // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
   // stopMap below, plus the stop_ids each future-line phase serves in order (for
   // highlighting when one of its variants is selected).
-  // Synthetic future-rail stations (SRL/MAR) are folded into stopMap as they load; kept in a ref (not
-  // state) so merging them rides the async load rather than a state-triggered effect.
-  const futureStopsRef = React.useRef<Stop[]>([]);
-  const [futureStopsByRoute, setFutureStopsByRoute] = React.useState<
-    Map<string, string[]>
-  >(new Map());
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(
     new Set(),
   );
@@ -884,59 +886,29 @@ function Maps() {
   >(new Map());
 
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
-  // heavier 960 KB payload doesn't delay the initial render.
+  // heavier 960 KB payload doesn't delay the initial render. Future-rail lines
+  // (SRL/MAR) are ingested as a synthetic GTFS feed, so they arrive here as normal
+  // routes/shapes/stops — no separate fetch or merge.
   React.useEffect(() => {
-    // Future-rail lines (SRL, Melbourne Airport Rail) are synthetic (built from OSM,
-    // not GTFS) — merge them into the same maps so they flow through the whole
-    // route/variant/render pipeline as normal modes.
-    Promise.all([
-      getRouteMap(),
-      getMainShapes(),
-      getSrlData(),
-      getMarData(),
-    ]).then(([routes, mainShapes, srl, mar]) => {
-      const future = [srl, mar].filter((f) => f != null);
-      const routeMap = routes ?? new Map();
-      for (const f of future)
-        for (const route of f.routes) routeMap.set(route.route_id, route);
-      setRouteMap(routeMap);
-      if (mainShapes) {
-        const shapesMap = mainShapes.shapesMap;
-        const metaMap = mainShapes.metaMap;
-        for (const f of future) {
-          for (const [shapeId, shapes] of f.shapesMap)
-            shapesMap.set(shapeId, shapes);
-          for (const [shapeId, meta] of f.metaMap) metaMap.set(shapeId, meta);
+    Promise.all([getRouteMap(), getMainShapes()]).then(
+      ([routes, mainShapes]) => {
+        setRouteMap(routes ?? new Map());
+        if (mainShapes) {
+          setShapesMap(mainShapes.shapesMap);
+          setShapeMetaMap(mainShapes.metaMap);
+          // Build initial trip→shape index by inverting the metadata map.
+          // Representative trip_id per shape — covers most live vehicles.
+          const initial = new Map<string, string>();
+          for (const [shapeId, meta] of mainShapes.metaMap)
+            initial.set(meta.trip_id, shapeId);
+          setTripShapeMap(initial);
         }
-        setShapesMap(shapesMap);
-        setShapeMetaMap(metaMap);
-        // Build initial trip→shape index by inverting the metadata map.
-        // Representative trip_id per shape — covers most live vehicles.
-        const initial = new Map<string, string>();
-        for (const [shapeId, meta] of metaMap)
-          initial.set(meta.trip_id, shapeId);
-        setTripShapeMap(initial);
-      }
-      if (future.length) {
-        const futureStopList = future.flatMap((f) => f.stops);
-        futureStopsRef.current = futureStopList;
-        // Show these promptly: seed a future-only map if the (deferred, 960 KB) GTFS stops haven't
-        // landed yet, else merge into the existing one. The stops loader also folds in the ref.
-        setStopMap((prev) => {
-          const next = prev ? new Map(prev) : new Map<string, Stop>();
-          for (const s of futureStopList) next.set(s.stop_id, s);
-          return next;
-        });
-        setFutureStopsByRoute(
-          new Map(future.flatMap((f) => [...f.stopsByRoute])),
-        );
-      }
-    });
+      },
+    );
   }, []);
 
   // Load GTFS stops + TramTracker names together, apply the cleaner tram names in place (the map is
-  // freshly fetched and unshared, so no cloning needed), and fold in any future stations that already
-  // arrived — then this becomes the single retained stop map.
+  // freshly fetched and unshared, so no cloning needed) — then this becomes the single retained stop map.
   React.useEffect(() => {
     let cancelled = false;
     Promise.all([getStopMap(), getTramStopNames()]).then(
@@ -949,8 +921,6 @@ function Maps() {
             if (s && s.stop_name !== name) s.stop_name = name;
           }
         setStopMap((prev) => {
-          // Fold in future stations that already loaded (from the ref), plus anything prev holds.
-          for (const s of futureStopsRef.current) stops.set(s.stop_id, s);
           if (prev)
             for (const [id, s] of prev) if (!stops.has(id)) stops.set(id, s);
           return stops;
@@ -1759,7 +1729,6 @@ function Maps() {
       tripShapeMap,
       stopMap,
       vehicleMap,
-      futureStopsByRoute,
       hiddenIds,
       getVisibility,
       setHiddenIds,
@@ -1804,7 +1773,6 @@ function Maps() {
       tripShapeMap,
       stopMap,
       vehicleMap,
-      futureStopsByRoute,
       hiddenIds,
       getVisibility,
       showTracks,

@@ -1,4 +1,3 @@
-import { Feed } from "@/types/feed";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
@@ -93,74 +92,6 @@ export async function getMainShapes(): Promise<{
     return null;
   }
 }
-
-// Suburban Rail Loop synthetic routes + shapes + metadata (from /api/srl, built
-// out of OpenStreetMap construction/proposed ways). Shaped like the main-shapes
-// payload so it decodes with the same helper; the caller merges it into the GTFS
-// route/shape/meta maps so the SRL renders and behaves like any other mode.
-// Synthetic future-rail lines (SRL, Melbourne Airport Rail) built server-side from
-// OpenStreetMap. Shaped like the main-shapes payload so it decodes with the same
-// helper; the caller merges it into the GTFS route/shape/meta/stop maps so the line
-// renders and behaves like any other mode. `feed` tags its stations for the mode.
-async function getFutureRailData(
-  url: string,
-  feed: Feed,
-): Promise<{
-  routes: Route[];
-  shapesMap: Map<string, Shape[]>;
-  metaMap: Map<string, ShapeMeta>;
-  stops: Stop[];
-  stopsByRoute: Map<string, string[]>;
-} | null> {
-  const response = await fetch(url);
-  if (!response.ok) return null;
-  try {
-    const payload = (await response.json()) as {
-      routes?: Route[];
-      g?: number[][];
-      s?: Record<string, number>;
-      m?: Record<string, ShapeMeta>;
-      stops?: {
-        stop_id: string;
-        stop_name: string;
-        lat: number;
-        lon: number;
-      }[];
-      stopsByRoute?: Record<string, string[]>;
-    };
-    const shapesMap = decodeCompactShapes(payload);
-    const metaMap = new Map<string, ShapeMeta>();
-    if (payload.m)
-      for (const [shapeId, meta] of Object.entries(payload.m))
-        metaMap.set(shapeId, meta);
-    // Stations → GTFS-shaped Stop records tagged with the mode's feed so they
-    // render (in the mode colour) whenever it's enabled.
-    const stops: Stop[] = (payload.stops ?? []).map((s) => ({
-      stop_id: s.stop_id,
-      stop_name: s.stop_name,
-      stop_lat: s.lat,
-      stop_lon: s.lon,
-      feed,
-      modes: [feed],
-    }));
-    const stopsByRoute = new Map<string, string[]>(
-      Object.entries(payload.stopsByRoute ?? {}),
-    );
-    return {
-      routes: payload.routes ?? [],
-      shapesMap,
-      metaMap,
-      stops,
-      stopsByRoute,
-    };
-  } catch (error) {
-    console.error(`Unable to parse future-rail data (${url}).`, error);
-    return null;
-  }
-}
-
-export const getSrlData = () => getFutureRailData("/api/srl", "srl");
-export const getMarData = () => getFutureRailData("/api/mar", "mar");
 
 export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
   const response = await fetch(
