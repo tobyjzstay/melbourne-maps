@@ -71,3 +71,10 @@ export const MODES: Mode[] = [
     label: "Melbourne Airport Rail",
   },
 ];
+
+// Mode (feed) → its single overlay colour, for the "service network" view. Keyed by string (not
+// Feed) — lookups come from runtime feed tags (route.feed, route_type strings) whose values are
+// feeds but whose static type is string.
+export const MODE_COLORS = new Map<string, string>(
+  MODES.map((m) => [m.feed, m.color]),
+);

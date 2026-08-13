@@ -32,6 +32,7 @@ import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
 import { MapContext, Selected } from "../maps";
+import { MapSettingsContext } from "../useMapSettings";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
 import { Connections } from "./Connections";
@@ -90,8 +91,8 @@ export function Information({ selected }: { selected: Selected }) {
     tripShapeMap,
     mainShapeIds,
     vehicleMap,
-    debugMode,
   } = React.useContext(MapContext);
+  const { debugMode } = React.useContext(MapSettingsContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_code, stop_id: _stopId, stop_url } = stop ?? {};

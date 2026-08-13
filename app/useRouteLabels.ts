@@ -1,0 +1,250 @@
+import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
+import { Route, Shape } from "@/types/gtfs";
+import maplibregl from "maplibre-gl";
+import React from "react";
+import { COLORS, MAP } from "./constants";
+import { LabelItem, layoutLabels } from "./lib/label-layout";
+import { LABEL_PR, makeLabelImage } from "./lib/map-images";
+import { LAYERS, SOURCES } from "./lib/map-layers";
+import { MODE_COLORS } from "./lib/modes";
+import { collectCorridorInput, routeStackOrder } from "./lib/route-geojson";
+import {
+  buildRouteCorridors,
+  LABEL_ICON_PREFIX,
+  LabelSpec,
+  MAX_LABEL_SLOTS,
+} from "./lib/route-labels";
+import { getRouteCode, getRouteColors } from "./lib/routes";
+import { BOX } from "./route-icon";
+import { ShapeMeta } from "./util";
+
+const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
+// How far apart the combined code labels repeat along a line (px). Larger = fewer labels.
+const LABEL_SPACING = 500;
+
+// Combined route-code labels along shared corridors: one merged label per corridor (a row of coloured
+// code chips), laid out in screen space so labels that would overlap at the current zoom fuse together
+// and split apart as tracks gain pixels between them. Owns the routeLabels source's data + the
+// on-demand chip images (the layer itself is created in maps.tsx). The expensive corridor-geometry pass
+// is cached; the cheap colour/visibility pass re-runs on toggle changes; the layout re-runs on pan/zoom.
+export function useRouteLabels({
+  map,
+  routeMap,
+  shapesMap,
+  shapeMetaMap,
+  hiddenIds,
+  nightMode,
+  networkModes,
+  showRouteLabels,
+}: {
+  map: maplibregl.Map | null;
+  routeMap: Map<string, Route> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  hiddenIds: Set<string>;
+  nightMode: boolean;
+  networkModes: Set<string>;
+  showRouteLabels: boolean;
+}) {
+  // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
+  const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());
+  // Colour-resolved, visibility-filtered corridors — the input to the screen-space label layout,
+  // recomputed on colour/visibility change and re-laid-out on every pan/zoom.
+  const labelItemsRef = React.useRef<LabelItem[]>([]);
+
+  // Shared-corridor detection — the expensive geometry pass. Cached across recolours: it only
+  // recomputes when the route geometry changes, not when the colour scheme is toggled.
+  const corridors = React.useMemo(
+    () =>
+      routeMap && shapesMap && shapeMetaMap
+        ? buildRouteCorridors(
+            collectCorridorInput(routeMap, shapesMap, shapeMetaMap),
+            (rid) => {
+              const route = routeMap.get(rid);
+              return route
+                ? `${getRouteCode(route) ?? ""}|${route.route_type}`
+                : rid;
+            },
+          )
+        : [],
+    [routeMap, shapesMap, shapeMetaMap],
+  );
+
+  // Screen-space label layout: merge corridor labels that would overlap at the current zoom, draw
+  // their images, and set the (point) label features. Called both when the inputs change and on
+  // every pan/zoom — so merged labels split back apart as tracks gain pixels between them.
+  const rebuildLabels = React.useCallback(() => {
+    if (!map) return;
+    const labelSource = map.getSource(SOURCES.routeLabels) as
+      maplibregl.GeoJSONSource | undefined;
+    if (!labelSource) return;
+    const items = labelItemsRef.current;
+    if (items.length === 0) {
+      labelSource.setData(EMPTY_GEOJSON);
+      return;
+    }
+    // Cull to the viewport before projecting every vertex.
+    const b = map.getBounds();
+    const [w, e, s, n] = [b.getWest(), b.getEast(), b.getSouth(), b.getNorth()];
+    const vis = items.filter(
+      (it) =>
+        it.bbox[0] <= e &&
+        it.bbox[2] >= w &&
+        it.bbox[1] <= n &&
+        it.bbox[3] >= s,
+    );
+
+    // Rendered box size for a label of `count` codes — mirrors makeLabelImage so overlap tests use
+    // the true footprint.
+    const H = MAP.stroke.routeIdentifier;
+    const boxW = BOX.width * (H / BOX.height);
+    const sizeOf = (count: number) => ({
+      w: Math.max(1, count * boxW + Math.max(0, count - 1)),
+      h: H,
+    });
+
+    const canvas = map.getCanvas();
+    const placed = layoutLabels(
+      vis,
+      (c) => map.project(c as [number, number]),
+      {
+        spacingPx: LABEL_SPACING,
+        maxSlots: MAX_LABEL_SLOTS,
+        pad: 96,
+        bounds: { w: canvas.clientWidth, h: canvas.clientHeight },
+        sizeOf,
+        mergeAngleDeg: 5, // don't fuse labels whose lines cross at a wider angle than this
+        maxBendDeg: 20, // drop a label where the line bends more than this across the label's width
+      },
+    );
+
+    const specsByIcon = new Map<string, LabelSpec[]>();
+    const features = placed.map((pl) => {
+      const icon =
+        LABEL_ICON_PREFIX +
+        pl.specs.map((sp) => `${sp.code}|${sp.bg}|${sp.text}`).join("~");
+      if (!specsByIcon.has(icon)) specsByIcon.set(icon, pl.specs);
+      // Pre-generate so collision sees the real width; cached by icon id across recomputes.
+      if (!map.hasImage(icon))
+        map.addImage(icon, makeLabelImage(pl.specs), { pixelRatio: LABEL_PR });
+      return {
+        type: "Feature" as const,
+        properties: { icon, rotate: pl.rotate },
+        geometry: { type: "Point" as const, coordinates: [pl.lon, pl.lat] },
+      };
+    });
+    labelSpecsRef.current = specsByIcon;
+    labelSource.setData({ type: "FeatureCollection", features } as Parameters<
+      typeof labelSource.setData
+    >[0]);
+  }, [map]);
+
+  // Colour + visibility pass — cheap. Resolves each corridor's visible route codes to their current
+  // colours (route colour, or the night / service-network override), builds the layout input, then
+  // lays out once. Re-runs on a colour or visibility toggle.
+  React.useEffect(() => {
+    if (!map || !routeMap) return;
+    const items: LabelItem[] = [];
+    for (const co of corridors) {
+      // Split the corridor's codes by route_type into a separate label item per type, so the layout
+      // only ever merges same-type labels (a train and a bus that overlap stay distinct).
+      const byType = new Map<number, LabelItem["entries"]>();
+      for (const rid of co.routeIds) {
+        if (hiddenIds.has(rid)) continue; // hidden route: drop its code from the label
+        if (nightMode && !NIGHT_ROUTE_IDS.has(rid)) continue;
+        const route = routeMap.get(rid);
+        if (!route) continue;
+        const { color, textColor } = getRouteColors(route);
+        const feed = route.feed ?? String(route.route_type);
+        const overridden = nightMode || networkModes.has(feed);
+        const bg = nightMode
+          ? COLORS.night
+          : networkModes.has(feed)
+            ? (MODE_COLORS.get(feed) ?? color)
+            : color;
+        // Order key: mode first, then route within the mode — matches the line stacking.
+        const order = routeStackOrder(feed, rid);
+        const entry = {
+          spec: {
+            code: getRouteCode(route) ?? "",
+            bg,
+            text: overridden ? COLORS.white : textColor,
+          },
+          z: order,
+        };
+        (
+          byType.get(route.route_type) ??
+          byType.set(route.route_type, []).get(route.route_type)!
+        ).push(entry);
+      }
+      if (byType.size === 0) continue;
+      let minLon = Infinity;
+      let minLat = Infinity;
+      let maxLon = -Infinity;
+      let maxLat = -Infinity;
+      for (const [lon, lat] of co.coords) {
+        if (lon < minLon) minLon = lon;
+        if (lat < minLat) minLat = lat;
+        if (lon > maxLon) maxLon = lon;
+        if (lat > maxLat) maxLat = lat;
+      }
+      const bbox: [number, number, number, number] = [
+        minLon,
+        minLat,
+        maxLon,
+        maxLat,
+      ];
+      for (const [type, entries] of byType)
+        items.push({ type, entries, coords: co.coords, bbox });
+    }
+    // Lowest-mode corridors first, so they seed stations (label anchor + bearing come from them).
+    const minZ = (it: LabelItem) =>
+      it.entries.reduce((m, e) => Math.min(m, e.z), Infinity);
+    items.sort((a, b) => minZ(a) - minZ(b));
+    labelItemsRef.current = items;
+    rebuildLabels();
+  }, [
+    map,
+    corridors,
+    routeMap,
+    nightMode,
+    networkModes,
+    hiddenIds,
+    rebuildLabels,
+  ]);
+
+  // Re-lay-out on pan/zoom so merges reflect the current screen positions.
+  React.useEffect(() => {
+    if (!map) return;
+    const onMoveEnd = () => rebuildLabels();
+    map.on("moveend", onMoveEnd);
+    return () => void map.off("moveend", onMoveEnd);
+  }, [map, rebuildLabels]);
+
+  // Route-code labels visibility toggle (from the filter panel).
+  React.useEffect(() => {
+    if (!map || !map.getLayer(LAYERS.routeLabels.code)) return;
+    map.setLayoutProperty(
+      LAYERS.routeLabels.code,
+      "visibility",
+      showRouteLabels ? "visible" : "none",
+    );
+  }, [map, showRouteLabels]);
+
+  // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
+  // hasn't got; we render the row of coloured code boxes for that corridor's route set.
+  React.useEffect(() => {
+    if (!map) return;
+    const onMissing = (e: { id: string }) => {
+      const { id } = e;
+      if (!id.startsWith(LABEL_ICON_PREFIX) || map.hasImage(id)) return;
+      const specs = labelSpecsRef.current.get(id);
+      if (specs?.length)
+        map.addImage(id, makeLabelImage(specs), { pixelRatio: LABEL_PR });
+    };
+    map.on("styleimagemissing", onMissing);
+    return () => {
+      map.off("styleimagemissing", onMissing);
+    };
+  }, [map]);
+}

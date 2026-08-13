@@ -1,0 +1,89 @@
+import { Route, Shape, Stop } from "@/types/gtfs";
+import React from "react";
+import {
+  getMainShapes,
+  getRouteMap,
+  getStopMap,
+  getTramStopNames,
+  ShapeMeta,
+} from "./util";
+
+// Loads the base GTFS data the map renders from: routes, main-shape geometry + metadata, the
+// trip→shape index, and the stop map (with TramTracker names applied). Two independent effects so the
+// heavier stops payload doesn't block the initial route render. `tripShapeMap` is also grown by the
+// vehicle poller with live trip→shape mappings, so its setter is returned.
+export function useMapData() {
+  const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(
+    null,
+  );
+  const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(
+    null,
+  );
+  const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<
+    string,
+    ShapeMeta
+  > | null>(null);
+  const [tripShapeMap, setTripShapeMap] = React.useState<Map<
+    string,
+    string
+  > | null>(null);
+  // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
+  // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
+  // forward into this single map as each arrives.
+  const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+
+  // Load GTFS data. Stops are deferred to a separate non-blocking effect so the heavier 960 KB payload
+  // doesn't delay the initial render. Future-rail lines (SRL/MAR) are ingested as a synthetic GTFS
+  // feed, so they arrive here as normal routes/shapes/stops — no separate fetch or merge.
+  React.useEffect(() => {
+    Promise.all([getRouteMap(), getMainShapes()]).then(
+      ([routes, mainShapes]) => {
+        setRouteMap(routes ?? new Map());
+        if (mainShapes) {
+          setShapesMap(mainShapes.shapesMap);
+          setShapeMetaMap(mainShapes.metaMap);
+          // Build initial trip→shape index by inverting the metadata map.
+          // Representative trip_id per shape — covers most live vehicles.
+          const initial = new Map<string, string>();
+          for (const [shapeId, meta] of mainShapes.metaMap)
+            initial.set(meta.trip_id, shapeId);
+          setTripShapeMap(initial);
+        }
+      },
+    );
+  }, []);
+
+  // Load GTFS stops + TramTracker names together, apply the cleaner tram names in place (the map is
+  // freshly fetched and unshared, so no cloning needed) — then this becomes the single retained stop map.
+  React.useEffect(() => {
+    let cancelled = false;
+    Promise.all([getStopMap(), getTramStopNames()]).then(
+      ([stops, tramNames]) => {
+        if (cancelled || !stops) return;
+        // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
+        if (tramNames)
+          for (const [id, name] of tramNames) {
+            const s = stops.get(id);
+            if (s && s.stop_name !== name) s.stop_name = name;
+          }
+        setStopMap((prev) => {
+          if (prev)
+            for (const [id, s] of prev) if (!stops.has(id)) stops.set(id, s);
+          return stops;
+        });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return {
+    routeMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    setTripShapeMap,
+    stopMap,
+  };
+}

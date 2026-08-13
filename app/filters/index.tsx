@@ -6,6 +6,7 @@ import { Section } from "../components/Section";
 import { FIT_PADDING } from "../constants";
 import { MODES } from "../lib/modes";
 import { MapContext, SelectedContext } from "../maps";
+import { MapSettingsContext } from "../useMapSettings";
 import { getRouteCode } from "../lib/routes";
 import { shapeBounds } from "../lib/geo";
 import { FilterHeader } from "./FilterHeader";
@@ -27,11 +28,9 @@ export function Filters() {
     setHiddenIds,
     liveShapeIds,
     mainShapeIds,
-    networkModes,
-    setNetworkModes,
-    showTracks,
-    setShowTracks,
   } = React.useContext(MapContext);
+  const { networkModes, setNetworkModes, showTracks, setShowTracks } =
+    React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
 
   // Routes that have at least one classified shape — i.e. something to render and

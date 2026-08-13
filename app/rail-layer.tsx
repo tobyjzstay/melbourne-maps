@@ -6,6 +6,7 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { RailCategory, railFilter } from "./lib/rail";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext } from "./maps";
+import { MapSettingsContext } from "./useMapSettings";
 
 const SOURCE = SOURCES.rail;
 const LAYER = LAYERS.rail.line;
@@ -27,7 +28,8 @@ const serviceFilter = (cat: RailCategory) =>
   ] as unknown as maplibregl.FilterSpecification;
 
 export function RailLayer() {
-  const { map, railNetwork } = React.useContext(MapContext);
+  const { map } = React.useContext(MapContext);
+  const { railNetwork } = React.useContext(MapSettingsContext);
   const builtRef = React.useRef(false);
 
   React.useEffect(() => {

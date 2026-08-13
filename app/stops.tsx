@@ -11,6 +11,7 @@ import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { MapSettingsContext } from "./useMapSettings";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
 const SOURCE = SOURCES.stops;
@@ -240,11 +241,10 @@ export function Stops() {
     shapeMetaMap,
     tripShapeMap,
     activeFeeds,
-    networkModes,
-    showTicks,
     hiddenIds,
-    nightMode,
   } = React.useContext(MapContext);
+  const { networkModes, showTicks, nightMode } =
+    React.useContext(MapSettingsContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
 

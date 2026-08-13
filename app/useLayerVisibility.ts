@@ -1,0 +1,132 @@
+import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
+import { RouteType } from "@/types/gtfs";
+import maplibregl from "maplibre-gl";
+import React from "react";
+import { COLORS } from "./constants";
+import { arrowLayer, hatchEdgeLayer, LAYERS, SOURCES } from "./lib/map-layers";
+import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
+import { MODE_COLORS } from "./lib/modes";
+
+type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
+
+// Syncs the route-line family of layers — the base line, the direction arrows, the double-line centre
+// stripe, and the non-main-tram hatch + its edge caps — to the current display state: which routes are
+// hidden, the Night Network filter, the service-network single-colour override, and the arrow toggle.
+export function useLayerVisibility({
+  map,
+  hiddenIds,
+  networkModes,
+  nightMode,
+  mainShapeIds,
+  showArrows,
+}: {
+  map: maplibregl.Map | null;
+  hiddenIds: Set<string>;
+  networkModes: Set<string>;
+  nightMode: boolean;
+  mainShapeIds: Set<string>;
+  showArrows: boolean;
+}) {
+  // Direction-arrow visibility toggle (from the filter panel) — the route-coloured arrows under
+  // every line and the white arrow on the selected route.
+  React.useEffect(() => {
+    if (!map) return;
+    const visibility = showArrows ? "visible" : "none";
+    for (const id of [
+      arrowLayer(SOURCES.routes, "outer"),
+      arrowLayer(SOURCES.selectedRoute, "inner"),
+    ]) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+    }
+  }, [map, showArrows]);
+
+  // Update the routes-line filter + colour whenever visibility/network state
+  // changes. Networked modes ("service network" view) render in their single mode
+  // colour within this same layer — not a separate overlay — so line-sort-key
+  // keeps every route line (networked or not) in one consistent mode z-order.
+  React.useEffect(() => {
+    if (!map || !map.getLayer(LAYERS.routes.line)) return;
+    // Visibility is driven solely by hiddenIds now (a hidden mode = all its routes
+    // hidden), so there's no separate per-mode enabled flag to AND in here.
+    const notHidden = [
+      "!",
+      ["in", ["get", "route_id"], ["literal", [...hiddenIds]]],
+    ];
+    // Night Network view: keep only routes that run all-night services.
+    const nightOnly = nightMode
+      ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]]
+      : [];
+    const isTram = ["==", ["get", "route_type"], RouteType.Tram];
+    // "Not the main route" uses the same set as the a/d icon suffix (mainShapeIds, busiest pattern
+    // per direction) — NOT the ingest kind, which can tag a promoted tail "main" even when it shows
+    // an "a" suffix. A non-main tram is any tram shape not in that set — an "alternative service".
+    const nonMainTram = [
+      "all",
+      isTram,
+      ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]],
+    ];
+    // routes-line draws each route's main shape plus every tram shape (a non-main tram's coloured
+    // base; the white hatch marks are overlaid by routes-line-hatch).
+    const filter = [
+      "all",
+      ["any", ["==", ["get", "is_main"], true], isTram],
+      notHidden,
+      ...nightOnly,
+    ] as unknown as FilterExpr;
+    map.setFilter(LAYERS.routes.line, filter);
+    // Direction arrows: same routes as routes-line (the layer's minzoom gates when it appears).
+    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
+      map.setFilter(arrowLayer(SOURCES.routes, "outer"), filter);
+    // The double-line white centre: same visibility, over the double-line routes (Stony Point,
+    // Racecourse) only.
+    if (map.getLayer(LAYERS.routes.double)) {
+      map.setFilter(LAYERS.routes.double, [
+        "all",
+        notHidden,
+        ...nightOnly,
+        ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
+      ] as unknown as FilterExpr);
+    }
+    // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
+    // visibility.
+    for (const id of [
+      LAYERS.routes.hatch,
+      hatchEdgeLayer(LAYERS.routes.line, "a"),
+      hatchEdgeLayer(LAYERS.routes.line, "b"),
+    ]) {
+      if (map.getLayer(id)) {
+        map.setFilter(id, [
+          "all",
+          nonMainTram,
+          notHidden,
+          ...nightOnly,
+        ] as unknown as FilterExpr);
+      }
+    }
+    // The combined labels are filtered at build time (hidden/night routes dropped from each label's
+    // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
+
+    const networked = [...networkModes];
+    // Night view overrides everything with the single night colour; otherwise the
+    // service-network single-colour override, else each route's own colour.
+    const colorExpr = (nightMode
+      ? COLORS.night
+      : networked.length > 0
+        ? [
+            "match",
+            ["get", "feed"],
+            ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]),
+            ["get", "color"],
+          ]
+        : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
+    map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
+    // Direction arrows follow the same colour as the lines: the single mode colour in the
+    // service-network view (and the night colour in Night Network), else each route's own colour.
+    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
+      map.setPaintProperty(
+        arrowLayer(SOURCES.routes, "outer"),
+        "icon-color",
+        colorExpr,
+      );
+  }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
+}

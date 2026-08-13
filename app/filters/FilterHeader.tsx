@@ -18,6 +18,7 @@ import { IconButton } from "../components/IconButton";
 import { MAP } from "../constants";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
 import { MapContext, SelectedContext } from "../maps";
+import { MapSettingsContext } from "../useMapSettings";
 
 // The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
 // rail-network selector and "collapse all". Reads its toggles straight from
@@ -47,8 +48,8 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     setShowArrows,
     showTicks,
     setShowTicks,
-    zoom,
-  } = React.useContext(MapContext);
+  } = React.useContext(MapSettingsContext);
+  const { zoom } = React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
 
   // Labels and arrows only render from their minzoom in — disable their toggles below it (like the

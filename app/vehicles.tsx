@@ -18,6 +18,7 @@ import { getRouteColors } from "./lib/routes";
 import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
+import { MapSettingsContext } from "./useMapSettings";
 import { iconBox, IconSize, RouteIcon } from "./route-icon";
 import { ShapeMeta } from "./util";
 
@@ -148,14 +149,9 @@ export const Vehicles = React.memo(function Vehicles({
   selectedShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }) {
-  const {
-    networkModes,
-    activeFeeds,
-    nightMode,
-    showVehicles,
-    showVehicleUpdated,
-    mainShapeIds,
-  } = React.useContext(MapContext);
+  const { activeFeeds, mainShapeIds } = React.useContext(MapContext);
+  const { networkModes, nightMode, showVehicles, showVehicleUpdated } =
+    React.useContext(MapSettingsContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Recomputed on moveend so we only render markers inside the current viewport.
@@ -375,13 +371,13 @@ function Marker({
   suffix: string;
   networkColor?: string;
 }) {
+  const { map } = React.useContext(MapContext);
   const {
-    map,
     showVehicleId,
     showVehicleLabel,
     showVehicleType,
     showVehicleUpdated,
-  } = React.useContext(MapContext);
+  } = React.useContext(MapSettingsContext);
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);

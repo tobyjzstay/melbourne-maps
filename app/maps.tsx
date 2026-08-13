@@ -1,60 +1,34 @@
 // @refresh reset
 "use client";
 
-import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { StopDeparture } from "@/types/departures";
-import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
+import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
+import { MAP } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
-import { shapeBounds } from "./lib/geo";
-import { LabelItem, layoutLabels } from "./lib/label-layout";
-import { insertMapLayerBefore } from "./lib/layer-order";
-import {
-  arrowLayer,
-  BASE_LAYERS,
-  hatchEdgeLayer,
-  LAYERS,
-  SOURCES,
-} from "./lib/map-layers";
-import { MODES } from "./lib/modes";
-import { RailCategory } from "./lib/rail";
-import {
-  buildRouteCorridors,
-  LABEL_ICON_PREFIX,
-  LabelSpec,
-  MAX_LABEL_SLOTS,
-} from "./lib/route-labels";
-import { getRouteCode, getRouteColors } from "./lib/routes";
-import { computeMainShapeIds, mergeGroupShapeIds } from "./lib/variants";
-import { routeZOrder, ZIndexLayer } from "./lib/z-index";
+import { LAYERS, SOURCES } from "./lib/map-layers";
+import { setupMapLayers } from "./lib/map-setup";
+import { buildRoutesGeoJSON } from "./lib/route-geojson";
+import { computeMainShapeIds } from "./lib/variants";
 import { Navigation } from "./navigation";
 import { RailLayer } from "./rail-layer";
 import { RailStations } from "./rail-stations";
-import { BOX, calculateFontSize } from "./route-icon";
 import { Stops } from "./stops";
 import { TramLayer } from "./tram-layer";
-import {
-  getMainShapes,
-  getRouteMap,
-  getShapeById,
-  getShapesByIds,
-  getStopMap,
-  getTramStopNames,
-  getTripsByIds,
-  ShapeMeta,
-} from "./util";
+import { useLayerVisibility } from "./useLayerVisibility";
+import { useMapData } from "./useMapData";
+import { MapSettingsContext, useMapSettings } from "./useMapSettings";
+import { useRouteLabels } from "./useRouteLabels";
+import { useSelection } from "./useSelection";
+import { useVehiclePolling } from "./useVehiclePolling";
+import { ShapeMeta } from "./util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
-const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
-
-// Extract the filter type from the setFilter signature.
-type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
 
 export type Selected = {
   stop?: Stop;
@@ -87,35 +61,6 @@ export const MapContext = React.createContext<{
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
-  showTracks: boolean;
-  setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
-  railNetwork: RailCategory | null;
-  setRailNetwork: React.Dispatch<React.SetStateAction<RailCategory | null>>;
-  // Master toggle for all live vehicle markers.
-  showVehicles: boolean;
-  setShowVehicles: React.Dispatch<React.SetStateAction<boolean>>;
-  showVehicleId: boolean;
-  setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
-  showVehicleLabel: boolean;
-  setShowVehicleLabel: React.Dispatch<React.SetStateAction<boolean>>;
-  showVehicleType: boolean;
-  setShowVehicleType: React.Dispatch<React.SetStateAction<boolean>>;
-  // The per-marker "last updated" (age) badge.
-  showVehicleUpdated: boolean;
-  setShowVehicleUpdated: React.Dispatch<React.SetStateAction<boolean>>;
-  // Debug mode (development only): overlays the selected shape's numbered vertices
-  // on the map and shows raw ID fields in the information panel.
-  debugMode: boolean;
-  setDebugMode: React.Dispatch<React.SetStateAction<boolean>>;
-  // Combined route-code labels along the polylines.
-  showRouteLabels: boolean;
-  setShowRouteLabels: React.Dispatch<React.SetStateAction<boolean>>;
-  // One-way direction arrows along the route lines (PTV MSG p.175).
-  showArrows: boolean;
-  setShowArrows: React.Dispatch<React.SetStateAction<boolean>>;
-  // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps.
-  showTicks: boolean;
-  setShowTicks: React.Dispatch<React.SetStateAction<boolean>>;
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
   // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
   zoom: number;
@@ -123,12 +68,6 @@ export const MapContext = React.createContext<{
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
-  // Modes whose whole network is drawn as a single-colour overlay.
-  networkModes: Set<string>;
-  setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
-  // Night Network view: show only night routes, all drawn in the night colour.
-  nightMode: boolean;
-  setNightMode: React.Dispatch<React.SetStateAction<boolean>>;
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
   // visibility by mode.
   activeFeeds: Set<string>;
@@ -138,407 +77,17 @@ export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
 > | null>(null);
 
-// Mode (feed) → single overlay colour, for the "service network" view. Keyed by
-// string (not Feed) — lookups come from runtime feed tags (route.feed, route_type
-// strings) whose values are feeds but whose static type is string.
-const MODE_COLORS = new Map<string, string>(
-  MODES.map((m) => [m.feed, m.color]),
-);
-
-// Routes drawn as a PTV "double line" (Master Style Guide 4.0, Mapping p.166) — a coloured line
-// with a white centre stripe, marking a different service type within a mode: the diesel Stony
-// Point shuttle and the special-event Flemington Racecourse line. A white centre line
-// (routes-line-double) of 1/3 x is drawn over the full-width coloured line for just these ids.
-const DOUBLE_LINE_ROUTE_IDS = new Set<string>([
-  "aus:vic:vic-02-STY:",
-  "aus:vic:vic-02-RCE:",
-]);
-
-// Repeating tile for the p.168 hatch — a transparent image with 45° white marks, tiled along a
-// route line by line-pattern. Transparent background makes it colour-independent (the coloured base
-// line shows through the gaps), and line-pattern scales the tile height to the line width, so the
-// geometry holds on any line (base x, selected 2x). The marks span the FULL width; the two coloured
-// edge lines drawn on top (routes-line-hatch-edge) then cap them to the centre third, so no ragged
-// ends show. Each mark is a 45° band 1/3 x wide along the line with a 1/3 x gap → repeat 2/3 x.
-// Horizontal wrap copies keep it seamless across edges.
-function buildHatchImage(): ImageData {
-  const H = 48; // maps to the line width (x); marks span the full height
-  const mark = H * MAP.stroke.hatch.mark; // mark footprint along the line = 1/3 x
-  const gap = H * MAP.stroke.hatch.gap; // colored gap between marks = 1/3 x
-  const W = Math.round(mark + gap); // repeat = mark + gap = 2/3 x
-  const lean = H; // 45°: the mark leans one full height across its rise
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = "#ffffff";
-  for (let dx = -W; dx <= W + H; dx += W) {
-    ctx.beginPath();
-    ctx.moveTo(dx, H); // bottom-left
-    ctx.lineTo(dx + mark, H); // bottom-right
-    ctx.lineTo(dx + mark - lean, 0); // top-right (leaned the other way → 45°)
-    ctx.lineTo(dx - lean, 0); // top-left
-    ctx.closePath();
-    ctx.fill();
-  }
-  return ctx.getImageData(0, 0, W, H);
-}
-
-// Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode
-// first (trams on top … through to interstate), matching the marker/stop order,
-// then by route within a mode. Using MODES here — rather than routeZOrder alone —
-// is what lets the synthetic SRL routes (absent from the RouteId enum) slot into
-// their mode position (above buses, below regional rail) instead of the bottom.
-const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
-const MODE_RANK_SCALE = 100000; // > any within-mode routeZOrder, so mode dominates
-
-// [lon, lat] path per shape geometry, cached by reference. Shapes arrive already
-// ordered by shape_pt_sequence, so this just avoids re-allocating the coordinate
-// array every time the routes source is rebuilt (e.g. on each selection).
-const lineCoordsCache = new WeakMap<Shape[], [number, number][]>();
-function lineCoords(shapes: Shape[]): [number, number][] {
-  let c = lineCoordsCache.get(shapes);
-  if (!c) {
-    c = shapes.map((s) => [s.shape_pt_lon, s.shape_pt_lat] as [number, number]);
-    lineCoordsCache.set(shapes, c);
-  }
-  return c;
-}
-
-// Build the GeoJSON for all route lines. One line feature per unique (route,
-// geometry) pair — deduplicated via the shared array reference that the server
-// sends in compact dedup format.
-// Synthetic future-rail routes (SRL/MAR) — see FUTURE_ROUTE_TYPE in app/api/future-rail.ts. Kept as a
-// literal here so the client bundle never imports the server module.
-const FUTURE_ROUTE_TYPE = 900;
-
-function buildRoutesGeoJSON(
-  routeMap: Map<string, Route>,
-  shapesMap: Map<string, Shape[]>,
-  shapeMetaMap: Map<string, ShapeMeta>,
-): { type: "FeatureCollection"; features: object[] } {
-  // Dedup: skip shape_ids whose route already has this geometry.
-  const seenRouteGeom = new Map<string, Set<Shape[]>>();
-
-  const features: object[] = [];
-  for (const [shapeId, shapes] of shapesMap) {
-    const meta = shapeMetaMap.get(shapeId);
-    if (!meta) continue;
-    const route = routeMap.get(meta.route_id);
-    if (!route) continue;
-
-    let seen = seenRouteGeom.get(meta.route_id);
-    if (!seen) {
-      seen = new Set();
-      seenRouteGeom.set(meta.route_id, seen);
-    }
-    if (seen.has(shapes)) continue;
-    seen.add(shapes);
-
-    const { color } = getRouteColors(route);
-    const isMain = meta.kind === "main";
-    const feed = route.feed ?? String(route.route_type);
-
-    const coords = lineCoords(shapes);
-
-    if (coords.length < 2) continue;
-
-    const sortKey = -(
-      (MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE +
-      routeZOrder(meta.route_id)
-    );
-    const props = {
-      shape_id: shapeId,
-      route_id: meta.route_id,
-      route_type: route.route_type,
-      feed,
-      color,
-      is_main: isMain,
-      // Future lines are single alignments drawn once per direction (overlapping), so a per-line
-      // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
-      is_future: (route.route_type as number) === FUTURE_ROUTE_TYPE,
-    };
-
-    features.push({
-      type: "Feature",
-      // Stack lines by mode first (matching the markers/stops), then by route
-      // within the mode. MapLibre draws higher line-sort-key on top, so negate.
-      properties: { ...props, trip_id: meta.trip_id, sortKey },
-      geometry: { type: "LineString", coordinates: coords },
-    });
-  }
-  return { type: "FeatureCollection", features };
-}
-
-// Collect one corridor-detection input per rendered main line (deduped by route + geometry).
-// Colour-independent (just id + geometry), so the corridor pass can be cached across recolours.
-function collectCorridorInput(
-  routeMap: Map<string, Route>,
-  shapesMap: Map<string, Shape[]>,
-  shapeMetaMap: Map<string, ShapeMeta>,
-): { routeId: string; coords: [number, number][] }[] {
-  const seen = new Map<string, Set<Shape[]>>();
-  const out: { routeId: string; coords: [number, number][] }[] = [];
-  for (const [shapeId, shapes] of shapesMap) {
-    const meta = shapeMetaMap.get(shapeId);
-    if (!meta || meta.kind !== "main") continue;
-    if (!routeMap.has(meta.route_id)) continue;
-    let s = seen.get(meta.route_id);
-    if (!s) seen.set(meta.route_id, (s = new Set()));
-    if (s.has(shapes)) continue;
-    s.add(shapes);
-    const coords = lineCoords(shapes);
-    if (coords.length < 2) continue;
-    out.push({ routeId: meta.route_id, coords });
-  }
-  return out;
-}
-
-// Inverted route-code label image: a row of small boxes, one per route, box filled with the
-// route colour and the code drawn in its text colour. Height = the selected-line stroke.
-const LABEL_PR = 2;
-// How far apart the combined code labels repeat along a line (px). Larger = fewer labels.
-const LABEL_SPACING = 500;
-function makeLabelImage(specs: LabelSpec[]): ImageData {
-  const H = MAP.stroke.routeIdentifier;
-  // Each box keeps the route icon's fixed BOX aspect ratio; the code text scales to fit it via
-  // the icon's own calculateFontSize (long codes shrink) — so boxes read like mini route icons.
-  const scale = H / BOX.height;
-  const boxW = BOX.width * scale;
-  const gap = 1; // transparent spacing between adjacent boxes
-  const totalW = Math.max(
-    1,
-    specs.length * boxW + Math.max(0, specs.length - 1) * gap,
-  );
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(totalW * LABEL_PR);
-  canvas.height = Math.round(H * LABEL_PR);
-  const ctx = canvas.getContext("2d")!;
-  ctx.scale(LABEL_PR, LABEL_PR);
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "center";
-  let x = 0;
-  for (const s of specs) {
-    ctx.fillStyle = s.bg;
-    ctx.fillRect(x, 0, boxW, H);
-    ctx.fillStyle = s.text;
-    ctx.font = `${calculateFontSize(s.code || "", scale) + 2}px "NetworkSans", sans-serif`;
-    ctx.fillText(s.code || "", x + boxW / 2, H / 2 + 0.5);
-    x += boxW + gap;
-  }
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
-}
-
-const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
-
-// PTV "Swamp" fill: a staggered grid of open-land green dots on a light-green base,
-// generated as a small tileable raster and applied to the landcover_wetland layer
-// (e.g. Skeleton Creek), replacing Liberty's wetland_bg_11 grass-icon fill-pattern.
-const SWAMP_IMAGE_ID = "ptv-swamp";
-function makeSwampPattern(): {
-  width: number;
-  height: number;
-  data: Uint8Array;
-} {
-  const size = 16; // @pixelRatio 2 → an 8px tile → a fine, even dot grid when repeated
-  const base = [215, 247, 176]; // openLand1 #d7f7b0
-  const dot = [148, 235, 124]; // openLand3 #94eb7c
-  const r = 2.3;
-  const centers: [number, number][] = [
-    [4, 4],
-    [12, 12],
-  ]; // staggered so the repeat reads as a regular dot field
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      const isDot = centers.some(
-        ([cx, cy]) => Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r,
-      );
-      const c = isDot ? dot : base;
-      data[i] = c[0];
-      data[i + 1] = c[1];
-      data[i + 2] = c[2];
-      data[i + 3] = 255;
-    }
-  }
-  return { width: size, height: size, data };
-}
-
-// Signed distance from point p to the segment a→b (used to build the arrow SDF below).
-function segmentDistance(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const l2 = dx * dx + dy * dy;
-  let t = l2 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
-  t = t < 0 ? 0 : t > 1 ? 1 : t;
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
-// One-way route-line direction arrow (PTV MSG p.175). A right-pointing (+x) triangle: full-height
-// base at the left, tip at the right-centre. MapLibre's line placement rotates it so +x runs along
-// the line's travel direction, so the tip points the way the route travels. Rasterised @pixelRatio 2
-// at the base (MAP.stroke.arrow) size — icon-size 1 draws it at that size (inner arrow), icon-size
-// scale grows it for the outer arrow. Emitted as an SDF (distance in the alpha channel, edge at
-// 0.5) so the arrow layers can tint it per-route via icon-color; RGB is ignored by SDF rendering.
-const ARROW_IMAGE_ID = "route-arrow";
-// Internal supersample: device px per base px. Cancelled by a matching pixelRatio in addImage, so
-// the SDF gets enough source resolution for a usable distance gradient (at the raw base size it is
-// too shallow and MapLibre renders only a faint core) WITHOUT changing the image's logical size —
-// which stays the base arrow, keeping icon-size a plain multiplier of it.
-const ARROW_SS = 8;
-function makeArrowImage(): { width: number; height: number; data: Uint8Array } {
-  const w = Math.max(1, Math.round(MAP.stroke.arrow.width * ARROW_SS));
-  const h = Math.max(1, Math.round(MAP.stroke.arrow.height * ARROW_SS));
-  const radius = ARROW_SS / 2; // SDF spread (device px) — narrow relative to the supersampled image, so edges stay crisp
-  // Triangle vertices: base corners at the left, tip at the right-centre.
-  const ax = 0;
-  const ay = 0;
-  const bx = 0;
-  const by = h;
-  const cx = w;
-  const cy = h / 2;
-  const sign = (
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    x2: number,
-    y2: number,
-  ) => (x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2);
-  const data = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const px = x + 0.5;
-      const py = y + 0.5;
-      // Unsigned distance to the triangle boundary, signed negative when inside (all edge
-      // cross-products share a sign for a point inside a triangle).
-      const dist = Math.min(
-        segmentDistance(px, py, ax, ay, bx, by),
-        segmentDistance(px, py, bx, by, cx, cy),
-        segmentDistance(px, py, cx, cy, ax, ay),
-      );
-      const d1 = sign(px, py, ax, ay, bx, by);
-      const d2 = sign(px, py, bx, by, cx, cy);
-      const d3 = sign(px, py, cx, cy, ax, ay);
-      const inside = !(
-        (d1 < 0 || d2 < 0 || d3 < 0) &&
-        (d1 > 0 || d2 > 0 || d3 > 0)
-      );
-      const signed = inside ? -dist : dist;
-      // MapLibre SDF encoding: edge (signed 0) → 0.5; inside → >0.5. Store in alpha.
-      const a = Math.max(
-        0,
-        Math.min(255, Math.round(255 * (0.5 - signed / (2 * radius)))),
-      );
-      const i = (y * w + x) * 4;
-      data[i] = data[i + 1] = data[i + 2] = 255;
-      data[i + 3] = a;
-    }
-  }
-  return { width: w, height: h, data };
-}
-
-// One-way direction-arrow variants (PTV MSG p.175), keyed by name. The shared SDF's logical size is
-// the base arrow (height = STROKE.route, width = 1.5×), so `size` (icon-size) is a plain multiplier
-// of it. Both use the selected-scale multiplier (selected/route = 2), so both render at the selected
-// polyline height (2 × route):
-//  • inner — white arrow, on the selected route at all zooms.
-//  • outer — route-coloured arrow, on any polyline from MAP.zoom.arrow in.
-const ARROW_VARIANTS = {
-  outer: {
-    minzoom: MAP.zoom.arrow,
-    maxzoom: undefined,
-    size: MAP.stroke.selected / STROKE.route,
-    color: [
-      "get",
-      "color",
-    ] as maplibregl.DataDrivenPropertyValueSpecification<string>,
-  },
-  inner: {
-    minzoom: undefined,
-    maxzoom: undefined,
-    size: MAP.stroke.selected / STROKE.route - 0.5,
-    color:
-      COLORS.white as maplibregl.DataDrivenPropertyValueSpecification<string>,
-  },
-} as const;
-
-// Adds direction-arrow layers for a route source, in the polyline z-tier via `before` so they
-// respect the ZIndexLayer order (below stops/labels). Line placement + the feature's travel-order
-// coordinates point each arrow the way the route runs. `sortByKey` orders arrows by the same sortKey
-// as the lines (higher on top) so, where routes share a corridor, the top route's arrow wins —
-// matching the visible line colour instead of an arbitrary overlapping route's.
-function addRouteArrows(
-  m: maplibregl.Map,
-  source: string,
-  before: string | undefined,
-  opts: {
-    variants: ReadonlyArray<keyof typeof ARROW_VARIANTS>;
-    filter?: FilterExpr;
-    sortByKey?: boolean;
-  },
-) {
-  for (const name of opts.variants) {
-    const v = ARROW_VARIANTS[name];
-    const layout: NonNullable<maplibregl.SymbolLayerSpecification["layout"]> = {
-      "symbol-placement": "line",
-      "icon-image": ARROW_IMAGE_ID,
-      "icon-rotation-alignment": "map",
-      "icon-allow-overlap": true,
-      "icon-ignore-placement": true,
-      "icon-size": v.size,
-    };
-    if (opts.sortByKey) layout["symbol-sort-key"] = ["get", "sortKey"];
-    const layer: maplibregl.SymbolLayerSpecification = {
-      id: arrowLayer(source, name),
-      type: "symbol",
-      source,
-      minzoom: v.minzoom,
-      layout,
-      paint: { "icon-color": v.color },
-    };
-    if (v.maxzoom !== undefined) layer.maxzoom = v.maxzoom;
-    if (opts.filter) layer.filter = opts.filter;
-    m.addLayer(layer, before);
-  }
-}
-
 function Maps() {
   const mapContainer = React.useRef<HTMLDivElement>(null);
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
   const [selected, setSelected] = React.useState<Selected>({});
-  const [showTracks, setShowTracks] = React.useState(false);
-  const [railNetwork, setRailNetwork] = React.useState<RailCategory | null>(
-    null,
-  );
-  const [showVehicles, setShowVehicles] = React.useState(true);
-  const [showVehicleId, setShowVehicleId] = React.useState(false);
-  const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
-  const [showVehicleType, setShowVehicleType] = React.useState(true);
-  const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
-  const [debugMode, setDebugMode] = React.useState(false);
-  // Combined route-code labels along the polylines — on by default.
-  const [showRouteLabels, setShowRouteLabels] = React.useState(true);
-  // One-way direction arrows along the route lines — on by default.
-  const [showArrows, setShowArrows] = React.useState(true);
-  // Stop-direction ticks on the route lines — on by default.
-  const [showTicks, setShowTicks] = React.useState(true);
+  // Display toggles (their own context — see useMapSettings). Pull the few this component itself
+  // needs for the hooks below; the rest reach consumers via MapSettingsContext.
+  const settings = useMapSettings();
+  const { debugMode, networkModes, nightMode, showArrows, showRouteLabels } =
+    settings;
   // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
-  // Modes shown as a single-colour "service network" overlay rather than individual
-  // coloured lines. None by default — every mode renders per-route.
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
-    () => new Set(),
-  );
-  const [nightMode, setNightMode] = React.useState(false);
 
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
@@ -554,301 +103,7 @@ function Maps() {
     });
     m.on("error", (e) => console.error("[maplibre]", e.error));
     m.on("load", () => {
-      // The only base-style bit that can't be baked into static JSON: the PTV "Swamp" dot fill is a
-      // canvas-generated image. The baked style paints wetlands flat open-land green, so layering the
-      // dot pattern here reaches the same end state without any Liberty pattern flashing first.
-      if (!m.hasImage(SWAMP_IMAGE_ID))
-        m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
-      if (m.getLayer("landcover_wetland")) {
-        m.setPaintProperty("landcover_wetland", "fill-pattern", SWAMP_IMAGE_ID);
-        m.setPaintProperty("landcover_wetland", "fill-opacity", 1);
-      }
-
-      // 3D buildings — inserted before the first symbol layer so place/road
-      // labels from the base style remain above the extrusions.
-      const firstSymbolId = m
-        .getStyle()
-        .layers.find((l) => l.type === "symbol")?.id;
-      m.addLayer(
-        {
-          id: BASE_LAYERS.buildings,
-          source: "openmaptiles",
-          "source-layer": "building",
-          type: "fill-extrusion",
-          minzoom: 14,
-          paint: {
-            "fill-extrusion-color": COLORS.map.building,
-            "fill-extrusion-height": ["get", "render_height"],
-            "fill-extrusion-base": ["get", "render_min_height"],
-            "fill-extrusion-opacity": 0.7,
-          },
-        },
-        firstSymbolId,
-      );
-
-      // Hatch tile for alternative-service (non-main tram) lines — see routes-line-hatch below.
-      if (!m.hasImage("route-hatch"))
-        m.addImage("route-hatch", buildHatchImage());
-      // Routes source — data is populated once GTFS loads.
-      m.addSource(SOURCES.routes, {
-        type: "geojson",
-        data: EMPTY_GEOJSON,
-      });
-      // Main route lines; visibility is controlled via setFilter.
-      m.addLayer(
-        {
-          id: LAYERS.routes.line,
-          type: "line",
-          source: SOURCES.routes,
-          // "square" = flat, squared-off termini (London Underground / tram-map style).
-          layout: {
-            "line-join": "round",
-            "line-cap": "square",
-            "line-sort-key": ["get", "sortKey"],
-          },
-          paint: {
-            "line-color": ["get", "color"],
-            "line-width": STROKE.route,
-          },
-          filter: ["==", ["get", "is_main"], true],
-        },
-        insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
-      );
-      // Hatched alternative services (PTV MSG p.168): tram routes that aren't the main route are
-      // drawn as a solid coloured line (routes-line, whose filter is widened to include them) with
-      // angled white hatch marks spanning the full width — the "route-hatch" line-pattern overlaid
-      // on top. The pattern's transparent gaps let the coloured base show through, and its height
-      // scales to the line width. Added before routes-line-double so the white centre sits on top of
-      // the marks. Filter set in the effect.
-      m.addLayer(
-        {
-          id: LAYERS.routes.hatch,
-          type: "line",
-          source: SOURCES.routes,
-          layout: { "line-join": "round", "line-cap": "butt" },
-          paint: {
-            "line-width": STROKE.route,
-            "line-pattern": "route-hatch",
-          },
-          filter: [
-            "all",
-            ["==", ["get", "is_main"], false],
-            ["==", ["get", "route_type"], RouteType.Tram],
-          ],
-        },
-        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-      );
-      // Double-line white centre (PTV MSG p.166): a white centre line of 1/3 x over the coloured
-      // line — coloured/white/coloured thirds. Marks a different service type within a mode (Stony
-      // Point, Flemington Racecourse). Filter set in the effect.
-      m.addLayer(
-        {
-          id: LAYERS.routes.double,
-          type: "line",
-          source: SOURCES.routes,
-          layout: { "line-join": "round", "line-cap": "square" },
-          paint: {
-            "line-color": COLORS.white,
-            "line-width": MAP.stroke.double.centreLine,
-          },
-          filter: [
-            "in",
-            ["get", "route_id"],
-            ["literal", [...DOUBLE_LINE_ROUTE_IDS]],
-          ],
-        },
-        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-      );
-      // Coloured edge lines for the hatched non-main tram lines (PTV MSG p.168): the hatch is laid
-      // down full-width first, then two route-coloured lines — each 1/3 x, offset into the top and
-      // bottom thirds — are drawn over it. That leaves the hatch showing only in the centre third
-      // and caps the full-width marks with solid colour, so no ragged ends. Filters set in the
-      // effect. Two layers because line-offset is single-sided.
-      for (const side of [-1, 1] as const) {
-        m.addLayer(
-          {
-            id: hatchEdgeLayer(LAYERS.routes.line, side < 0 ? "a" : "b"),
-            type: "line",
-            source: SOURCES.routes,
-            layout: { "line-join": "round", "line-cap": "square" },
-            paint: {
-              "line-color": ["get", "color"],
-              "line-width": MAP.stroke.double.colourLine,
-              "line-offset": side * MAP.stroke.double.colourLine,
-            },
-            filter: [
-              "all",
-              ["==", ["get", "is_main"], false],
-              ["==", ["get", "route_type"], RouteType.Tram],
-            ],
-          },
-          insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-        );
-      }
-      // One-way route line (PTV MSG p.175): the route-coloured direction arrow along every route
-      // line, from MAP.zoom.arrow. (The white inner arrow is selected-route only.) Inserted at the
-      // BOTTOM of the POLYLINE tier so it renders UNDER the route lines — the arrow only shows where
-      // it's wider than the line (poking out beneath it), and never covers another route's line on a
-      // shared corridor. Visibility filter mirrors routes-line, set in the filter effect. sortByKey
-      // keeps the arrow stacking consistent with the lines.
-      if (!m.hasImage(ARROW_IMAGE_ID))
-        m.addImage(ARROW_IMAGE_ID, makeArrowImage(), {
-          pixelRatio: ARROW_SS,
-          sdf: true,
-        });
-      addRouteArrows(
-        m,
-        SOURCES.routes,
-        insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
-        {
-          variants: ["outer"],
-          // Main lines only, excluding future rail (single alignments — their both-way overlap would
-          // draw opposing arrows; direction shows via the white selected-route arrow instead).
-          filter: [
-            "all",
-            ["==", ["get", "is_main"], true],
-            ["!=", ["get", "is_future"], true],
-          ],
-          sortByKey: true,
-        },
-      );
-      // Selected route highlight, drawn above regular lines. It has its own source
-      // (not "routes") so it can draw *any* selected shape — including the variant
-      // shapes vehicles run on, which have no shape metadata and so never become
-      // features in the routes source. Populated on selection.
-      m.addSource(SOURCES.selectedRoute, {
-        type: "geojson",
-        data: EMPTY_GEOJSON,
-      });
-      m.addLayer(
-        {
-          id: LAYERS.selectedRoute.line,
-          type: "line",
-          source: SOURCES.selectedRoute,
-          layout: { "line-join": "round", "line-cap": "square" },
-          paint: {
-            "line-color": ["get", "color"],
-            "line-width": MAP.stroke.selected,
-          },
-        },
-        insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-      );
-      // Hatch overlay for a selected non-main tram variant (an alternative service). Same
-      // "route-hatch" line-pattern as routes-line-hatch, but at the selected line-width
-      // (`selected` = 2x) — the pattern's height scales with it, so the marks match p.168 at 2x.
-      // Drawn above selected-route; only the feature carrying `hatched: true` shows it.
-      m.addLayer(
-        {
-          id: LAYERS.selectedRoute.hatch,
-          type: "line",
-          source: SOURCES.selectedRoute,
-          layout: { "line-join": "round", "line-cap": "butt" },
-          paint: {
-            "line-width": MAP.stroke.selected,
-            "line-pattern": "route-hatch",
-          },
-          filter: ["==", ["get", "hatched"], true],
-        },
-        insertMapLayerBefore(m, ZIndexLayer.STOP),
-      );
-      // Coloured edge lines over a selected hatched (non-main tram) line — the p.168 treatment on
-      // top of the hatch, matching the base map: two route-coloured lines, each 1/3 of the selected
-      // width, offset into the top and bottom thirds, capping the hatch to the centre third.
-      for (const side of [-1, 1] as const) {
-        m.addLayer(
-          {
-            id: hatchEdgeLayer(LAYERS.selectedRoute.line, side < 0 ? "a" : "b"),
-            type: "line",
-            source: SOURCES.selectedRoute,
-            layout: { "line-join": "round", "line-cap": "square" },
-            paint: {
-              "line-color": ["get", "color"],
-              "line-width": MAP.stroke.selected / 3,
-              "line-offset": (side * MAP.stroke.selected) / 3,
-            },
-            filter: ["==", ["get", "hatched"], true],
-          },
-          insertMapLayerBefore(m, ZIndexLayer.STOP),
-        );
-      }
-      // Direction arrows for the selected route — the white inner arrow only, drawn ON TOP of the
-      // highlight line (above the selected tier, below stops) so it stays visible inside the line.
-      // (No outer here — the coloured arrow belongs to unselected routes; adding it would sit on top
-      // of and hide the white one, which is what made the white arrows flicker away.) The
-      // selected-route feature's coordinates are in shape (travel) order, so it points the right way.
-      addRouteArrows(
-        m,
-        SOURCES.selectedRoute,
-        insertMapLayerBefore(m, ZIndexLayer.STOP),
-        {
-          variants: ["inner"],
-        },
-      );
-
-      // Combined route-code labels along shared corridors: one label per corridor listing every
-      // route's code (the icon text, sans badge), each code in its own route colour. Built into
-      // the route-labels source; visibility mirrors routes-line via setFilter on the owner.
-      m.addSource(SOURCES.routeLabels, {
-        type: "geojson",
-        data: EMPTY_GEOJSON,
-      });
-      m.addLayer(
-        {
-          id: LAYERS.routeLabels.code,
-          type: "symbol",
-          source: SOURCES.routeLabels,
-          minzoom: MAP.zoom.label,
-          // Point placement: the label features are pre-merged, pre-positioned points computed in
-          // screen space (see the layout effect), not lines. Viewport-aligned + upright so combined
-          // labels read horizontally. allow-overlap off is a safety net for any residual overlap.
-          layout: {
-            "icon-image": ["get", "icon"],
-            // Rotate each (pre-merged) label to its corridor's local bearing so it reads along the
-            // line; alignment "map" keeps it fixed to the track as the map moves.
-            "icon-rotate": ["get", "rotate"],
-            "icon-rotation-alignment": "map",
-            "icon-allow-overlap": false,
-            "icon-padding": 2,
-          },
-        },
-        insertMapLayerBefore(m, ZIndexLayer.STOP),
-      );
-
-      // Debug overlay: a numbered dot at every vertex of the selected shape. Empty
-      // unless the debug toggle is on and a shape is selected. Added last so it sits
-      // on top. Labels declutter (text-allow-overlap false) — zoom in to see more.
-      m.addSource(SOURCES.debug, {
-        type: "geojson",
-        data: EMPTY_GEOJSON,
-      });
-      m.addLayer({
-        id: LAYERS.debug.circle,
-        type: "circle",
-        source: SOURCES.debug,
-        paint: {
-          "circle-radius": 3,
-          "circle-color": "#ff2d55",
-          "circle-stroke-width": 1,
-          "circle-stroke-color": "#ffffff",
-        },
-      });
-      m.addLayer({
-        id: LAYERS.debug.label,
-        type: "symbol",
-        source: SOURCES.debug,
-        layout: {
-          "text-field": ["to-string", ["get", "index"]],
-          "text-font": [MAP.font],
-          "text-size": 10,
-          "text-offset": [0, -0.9],
-          "text-allow-overlap": false,
-        },
-        paint: {
-          "text-color": "#ff2d55",
-          "text-halo-color": "#ffffff",
-          "text-halo-width": 1.5,
-        },
-      });
+      setupMapLayers(m);
       setMap(m);
     });
     return () => {
@@ -873,83 +128,20 @@ function Maps() {
     };
   }, [map]);
 
-  const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(
-    null,
-  );
-  const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(
-    null,
-  );
-  const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<
-    string,
-    ShapeMeta
-  > | null>(null);
-  const [tripShapeMap, setTripShapeMap] = React.useState<Map<
-    string,
-    string
-  > | null>(null);
-  // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
-  // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
-  // forward into this single map as each arrives (see the loader effects below).
-  const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  const {
+    routeMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    setTripShapeMap,
+    stopMap,
+  } = useMapData();
   // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
   // stopMap below, plus the stop_ids each future-line phase serves in order (for
   // highlighting when one of its variants is selected).
   const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(
     new Set(),
   );
-  // Geometry for live vehicles' actual shapes (often non-"main" variants absent
-  // from the main-shapes payload). Kept separate from shapesMap so it never
-  // affects route-line rendering — used only for vehicle heading + fit-bounds.
-  const [liveShapeGeom, setLiveShapeGeom] = React.useState<
-    Map<string, Shape[]>
-  >(new Map());
-
-  // Load GTFS data. Stops are deferred to a separate non-blocking effect so the
-  // heavier 960 KB payload doesn't delay the initial render. Future-rail lines
-  // (SRL/MAR) are ingested as a synthetic GTFS feed, so they arrive here as normal
-  // routes/shapes/stops — no separate fetch or merge.
-  React.useEffect(() => {
-    Promise.all([getRouteMap(), getMainShapes()]).then(
-      ([routes, mainShapes]) => {
-        setRouteMap(routes ?? new Map());
-        if (mainShapes) {
-          setShapesMap(mainShapes.shapesMap);
-          setShapeMetaMap(mainShapes.metaMap);
-          // Build initial trip→shape index by inverting the metadata map.
-          // Representative trip_id per shape — covers most live vehicles.
-          const initial = new Map<string, string>();
-          for (const [shapeId, meta] of mainShapes.metaMap)
-            initial.set(meta.trip_id, shapeId);
-          setTripShapeMap(initial);
-        }
-      },
-    );
-  }, []);
-
-  // Load GTFS stops + TramTracker names together, apply the cleaner tram names in place (the map is
-  // freshly fetched and unshared, so no cloning needed) — then this becomes the single retained stop map.
-  React.useEffect(() => {
-    let cancelled = false;
-    Promise.all([getStopMap(), getTramStopNames()]).then(
-      ([stops, tramNames]) => {
-        if (cancelled || !stops) return;
-        // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
-        if (tramNames)
-          for (const [id, name] of tramNames) {
-            const s = stops.get(id);
-            if (s && s.stop_name !== name) s.stop_name = name;
-          }
-        setStopMap((prev) => {
-          if (prev)
-            for (const [id, s] of prev) if (!stops.has(id)) stops.set(id, s);
-          return stops;
-        });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
   const getVisibility = React.useCallback(
@@ -990,11 +182,17 @@ function Maps() {
     [shapeMetaMap],
   );
 
-  // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
-  const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());
-  // Colour-resolved, visibility-filtered corridors — the input to the screen-space label layout,
-  // recomputed on colour/visibility change and re-laid-out on every pan/zoom.
-  const labelItemsRef = React.useRef<LabelItem[]>([]);
+  // Combined route-code labels along shared corridors (owns the routeLabels source + chip images).
+  useRouteLabels({
+    map,
+    routeMap,
+    shapesMap,
+    shapeMetaMap,
+    hiddenIds,
+    nightMode,
+    networkModes,
+    showRouteLabels,
+  });
 
   // Populate (or refresh) the routes GeoJSON source on data change.
   React.useEffect(() => {
@@ -1006,199 +204,15 @@ function Maps() {
     source.setData(routes as Parameters<typeof source.setData>[0]);
   }, [map, routeMap, shapesMap, shapeMetaMap]);
 
-  // Shared-corridor detection — the expensive geometry pass. Cached across recolours: it only
-  // recomputes when the route geometry changes, not when the colour scheme is toggled.
-  const corridors = React.useMemo(
-    () =>
-      routeMap && shapesMap && shapeMetaMap
-        ? buildRouteCorridors(
-            collectCorridorInput(routeMap, shapesMap, shapeMetaMap),
-            (rid) => {
-              const route = routeMap.get(rid);
-              return route
-                ? `${getRouteCode(route) ?? ""}|${route.route_type}`
-                : rid;
-            },
-          )
-        : [],
-    [routeMap, shapesMap, shapeMetaMap],
-  );
-
-  // Screen-space label layout: merge corridor labels that would overlap at the current zoom, draw
-  // their images, and set the (point) label features. Called both when the inputs change and on
-  // every pan/zoom — so merged labels split back apart as tracks gain pixels between them.
-  const rebuildLabels = React.useCallback(() => {
-    if (!map) return;
-    const labelSource = map.getSource(SOURCES.routeLabels) as
-      maplibregl.GeoJSONSource | undefined;
-    if (!labelSource) return;
-    const items = labelItemsRef.current;
-    if (items.length === 0) {
-      labelSource.setData(EMPTY_GEOJSON);
-      return;
-    }
-    // Cull to the viewport before projecting every vertex.
-    const b = map.getBounds();
-    const [w, e, s, n] = [b.getWest(), b.getEast(), b.getSouth(), b.getNorth()];
-    const vis = items.filter(
-      (it) =>
-        it.bbox[0] <= e &&
-        it.bbox[2] >= w &&
-        it.bbox[1] <= n &&
-        it.bbox[3] >= s,
-    );
-
-    // Rendered box size for a label of `count` codes — mirrors makeLabelImage so overlap tests use
-    // the true footprint.
-    const H = MAP.stroke.routeIdentifier;
-    const boxW = BOX.width * (H / BOX.height);
-    const sizeOf = (count: number) => ({
-      w: Math.max(1, count * boxW + Math.max(0, count - 1)),
-      h: H,
-    });
-
-    const canvas = map.getCanvas();
-    const placed = layoutLabels(
-      vis,
-      (c) => map.project(c as [number, number]),
-      {
-        spacingPx: LABEL_SPACING,
-        maxSlots: MAX_LABEL_SLOTS,
-        pad: 96,
-        bounds: { w: canvas.clientWidth, h: canvas.clientHeight },
-        sizeOf,
-        mergeAngleDeg: 5, // don't fuse labels whose lines cross at a wider angle than this
-        maxBendDeg: 20, // drop a label where the line bends more than this across the label's width
-      },
-    );
-
-    const specsByIcon = new Map<string, LabelSpec[]>();
-    const features = placed.map((pl) => {
-      const icon =
-        LABEL_ICON_PREFIX +
-        pl.specs.map((sp) => `${sp.code}|${sp.bg}|${sp.text}`).join("~");
-      if (!specsByIcon.has(icon)) specsByIcon.set(icon, pl.specs);
-      // Pre-generate so collision sees the real width; cached by icon id across recomputes.
-      if (!map.hasImage(icon))
-        map.addImage(icon, makeLabelImage(pl.specs), { pixelRatio: LABEL_PR });
-      return {
-        type: "Feature" as const,
-        properties: { icon, rotate: pl.rotate },
-        geometry: { type: "Point" as const, coordinates: [pl.lon, pl.lat] },
-      };
-    });
-    labelSpecsRef.current = specsByIcon;
-    labelSource.setData({ type: "FeatureCollection", features } as Parameters<
-      typeof labelSource.setData
-    >[0]);
-  }, [map]);
-
-  // Colour + visibility pass — cheap. Resolves each corridor's visible route codes to their current
-  // colours (route colour, or the night / service-network override), builds the layout input, then
-  // lays out once. Re-runs on a colour or visibility toggle.
-  React.useEffect(() => {
-    if (!map || !routeMap) return;
-    const items: LabelItem[] = [];
-    for (const co of corridors) {
-      // Split the corridor's codes by route_type into a separate label item per type, so the layout
-      // only ever merges same-type labels (a train and a bus that overlap stay distinct).
-      const byType = new Map<number, LabelItem["entries"]>();
-      for (const rid of co.routeIds) {
-        if (hiddenIds.has(rid)) continue; // hidden route: drop its code from the label
-        if (nightMode && !NIGHT_ROUTE_IDS.has(rid)) continue;
-        const route = routeMap.get(rid);
-        if (!route) continue;
-        const { color, textColor } = getRouteColors(route);
-        const feed = route.feed ?? String(route.route_type);
-        const overridden = nightMode || networkModes.has(feed);
-        const bg = nightMode
-          ? COLORS.night
-          : networkModes.has(feed)
-            ? (MODE_COLORS.get(feed) ?? color)
-            : color;
-        // Order key: mode first, then route within the mode — matches the line stacking.
-        const order =
-          (MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE +
-          routeZOrder(rid);
-        const entry = {
-          spec: {
-            code: getRouteCode(route) ?? "",
-            bg,
-            text: overridden ? COLORS.white : textColor,
-          },
-          z: order,
-        };
-        (
-          byType.get(route.route_type) ??
-          byType.set(route.route_type, []).get(route.route_type)!
-        ).push(entry);
-      }
-      if (byType.size === 0) continue;
-      let minLon = Infinity;
-      let minLat = Infinity;
-      let maxLon = -Infinity;
-      let maxLat = -Infinity;
-      for (const [lon, lat] of co.coords) {
-        if (lon < minLon) minLon = lon;
-        if (lat < minLat) minLat = lat;
-        if (lon > maxLon) maxLon = lon;
-        if (lat > maxLat) maxLat = lat;
-      }
-      const bbox: [number, number, number, number] = [
-        minLon,
-        minLat,
-        maxLon,
-        maxLat,
-      ];
-      for (const [type, entries] of byType)
-        items.push({ type, entries, coords: co.coords, bbox });
-    }
-    // Lowest-mode corridors first, so they seed stations (label anchor + bearing come from them).
-    const minZ = (it: LabelItem) =>
-      it.entries.reduce((m, e) => Math.min(m, e.z), Infinity);
-    items.sort((a, b) => minZ(a) - minZ(b));
-    labelItemsRef.current = items;
-    rebuildLabels();
-  }, [
+  // Route-line layer styling (filter + colour + arrow visibility) from the display toggles.
+  useLayerVisibility({
     map,
-    corridors,
-    routeMap,
-    nightMode,
-    networkModes,
     hiddenIds,
-    rebuildLabels,
-  ]);
-
-  // Re-lay-out on pan/zoom so merges reflect the current screen positions.
-  React.useEffect(() => {
-    if (!map) return;
-    const onMoveEnd = () => rebuildLabels();
-    map.on("moveend", onMoveEnd);
-    return () => void map.off("moveend", onMoveEnd);
-  }, [map, rebuildLabels]);
-
-  // Route-code labels visibility toggle (from the filter panel).
-  React.useEffect(() => {
-    if (!map || !map.getLayer(LAYERS.routeLabels.code)) return;
-    map.setLayoutProperty(
-      LAYERS.routeLabels.code,
-      "visibility",
-      showRouteLabels ? "visible" : "none",
-    );
-  }, [map, showRouteLabels]);
-
-  // Direction-arrow visibility toggle (from the filter panel) — the route-coloured arrows under
-  // every line and the white arrow on the selected route.
-  React.useEffect(() => {
-    if (!map) return;
-    const visibility = showArrows ? "visible" : "none";
-    for (const id of [
-      arrowLayer(SOURCES.routes, "outer"),
-      arrowLayer(SOURCES.selectedRoute, "inner"),
-    ]) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
-    }
-  }, [map, showArrows]);
+    networkModes,
+    nightMode,
+    mainShapeIds,
+    showArrows,
+  });
 
   // Track the map zoom (on settle) so the panel can disable toggles for layers hidden at this zoom.
   React.useEffect(() => {
@@ -1209,533 +223,30 @@ function Maps() {
     return () => void map.off("zoomend", onZoom);
   }, [map]);
 
-  // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
-  // hasn't got; we render the row of coloured code boxes for that corridor's route set.
-  React.useEffect(() => {
-    if (!map) return;
-    const onMissing = (e: { id: string }) => {
-      const { id } = e;
-      if (!id.startsWith(LABEL_ICON_PREFIX) || map.hasImage(id)) return;
-      const specs = labelSpecsRef.current.get(id);
-      if (specs?.length)
-        map.addImage(id, makeLabelImage(specs), { pixelRatio: LABEL_PR });
-    };
-    map.on("styleimagemissing", onMissing);
-    return () => {
-      map.off("styleimagemissing", onMissing);
-    };
-  }, [map]);
-
-  // Update the routes-line filter + colour whenever visibility/network state
-  // changes. Networked modes ("service network" view) render in their single mode
-  // colour within this same layer — not a separate overlay — so line-sort-key
-  // keeps every route line (networked or not) in one consistent mode z-order.
-  React.useEffect(() => {
-    if (!map || !map.getLayer(LAYERS.routes.line)) return;
-    // Visibility is driven solely by hiddenIds now (a hidden mode = all its routes
-    // hidden), so there's no separate per-mode enabled flag to AND in here.
-    const notHidden = [
-      "!",
-      ["in", ["get", "route_id"], ["literal", [...hiddenIds]]],
-    ];
-    // Night Network view: keep only routes that run all-night services.
-    const nightOnly = nightMode
-      ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]]
-      : [];
-    const isTram = ["==", ["get", "route_type"], RouteType.Tram];
-    // "Not the main route" uses the same set as the a/d icon suffix (mainShapeIds, busiest pattern
-    // per direction) — NOT the ingest kind, which can tag a promoted tail "main" even when it shows
-    // an "a" suffix. A non-main tram is any tram shape not in that set — an "alternative service".
-    const nonMainTram = [
-      "all",
-      isTram,
-      ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]],
-    ];
-    // routes-line draws each route's main shape plus every tram shape (a non-main tram's coloured
-    // base; the white hatch marks are overlaid by routes-line-hatch).
-    const filter = [
-      "all",
-      ["any", ["==", ["get", "is_main"], true], isTram],
-      notHidden,
-      ...nightOnly,
-    ] as unknown as FilterExpr;
-    map.setFilter(LAYERS.routes.line, filter);
-    // Direction arrows: same routes as routes-line (the layer's minzoom gates when it appears).
-    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
-      map.setFilter(arrowLayer(SOURCES.routes, "outer"), filter);
-    // The double-line white centre: same visibility, over the double-line routes (Stony Point,
-    // Racecourse) only.
-    if (map.getLayer(LAYERS.routes.double)) {
-      map.setFilter(LAYERS.routes.double, [
-        "all",
-        notHidden,
-        ...nightOnly,
-        ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
-      ] as unknown as FilterExpr);
-    }
-    // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
-    // visibility.
-    for (const id of [
-      LAYERS.routes.hatch,
-      hatchEdgeLayer(LAYERS.routes.line, "a"),
-      hatchEdgeLayer(LAYERS.routes.line, "b"),
-    ]) {
-      if (map.getLayer(id)) {
-        map.setFilter(id, [
-          "all",
-          nonMainTram,
-          notHidden,
-          ...nightOnly,
-        ] as unknown as FilterExpr);
-      }
-    }
-    // The combined labels are filtered at build time (hidden/night routes dropped from each label's
-    // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
-
-    const networked = [...networkModes];
-    // Night view overrides everything with the single night colour; otherwise the
-    // service-network single-colour override, else each route's own colour.
-    const colorExpr = (nightMode
-      ? COLORS.night
-      : networked.length > 0
-        ? [
-            "match",
-            ["get", "feed"],
-            ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]),
-            ["get", "color"],
-          ]
-        : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
-    map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
-    // Direction arrows follow the same colour as the lines: the single mode colour in the
-    // service-network view (and the night colour in Night Network), else each route's own colour.
-    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
-      map.setPaintProperty(
-        arrowLayer(SOURCES.routes, "outer"),
-        "icon-color",
-        colorExpr,
-      );
-  }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
-
-  // Refs so click handlers always see the latest data without re-registering.
-  const shapeMetaMapRef = React.useRef(shapeMetaMap);
-  React.useEffect(() => {
-    shapeMetaMapRef.current = shapeMetaMap;
-  }, [shapeMetaMap]);
-  const shapesMapRef = React.useRef(shapesMap);
-  React.useEffect(() => {
-    shapesMapRef.current = shapesMap;
-  }, [shapesMap]);
-  const liveShapeGeomRef = React.useRef(liveShapeGeom);
-  React.useEffect(() => {
-    liveShapeGeomRef.current = liveShapeGeom;
-  }, [liveShapeGeom]);
-
-  // Track in-flight shape fetches so we don't double-fetch the same shape_id.
-  const loadingShapeIdsRef = React.useRef(new Set<string>());
-  const loadingLiveShapesRef = React.useRef(new Set<string>());
-
-  // The `selected` we last fit the map to. The on-demand fit effect re-runs whenever
-  // tripShapeMap grows (every vehicle poll), so we fit only when this differs — i.e.
-  // on a genuine new selection — never on a routine position update.
-  const fittedSelectionRef = React.useRef<Selected | null>(null);
-
-  // Batch-load geometry for live vehicles' shapes that aren't already available
-  // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
-  // variants — most trams and trains — have no geometry to infer a heading from.
-  React.useEffect(() => {
-    const missing = [...liveShapeIds].filter(
-      (id) =>
-        !shapesMapRef.current?.has(id) &&
-        !liveShapeGeomRef.current.has(id) &&
-        !loadingLiveShapesRef.current.has(id),
-    );
-    if (missing.length === 0) return;
-    missing.forEach((id) => loadingLiveShapesRef.current.add(id));
-    let cancelled = false;
-    getShapesByIds(missing).then((loaded) => {
-      missing.forEach((id) => loadingLiveShapesRef.current.delete(id));
-      if (cancelled || loaded.size === 0) return;
-      setLiveShapeGeom((prev) => {
-        const next = new Map(prev);
-        for (const [id, shapes] of loaded) next.set(id, shapes);
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [liveShapeIds]);
-
-  // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
-  // live variants loaded above. Rendering keeps using main-only shapesMap.
-  const vehicleShapesMap = React.useMemo(() => {
-    if (liveShapeGeom.size === 0) return shapesMap;
-    const merged = new Map(shapesMap ?? []);
-    for (const [id, shapes] of liveShapeGeom)
-      if (!merged.has(id)) merged.set(id, shapes);
-    return merged;
-  }, [shapesMap, liveShapeGeom]);
-
-  // Draw the selected-route highlight — the selected trip's exact shape. A selected
-  // vehicle carries no trip object, so resolve its shape via the vehicle's trip_id
-  // (same as buses). If the trip_id isn't in the static GTFS (an out-of-date feed),
-  // it simply doesn't highlight — we never guess or fall back to the whole route.
-  React.useEffect(() => {
-    const source = map?.getSource(SOURCES.selectedRoute) as
-      maplibregl.GeoJSONSource | undefined;
-    if (!source) return;
-    const debugSource = map?.getSource(SOURCES.debug) as
-      maplibregl.GeoJSONSource | undefined;
-    const clear = () => {
-      source.setData(EMPTY_GEOJSON);
-      debugSource?.setData(EMPTY_GEOJSON);
-    };
-
-    const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId =
-      selected.trip?.shape_id ??
-      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
-    if (!shapeId) {
-      clear();
-      return;
-    }
-
-    // A merged variant highlights ALL of its shapes (express + all-stops + reissues). Selecting a live
-    // vehicle stays on its own shape only. Fall back to the single shape when nothing merges.
-    const groupShapeIds =
-      selected.trip && !selected.vehicle && shapeMetaMap
-        ? mergeGroupShapeIds(shapeId, shapeMetaMap)
-        : [shapeId];
-
-    const routeId =
-      selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
-    const route = routeId ? routeMap?.get(routeId) : undefined;
-    const color = route ? getRouteColors(route).color : COLORS.unknownRoute;
-
-    const features = [];
-    for (const sid of groupShapeIds) {
-      const shapes = vehicleShapesMap?.get(sid);
-      const coordinates = shapes ? lineCoords(shapes) : [];
-      if (coordinates.length < 2) continue;
-      // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
-      // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
-      // Per-shape so a merged group's main + alt members each render correctly.
-      const hatched =
-        route?.route_type === RouteType.Tram && !mainShapeIds.has(sid);
-      features.push({
-        type: "Feature",
-        properties: { color, hatched },
-        geometry: { type: "LineString", coordinates },
-      });
-    }
-    if (features.length === 0) {
-      clear();
-      return;
-    }
-
-    source.setData({
-      type: "FeatureCollection",
-      features,
-    } as Parameters<typeof source.setData>[0]);
-
-    // Debug: one numbered dot per vertex of the primary selected shape. Opt-in — otherwise empty.
-    const primary = vehicleShapesMap?.get(shapeId);
-    const primaryCoords = primary ? lineCoords(primary) : [];
-    debugSource?.setData(
-      debugMode
-        ? {
-            type: "FeatureCollection",
-            features: primaryCoords.map((coord, index) => ({
-              type: "Feature",
-              properties: { index },
-              geometry: { type: "Point", coordinates: coord },
-            })),
-          }
-        : EMPTY_GEOJSON,
-    );
-  }, [
+  // Selection: highlighted route, on-demand shape loading, fit-to-selection, and click handlers.
+  const { vehicleShapesMap } = useSelection({
     map,
     selected,
-    tripShapeMap,
-    vehicleShapesMap,
-    shapeMetaMap,
+    setSelected,
     routeMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    setTripShapeMap,
+    liveShapeIds,
     debugMode,
     mainShapeIds,
-  ]);
+  });
 
-  // When selection changes to a shape not yet in shapesMap, fetch it on demand
-  // and fit the map to it once it arrives. If the selected vehicle's trip_id is
-  // not yet in tripShapeMap, resolve it first via the trips endpoint.
-  React.useEffect(() => {
-    const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId =
-      selected.trip?.shape_id ??
-      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
-
-    // Fit the map at most once per selection. This effect also re-runs on every poll
-    // (tripShapeMap grows as vehicles come and go), and we must not re-pan/zoom then.
-    const isNewSelection = fittedSelectionRef.current !== selected;
-    // A selected vehicle zooms onto the vehicle itself, not the whole route — so only
-    // fit-to-shape for a trip (route-line) selection. The shape is still fetched below
-    // to draw the highlighted line.
-    const fitToShape = isNewSelection && !selected.vehicle;
-
-    // Zoom onto a newly selected vehicle (like the panel's focus button), from any
-    // entry point — a marker click or a departures-board jump. Runs before the
-    // shape-fetch logic below so it fires regardless of whether the shape is loaded.
-    if (isNewSelection && selected.vehicle) {
-      fittedSelectionRef.current = selected;
-      const pos = selected.vehicle.position;
-      if (map && pos?.latitude != null && pos?.longitude != null) {
-        map.flyTo({
-          center: [pos.longitude, pos.latitude],
-          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
-        });
-      }
-    }
-
-    // trip_id known but shape not resolved yet — fetch the trip to get shape_id
-    if (
-      !shapeId &&
-      vehicleTripId &&
-      tripShapeMap &&
-      !tripShapeMap.has(vehicleTripId)
-    ) {
-      let cancelled = false;
-      getTripsByIds([vehicleTripId]).then((trips) => {
-        if (cancelled) return;
-        const trip = trips[0];
-        if (trip?.shape_id) {
-          setTripShapeMap((prev) => {
-            const next = new Map(prev ?? []);
-            next.set(vehicleTripId, trip.shape_id!);
-            return next;
-          });
-        }
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    if (!shapeId || !shapesMapRef.current) return;
-    // Preloaded main shape — a trip's onClick already fit to it (a vehicle flies to itself).
-    if (shapesMapRef.current.has(shapeId)) return;
-
-    // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
-    // heading). Fit to it — onClick couldn't, it only sees shapesMap — but do NOT
-    // refetch it into shapesMap: that rebuilds the entire routes source (setData over
-    // every shape) for a variant that routes-line doesn't even draw (is_main only).
-    // This is the main extra cost of selecting a metro/regional vehicle, which often
-    // runs a non-main shape (trams/buses run main shapes, so they never hit this).
-    const live = liveShapeGeomRef.current?.get(shapeId);
-    if (live) {
-      if (fitToShape) {
-        fittedSelectionRef.current = selected;
-        const bounds = shapeBounds(live);
-        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
-      }
-      return;
-    }
-
-    // Cold shape (e.g. a variant/route-line click on an unloaded, non-live shape) — fetch it into
-    // liveShapeGeom, NOT shapesMap. shapesMap drives the routes source and the corridor-label memo,
-    // both of which would rebuild across every shape (a large lag spike) for a variant that
-    // routes-line doesn't even draw. The selected-route highlight reads vehicleShapesMap (shapesMap
-    // + liveShapeGeom), so the polyline still renders; the labels stay untouched.
-    if (loadingShapeIdsRef.current.has(shapeId)) return;
-    let cancelled = false;
-    loadingShapeIdsRef.current.add(shapeId);
-    getShapeById(shapeId).then((shapes) => {
-      loadingShapeIdsRef.current.delete(shapeId);
-      if (cancelled || !shapes) return;
-      setLiveShapeGeom((prev) => {
-        if (prev.has(shapeId)) return prev;
-        const next = new Map(prev);
-        next.set(shapeId, shapes);
-        return next;
-      });
-      if (fitToShape) {
-        fittedSelectionRef.current = selected;
-        const bounds = shapeBounds(shapes);
-        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selected, tripShapeMap, map]);
-
-  // Click a route line → select it and highlight it.
-  React.useEffect(() => {
-    if (!map) return;
-    const handler = (e: maplibregl.MapLayerMouseEvent) => {
-      // A stop under the cursor takes precedence — let the stops layer's own click
-      // handler select it instead of selecting the route line beneath it.
-      if (
-        map.getLayer(LAYERS.stops.circle) &&
-        map.queryRenderedFeatures(e.point, { layers: [LAYERS.stops.circle] })
-          .length > 0
-      )
-        return;
-      const feature = e.features?.[0];
-      if (!feature?.properties) return;
-      const shapeId = feature.properties.shape_id as string;
-      const meta = shapeMetaMapRef.current?.get(shapeId);
-      if (!meta) return;
-      const trip: Trip = {
-        trip_id: meta.trip_id,
-        route_id: meta.route_id as Trip["route_id"],
-        shape_id: shapeId,
-        trip_headsign: meta.headsign,
-        direction_id: meta.direction as Direction,
-        service_id: "",
-      };
-      setSelected({ trip });
-      const shapes = shapesMapRef.current?.get(shapeId);
-      const bounds = shapes ? shapeBounds(shapes) : null;
-      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
-    };
-    map.on("click", LAYERS.routes.line, handler);
-    return () => {
-      map.off("click", LAYERS.routes.line, handler);
-    };
-  }, [map]);
-
-  // Click on empty map → deselect.
-  React.useEffect(() => {
-    if (!map) return;
-    const handler = (e: maplibregl.MapMouseEvent) => {
-      // rail-stations-fill included so clicking a station hull isn't treated as an empty-map click
-      // (its own handler selects the station); otherwise this would immediately deselect it.
-      const layers = [
-        LAYERS.routes.line,
-        LAYERS.stops.circle,
-        LAYERS.railStations.fill,
-      ].filter((id) => map.getLayer(id));
-      const features = map.queryRenderedFeatures(e.point, { layers });
-      if (features.length === 0) setSelected({});
-    };
-    map.on("click", handler);
-    return () => {
-      map.off("click", handler);
-    };
-  }, [map]);
-
-  // Poll realtime vehicle positions.
-  const [vehicleMap, setVehicleMap] = React.useState<
-    Map<string, transit_realtime.IVehiclePosition>
-  >(new Map());
-  const markersMapRef = React.useRef(new Map<string, maplibregl.Marker[]>());
-
-  // Ref so the poll callback always reads the latest tripShapeMap without being
-  // a dependency (avoids restarting the interval on every trip resolution).
-  const tripShapeMapRef = React.useRef(tripShapeMap);
-  React.useEffect(() => {
-    tripShapeMapRef.current = tripShapeMap;
-  }, [tripShapeMap]);
-
-  // Ref so the poll can early-out when nothing is visible without restarting the
-  // interval on every mode toggle.
-  const activeFeedsRef = React.useRef(activeFeeds);
-  React.useEffect(() => {
-    activeFeedsRef.current = activeFeeds;
-  }, [activeFeeds]);
-  const updateRef = React.useRef<(() => void) | null>(null);
-
-  React.useEffect(() => {
-    if (!routeMap || !shapesMap) return;
-
-    const update = async () => {
-      // All modes/zones unchecked → nothing to show. Skip the fetch and the heavy
-      // per-vehicle resolution entirely (the Vehicles layer unmounts its markers).
-      if (activeFeedsRef.current.size === 0) return;
-      try {
-        const response = await fetch("/api/gtfs/vehiclepositions");
-        const feed: transit_realtime.IFeedMessage = await response.json();
-
-        const newShapeIds: string[] = [];
-        const unknownTripIds: string[] = [];
-        feed.entity?.forEach(({ vehicle }) => {
-          if (!vehicle) return;
-          const tripId = vehicle.trip?.tripId;
-          if (!tripId) return;
-          const shapeId = tripShapeMapRef.current?.get(tripId);
-          if (shapeId) newShapeIds.push(shapeId);
-          else if (!tripShapeMapRef.current?.has(tripId))
-            unknownTripIds.push(tripId);
-        });
-
-        if (newShapeIds.length > 0) {
-          setLiveShapeIds((prev) => {
-            const toAdd = newShapeIds.filter((id) => !prev.has(id));
-            if (toAdd.length === 0) return prev;
-            return new Set([...prev, ...toAdd]);
-          });
-        }
-
-        // Batch-resolve any trip_ids not yet in the cache via ?trip_id=X,Y,...
-        if (unknownTripIds.length > 0) {
-          getTripsByIds(unknownTripIds).then((trips) => {
-            const updates: [string, string][] = [];
-            for (const trip of trips) {
-              if (trip.trip_id && trip.shape_id)
-                updates.push([trip.trip_id, trip.shape_id]);
-            }
-            if (updates.length === 0) return;
-            setTripShapeMap((prev) => {
-              const next = new Map(prev ?? []);
-              updates.forEach(([tid, sid]) => next.set(tid, sid));
-              return next;
-            });
-            setLiveShapeIds((prev) => {
-              const toAdd = updates
-                .map(([, sid]) => sid)
-                .filter((id) => !prev.has(id));
-              if (toAdd.length === 0) return prev;
-              return new Set([...prev, ...toAdd]);
-            });
-          });
-        }
-
-        setVehicleMap((prev) => {
-          const next = new Map(prev);
-          const seen = new Set<string>();
-          feed.entity?.forEach(({ vehicle }) => {
-            if (!vehicle) return;
-            const id = vehicle.vehicle?.id ?? vehicle.trip?.tripId;
-            if (!id) return;
-            next.set(id, vehicle);
-            seen.add(id);
-          });
-          prev.forEach((_, id) => {
-            if (seen.has(id)) return;
-            next.delete(id);
-            markersMapRef.current.get(id)?.forEach((marker) => marker.remove());
-            markersMapRef.current.delete(id);
-          });
-          return next;
-        });
-      } catch {
-        // transient fetch/parse errors are ignored; next poll retries
-      }
-    };
-
-    updateRef.current = update;
-    update();
-    const interval = setInterval(update, UPDATE_INTERVAL);
-    return () => clearInterval(interval);
-  }, [routeMap, shapesMap]);
-
-  // Refresh immediately when zones go from all-off to something visible, so vehicles
-  // reappear at once rather than after the next poll tick.
-  const wasEmptyRef = React.useRef(activeFeeds.size === 0);
-  React.useEffect(() => {
-    const nowEmpty = activeFeeds.size === 0;
-    if (wasEmptyRef.current && !nowEmpty) updateRef.current?.();
-    wasEmptyRef.current = nowEmpty;
-  }, [activeFeeds]);
+  // Live vehicle positions (id → position) + their markers, polled on an interval.
+  const { vehicleMap, markersMapRef } = useVehiclePolling({
+    routeMap,
+    shapesMap,
+    activeFeeds,
+    tripShapeMap,
+    setTripShapeMap,
+    setLiveShapeIds,
+  });
 
   const selectedContextValue = React.useMemo(
     () => ({ selected, setSelected }),
@@ -1756,39 +267,12 @@ function Maps() {
       hiddenIds,
       getVisibility,
       setHiddenIds,
-      showTracks,
-      setShowTracks,
-      railNetwork,
-      setRailNetwork,
-      showVehicles,
-      setShowVehicles,
-      showVehicleId,
-      setShowVehicleId,
-      showVehicleLabel,
-      setShowVehicleLabel,
-      showVehicleType,
-      setShowVehicleType,
-      showVehicleUpdated,
-      setShowVehicleUpdated,
-      debugMode,
-      setDebugMode,
-      showRouteLabels,
-      setShowRouteLabels,
-      showArrows,
-      setShowArrows,
-      showTicks,
-      setShowTicks,
       zoom,
       liveShapeIds,
       mainShapeIds,
-      networkModes,
-      setNetworkModes,
-      nightMode,
-      setNightMode,
       activeFeeds,
     }),
-    // setState dispatchers (setHiddenIds, setShowTracks, etc.) are stable — omitted from deps.
-
+    // setHiddenIds is a stable dispatcher — omitted from deps.
     [
       map,
       routeMap,
@@ -1799,22 +283,9 @@ function Maps() {
       vehicleMap,
       hiddenIds,
       getVisibility,
-      showTracks,
-      railNetwork,
-      showVehicles,
-      showVehicleId,
-      showVehicleLabel,
-      showVehicleType,
-      showVehicleUpdated,
-      debugMode,
-      showRouteLabels,
-      showArrows,
-      showTicks,
       zoom,
       liveShapeIds,
       mainShapeIds,
-      networkModes,
-      nightMode,
       activeFeeds,
     ],
   );
@@ -1850,31 +321,33 @@ function Maps() {
     <div className="relative h-screen w-screen overflow-hidden">
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
-          <Filters />
-          <RailLayer />
-          <TramLayer />
-          <Navigation />
-          <Information selected={selected} />
-          {selected.station && (
-            <StationInformation station={selected.station} />
-          )}
-          <Stops />
-          <RailStations />
-          <MarkersMapContext.Provider value={markersMapRef}>
-            <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
-            <Vehicles
-              map={map}
-              routeMap={routeMap}
-              shapesMap={vehicleShapesMap}
-              tripShapeMap={tripShapeMap}
-              shapeMetaMap={shapeMetaMap}
-              vehicleMap={vehicleMap}
-              getVisibility={getVisibility}
-              selectedVehicleId={selectedVehicleId}
-              selectedShapeId={selectedShapeId}
-              setSelected={setSelected}
-            />
-          </MarkersMapContext.Provider>
+          <MapSettingsContext.Provider value={settings}>
+            <Filters />
+            <RailLayer />
+            <TramLayer />
+            <Navigation />
+            <Information selected={selected} />
+            {selected.station && (
+              <StationInformation station={selected.station} />
+            )}
+            <Stops />
+            <RailStations />
+            <MarkersMapContext.Provider value={markersMapRef}>
+              <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
+              <Vehicles
+                map={map}
+                routeMap={routeMap}
+                shapesMap={vehicleShapesMap}
+                tripShapeMap={tripShapeMap}
+                shapeMetaMap={shapeMetaMap}
+                vehicleMap={vehicleMap}
+                getVisibility={getVisibility}
+                selectedVehicleId={selectedVehicleId}
+                selectedShapeId={selectedShapeId}
+                setSelected={setSelected}
+              />
+            </MarkersMapContext.Provider>
+          </MapSettingsContext.Provider>
         </MapContext.Provider>
       </SelectedContext.Provider>
     </div>

@@ -1,0 +1,119 @@
+import { Route, Shape } from "@/types/gtfs";
+import { ShapeMeta } from "../util";
+import { MODES } from "./modes";
+import { getRouteColors } from "./routes";
+import { routeZOrder } from "./z-index";
+
+// Synthetic future-rail routes (SRL/MAR) — see FUTURE_ROUTE_TYPE in app/api/future-rail.ts. Kept as a
+// literal here so the client bundle never imports the server module.
+const FUTURE_ROUTE_TYPE = 900;
+
+// Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode first (trams on top …
+// through to interstate), matching the marker/stop order, then by route within a mode. Using MODES
+// here — rather than routeZOrder alone — is what lets the synthetic SRL routes (absent from the
+// RouteId enum) slot into their mode position (above buses, below regional rail) instead of the bottom.
+const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
+const MODE_RANK_SCALE = 100000; // > any within-mode routeZOrder, so mode dominates
+
+// The stacking order for a route: mode first, then route within the mode. Shared by the route lines
+// (negated → higher on top) and the corridor code labels, so both stack identically.
+export function routeStackOrder(feed: string, routeId: string): number {
+  return (
+    (MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE +
+    routeZOrder(routeId)
+  );
+}
+
+// [lon, lat] path per shape geometry, cached by reference. Shapes arrive already ordered by
+// shape_pt_sequence, so this just avoids re-allocating the coordinate array every time the routes
+// source is rebuilt (e.g. on each selection).
+const lineCoordsCache = new WeakMap<Shape[], [number, number][]>();
+export function lineCoords(shapes: Shape[]): [number, number][] {
+  let c = lineCoordsCache.get(shapes);
+  if (!c) {
+    c = shapes.map((s) => [s.shape_pt_lon, s.shape_pt_lat] as [number, number]);
+    lineCoordsCache.set(shapes, c);
+  }
+  return c;
+}
+
+// Build the GeoJSON for all route lines. One line feature per unique (route, geometry) pair —
+// deduplicated via the shared array reference that the server sends in compact dedup format.
+export function buildRoutesGeoJSON(
+  routeMap: Map<string, Route>,
+  shapesMap: Map<string, Shape[]>,
+  shapeMetaMap: Map<string, ShapeMeta>,
+): { type: "FeatureCollection"; features: object[] } {
+  // Dedup: skip shape_ids whose route already has this geometry.
+  const seenRouteGeom = new Map<string, Set<Shape[]>>();
+
+  const features: object[] = [];
+  for (const [shapeId, shapes] of shapesMap) {
+    const meta = shapeMetaMap.get(shapeId);
+    if (!meta) continue;
+    const route = routeMap.get(meta.route_id);
+    if (!route) continue;
+
+    let seen = seenRouteGeom.get(meta.route_id);
+    if (!seen) {
+      seen = new Set();
+      seenRouteGeom.set(meta.route_id, seen);
+    }
+    if (seen.has(shapes)) continue;
+    seen.add(shapes);
+
+    const { color } = getRouteColors(route);
+    const isMain = meta.kind === "main";
+    const feed = route.feed ?? String(route.route_type);
+
+    const coords = lineCoords(shapes);
+
+    if (coords.length < 2) continue;
+
+    const sortKey = -routeStackOrder(feed, meta.route_id);
+    const props = {
+      shape_id: shapeId,
+      route_id: meta.route_id,
+      route_type: route.route_type,
+      feed,
+      color,
+      is_main: isMain,
+      // Future lines are single alignments drawn once per direction (overlapping), so a per-line
+      // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
+      is_future: (route.route_type as number) === FUTURE_ROUTE_TYPE,
+    };
+
+    features.push({
+      type: "Feature",
+      // Stack lines by mode first (matching the markers/stops), then by route
+      // within the mode. MapLibre draws higher line-sort-key on top, so negate.
+      properties: { ...props, trip_id: meta.trip_id, sortKey },
+      geometry: { type: "LineString", coordinates: coords },
+    });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+// Collect one corridor-detection input per rendered main line (deduped by route + geometry).
+// Colour-independent (just id + geometry), so the corridor pass can be cached across recolours.
+export function collectCorridorInput(
+  routeMap: Map<string, Route>,
+  shapesMap: Map<string, Shape[]>,
+  shapeMetaMap: Map<string, ShapeMeta>,
+): { routeId: string; coords: [number, number][] }[] {
+  const seen = new Map<string, Set<Shape[]>>();
+  const out: { routeId: string; coords: [number, number][] }[] = [];
+  for (const [shapeId, shapes] of shapesMap) {
+    const meta = shapeMetaMap.get(shapeId);
+    if (!meta || meta.kind !== "main") continue;
+    if (!routeMap.has(meta.route_id)) continue;
+    let s = seen.get(meta.route_id);
+    if (!s) seen.set(meta.route_id, (s = new Set()));
+    if (s.has(shapes)) continue;
+    s.add(shapes);
+    const coords = lineCoords(shapes);
+    if (coords.length < 2) continue;
+    out.push({ routeId: meta.route_id, coords });
+  }
+  return out;
+}

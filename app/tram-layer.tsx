@@ -4,6 +4,7 @@ import { insertMapLayerBefore } from "./lib/layer-order";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext } from "./maps";
+import { MapSettingsContext } from "./useMapSettings";
 
 type Layout = {
   ways: {
@@ -18,7 +19,8 @@ const SOURCE = SOURCES.tram;
 const LAYER = LAYERS.tram.line;
 
 export function TramLayer() {
-  const { map, showTracks } = React.useContext(MapContext);
+  const { map } = React.useContext(MapContext);
+  const { showTracks } = React.useContext(MapSettingsContext);
   const [loading, setLoading] = React.useState(false);
   const builtRef = React.useRef(false);
 

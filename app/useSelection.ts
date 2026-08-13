@@ -1,0 +1,362 @@
+import { Direction, Route, RouteType, Shape, Trip } from "@/types/gtfs";
+import maplibregl from "maplibre-gl";
+import React from "react";
+import { COLORS, FIT_PADDING, MAP } from "./constants";
+import { shapeBounds } from "./lib/geo";
+import { LAYERS, SOURCES } from "./lib/map-layers";
+import { lineCoords } from "./lib/route-geojson";
+import { getRouteColors } from "./lib/routes";
+import { mergeGroupShapeIds } from "./lib/variants";
+import type { Selected } from "./maps";
+import { getShapeById, getShapesByIds, getTripsByIds, ShapeMeta } from "./util";
+
+const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
+
+// Everything driven by the current `selected`: the highlighted-route polyline (+ debug vertices), the
+// on-demand loading of a selected shape's geometry (into liveShapeGeom, kept out of shapesMap so the
+// base routes source never rebuilds for a variant it doesn't draw), the fit-to-selection panning, and
+// the route-line / empty-map click handlers. Returns `vehicleShapesMap` (main shapes + the live
+// variants loaded here), which the Vehicles layer needs for headings + fit-bounds.
+export function useSelection({
+  map,
+  selected,
+  setSelected,
+  routeMap,
+  shapesMap,
+  shapeMetaMap,
+  tripShapeMap,
+  setTripShapeMap,
+  liveShapeIds,
+  debugMode,
+  mainShapeIds,
+}: {
+  map: maplibregl.Map | null;
+  selected: Selected;
+  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+  routeMap: Map<string, Route> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  tripShapeMap: Map<string, string> | null;
+  setTripShapeMap: React.Dispatch<
+    React.SetStateAction<Map<string, string> | null>
+  >;
+  liveShapeIds: Set<string>;
+  debugMode: boolean;
+  mainShapeIds: Set<string>;
+}) {
+  // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
+  // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
+  // vehicle heading + fit-bounds + the selected-route highlight.
+  const [liveShapeGeom, setLiveShapeGeom] = React.useState<
+    Map<string, Shape[]>
+  >(new Map());
+
+  // Refs so click handlers always see the latest data without re-registering.
+  const shapeMetaMapRef = React.useRef(shapeMetaMap);
+  React.useEffect(() => {
+    shapeMetaMapRef.current = shapeMetaMap;
+  }, [shapeMetaMap]);
+  const shapesMapRef = React.useRef(shapesMap);
+  React.useEffect(() => {
+    shapesMapRef.current = shapesMap;
+  }, [shapesMap]);
+  const liveShapeGeomRef = React.useRef(liveShapeGeom);
+  React.useEffect(() => {
+    liveShapeGeomRef.current = liveShapeGeom;
+  }, [liveShapeGeom]);
+
+  // Track in-flight shape fetches so we don't double-fetch the same shape_id.
+  const loadingShapeIdsRef = React.useRef(new Set<string>());
+  const loadingLiveShapesRef = React.useRef(new Set<string>());
+
+  // The `selected` we last fit the map to. The on-demand fit effect re-runs whenever
+  // tripShapeMap grows (every vehicle poll), so we fit only when this differs — i.e.
+  // on a genuine new selection — never on a routine position update.
+  const fittedSelectionRef = React.useRef<Selected | null>(null);
+
+  // Batch-load geometry for live vehicles' shapes that aren't already available
+  // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
+  // variants — most trams and trains — have no geometry to infer a heading from.
+  React.useEffect(() => {
+    const missing = [...liveShapeIds].filter(
+      (id) =>
+        !shapesMapRef.current?.has(id) &&
+        !liveShapeGeomRef.current.has(id) &&
+        !loadingLiveShapesRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    missing.forEach((id) => loadingLiveShapesRef.current.add(id));
+    let cancelled = false;
+    getShapesByIds(missing).then((loaded) => {
+      missing.forEach((id) => loadingLiveShapesRef.current.delete(id));
+      if (cancelled || loaded.size === 0) return;
+      setLiveShapeGeom((prev) => {
+        const next = new Map(prev);
+        for (const [id, shapes] of loaded) next.set(id, shapes);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveShapeIds]);
+
+  // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
+  // live variants loaded above. Rendering keeps using main-only shapesMap.
+  const vehicleShapesMap = React.useMemo(() => {
+    if (liveShapeGeom.size === 0) return shapesMap;
+    const merged = new Map(shapesMap ?? []);
+    for (const [id, shapes] of liveShapeGeom)
+      if (!merged.has(id)) merged.set(id, shapes);
+    return merged;
+  }, [shapesMap, liveShapeGeom]);
+
+  // Draw the selected-route highlight — the selected trip's exact shape. A selected
+  // vehicle carries no trip object, so resolve its shape via the vehicle's trip_id
+  // (same as buses). If the trip_id isn't in the static GTFS (an out-of-date feed),
+  // it simply doesn't highlight — we never guess or fall back to the whole route.
+  React.useEffect(() => {
+    const source = map?.getSource(SOURCES.selectedRoute) as
+      maplibregl.GeoJSONSource | undefined;
+    if (!source) return;
+    const debugSource = map?.getSource(SOURCES.debug) as
+      maplibregl.GeoJSONSource | undefined;
+    const clear = () => {
+      source.setData(EMPTY_GEOJSON);
+      debugSource?.setData(EMPTY_GEOJSON);
+    };
+
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const shapeId =
+      selected.trip?.shape_id ??
+      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+    if (!shapeId) {
+      clear();
+      return;
+    }
+
+    // A merged variant highlights ALL of its shapes (express + all-stops + reissues). Selecting a live
+    // vehicle stays on its own shape only. Fall back to the single shape when nothing merges.
+    const groupShapeIds =
+      selected.trip && !selected.vehicle && shapeMetaMap
+        ? mergeGroupShapeIds(shapeId, shapeMetaMap)
+        : [shapeId];
+
+    const routeId =
+      selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
+    const route = routeId ? routeMap?.get(routeId) : undefined;
+    const color = route ? getRouteColors(route).color : COLORS.unknownRoute;
+
+    const features = [];
+    for (const sid of groupShapeIds) {
+      const shapes = vehicleShapesMap?.get(sid);
+      const coordinates = shapes ? lineCoords(shapes) : [];
+      if (coordinates.length < 2) continue;
+      // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
+      // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
+      // Per-shape so a merged group's main + alt members each render correctly.
+      const hatched =
+        route?.route_type === RouteType.Tram && !mainShapeIds.has(sid);
+      features.push({
+        type: "Feature",
+        properties: { color, hatched },
+        geometry: { type: "LineString", coordinates },
+      });
+    }
+    if (features.length === 0) {
+      clear();
+      return;
+    }
+
+    source.setData({
+      type: "FeatureCollection",
+      features,
+    } as Parameters<typeof source.setData>[0]);
+
+    // Debug: one numbered dot per vertex of the primary selected shape. Opt-in — otherwise empty.
+    const primary = vehicleShapesMap?.get(shapeId);
+    const primaryCoords = primary ? lineCoords(primary) : [];
+    debugSource?.setData(
+      debugMode
+        ? {
+            type: "FeatureCollection",
+            features: primaryCoords.map((coord, index) => ({
+              type: "Feature",
+              properties: { index },
+              geometry: { type: "Point", coordinates: coord },
+            })),
+          }
+        : EMPTY_GEOJSON,
+    );
+  }, [
+    map,
+    selected,
+    tripShapeMap,
+    vehicleShapesMap,
+    shapeMetaMap,
+    routeMap,
+    debugMode,
+    mainShapeIds,
+  ]);
+
+  // When selection changes to a shape not yet in shapesMap, fetch it on demand
+  // and fit the map to it once it arrives. If the selected vehicle's trip_id is
+  // not yet in tripShapeMap, resolve it first via the trips endpoint.
+  React.useEffect(() => {
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const shapeId =
+      selected.trip?.shape_id ??
+      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+
+    // Fit the map at most once per selection. This effect also re-runs on every poll
+    // (tripShapeMap grows as vehicles come and go), and we must not re-pan/zoom then.
+    const isNewSelection = fittedSelectionRef.current !== selected;
+    // A selected vehicle zooms onto the vehicle itself, not the whole route — so only
+    // fit-to-shape for a trip (route-line) selection. The shape is still fetched below
+    // to draw the highlighted line.
+    const fitToShape = isNewSelection && !selected.vehicle;
+
+    // Zoom onto a newly selected vehicle (like the panel's focus button), from any
+    // entry point — a marker click or a departures-board jump. Runs before the
+    // shape-fetch logic below so it fires regardless of whether the shape is loaded.
+    if (isNewSelection && selected.vehicle) {
+      fittedSelectionRef.current = selected;
+      const pos = selected.vehicle.position;
+      if (map && pos?.latitude != null && pos?.longitude != null) {
+        map.flyTo({
+          center: [pos.longitude, pos.latitude],
+          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
+        });
+      }
+    }
+
+    // trip_id known but shape not resolved yet — fetch the trip to get shape_id
+    if (
+      !shapeId &&
+      vehicleTripId &&
+      tripShapeMap &&
+      !tripShapeMap.has(vehicleTripId)
+    ) {
+      let cancelled = false;
+      getTripsByIds([vehicleTripId]).then((trips) => {
+        if (cancelled) return;
+        const trip = trips[0];
+        if (trip?.shape_id) {
+          setTripShapeMap((prev) => {
+            const next = new Map(prev ?? []);
+            next.set(vehicleTripId, trip.shape_id!);
+            return next;
+          });
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!shapeId || !shapesMapRef.current) return;
+    // Preloaded main shape — a trip's onClick already fit to it (a vehicle flies to itself).
+    if (shapesMapRef.current.has(shapeId)) return;
+
+    // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
+    // heading). Fit to it — onClick couldn't, it only sees shapesMap — but do NOT
+    // refetch it into shapesMap: that rebuilds the entire routes source (setData over
+    // every shape) for a variant that routes-line doesn't even draw (is_main only).
+    // This is the main extra cost of selecting a metro/regional vehicle, which often
+    // runs a non-main shape (trams/buses run main shapes, so they never hit this).
+    const live = liveShapeGeomRef.current?.get(shapeId);
+    if (live) {
+      if (fitToShape) {
+        fittedSelectionRef.current = selected;
+        const bounds = shapeBounds(live);
+        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      }
+      return;
+    }
+
+    // Cold shape (e.g. a variant/route-line click on an unloaded, non-live shape) — fetch it into
+    // liveShapeGeom, NOT shapesMap. shapesMap drives the routes source and the corridor-label memo,
+    // both of which would rebuild across every shape (a large lag spike) for a variant that
+    // routes-line doesn't even draw. The selected-route highlight reads vehicleShapesMap (shapesMap
+    // + liveShapeGeom), so the polyline still renders; the labels stay untouched.
+    if (loadingShapeIdsRef.current.has(shapeId)) return;
+    let cancelled = false;
+    loadingShapeIdsRef.current.add(shapeId);
+    getShapeById(shapeId).then((shapes) => {
+      loadingShapeIdsRef.current.delete(shapeId);
+      if (cancelled || !shapes) return;
+      setLiveShapeGeom((prev) => {
+        if (prev.has(shapeId)) return prev;
+        const next = new Map(prev);
+        next.set(shapeId, shapes);
+        return next;
+      });
+      if (fitToShape) {
+        fittedSelectionRef.current = selected;
+        const bounds = shapeBounds(shapes);
+        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, tripShapeMap, map, setTripShapeMap]);
+
+  // Click a route line → select it and highlight it.
+  React.useEffect(() => {
+    if (!map) return;
+    const handler = (e: maplibregl.MapLayerMouseEvent) => {
+      // A stop under the cursor takes precedence — let the stops layer's own click
+      // handler select it instead of selecting the route line beneath it.
+      if (
+        map.getLayer(LAYERS.stops.circle) &&
+        map.queryRenderedFeatures(e.point, { layers: [LAYERS.stops.circle] })
+          .length > 0
+      )
+        return;
+      const feature = e.features?.[0];
+      if (!feature?.properties) return;
+      const shapeId = feature.properties.shape_id as string;
+      const meta = shapeMetaMapRef.current?.get(shapeId);
+      if (!meta) return;
+      const trip: Trip = {
+        trip_id: meta.trip_id,
+        route_id: meta.route_id as Trip["route_id"],
+        shape_id: shapeId,
+        trip_headsign: meta.headsign,
+        direction_id: meta.direction as Direction,
+        service_id: "",
+      };
+      setSelected({ trip });
+      const shapes = shapesMapRef.current?.get(shapeId);
+      const bounds = shapes ? shapeBounds(shapes) : null;
+      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+    };
+    map.on("click", LAYERS.routes.line, handler);
+    return () => {
+      map.off("click", LAYERS.routes.line, handler);
+    };
+  }, [map, setSelected]);
+
+  // Click on empty map → deselect.
+  React.useEffect(() => {
+    if (!map) return;
+    const handler = (e: maplibregl.MapMouseEvent) => {
+      // rail-stations-fill included so clicking a station hull isn't treated as an empty-map click
+      // (its own handler selects the station); otherwise this would immediately deselect it.
+      const layers = [
+        LAYERS.routes.line,
+        LAYERS.stops.circle,
+        LAYERS.railStations.fill,
+      ].filter((id) => map.getLayer(id));
+      const features = map.queryRenderedFeatures(e.point, { layers });
+      if (features.length === 0) setSelected({});
+    };
+    map.on("click", handler);
+    return () => {
+      map.off("click", handler);
+    };
+  }, [map, setSelected]);
+
+  return { vehicleShapesMap };
+}
