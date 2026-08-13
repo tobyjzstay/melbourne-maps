@@ -42,12 +42,12 @@ export function RouteIcon({
   const scale = SIZES[size];
 
   const { route_type } = route;
-  const { id: vehicleId } = vehicle || {};
+  const { id: vehicleId } = vehicle ?? {};
 
   const routeCode = getRouteCode(route);
   let name = routeCode + suffix;
   if (vehicle) {
-    const { ids: units, label } = getFleet(route_type, vehicleId || "") || {};
+    const { ids: units, label } = getFleet(route_type, vehicleId || "") ?? {};
     if (showVehicleId)
       name = units?.map((u) => u.unit).join("\n") ?? vehicleId ?? "N/A";
     else if (showVehicleLabel) name = label || vehicle?.label || "N/A";

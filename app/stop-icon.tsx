@@ -17,7 +17,7 @@ export function StopIcon({
   feed?: Feed;
   railReplacement?: boolean;
 }) {
-  const { color } = MODES.find((m) => m.feed === feed) || {};
+  const { color } = MODES.find((m) => m.feed === feed) ?? {};
   const stroke = railReplacement ? alert.disruption : (color ?? black);
 
   return (

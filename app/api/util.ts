@@ -31,8 +31,7 @@ const ONE_DAY = 86_400_000;
 // the native node:sqlite connection (every DB route then 500s until a restart).
 const dbHolder = globalThis as unknown as { __gtfsDb?: DatabaseSync };
 function getDb(): DatabaseSync {
-  if (!dbHolder.__gtfsDb)
-    dbHolder.__gtfsDb = new DatabaseSync(DB_PATH, { readOnly: true });
+  dbHolder.__gtfsDb ??= new DatabaseSync(DB_PATH, { readOnly: true });
   return dbHolder.__gtfsDb;
 }
 

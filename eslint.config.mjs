@@ -14,6 +14,25 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
   ]),
+  {
+    files: ["**/*.ts", "**/*.tsx", "**/*.mts"],
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/prefer-nullish-coalescing": [
+        "error",
+        {
+          ignoreBooleanCoercion: true,
+          ignoreMixedLogicalExpressions: true,
+          ignorePrimitives: { string: true },
+        },
+      ],
+    },
+  },
   // Must be LAST: turns off ESLint rules that conflict with Prettier's formatting.
   eslintConfigPrettier,
 ]);

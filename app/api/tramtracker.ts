@@ -58,8 +58,7 @@ async function getToken(force = false): Promise<string> {
   if (!force && tokenCache && Date.now() - tokenCache.at < TOKEN_TTL_MS)
     return tokenCache.token;
   // Coalesce concurrent refreshes so a burst of calls mints one token, not many.
-  if (!tokenPending)
-    tokenPending = fetchToken().finally(() => (tokenPending = null));
+  tokenPending ??= fetchToken().finally(() => (tokenPending = null));
   return tokenPending;
 }
 

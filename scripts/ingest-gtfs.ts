@@ -177,8 +177,7 @@ function modalRouteType(routes: Route[]): string {
   return best;
 }
 
-const NULLABLE = <T>(v: T | undefined): T | null =>
-  v === undefined ? null : v;
+const NULLABLE = <T>(v: T | undefined): T | null => v ?? null;
 
 // ─── schema ────────────────────────────────────────────────────────────────────
 function createSchema(db: DatabaseSync) {

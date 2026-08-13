@@ -122,11 +122,9 @@ async function fetchAndMerge(method: string): Promise<string> {
  * return the JSON body. Concurrent callers coalesce onto a single upstream fetch.
  */
 export function refresh(method = "GET"): Promise<string> {
-  if (!pending) {
-    pending = fetchAndMerge(method).finally(() => {
-      pending = null;
-    });
-  }
+  pending ??= fetchAndMerge(method).finally(() => {
+    pending = null;
+  });
   return pending;
 }
 

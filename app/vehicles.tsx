@@ -400,7 +400,7 @@ function Marker({
 
   const { route_id, route_long_name } = route;
   const { position, timestamp } = vehicle;
-  const { latitude, longitude } = position || {};
+  const { latitude, longitude } = position ?? {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { color, textColor } = getRouteColors(route);
   const stale =

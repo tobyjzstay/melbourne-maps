@@ -207,7 +207,7 @@ export function RailClusters() {
   // station hulls would just clutter. (A bare stop or a station selection keeps them.)
   React.useEffect(() => {
     if (!map || !map.getLayer(FILL)) return;
-    const routeSelected = !!(selected.trip || selected.vehicle);
+    const routeSelected = !!(selected.trip ?? selected.vehicle);
     const visible =
       !routeSelected && [...RAIL_MODES].some((m) => activeFeeds?.has(m));
     // The hull, its outline and the browse name label share the same gate.

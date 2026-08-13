@@ -679,7 +679,7 @@ export async function buildFutureRail(
     const centre = toCoords(stitch(ways), tracks.nodes);
     if (centre.length < 2) continue;
 
-    const custom = config.ids?.(name) || undefined;
+    const custom = config.ids?.(name) ?? undefined;
     const routeId = custom?.routeId ?? slugify(name);
     const multi = (phasesPerRoute.get(routeId) ?? 0) >= 2;
 
