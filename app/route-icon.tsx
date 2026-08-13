@@ -37,7 +37,7 @@ export function RouteIcon({
   suffix?: string;
   vehicle?: transit_realtime.IVehiclePosition["vehicle"];
 }) {
-  const { backgroundColor, textColor } = getRouteColors(route);
+  const { color: backgroundColor, textColor } = getRouteColors(route);
 
   const scale = SIZES[size];
 

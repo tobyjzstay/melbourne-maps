@@ -1,21 +1,21 @@
 import { StopDeparture } from "@/types/departures";
 import { Direction, RouteType, WheelchairBoarding } from "@/types/gtfs";
 import {
-  Accessibility,
-  Bug,
-  Calendar1,
-  CalendarRange,
-  Clock1,
-  ExternalLink,
-  Focus,
-  Hash,
-  IdCard,
-  Milestone,
-  Repeat,
-  Shapes,
-  ThermometerSnowflake,
-  TrainFront,
-  Umbrella,
+    Accessibility,
+    Bug,
+    Calendar1,
+    CalendarRange,
+    Clock1,
+    ExternalLink,
+    Focus,
+    Hash,
+    IdCard,
+    Milestone,
+    Repeat,
+    Shapes,
+    ThermometerSnowflake,
+    TrainFront,
+    Umbrella,
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
@@ -37,22 +37,22 @@ import { StopIcon } from "../stop-icon";
 import { Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import {
-  directionLabels,
-  formatDays,
-  parseDateTime,
-  routeBase,
+    directionLabels,
+    formatDays,
+    parseDateTime,
+    routeBase,
 } from "./format";
 import {
-  useRunPattern,
-  useShapeTrips,
-  useStopInfo,
-  useTramTrackerRun,
-  useTramTrackerStopNos,
-  useTripStopDelays,
+    useRunPattern,
+    useShapeTrips,
+    useStopInfo,
+    useTramTrackerRun,
+    useTramTrackerStopNos,
+    useTripStopDelays,
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
-import { SourceBadge } from "./SourceBadge";
 import { ServicesBoard } from "./ServicesBoard";
+import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
 import { useResizableSecondary } from "./useResizableSecondary";
@@ -442,7 +442,7 @@ export function Information({ selected }: { selected: Selected }) {
           {stop && (
             <StopIcon
               feed={MODES.find((m) => stop.modes?.includes(m.feed))?.feed}
-              rr={isRailReplacementStop(stop.stop_name)}
+              railReplacement={isRailReplacementStop(stop.stop_name)}
               className="size-6 shrink-0"
             />
           )}

@@ -6,10 +6,10 @@ import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
 import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
-import { MapContext, SelectedContext } from "./maps";
 import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { ZIndexLayer } from "./lib/z-index";
+import { MapContext, SelectedContext } from "./maps";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
 const SOURCE = "stops-source";
@@ -305,7 +305,7 @@ export function Stops() {
   const routeColor = React.useMemo(() => {
     const route =
       resolvedRouteId && routeMap ? routeMap.get(resolvedRouteId) : undefined;
-    return route ? getRouteColors(route).polylineColor : null;
+    return route ? getRouteColors(route).color : null;
   }, [resolvedRouteId, routeMap]);
 
   // Resolve stop IDs for the selected route/vehicle by fetching the trip's stop

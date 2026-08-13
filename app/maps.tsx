@@ -12,6 +12,7 @@ import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
+import { shapeBounds } from "./lib/geo";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
 import { insertMapLayerBefore } from "./lib/layer-order";
 import { MODES } from "./lib/modes";
@@ -22,15 +23,14 @@ import {
   LabelSpec,
   MAX_LABEL_SLOTS,
 } from "./lib/route-labels";
+import { getRouteColors } from "./lib/routes";
 import { computeMainShapeIds, mergeGroupShapeIds } from "./lib/variants";
+import { routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { Navigation } from "./navigation";
 import { RailNetwork } from "./railnetwork";
 import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
 import { Stops } from "./stops";
 import { TrackLayout } from "./tracklayout";
-import { shapeBounds } from "./lib/geo";
-import { getRouteColors } from "./lib/routes";
-import { routeZOrder, ZIndexLayer } from "./lib/z-index";
 import {
   getMainShapes,
   getRouteMap,
@@ -228,7 +228,7 @@ function buildRoutesGeoJSON(
     if (seen.has(shapes)) continue;
     seen.add(shapes);
 
-    const { polylineColor } = getRouteColors(route);
+    const { color } = getRouteColors(route);
     const isMain = meta.kind === "main";
     const feed = route.feed ?? String(route.route_type);
 
@@ -245,7 +245,7 @@ function buildRoutesGeoJSON(
       route_id: meta.route_id,
       route_type: route.route_type,
       feed,
-      color: polylineColor,
+      color,
       is_main: isMain,
       // Future lines are single alignments drawn once per direction (overlapping), so a per-line
       // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
@@ -1089,14 +1089,14 @@ function Maps() {
         if (nightMode && !NIGHT_ROUTE_IDS.has(rid)) continue;
         const route = routeMap.get(rid);
         if (!route) continue;
-        const { polylineColor, textColor } = getRouteColors(route);
+        const { color, textColor } = getRouteColors(route);
         const feed = route.feed ?? String(route.route_type);
         const overridden = nightMode || networkModes.has(feed);
         const bg = nightMode
           ? COLORS.night
           : networkModes.has(feed)
-            ? (MODE_COLORS.get(feed) ?? polylineColor)
-            : polylineColor;
+            ? (MODE_COLORS.get(feed) ?? color)
+            : color;
         // Order key: mode first, then route within the mode — matches the line stacking.
         const order =
           (MODE_RANK.get(feed) ?? MODES.length) * MODE_RANK_SCALE +
@@ -1384,9 +1384,7 @@ function Maps() {
     const routeId =
       selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
     const route = routeId ? routeMap?.get(routeId) : undefined;
-    const color = route
-      ? getRouteColors(route).polylineColor
-      : COLORS.unknownRoute;
+    const color = route ? getRouteColors(route).color : COLORS.unknownRoute;
 
     const features = [];
     for (const sid of groupShapeIds) {

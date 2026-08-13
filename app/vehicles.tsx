@@ -12,13 +12,13 @@ import {
   Point,
   toCardinal,
 } from "./lib/geo";
+import { gtfsLocalToUtcIso } from "./lib/gtfs";
 import { MODES } from "./lib/modes";
+import { getRouteColors } from "./lib/routes";
 import { variantKeyOf, variantSuffix } from "./lib/variants";
+import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, RouteIcon } from "./route-icon";
-import { gtfsLocalToUtcIso } from "./lib/gtfs";
-import { getRouteColors } from "./lib/routes";
-import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { ShapeMeta } from "./util";
 
 const MODE_COLORS: Map<string, string> = new Map(
@@ -402,11 +402,11 @@ function Marker({
   const { position, timestamp } = vehicle;
   const { latitude, longitude } = position || {};
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
-  const { polylineColor, textColor } = getRouteColors(route);
+  const { color, textColor } = getRouteColors(route);
   const stale =
     Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) >
     VEHICLES.staleSeconds;
-  const effectiveColor = stale ? COLORS.stale : (networkColor ?? polylineColor);
+  const effectiveColor = stale ? COLORS.stale : (networkColor ?? color);
   const effectiveTextColor = stale
     ? COLORS.staleText
     : networkColor
