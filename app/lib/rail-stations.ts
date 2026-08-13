@@ -2,11 +2,11 @@ import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
 import { isRailReplacementStop } from "./stop-name";
 
-// Rail / regional-rail modes — the modes whose stops form a station cluster (Metro + Regional).
+// Rail / regional-rail modes — the modes whose stops are grouped into a station (Metro + Regional).
 export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
 
-// A station cluster: the parent station's rail platforms, plus its display name.
-export type RailCluster = { id: string; name: string; stops: Stop[] };
+// A rail station: the parent station's rail platforms, plus its display name.
+export type RailStation = { id: string; name: string; stops: Stop[] };
 
 // Trim a platform stop name to the station name as a fallback when the parent station record isn't
 // in stopMap (e.g. "Southern Cross Station/Platform 1" → "Southern Cross Station").
@@ -17,12 +17,12 @@ const stationNameFrom = (name: string | undefined) =>
     .trim();
 
 // Group boardable rail/regional platforms by parent_station, keeping multi-platform stations. Shared
-// by the cluster hull (app/clusters.tsx) and the stop layer (app/stops.tsx, to label cluster
+// by the station hull (app/stations.tsx) and the stop layer (app/stops.tsx, to label station
 // platforms as "Platform X" instead of repeating the station name). Rail-replacement bus stops are
 // excluded so they never widen a hull or count as platforms.
-export function buildRailClusters(
+export function buildRailStations(
   stopMap: Map<string, Stop> | null | undefined,
-): RailCluster[] {
+): RailStation[] {
   if (!stopMap) return [];
   const groups = new Map<string, Stop[]>();
   stopMap.forEach((s) => {
@@ -34,7 +34,7 @@ export function buildRailClusters(
     if (list) list.push(s);
     else groups.set(s.parent_station, [s]);
   });
-  const out: RailCluster[] = [];
+  const out: RailStation[] = [];
   for (const [id, stops] of groups) {
     if (stops.length < 2) continue;
     const name =

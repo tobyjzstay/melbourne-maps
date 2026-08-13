@@ -18,8 +18,10 @@ import { getRouteColors } from "./lib/routes";
 import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { iconBox, RouteIcon } from "./route-icon";
+import { iconBox, IconSize, RouteIcon } from "./route-icon";
 import { ShapeMeta } from "./util";
+
+const ICON_SIZE: IconSize = "md";
 
 const MODE_COLORS: Map<string, string> = new Map(
   MODES.map((m) => [m.feed, m.color]),
@@ -446,7 +448,7 @@ function Marker({
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
-          size="md"
+          size={ICON_SIZE}
           suffix={suffix}
           vehicle={vehicle.vehicle}
           showVehicleId={showVehicleId}
@@ -465,7 +467,7 @@ function Marker({
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
-          size="md"
+          size={ICON_SIZE}
           suffix={suffix}
           vehicle={vehicle.vehicle}
           showVehicleId={showVehicleId}
@@ -700,7 +702,7 @@ const ARROW_ROTATION: Record<Cardinal, number> = {
   South: 180,
   West: 270,
 };
-const MARKER_BOX = iconBox();
+const MARKER_BOX = iconBox(ICON_SIZE);
 // Bearing arrow: a right-isosceles triangle whose right angle points in the travel
 // direction and whose hypotenuse (the base) sits on the marker edge. A right-
 // isosceles triangle's height is half its base, so with a base equal to the marker

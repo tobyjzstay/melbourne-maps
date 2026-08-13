@@ -1,5 +1,5 @@
-// Hand-rolled 2D hull geometry for rail-station clusters (no geometry lib is available). Points are
-// [lng, lat]. Used by app/clusters.tsx to draw a rounded shaded blob around a station's platforms.
+// Hand-rolled 2D hull geometry for rail stations (no geometry lib is available). Points are
+// [lng, lat]. Used by app/stations.tsx to draw a rounded shaded blob around a station's platforms.
 
 export type Pt = [number, number];
 

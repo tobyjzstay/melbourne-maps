@@ -5,11 +5,12 @@ import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { COLORS, FIT_PADDING, STROKE } from "./constants";
 import { Point } from "./lib/geo";
+import { LAYERS, SOURCES } from "./lib/map-layers";
 import { MapContext } from "./maps";
 
 const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
-const SOURCE = "nav-route";
-const LAYER = "nav-route-line";
+const SOURCE = SOURCES.navigation;
+const LAYER = LAYERS.navigation.line;
 
 export function Navigation() {
   const { map } = React.useContext(MapContext);
@@ -44,7 +45,7 @@ export function Navigation() {
         layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": COLORS.navRoute, "line-width": STROKE.route },
       },
-      "selected-route",
+      LAYERS.selectedRoute.line,
     );
     navSourceRef.current = map.getSource(SOURCE) as maplibregl.GeoJSONSource;
     navBuiltRef.current = true;

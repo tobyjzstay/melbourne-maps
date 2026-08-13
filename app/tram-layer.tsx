@@ -1,8 +1,9 @@
 import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
-import { MapContext } from "./maps";
+import { LAYERS, SOURCES } from "./lib/map-layers";
 import { ZIndexLayer } from "./lib/z-index";
+import { MapContext } from "./maps";
 
 type Layout = {
   ways: {
@@ -13,10 +14,10 @@ type Layout = {
   switches: [number, number][];
 };
 
-const SOURCE = "track-layout";
-const LAYER = "track-layout-line";
+const SOURCE = SOURCES.tram;
+const LAYER = LAYERS.tram.line;
 
-export function TrackLayout() {
+export function TramLayer() {
   const { map, showTracks } = React.useContext(MapContext);
   const [loading, setLoading] = React.useState(false);
   const builtRef = React.useRef(false);

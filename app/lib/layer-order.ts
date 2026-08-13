@@ -1,4 +1,5 @@
 import maplibregl from "maplibre-gl";
+import { LAYERS } from "./map-layers";
 import { ZIndexLayer } from "./z-index";
 
 // Canonical MapLibre layer IDs, kept sorted ascending by ZIndexLayer tier.
@@ -8,15 +9,14 @@ import { ZIndexLayer } from "./z-index";
 // qualifying layer — keep this list in sync with the ZIndexLayer enum order.
 // z-ordering is driven by the ZIndexLayer enum, not by scattered magic strings.
 const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
-  [ZIndexLayer.TRACK, "rail-network-service-line"],
-  [ZIndexLayer.TRACK, "rail-network-line"],
-  [ZIndexLayer.TRACK, "track-layout-line"],
-  [ZIndexLayer.POLYLINE, "tram-network-line"],
-  [ZIndexLayer.POLYLINE, "routes-line"],
-  [ZIndexLayer.POLYLINE_SELECTED, "selected-route"],
-  [ZIndexLayer.POLYLINE_SELECTED, "routes-code"],
-  [ZIndexLayer.STOP, "stops-circle"],
-  [ZIndexLayer.STOP_LABEL, "stops-label"],
+  [ZIndexLayer.TRACK, LAYERS.rail.service],
+  [ZIndexLayer.TRACK, LAYERS.rail.line],
+  [ZIndexLayer.TRACK, LAYERS.tram.line],
+  [ZIndexLayer.POLYLINE, LAYERS.routes.line],
+  [ZIndexLayer.POLYLINE_SELECTED, LAYERS.selectedRoute.line],
+  [ZIndexLayer.POLYLINE_SELECTED, LAYERS.routeLabels.code],
+  [ZIndexLayer.STOP, LAYERS.stops.circle],
+  [ZIndexLayer.STOP_LABEL, LAYERS.stops.label],
 ];
 
 // Returns the ID of the lowest existing MapLibre layer at or above `tier`,

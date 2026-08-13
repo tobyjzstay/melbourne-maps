@@ -285,7 +285,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   );
 });
 
-// Merged departures board across all platforms of a rail station (cluster selection).
+// Merged departures board across all platforms of a rail station (station selection).
 export const StationDeparturesBoard = React.memo(
   function StationDeparturesBoard({
     stopIds,

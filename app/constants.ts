@@ -75,7 +75,7 @@ export const MAP = {
     tick: 16,
     label: 11,
   },
-  cluster: {
+  station: {
     bufferMeters: 40,
     fillOpacity: 0.15,
     lineWidth: 1.5,

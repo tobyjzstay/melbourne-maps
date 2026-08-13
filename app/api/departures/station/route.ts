@@ -11,7 +11,7 @@ const json = (body: string, status = 200) =>
 
 // Merged next-departures board for a whole rail station: aggregates every platform stop's board
 // (each built + cached per stop by buildStopDepartures) into one time-sorted list. Called by the
-// station-cluster selection in the info panel. `stop_ids` is a comma-separated list of platform ids.
+// station selection in the info panel. `stop_ids` is a comma-separated list of platform ids.
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stopIds = (url.searchParams.get("stop_ids") ?? "")

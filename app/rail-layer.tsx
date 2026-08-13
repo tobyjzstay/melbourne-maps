@@ -2,13 +2,14 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import { LAYERS, SOURCES } from "./lib/map-layers";
 import { RailCategory, railFilter } from "./lib/rail";
-import { MapContext } from "./maps";
 import { ZIndexLayer } from "./lib/z-index";
+import { MapContext } from "./maps";
 
-const SOURCE = "rail-network";
-const LAYER = "rail-network-line";
-const LAYER_SERVICE = "rail-network-service-line";
+const SOURCE = SOURCES.rail;
+const LAYER = LAYERS.rail.line;
+const LAYER_SERVICE = LAYERS.rail.service;
 
 // Filters splitting the source into main running lines vs service tracks (sidings,
 // yards), each ANDed with the selected category so only that category is drawn.
@@ -25,7 +26,7 @@ const serviceFilter = (cat: RailCategory) =>
     ["!=", ["get", "service"], null],
   ] as unknown as maplibregl.FilterSpecification;
 
-export function RailNetwork() {
+export function RailLayer() {
   const { map, railNetwork } = React.useContext(MapContext);
   const builtRef = React.useRef(false);
 

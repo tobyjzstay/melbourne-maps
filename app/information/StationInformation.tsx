@@ -12,7 +12,7 @@ import { StopIcon } from "../stop-icon";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { useSelectDeparture } from "./useSelectDeparture";
 
-// Info panel for a rail-station cluster selection: a merged departures board across every platform
+// Info panel for a rail-station selection: a merged departures board across every platform
 // of the station. Mounted (alongside Information) when `selected.station` is set — see app/maps.tsx.
 export function StationInformation({
   station,
@@ -38,7 +38,7 @@ export function StationInformation({
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
       <div className="flex shrink-0 flex-col gap-2 p-2 pb-0">
         <div className="flex items-center gap-2">
-          {/* Clusters are rail stations, so the stop icon takes the metro (train) colour. */}
+          {/* A rail station takes the metro (train) colour for its stop icon. */}
           <StopIcon feed={Feed.Train} className="size-6 shrink-0" />
           <div className="min-w-0 flex-1">
             <Marquee

@@ -3,22 +3,23 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import { LAYERS, SOURCES } from "./lib/map-layers";
 import { MODES } from "./lib/modes";
 import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
-import { buildRailClusters, RAIL_MODES } from "./lib/rail-clusters";
+import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
-const SOURCE = "stops-source";
-const CIRCLE = "stops-circle";
-const LABEL = "stops-label";
-const SELECTED_LABEL = "stops-selected-label";
-const SELECTED_CIRCLE = "stops-selected-circle";
-const PLATFORM = "stops-platform";
-const SELECTED_PLATFORM = "stops-selected-platform";
+const SOURCE = SOURCES.stops;
+const CIRCLE = LAYERS.stops.circle;
+const LABEL = LAYERS.stops.label;
+const SELECTED_LABEL = LAYERS.stops.selectedLabel;
+const SELECTED_CIRCLE = LAYERS.stops.selectedCircle;
+const PLATFORM = LAYERS.stops.platform;
+const SELECTED_PLATFORM = LAYERS.stops.selectedPlatform;
 
 // Stop text (PTV MSG p.167): font height = the stop circle diameter (fill + 2·ring); the label sits
 // STROKE.route clear of the circle. Default PTV text colour, no halo. text-offset is in ems, so the
@@ -105,8 +106,8 @@ const MODE_NETWORK_COLOR = new Map<string, string>(
 // selected line's half-width (MAP.stroke.tick.gap) so — sitting on top of the line — it still pokes
 // `reach` past the edge toward the stop. The points (with bearing + route colour) are precomputed
 // for the whole network by /api/route-ticks; here we just render them. Constants in MAP.stroke.tick.
-const TICK_SOURCE = "stop-ticks-source";
-const TICK_LAYER = "stop-ticks";
+const TICK_SOURCE = SOURCES.stopTicks;
+const TICK_LAYER = LAYERS.stopTicks.symbol;
 const TICK_IMAGE_ID = "stop-tick";
 // Terminus cap image (route ends): a flat bar crossing the line, centre-anchored on the foot, so it
 // reaches `reach` past each edge — like the stop-timeline terminus. It's 2× the tick length (a tick
@@ -174,10 +175,10 @@ function buildStopFeatures(
   stopMap: Map<string, Stop>,
   dirs?: Record<string, string> | null,
 ): object[] {
-  // Stops that belong to a multi-platform rail cluster — labelled "Platform X" and given the
-  // station's name via the cluster hull, instead of repeating the station name per platform.
-  const clusterStopIds = new Set(
-    buildRailClusters(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)),
+  // Stops that belong to a multi-platform rail station — labelled "Platform X" and given the
+  // station's name via the station hull, instead of repeating the station name per platform.
+  const stationStopIds = new Set(
+    buildRailStations(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)),
   );
   const features: object[] = [];
   stopMap.forEach((stop, id) => {
@@ -208,9 +209,9 @@ function buildStopFeatures(
           rr,
           // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
           dir: dirs?.[id] ?? "S",
-          // In a multi-platform rail cluster → labelled "Platform X" + the station name comes from
-          // the cluster hull, so its own name label is suppressed (see the sync effect).
-          cluster: clusterStopIds.has(id),
+          // In a multi-platform rail station → labelled "Platform X" + the station name comes from
+          // the station hull, so its own name label is suppressed (see the sync effect).
+          station: stationStopIds.has(id),
           // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
           // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
           // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
@@ -395,9 +396,9 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
 
-    // "Platform X" labels below each circle. PLATFORM shows cluster platforms from MAP.zoom.stopLabel
+    // "Platform X" labels below each circle. PLATFORM shows station platforms from MAP.zoom.stopLabel
     // in (browse); SELECTED_PLATFORM shows a selected station's platforms at any zoom (no minzoom, so
-    // they persist when zoomed out). allow-overlap so every platform in a cluster keeps its label.
+    // they persist when zoomed out). allow-overlap so every platform in a station keeps its label.
     const platformLayout = {
       "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
@@ -537,7 +538,7 @@ export function Stops() {
       const filter: Filter = ["in", ["get", "stop_id"], ["literal", ids]];
       map.setFilter(CIRCLE, filter);
       map.setFilter(LABEL, filter);
-      map.setFilter(PLATFORM, HIDDEN); // a route is selected — cluster platform labels off
+      map.setFilter(PLATFORM, HIDDEN); // a route is selected — station platform labels off
       map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
       map.setLayerZoomRange(CIRCLE, 0, 24);
       map.setLayerZoomRange(LABEL, MAP.zoom.stop, 24);
@@ -556,22 +557,22 @@ export function Stops() {
       map.setFilter(CIRCLE, modeFilter);
       map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MAP.zoom.stop, 24);
-      // Name labels (from MAP.zoom.stopLabel in) only when nothing is selected, and NOT for cluster
-      // platforms — those get "Platform X" (below) + the cluster's own name label. When a stop or
-      // station is selected, the always-on SELECTED_LABEL / cluster label shows it instead.
+      // Name labels (from MAP.zoom.stopLabel in) only when nothing is selected, and NOT for station
+      // platforms — those get "Platform X" (below) + the station's own name label. When a stop or
+      // station is selected, the always-on SELECTED_LABEL / station label shows it instead.
       const nothingSelected = !stop && !selected.station;
-      const nonCluster: Filter = ["all", modeFilter, ["!", ["get", "cluster"]]];
-      map.setFilter(LABEL, nothingSelected ? nonCluster : HIDDEN);
+      const nonStation: Filter = ["all", modeFilter, ["!", ["get", "station"]]];
+      map.setFilter(LABEL, nothingSelected ? nonStation : HIDDEN);
       map.setLayerZoomRange(
         LABEL,
         nothingSelected ? MAP.zoom.stopLabel : 24,
         24,
       );
-      // Cluster platforms show "Platform X" from MAP.zoom.stopLabel in (matches the cluster name).
+      // Station platforms show "Platform X" from MAP.zoom.stopLabel in (matches the station name).
       map.setFilter(PLATFORM, [
         "all",
         modeFilter,
-        ["get", "cluster"],
+        ["get", "station"],
       ] as Filter);
     }
   }, [
@@ -598,7 +599,7 @@ export function Stops() {
         ? (["in", ["get", "stop_id"], ["literal", circleIds]] as Filter)
         : HIDDEN,
     );
-    // "Platform X" labels only for a selected station's children (the cluster's platforms).
+    // "Platform X" labels only for a selected station's children (the station's platforms).
     if (map.getLayer(SELECTED_PLATFORM))
       map.setFilter(
         SELECTED_PLATFORM,
@@ -684,7 +685,7 @@ export function Stops() {
           // gets a one-sided tick reaching from the centreline toward the stop (bottom anchor). The
           // selection effect swaps in taller variants when a route is selected.
           "icon-image": tickImageExpr(false),
-          // Rotate each mark to face its stop. Overlap flags keep every one (they cluster near stops).
+          // Rotate each mark to face its stop. Overlap flags keep every one (they station near stops).
           // symbol-sort-key mirrors the polylines' sortKey so, where routes share a corridor, the top
           // route's mark wins — matching the visible line colour.
           "icon-rotate": ["get", "bearing"],

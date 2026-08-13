@@ -139,7 +139,7 @@ export function Information({ selected }: { selected: Selected }) {
     : COLORS.white;
 
   // Departures-board selection (jump to the live vehicle / trip / prediction) + the trip→vehicle map
-  // for per-row accessibility. Shared with the station-cluster panel — see useSelectDeparture.
+  // for per-row accessibility. Shared with the station panel — see useSelectDeparture.
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
 
   // route_id → a representative static trip (the most-served "main" pattern). V/Line
@@ -425,7 +425,7 @@ export function Information({ selected }: { selected: Selected }) {
     shapeId,
   );
 
-  // A station-cluster selection is rendered by StationInformation instead (merged departures board).
+  // A station selection is rendered by StationInformation instead (merged departures board).
   if (selected.station) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 

@@ -2,6 +2,7 @@ import type { RouteId } from "@/generated/route-ids";
 import { Feed } from "@/types/feed";
 import { Route } from "@/types/gtfs";
 import { OsmNode, OsmWay } from "@/types/tramtracks";
+import { ROUTE_ID_PREFIX } from "../lib/routes";
 import { formatStopName } from "../lib/stop-name";
 import { getRailNetwork } from "./osmrail";
 import { getRailStations } from "./util";
@@ -135,7 +136,7 @@ const slugify = (name: string) =>
 // live feed T<n> is the calendar group; these routes aren't operational, so they all use T0.
 export function gtfsMetaIds(code: string, sub = 1) {
   return {
-    routeId: `aus:vic:vic-02-${code}:`,
+    routeId: `${ROUTE_ID_PREFIX}02-${code}:`,
     shapeId: (dir: number) => `2-${code}-vpt-1.${sub}.${dir === 0 ? "H" : "R"}`,
     tripId: (dir: number) => `02-${code}--1-T0-${sub}${dir + 1}`,
   };

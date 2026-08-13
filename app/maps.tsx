@@ -7,7 +7,6 @@ import { Direction, Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { RailClusters } from "./clusters";
 import { COLORS, FIT_PADDING, MAP, STROKE, VEHICLES } from "./constants";
 import { Filters } from "./filters";
 import { Information } from "./information";
@@ -15,6 +14,13 @@ import { StationInformation } from "./information/StationInformation";
 import { shapeBounds } from "./lib/geo";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
 import { insertMapLayerBefore } from "./lib/layer-order";
+import {
+  arrowLayer,
+  BASE_LAYERS,
+  hatchEdgeLayer,
+  LAYERS,
+  SOURCES,
+} from "./lib/map-layers";
 import { MODES } from "./lib/modes";
 import { RailCategory } from "./lib/rail";
 import {
@@ -23,14 +29,15 @@ import {
   LabelSpec,
   MAX_LABEL_SLOTS,
 } from "./lib/route-labels";
-import { getRouteColors } from "./lib/routes";
+import { getRouteCode, getRouteColors } from "./lib/routes";
 import { computeMainShapeIds, mergeGroupShapeIds } from "./lib/variants";
 import { routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { Navigation } from "./navigation";
-import { RailNetwork } from "./railnetwork";
-import { BOX, calculateFontSize, getRouteCode } from "./route-icon";
+import { RailLayer } from "./rail-layer";
+import { RailStations } from "./rail-stations";
+import { BOX, calculateFontSize } from "./route-icon";
 import { Stops } from "./stops";
-import { TrackLayout } from "./tracklayout";
+import { TramLayer } from "./tram-layer";
 import {
   getMainShapes,
   getRouteMap,
@@ -57,8 +64,8 @@ export type Selected = {
   // no GTFS trip). Selecting it shows what TramTracker gives us — route, destination,
   // and fleet info from the physical tram number — instead of doing nothing.
   departure?: StopDeparture;
-  // A rail-station cluster (all platforms of one parent_station) selected by clicking the shaded
-  // cluster hull — shows a merged departures board across every platform. See app/clusters.tsx.
+  // A rail station (all platforms of one parent_station) selected by clicking the shaded
+  // station hull — shows a merged departures board across every platform. See app/stations.tsx.
   station?: { id: string; name: string; stopIds: string[]; stops: Stop[] };
 };
 
@@ -491,7 +498,7 @@ function addRouteArrows(
     };
     if (opts.sortByKey) layout["symbol-sort-key"] = ["get", "sortKey"];
     const layer: maplibregl.SymbolLayerSpecification = {
-      id: `${source}-arrow-${name}`,
+      id: arrowLayer(source, name),
       type: "symbol",
       source,
       minzoom: v.minzoom,
@@ -564,7 +571,7 @@ function Maps() {
         .layers.find((l) => l.type === "symbol")?.id;
       m.addLayer(
         {
-          id: "3d-buildings",
+          id: BASE_LAYERS.buildings,
           source: "openmaptiles",
           "source-layer": "building",
           type: "fill-extrusion",
@@ -583,13 +590,16 @@ function Maps() {
       if (!m.hasImage("route-hatch"))
         m.addImage("route-hatch", buildHatchImage());
       // Routes source — data is populated once GTFS loads.
-      m.addSource("routes", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addSource(SOURCES.routes, {
+        type: "geojson",
+        data: EMPTY_GEOJSON,
+      });
       // Main route lines; visibility is controlled via setFilter.
       m.addLayer(
         {
-          id: "routes-line",
+          id: LAYERS.routes.line,
           type: "line",
-          source: "routes",
+          source: SOURCES.routes,
           // "square" = flat, squared-off termini (London Underground / tram-map style).
           layout: {
             "line-join": "round",
@@ -612,9 +622,9 @@ function Maps() {
       // the marks. Filter set in the effect.
       m.addLayer(
         {
-          id: "routes-line-hatch",
+          id: LAYERS.routes.hatch,
           type: "line",
-          source: "routes",
+          source: SOURCES.routes,
           layout: { "line-join": "round", "line-cap": "butt" },
           paint: {
             "line-width": STROKE.route,
@@ -633,9 +643,9 @@ function Maps() {
       // Point, Flemington Racecourse). Filter set in the effect.
       m.addLayer(
         {
-          id: "routes-line-double",
+          id: LAYERS.routes.double,
           type: "line",
-          source: "routes",
+          source: SOURCES.routes,
           layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": COLORS.white,
@@ -657,9 +667,9 @@ function Maps() {
       for (const side of [-1, 1] as const) {
         m.addLayer(
           {
-            id: `routes-line-hatch-edge-${side < 0 ? "a" : "b"}`,
+            id: hatchEdgeLayer(LAYERS.routes.line, side < 0 ? "a" : "b"),
             type: "line",
-            source: "routes",
+            source: SOURCES.routes,
             layout: { "line-join": "round", "line-cap": "square" },
             paint: {
               "line-color": ["get", "color"],
@@ -688,7 +698,7 @@ function Maps() {
         });
       addRouteArrows(
         m,
-        "routes",
+        SOURCES.routes,
         insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
         {
           variants: ["outer"],
@@ -706,12 +716,15 @@ function Maps() {
       // (not "routes") so it can draw *any* selected shape — including the variant
       // shapes vehicles run on, which have no shape metadata and so never become
       // features in the routes source. Populated on selection.
-      m.addSource("selected-route", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addSource(SOURCES.selectedRoute, {
+        type: "geojson",
+        data: EMPTY_GEOJSON,
+      });
       m.addLayer(
         {
-          id: "selected-route",
+          id: LAYERS.selectedRoute.line,
           type: "line",
-          source: "selected-route",
+          source: SOURCES.selectedRoute,
           layout: { "line-join": "round", "line-cap": "square" },
           paint: {
             "line-color": ["get", "color"],
@@ -726,9 +739,9 @@ function Maps() {
       // Drawn above selected-route; only the feature carrying `hatched: true` shows it.
       m.addLayer(
         {
-          id: "selected-route-hatch",
+          id: LAYERS.selectedRoute.hatch,
           type: "line",
-          source: "selected-route",
+          source: SOURCES.selectedRoute,
           layout: { "line-join": "round", "line-cap": "butt" },
           paint: {
             "line-width": MAP.stroke.selected,
@@ -744,9 +757,9 @@ function Maps() {
       for (const side of [-1, 1] as const) {
         m.addLayer(
           {
-            id: `selected-route-hatch-edge-${side < 0 ? "a" : "b"}`,
+            id: hatchEdgeLayer(LAYERS.selectedRoute.line, side < 0 ? "a" : "b"),
             type: "line",
-            source: "selected-route",
+            source: SOURCES.selectedRoute,
             layout: { "line-join": "round", "line-cap": "square" },
             paint: {
               "line-color": ["get", "color"],
@@ -765,7 +778,7 @@ function Maps() {
       // selected-route feature's coordinates are in shape (travel) order, so it points the right way.
       addRouteArrows(
         m,
-        "selected-route",
+        SOURCES.selectedRoute,
         insertMapLayerBefore(m, ZIndexLayer.STOP),
         {
           variants: ["inner"],
@@ -775,12 +788,15 @@ function Maps() {
       // Combined route-code labels along shared corridors: one label per corridor listing every
       // route's code (the icon text, sans badge), each code in its own route colour. Built into
       // the route-labels source; visibility mirrors routes-line via setFilter on the owner.
-      m.addSource("route-labels", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addSource(SOURCES.routeLabels, {
+        type: "geojson",
+        data: EMPTY_GEOJSON,
+      });
       m.addLayer(
         {
-          id: "routes-code",
+          id: LAYERS.routeLabels.code,
           type: "symbol",
-          source: "route-labels",
+          source: SOURCES.routeLabels,
           minzoom: MAP.zoom.label,
           // Point placement: the label features are pre-merged, pre-positioned points computed in
           // screen space (see the layout effect), not lines. Viewport-aligned + upright so combined
@@ -801,11 +817,14 @@ function Maps() {
       // Debug overlay: a numbered dot at every vertex of the selected shape. Empty
       // unless the debug toggle is on and a shape is selected. Added last so it sits
       // on top. Labels declutter (text-allow-overlap false) — zoom in to see more.
-      m.addSource("debug-points", { type: "geojson", data: EMPTY_GEOJSON });
+      m.addSource(SOURCES.debug, {
+        type: "geojson",
+        data: EMPTY_GEOJSON,
+      });
       m.addLayer({
-        id: "debug-points-circle",
+        id: LAYERS.debug.circle,
         type: "circle",
-        source: "debug-points",
+        source: SOURCES.debug,
         paint: {
           "circle-radius": 3,
           "circle-color": "#ff2d55",
@@ -814,9 +833,9 @@ function Maps() {
         },
       });
       m.addLayer({
-        id: "debug-points-label",
+        id: LAYERS.debug.label,
         type: "symbol",
-        source: "debug-points",
+        source: SOURCES.debug,
         layout: {
           "text-field": ["to-string", ["get", "index"]],
           "text-font": [MAP.font],
@@ -846,11 +865,11 @@ function Maps() {
     const leave = () => {
       map.getCanvas().style.cursor = "";
     };
-    map.on("mouseenter", "routes-line", enter);
-    map.on("mouseleave", "routes-line", leave);
+    map.on("mouseenter", LAYERS.routes.line, enter);
+    map.on("mouseleave", LAYERS.routes.line, leave);
     return () => {
-      map.off("mouseenter", "routes-line", enter);
-      map.off("mouseleave", "routes-line", leave);
+      map.off("mouseenter", LAYERS.routes.line, enter);
+      map.off("mouseleave", LAYERS.routes.line, leave);
     };
   }, [map]);
 
@@ -980,7 +999,7 @@ function Maps() {
   // Populate (or refresh) the routes GeoJSON source on data change.
   React.useEffect(() => {
     if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
-    const source = map.getSource("routes") as
+    const source = map.getSource(SOURCES.routes) as
       maplibregl.GeoJSONSource | undefined;
     if (!source) return;
     const routes = buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap);
@@ -1010,7 +1029,7 @@ function Maps() {
   // every pan/zoom — so merged labels split back apart as tracks gain pixels between them.
   const rebuildLabels = React.useCallback(() => {
     if (!map) return;
-    const labelSource = map.getSource("route-labels") as
+    const labelSource = map.getSource(SOURCES.routeLabels) as
       maplibregl.GeoJSONSource | undefined;
     if (!labelSource) return;
     const items = labelItemsRef.current;
@@ -1134,7 +1153,7 @@ function Maps() {
       for (const [type, entries] of byType)
         items.push({ type, entries, coords: co.coords, bbox });
     }
-    // Lowest-mode corridors first, so they seed clusters (label anchor + bearing come from them).
+    // Lowest-mode corridors first, so they seed stations (label anchor + bearing come from them).
     const minZ = (it: LabelItem) =>
       it.entries.reduce((m, e) => Math.min(m, e.z), Infinity);
     items.sort((a, b) => minZ(a) - minZ(b));
@@ -1160,9 +1179,9 @@ function Maps() {
 
   // Route-code labels visibility toggle (from the filter panel).
   React.useEffect(() => {
-    if (!map || !map.getLayer("routes-code")) return;
+    if (!map || !map.getLayer(LAYERS.routeLabels.code)) return;
     map.setLayoutProperty(
-      "routes-code",
+      LAYERS.routeLabels.code,
       "visibility",
       showRouteLabels ? "visible" : "none",
     );
@@ -1173,7 +1192,10 @@ function Maps() {
   React.useEffect(() => {
     if (!map) return;
     const visibility = showArrows ? "visible" : "none";
-    for (const id of ["routes-arrow-outer", "selected-route-arrow-inner"]) {
+    for (const id of [
+      arrowLayer(SOURCES.routes, "outer"),
+      arrowLayer(SOURCES.selectedRoute, "inner"),
+    ]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
     }
   }, [map, showArrows]);
@@ -1209,7 +1231,7 @@ function Maps() {
   // colour within this same layer — not a separate overlay — so line-sort-key
   // keeps every route line (networked or not) in one consistent mode z-order.
   React.useEffect(() => {
-    if (!map || !map.getLayer("routes-line")) return;
+    if (!map || !map.getLayer(LAYERS.routes.line)) return;
     // Visibility is driven solely by hiddenIds now (a hidden mode = all its routes
     // hidden), so there's no separate per-mode enabled flag to AND in here.
     const notHidden = [
@@ -1237,14 +1259,14 @@ function Maps() {
       notHidden,
       ...nightOnly,
     ] as unknown as FilterExpr;
-    map.setFilter("routes-line", filter);
+    map.setFilter(LAYERS.routes.line, filter);
     // Direction arrows: same routes as routes-line (the layer's minzoom gates when it appears).
-    if (map.getLayer("routes-arrow-outer"))
-      map.setFilter("routes-arrow-outer", filter);
+    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
+      map.setFilter(arrowLayer(SOURCES.routes, "outer"), filter);
     // The double-line white centre: same visibility, over the double-line routes (Stony Point,
     // Racecourse) only.
-    if (map.getLayer("routes-line-double")) {
-      map.setFilter("routes-line-double", [
+    if (map.getLayer(LAYERS.routes.double)) {
+      map.setFilter(LAYERS.routes.double, [
         "all",
         notHidden,
         ...nightOnly,
@@ -1254,9 +1276,9 @@ function Maps() {
     // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
     // visibility.
     for (const id of [
-      "routes-line-hatch",
-      "routes-line-hatch-edge-a",
-      "routes-line-hatch-edge-b",
+      LAYERS.routes.hatch,
+      hatchEdgeLayer(LAYERS.routes.line, "a"),
+      hatchEdgeLayer(LAYERS.routes.line, "b"),
     ]) {
       if (map.getLayer(id)) {
         map.setFilter(id, [
@@ -1283,11 +1305,15 @@ function Maps() {
             ["get", "color"],
           ]
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
-    map.setPaintProperty("routes-line", "line-color", colorExpr);
+    map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
     // Direction arrows follow the same colour as the lines: the single mode colour in the
     // service-network view (and the night colour in Night Network), else each route's own colour.
-    if (map.getLayer("routes-arrow-outer"))
-      map.setPaintProperty("routes-arrow-outer", "icon-color", colorExpr);
+    if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
+      map.setPaintProperty(
+        arrowLayer(SOURCES.routes, "outer"),
+        "icon-color",
+        colorExpr,
+      );
   }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
 
   // Refs so click handlers always see the latest data without re-registering.
@@ -1355,10 +1381,10 @@ function Maps() {
   // (same as buses). If the trip_id isn't in the static GTFS (an out-of-date feed),
   // it simply doesn't highlight — we never guess or fall back to the whole route.
   React.useEffect(() => {
-    const source = map?.getSource("selected-route") as
+    const source = map?.getSource(SOURCES.selectedRoute) as
       maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    const debugSource = map?.getSource("debug-points") as
+    const debugSource = map?.getSource(SOURCES.debug) as
       maplibregl.GeoJSONSource | undefined;
     const clear = () => {
       source.setData(EMPTY_GEOJSON);
@@ -1548,8 +1574,8 @@ function Maps() {
       // A stop under the cursor takes precedence — let the stops layer's own click
       // handler select it instead of selecting the route line beneath it.
       if (
-        map.getLayer("stops-circle") &&
-        map.queryRenderedFeatures(e.point, { layers: ["stops-circle"] })
+        map.getLayer(LAYERS.stops.circle) &&
+        map.queryRenderedFeatures(e.point, { layers: [LAYERS.stops.circle] })
           .length > 0
       )
         return;
@@ -1571,9 +1597,9 @@ function Maps() {
       const bounds = shapes ? shapeBounds(shapes) : null;
       if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
     };
-    map.on("click", "routes-line", handler);
+    map.on("click", LAYERS.routes.line, handler);
     return () => {
-      map.off("click", "routes-line", handler);
+      map.off("click", LAYERS.routes.line, handler);
     };
   }, [map]);
 
@@ -1581,12 +1607,12 @@ function Maps() {
   React.useEffect(() => {
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
-      // rail-clusters-fill included so clicking a station hull isn't treated as an empty-map click
+      // rail-stations-fill included so clicking a station hull isn't treated as an empty-map click
       // (its own handler selects the station); otherwise this would immediately deselect it.
       const layers = [
-        "routes-line",
-        "stops-circle",
-        "rail-clusters-fill",
+        LAYERS.routes.line,
+        LAYERS.stops.circle,
+        LAYERS.railStations.fill,
       ].filter((id) => map.getLayer(id));
       const features = map.queryRenderedFeatures(e.point, { layers });
       if (features.length === 0) setSelected({});
@@ -1825,15 +1851,15 @@ function Maps() {
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <Filters />
-          <RailNetwork />
-          <TrackLayout />
+          <RailLayer />
+          <TramLayer />
           <Navigation />
           <Information selected={selected} />
           {selected.station && (
             <StationInformation station={selected.station} />
           )}
           <Stops />
-          <RailClusters />
+          <RailStations />
           <MarkersMapContext.Provider value={markersMapRef}>
             <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
             <Vehicles

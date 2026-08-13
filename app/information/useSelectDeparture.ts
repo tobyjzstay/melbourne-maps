@@ -14,7 +14,7 @@ const normDest = (s: string | null | undefined): string =>
     .replace(/[^a-z0-9]/g, "");
 
 // Shared departures-board selection logic, used by both the single-stop panel (Information) and the
-// station-cluster panel (StationInformation). Returns:
+// station panel (StationInformation). Returns:
 //  • tripVehicleId — trip_id → live vehicle id, so a row's accessibility matches the vehicle a click
 //    opens (arrivals are terminus rows with no vehicleRef but often match a live vehicle by trip).
 //  • onSelectDeparture — click a row: jump to the live vehicle running it, else select its trip's

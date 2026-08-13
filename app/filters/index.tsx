@@ -6,7 +6,7 @@ import { Section } from "../components/Section";
 import { FIT_PADDING } from "../constants";
 import { MODES } from "../lib/modes";
 import { MapContext, SelectedContext } from "../maps";
-import { getRouteCode } from "../route-icon";
+import { getRouteCode } from "../lib/routes";
 import { shapeBounds } from "../lib/geo";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText } from "./format";
