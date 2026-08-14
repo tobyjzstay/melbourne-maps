@@ -1,12 +1,33 @@
 import { Direction, Shape, Trip } from "@/types/gtfs";
 import { shapeFingerprint } from "../lib/variants";
-import { ShapeMeta } from "../util";
+import { PatternSchedule, ShapeMeta } from "../util";
 import { Variant } from "./types";
+
+// Shared read-only "no scheduled departures" week (7 empty days) for variants with no timetable.
+const EMPTY_WEEK: number[][] = [[], [], [], [], [], [], []];
+
+// Union the weekly departure minutes of a variant's pattern(s) into 7 deduped, sorted arrays. Most
+// variants are a single pattern, so their arrays are returned as-is (no copy); merged variants combine.
+function unionDepartures(
+  patterns: Set<number>,
+  schedule: PatternSchedule | null,
+): number[][] {
+  if (!schedule || patterns.size === 0) return EMPTY_WEEK;
+  if (patterns.size === 1) return schedule.get([...patterns][0]) ?? EMPTY_WEEK;
+  const days = Array.from({ length: 7 }, () => new Set<number>());
+  for (const pattern of patterns) {
+    const byDay = schedule.get(pattern);
+    if (!byDay) continue;
+    for (let d = 0; d < 7; d++) for (const min of byDay[d]) days[d].add(min);
+  }
+  return days.map((s) => [...s].sort((a, b) => a - b));
+}
 
 export function buildVariants(
   routeTrips: Trip[],
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
+  patternSchedule: PatternSchedule | null,
 ): Variant[] {
   // Group trips by stop-pattern id (from ingest). Every shape sharing an ordered
   // stop sequence collapses to one variant — this catches the many service-period
@@ -22,6 +43,8 @@ export function buildVariants(
       tripCount: number;
       hasMain: boolean;
       days: number;
+      patterns: Set<number>;
+      duration: number;
     }
   >();
   const fpCache = new Map<string, string>();
@@ -57,11 +80,17 @@ export function buildVariants(
         tripCount: 1,
         hasMain: isMain,
         days,
+        patterns:
+          meta && meta.pattern >= 0 ? new Set([meta.pattern]) : new Set(),
+        duration: meta?.duration ?? 0,
       });
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
       group.days |= days; // union the days every shape of this pattern runs
+      if (meta && meta.pattern >= 0) group.patterns.add(meta.pattern);
+      if (meta?.duration)
+        group.duration = Math.max(group.duration, meta.duration);
       // Prefer the main shape as the group's representative: its geometry is loaded,
       // so the label can show endpoints and selecting needs no fetch.
       if (isMain && !group.hasMain) {
@@ -72,13 +101,18 @@ export function buildVariants(
   }
 
   const variants: Variant[] = [];
-  for (const [, { trip, shapeIds, tripCount, days }] of groups) {
+  for (const [
+    ,
+    { trip, shapeIds, tripCount, days, patterns, duration },
+  ] of groups) {
     variants.push({
       direction: trip.direction_id ?? Direction.Outbound,
       trip,
       tripCount,
       shapeIds,
       days,
+      departures: unionDepartures(patterns, patternSchedule),
+      duration,
     });
   }
 

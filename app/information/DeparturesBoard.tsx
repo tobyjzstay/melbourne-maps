@@ -79,14 +79,20 @@ export function DepartureRow({
     (vehicleKey != null && !!vehicleMap?.has(vehicleKey)) ||
     (d.tripId != null && !!tripVehicleId?.has(d.tripId));
   // Ongoing = the TIMETABLE says the service is mid-journey now: started (past its origin) and not yet
-  // ended, i.e. now ∈ [start, start + duration). A real-time prediction does NOT count — a TramTracker
-  // estimate is an upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
+  // ended, i.e. now ∈ [start, end]. A real-time prediction does NOT count — a TramTracker estimate is an
+  // upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
   // `originScheduled` is the trip's first stop; for a Services row (no originScheduled) `scheduled`
-  // already IS the trip's start. `endMs` needs the trip duration; unknown ⇒ not-yet-ended (a board only
-  // lists upcoming stops, so it can't have finished). A dummy TramTracker row with no matched trip has
-  // neither origin nor duration, so it can't be shown mid-journey — correctly, it gets no dot.
+  // already IS the trip's start. `endScheduled` is this trip's own terminus time — preferred over
+  // start + meta.duration, whose representative-shape duration misfires for a merged variant's longer/
+  // shorter trips (e.g. showing a still-running service as finished). Unknown end ⇒ not-yet-ended (a
+  // board only lists upcoming stops, so it can't have finished). A dummy TramTracker row with no matched
+  // trip has neither origin nor end, so it can't be shown mid-journey — correctly, it gets no dot.
   const startMs = Date.parse(d.originScheduled ?? d.scheduled);
-  const endMs = meta?.duration ? startMs + meta.duration * 1000 : null;
+  const endMs = d.endScheduled
+    ? Date.parse(d.endScheduled)
+    : meta?.duration
+      ? startMs + meta.duration * 1000
+      : null;
   const started = now != null && now >= startMs;
   const ended = endMs != null && now != null && now >= endMs;
   const ongoing = started && !ended;
@@ -95,7 +101,7 @@ export function DepartureRow({
     : hasLivePosition
       ? Status.LIVE
       : ongoing
-        ? Status.SCHEDULED
+        ? Status.RUNNING
         : undefined;
   const select = () => onSelect(d);
   return (
@@ -119,16 +125,14 @@ export function DepartureRow({
         {d.destination || d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
-      {dotStatus !== undefined && (
-        <span className="mr-1">
-          <StatusDot status={dotStatus} />
-        </span>
-      )}
       <StopTimes
         scheduled={d.scheduled}
         estimatedTt={d.estimatedTt}
         estimatedPtv={d.estimatedPtv}
         passed={passed}
+        dot={
+          dotStatus !== undefined ? <StatusDot status={dotStatus} /> : undefined
+        }
       />
     </li>
   );

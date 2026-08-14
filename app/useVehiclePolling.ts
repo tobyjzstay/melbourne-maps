@@ -8,9 +8,10 @@ import { getTripsByIds } from "./util";
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
 // Polls /api/gtfs/vehiclepositions on an interval: keeps `vehicleMap` (id → live position) current,
-// resolves each vehicle's trip → shape (growing tripShapeMap + liveShapeIds so the shape geometry can
-// be loaded for headings), and prunes markers for vehicles that dropped off the feed. Skips the fetch
-// entirely when no mode is visible, and refreshes immediately when a mode is switched back on.
+// resolves each vehicle's trip → shape (growing tripShapeMap; `liveShapeIds` = the shapes with a
+// vehicle on them right now, pruned each poll — geometry loading + the filter status dot), and prunes
+// markers for vehicles that dropped off the feed. Skips the fetch entirely when no mode is visible, and
+// refreshes immediately when a mode is switched back on.
 export function useVehiclePolling({
   routeMap,
   shapesMap,
@@ -59,27 +60,33 @@ export function useVehiclePolling({
         const response = await fetch("/api/gtfs/vehiclepositions");
         const feed: transit_realtime.IFeedMessage = await response.json();
 
-        const newShapeIds: string[] = [];
+        const currentShapeIds = new Set<string>();
         const unknownTripIds: string[] = [];
         feed.entity?.forEach(({ vehicle }) => {
           if (!vehicle) return;
           const tripId = vehicle.trip?.tripId;
           if (!tripId) return;
           const shapeId = tripShapeMapRef.current?.get(tripId);
-          if (shapeId) newShapeIds.push(shapeId);
+          if (shapeId) currentShapeIds.add(shapeId);
           else if (!tripShapeMapRef.current?.has(tripId))
             unknownTripIds.push(tripId);
         });
 
-        if (newShapeIds.length > 0) {
-          setLiveShapeIds((prev) => {
-            const toAdd = newShapeIds.filter((id) => !prev.has(id));
-            if (toAdd.length === 0) return prev;
-            return new Set([...prev, ...toAdd]);
-          });
-        }
+        // Shapes with a vehicle on them RIGHT NOW — pruned each poll (not cumulative), so the filter's
+        // status dot drops from a live dot back to a "running" ring once a variant's last vehicle leaves.
+        // Keep the previous Set when membership is unchanged so a position-only poll doesn't re-render
+        // consumers (the geometry loader in useSelection, the filter dots).
+        setLiveShapeIds((prev) => {
+          if (
+            prev.size === currentShapeIds.size &&
+            [...currentShapeIds].every((id) => prev.has(id))
+          )
+            return prev;
+          return currentShapeIds;
+        });
 
-        // Batch-resolve any trip_ids not yet in the cache via ?trip_id=X,Y,...
+        // Batch-resolve any trip_ids not yet in the cache via ?trip_id=X,Y,... Newly-resolved shapes
+        // enter liveShapeIds on the next poll's recompute above (a one-poll delay for a brand-new trip).
         if (unknownTripIds.length > 0) {
           getTripsByIds(unknownTripIds).then((trips) => {
             const updates: [string, string][] = [];
@@ -92,13 +99,6 @@ export function useVehiclePolling({
               const next = new Map(prev ?? []);
               updates.forEach(([tid, sid]) => next.set(tid, sid));
               return next;
-            });
-            setLiveShapeIds((prev) => {
-              const toAdd = updates
-                .map(([, sid]) => sid)
-                .filter((id) => !prev.has(id));
-              if (toAdd.length === 0) return prev;
-              return new Set([...prev, ...toAdd]);
             });
           });
         }

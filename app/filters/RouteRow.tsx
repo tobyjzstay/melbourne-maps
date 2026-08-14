@@ -22,7 +22,7 @@ type RouteRowProps = {
   expanded: boolean;
   variants: Variant[];
   liveShapeIds: Set<string>;
-  todayBit: number;
+  now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
   shapeMetaMap: Map<string, ShapeMeta> | null;
   mainShapeIds: Set<string>;
   onToggle: () => void;
@@ -36,7 +36,7 @@ export function RouteRow({
   expanded,
   variants,
   liveShapeIds,
-  todayBit,
+  now,
   shapeMetaMap,
   mainShapeIds,
   onToggle,
@@ -108,9 +108,7 @@ export function RouteRow({
                 icon={ChevronRight}
                 className={cn("transition", expanded && "rotate-90")}
               />
-              <StatusDot
-                status={routeStatus(variants, liveShapeIds, todayBit)}
-              />
+              <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
             </div>
           )}
         </button>
@@ -127,7 +125,7 @@ export function RouteRow({
                     route={route}
                     variant={variant}
                     suffix={suffixOf(variant)}
-                    status={variantStatus(variant, liveShapeIds, todayBit)}
+                    status={variantStatus(variant, liveShapeIds, now)}
                     onSelect={() => onSelectVariant(variant)}
                   />
                 ))}

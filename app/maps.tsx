@@ -25,7 +25,7 @@ import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
 import { useVehiclePolling } from "./useVehiclePolling";
-import { ShapeMeta } from "./util";
+import { PatternSchedule, ShapeMeta } from "./util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
@@ -55,13 +55,14 @@ export const MapContext = React.createContext<{
   shapeMetaMap: Map<string, ShapeMeta> | null;
   tripShapeMap: Map<string, string> | null;
   stopMap: Map<string, Stop> | null;
+  // pattern id → weekly first-stop departure minutes; drives the filter's time-aware status dot.
+  patternSchedule: PatternSchedule | null;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
   // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
   zoom: number;
-  liveShapeIds: Set<string>;
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
@@ -79,6 +80,11 @@ export const MapContext = React.createContext<{
 export const VehicleContext = React.createContext<
   Map<string, transit_realtime.IVehiclePosition>
 >(new Map());
+
+// shape_ids with a live vehicle on them right now (pruned each poll — see useVehiclePolling). Its own
+// context, not MapContext: unlike the rest of the map data it changes as vehicles come and go, so only
+// the filter (whose status dots depend on it) should re-render when it does — not every map layer.
+export const LiveShapesContext = React.createContext<Set<string>>(new Set());
 
 export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
@@ -142,6 +148,7 @@ function Maps() {
     tripShapeMap,
     setTripShapeMap,
     stopMap,
+    patternSchedule,
   } = useMapData();
   // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
   // stopMap below, plus the stop_ids each future-line phase serves in order (for
@@ -270,11 +277,11 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      patternSchedule,
       hiddenIds,
       getVisibility,
       setHiddenIds,
       zoom,
-      liveShapeIds,
       mainShapeIds,
       activeFeeds,
     }),
@@ -286,10 +293,10 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      patternSchedule,
       hiddenIds,
       getVisibility,
       zoom,
-      liveShapeIds,
       mainShapeIds,
       activeFeeds,
     ],
@@ -327,7 +334,11 @@ function Maps() {
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>
-            <Filters />
+            {/* Only the filter's status dots depend on which shapes are live; isolate that per-poll
+                churn here so it doesn't re-render the map layers. */}
+            <LiveShapesContext.Provider value={liveShapeIds}>
+              <Filters />
+            </LiveShapesContext.Provider>
             <RailLayer />
             <TramLayer />
             <Navigation />

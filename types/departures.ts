@@ -43,6 +43,11 @@ export type StopDeparture = {
    *  service is actually en route — matching the Services board (there a row's `scheduled` IS the
    *  origin). Absent for rows built without a schedule (pure TramTracker predictions). */
   originScheduled?: string;
+  /** The trip's terminus (last-stop) arrival, ISO UTC. Bounds the running window precisely per trip —
+   *  the board shows the running dot only while now ∈ [origin, end]. Preferred over origin+duration,
+   *  which uses the variant's representative duration and so misfires for a merged variant's longer or
+   *  shorter trips. Absent for rows built without a full schedule (pure TramTracker predictions). */
+  endScheduled?: string;
   /** True when this stop is the service's terminus (its last stop): a drop-off only, so it
    *  belongs on the "Arrivals" board rather than "Departures". */
   dropOffOnly?: boolean;

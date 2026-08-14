@@ -68,9 +68,14 @@ export async function getShapeMap() {
 
 // Decode {g, s, m} from the main shapes endpoint: geometry for main shapes
 // plus metadata for all shapes. Returns null on failure.
+// pattern id → its weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-
+// since-midnight. Drives the filter's time-aware status dot (see app/filters/status.ts).
+export type PatternSchedule = Map<number, number[][]>;
+
 export async function getMainShapes(): Promise<{
   shapesMap: Map<string, Shape[]>;
   metaMap: Map<string, ShapeMeta>;
+  patternSchedule: PatternSchedule;
 } | null> {
   const response = await fetch("/api/gtfs/shapes?main_only=true");
   if (!response.ok) return null;
@@ -79,6 +84,7 @@ export async function getMainShapes(): Promise<{
       g?: number[][];
       s?: Record<string, number>;
       m?: Record<string, ShapeMeta>;
+      p?: Record<string, number[][]>;
     };
     const shapesMap = decodeCompactShapes(payload);
     const metaMap = new Map<string, ShapeMeta>();
@@ -86,7 +92,12 @@ export async function getMainShapes(): Promise<{
       for (const [shapeId, meta] of Object.entries(payload.m))
         metaMap.set(shapeId, meta);
     }
-    return { shapesMap, metaMap };
+    const patternSchedule: PatternSchedule = new Map();
+    if (payload.p) {
+      for (const [pattern, byDay] of Object.entries(payload.p))
+        patternSchedule.set(Number(pattern), byDay);
+    }
+    return { shapesMap, metaMap, patternSchedule };
   } catch (error) {
     console.error("Unable to parse main shapes.", error);
     return null;
@@ -278,6 +289,7 @@ export type ShapeTrip = {
   destination: string;
   directionId: number | null;
   scheduled: string;
+  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string;
 };
 

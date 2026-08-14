@@ -5,7 +5,7 @@ import { Panel } from "../components/Panel";
 import { Section } from "../components/Section";
 import { FIT_PADDING } from "../constants";
 import { MODES } from "../lib/modes";
-import { MapContext, SelectedContext } from "../maps";
+import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
 import { MapSettingsContext } from "../useMapSettings";
 import { getRouteCode } from "../lib/routes";
 import { shapeBounds } from "../lib/geo";
@@ -14,7 +14,6 @@ import { compareIconText } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
 import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
-import { todayWeekdayBit } from "./status";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
@@ -24,11 +23,14 @@ export function Filters() {
     routeMap,
     shapeMetaMap,
     shapesMap,
+    patternSchedule,
     hiddenIds,
     setHiddenIds,
-    liveShapeIds,
     mainShapeIds,
   } = React.useContext(MapContext);
+  // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
+  // status dots below care (see LiveShapesContext).
+  const liveShapeIds = React.useContext(LiveShapesContext);
   const { networkModes, setNetworkModes, showTracks, setShowTracks } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
@@ -84,6 +86,13 @@ export function Filters() {
   const [expandedModes, setExpandedModes] = React.useState<Set<string>>(
     () => new Set(),
   );
+  // Wall-clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
+  // passes (and rolls over midnight) without a reload. One value drives every row.
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
   // Accordion: opening a mode collapses any other, so there's never more than one
   // long list — makes "collapse the current one to get back to the menu" the whole
   // navigation model between modes.
@@ -142,10 +151,11 @@ export function Filters() {
             tripsByGroup.get(group.key) ?? [],
             shapesMap,
             shapeMetaMap,
+            patternSchedule,
           ),
         );
     return m;
-  }, [groupsByFeed, shapeMetaMap, shapesMap]);
+  }, [groupsByFeed, shapeMetaMap, shapesMap, patternSchedule]);
 
   if (!map || routes.length === 0) return null;
 
@@ -191,10 +201,6 @@ export function Filters() {
     setHiddenIds(new Set());
   };
 
-  // Today's Melbourne weekday bit, for each variant's "scheduled today" status. One value for the
-  // whole panel; recomputed each render so it stays correct if the app is left open across midnight.
-  const todayBit = todayWeekdayBit();
-
   // Same rich rows for every mode: route icon, variants, group toggle, click.
   // One row per RouteGroup — its checkbox drives every collapsed member route_id.
   // Rows render whether or not the route has variants.
@@ -206,7 +212,7 @@ export function Filters() {
       expanded={expandedIds.has(group.route.route_id)}
       variants={variantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
-      todayBit={todayBit}
+      now={now}
       shapeMetaMap={shapeMetaMap}
       mainShapeIds={mainShapeIds}
       onToggle={() => toggleGroup(group.memberIds)}

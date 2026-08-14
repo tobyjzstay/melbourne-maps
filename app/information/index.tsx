@@ -318,6 +318,8 @@ export const Information = React.memo(function Information({
         directionId: t.directionId,
         shapeId: shapeId ?? null,
         scheduled: t.scheduled,
+        // A Services row's `scheduled` IS the trip's origin, so its running window is [scheduled, end].
+        endScheduled: t.end,
         serviceDate: t.serviceDate,
         estimated: null,
       }))

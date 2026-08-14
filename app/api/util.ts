@@ -247,7 +247,7 @@ export async function getAllShapesData(): Promise<Response> {
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
-  const key = "shapes:main:v2"; // bump when the payload changes (added per-shape duration)
+  const key = "shapes:main:v3"; // bump when the payload changes (added per-pattern weekday timetable `p`)
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -342,7 +342,65 @@ export async function getMainShapesData(): Promise<Response> {
     };
   }
 
-  const buf = await gzip(JSON.stringify({ g, s, m }));
+  // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
+  // since-midnight on each calendar weekday (Mon=0 … Sun=6). Lets the filter show a time-aware status
+  // dot (upcoming / running-now / none) instead of an all-day one. A GTFS time ≥ 24:00 rolls the trip
+  // onto the next calendar day. Weekday-based (calendar_dates holiday exceptions ignored — matching
+  // pat_days). PTV reissues a pattern under several service_ids, so the same clock time repeats: deduped
+  // per weekday. The "running now" window's duration reuses each shape's `duration` (already shipped).
+  const weekdayMask = new Map<string, number>();
+  for (const row of db
+    .prepare(
+      "SELECT feed, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday FROM calendar",
+    )
+    .all() as Array<Record<string, number | string | null>>) {
+    const mask =
+      (row.monday ? 1 : 0) |
+      (row.tuesday ? 2 : 0) |
+      (row.wednesday ? 4 : 0) |
+      (row.thursday ? 8 : 0) |
+      (row.friday ? 16 : 0) |
+      (row.saturday ? 32 : 0) |
+      (row.sunday ? 64 : 0);
+    weekdayMask.set(`${row.feed}|${row.service_id}`, mask);
+  }
+  const departSets = new Map<number, Set<number>[]>();
+  for (const row of db
+    .prepare(
+      `SELECT sh.pattern AS pattern, t.feed AS feed, t.service_id AS sid, st.dep AS dep
+       FROM trips t
+       JOIN shapes sh ON sh.shape_id = t.shape_id
+       JOIN (SELECT trip_id, MIN(COALESCE(departure_time, arrival_time)) dep
+             FROM stop_times GROUP BY trip_id) st ON st.trip_id = t.trip_id
+       WHERE t.shape_id IS NOT NULL AND t.shape_id != '' AND sh.pattern IS NOT NULL`,
+    )
+    .iterate()) {
+    const r = row as {
+      pattern: number;
+      feed: string;
+      sid: string;
+      dep: string | null;
+    };
+    const sec = gtfsTimeToSec(r.dep);
+    if (sec == null) continue;
+    const mask = weekdayMask.get(`${r.feed}|${r.sid}`) ?? 0;
+    if (mask === 0) continue;
+    const dayOffset = Math.floor(sec / 86400); // ≥1 for after-midnight (25:xx) trips
+    const minute = Math.floor((sec % 86400) / 60);
+    let byDay = departSets.get(r.pattern);
+    if (!byDay)
+      departSets.set(
+        r.pattern,
+        (byDay = Array.from({ length: 7 }, () => new Set<number>())),
+      );
+    for (let sd = 0; sd < 7; sd++)
+      if (mask & (1 << sd)) byDay[(sd + dayOffset) % 7].add(minute);
+  }
+  const p: Record<number, number[][]> = {};
+  for (const [pattern, byDay] of departSets)
+    p[pattern] = byDay.map((set) => [...set].sort((a, b) => a - b));
+
+  const buf = await gzip(JSON.stringify({ g, s, m, p }));
   cache.put(key, buf, ONE_DAY);
   return gzipResponse(buf);
 }
@@ -963,6 +1021,7 @@ type StopTimeRow = {
   seq: number | null; // this call's stop_sequence
   max_seq: number | null; // the trip's final stop_sequence — equal ⇒ terminus (drop-off only)
   first_dep: string | null; // the trip's origin (first-stop) departure time — for the "active" flag
+  last_arr: string | null; // the trip's terminus (last-stop) arrival time — bounds its running window
 };
 
 /**
@@ -991,6 +1050,8 @@ export function getStopDepartures(
               (SELECT MAX(s2.stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id) AS max_seq,
               (SELECT COALESCE(s3.departure_time, s3.arrival_time) FROM stop_times s3
                  WHERE s3.trip_id = st.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS first_dep,
+              (SELECT COALESCE(s4.arrival_time, s4.departure_time) FROM stop_times s4
+                 WHERE s4.trip_id = st.trip_id ORDER BY s4.stop_sequence DESC LIMIT 1) AS last_arr,
               t.route_id AS route_id, t.headsign AS th, t.service_id AS service_id, t.feed AS feed,
               t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, r.short_name AS short_name
        FROM stop_times st
@@ -1037,6 +1098,11 @@ export function getStopDepartures(
         firstSec != null
           ? melbServiceTimeToUtc(frame.dateStr, firstSec)
           : undefined;
+      const lastSec = gtfsTimeToSec(row.last_arr);
+      const endScheduled =
+        lastSec != null
+          ? melbServiceTimeToUtc(frame.dateStr, lastSec)
+          : undefined;
       out.push({
         tripId: row.trip_id,
         routeId: row.route_id,
@@ -1049,6 +1115,7 @@ export function getStopDepartures(
         serviceDate: frame.dateStr, // the GTFS day this trip's stop_times anchor to
         estimated: null,
         originScheduled,
+        endScheduled,
         // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
         dropOffOnly:
           row.seq != null && row.max_seq != null && row.seq === row.max_seq,
@@ -1066,6 +1133,7 @@ export type ShapeTrip = {
   destination: string; // headsign
   directionId: number | null;
   scheduled: string; // UTC ISO of the trip's first-stop departure
+  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string; // the GTFS service day this trip anchors to (YYYYMMDD)
 };
 
@@ -1132,7 +1200,9 @@ export function getShapeTrips(
       `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
               t.service_id AS service_id, t.feed AS feed,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
-                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep
+                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
+                 WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
        FROM trips t WHERE t.shape_id IN (${shapeIds.map(() => "?").join(",")})`,
     )
     .all(...shapeIds) as Array<{
@@ -1142,6 +1212,7 @@ export function getShapeTrips(
     service_id: string | null;
     feed: string;
     dep: string | null;
+    arr: string | null;
   }>;
 
   const frames: Array<{
@@ -1167,6 +1238,7 @@ export function getShapeTrips(
     const key = `${row.feed}|${row.service_id}`;
     const sec = gtfsTimeToSec(row.dep);
     if (sec == null) continue;
+    const endSec = gtfsTimeToSec(row.arr);
     for (const frame of frames) {
       if (!frame.services.has(key)) continue;
       // Keep the whole service day (past + upcoming): localSec ≥ 0 means it belongs to today (for the
@@ -1178,6 +1250,10 @@ export function getShapeTrips(
         destination: (row.th ?? "").trim(),
         directionId: row.direction_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        end:
+          endSec != null
+            ? melbServiceTimeToUtc(frame.dateStr, endSec)
+            : undefined,
         serviceDate: frame.dateStr,
       });
       break;

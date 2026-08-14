@@ -5,7 +5,12 @@ export type Variant = {
   trip: Trip;
   tripCount: number; // how many trips run this geometry — the standard route runs the most
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
-  days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — drives its status dot
+  days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — fallback for the status dot
+  // Weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-since-midnight,
+  // unioned across the variant's pattern(s). Drives the time-aware status dot. Empty when the pattern
+  // carries no schedule (synthetic/patternless shapes) — status then falls back to `days`.
+  departures: number[][];
+  duration: number; // representative trip length (seconds) — the "running now" window for the status dot
 };
 
 // Melbourne reissues one real bus route under several dataset partitions, so the

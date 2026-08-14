@@ -5,6 +5,7 @@ import {
   getRouteMap,
   getStopMap,
   getTramStopNames,
+  PatternSchedule,
   ShapeMeta,
 } from "./util";
 
@@ -27,6 +28,9 @@ export function useMapData() {
     string,
     string
   > | null>(null);
+  // pattern id → weekly first-stop departure minutes (see PatternSchedule) — drives the filter status dot.
+  const [patternSchedule, setPatternSchedule] =
+    React.useState<PatternSchedule | null>(null);
   // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
   // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
   // forward into this single map as each arrives.
@@ -42,6 +46,7 @@ export function useMapData() {
         if (mainShapes) {
           setShapesMap(mainShapes.shapesMap);
           setShapeMetaMap(mainShapes.metaMap);
+          setPatternSchedule(mainShapes.patternSchedule);
           // Build initial trip→shape index by inverting the metadata map.
           // Representative trip_id per shape — covers most live vehicles.
           const initial = new Map<string, string>();
@@ -85,5 +90,6 @@ export function useMapData() {
     tripShapeMap,
     setTripShapeMap,
     stopMap,
+    patternSchedule,
   };
 }
