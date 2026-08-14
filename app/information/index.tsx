@@ -31,7 +31,7 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
-import { MapContext, Selected } from "../maps";
+import { MapContext, Selected, VehicleContext } from "../maps";
 import { MapSettingsContext } from "../useMapSettings";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
@@ -57,7 +57,6 @@ import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
 import { useResizableSecondary } from "./useResizableSecondary";
-import { useSelectDeparture } from "./useSelectDeparture";
 import { useTimelineStops } from "./useTimelineStops";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
@@ -81,7 +80,44 @@ function joinIds(ids: string[]): string {
   return `${ids[0].slice(0, cut)}: ${ids.map((id) => id.slice(cut)).join(", ")}`;
 }
 
-export function Information({ selected }: { selected: Selected }) {
+// Focus button for a live-vehicle selection: reads the vehicle's moving position from VehicleContext so
+// clicking always recentres on where it is NOW. Isolating that per-poll read here keeps it out of the
+// (memoised) Information panel — only this button re-renders as the vehicle moves.
+function VehicleFocusButton({
+  vehicle,
+}: {
+  vehicle: NonNullable<Selected["vehicle"]>;
+}) {
+  const { map } = React.useContext(MapContext);
+  const vehicleMap = React.useContext(VehicleContext);
+  const live =
+    vehicleMap.get(vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? "") ??
+    vehicle;
+  const position = live.position;
+  if (!position) return null;
+  const onFocus = () => {
+    if (!map) return;
+    map.flyTo({
+      center: [position.longitude ?? 0, position.latitude ?? 0],
+      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
+    });
+  };
+  return (
+    <IconButton label="Focus" onClick={onFocus}>
+      <Icon icon={Focus} />
+    </IconButton>
+  );
+}
+
+// Memoised on `selected` alone, which only changes on a user action — so the panel body never
+// re-renders on a vehicle poll. Everything that must track live vehicle data reads VehicleContext itself
+// and re-renders in isolation: the departures/services boards, the "last updated" chip, and the
+// focus-to-vehicle button. See VehicleContext in app/maps.tsx.
+export const Information = React.memo(function Information({
+  selected,
+}: {
+  selected: Selected;
+}) {
   const {
     map,
     routeMap,
@@ -90,7 +126,6 @@ export function Information({ selected }: { selected: Selected }) {
     shapeMetaMap,
     tripShapeMap,
     mainShapeIds,
-    vehicleMap,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const { stop, trip, vehicle, departure } = selected;
@@ -98,14 +133,6 @@ export function Information({ selected }: { selected: Selected }) {
   const { stop_code, stop_id: _stopId, stop_url } = stop ?? {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip ?? {};
   const { trip: _vehicleTrip, vehicle: _vehicle } = vehicle ?? {};
-  // selected.vehicle is a snapshot frozen at click time; its position goes stale as the vehicle moves.
-  // Re-read the live entry from vehicleMap (same key the map keys markers by) so Focus recentres on
-  // where the vehicle is NOW, and the last-updated badge stays current. Falls back to the snapshot for
-  // a dummy departure with no live marker.
-  const liveVehicle = vehicle
-    ? (vehicleMap.get(_vehicle?.id ?? _vehicleTrip?.tripId ?? "") ?? vehicle)
-    : undefined;
-  const { position, timestamp } = liveVehicle ?? {};
   const { startDate, startTime } = _vehicleTrip ?? {};
   const startDateTime =
     startDate && startTime ? parseDateTime(startDate, startTime) : null;
@@ -138,10 +165,6 @@ export function Information({ selected }: { selected: Selected }) {
   const routeTextColor = _route_text_color
     ? `#${_route_text_color}`
     : COLORS.white;
-
-  // Departures-board selection (jump to the live vehicle / trip / prediction) + the trip→vehicle map
-  // for per-row accessibility. Shared with the station panel — see useSelectDeparture.
-  const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
 
   // route_id → a representative static trip (the most-served "main" pattern). V/Line
   // (regional) live trip_ids reference a service period absent from the static feed,
@@ -346,25 +369,22 @@ export function Information({ selected }: { selected: Selected }) {
         )
       : "");
 
+  // Stop-selection focus target. A live vehicle's target is handled by VehicleFocusButton, which reads
+  // the moving position from context so the panel needn't re-render each poll to keep it current.
   const latLng = React.useMemo(() => {
-    if (!stop && !position) return null;
-
-    return {
-      lat: stop?.stop_lat ?? position?.latitude ?? 0,
-      lng: stop?.stop_lon ?? position?.longitude ?? 0,
-    };
-  }, [stop, position]);
+    if (!stop) return null;
+    return { lat: stop.stop_lat ?? 0, lng: stop.stop_lon ?? 0 };
+  }, [stop]);
 
   const focusPosition = React.useCallback(() => {
     if (!map || !latLng) return;
-    const minZoom = stop ? MAP.zoom.focus.stop : MAP.zoom.focus.vehicle;
     // flyTo animates pan + zoom together, so it eases in smoothly even from a far
     // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
     map.flyTo({
       center: [latLng.lng, latLng.lat],
-      zoom: Math.max(map.getZoom() ?? 0, minZoom),
+      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
     });
-  }, [map, latLng, stop]);
+  }, [map, latLng]);
 
   // Fit the whole route shape into view — same result as clicking its line on the map.
   const shapeGeom = shapeId ? shapesMap?.get(shapeId) : undefined;
@@ -455,14 +475,16 @@ export function Information({ selected }: { selected: Selected }) {
               {subtitle}
             </Marquee>
           </div>
-          {(latLng || (trip && shapeGeom)) && (
+          {vehicle ? (
+            <VehicleFocusButton vehicle={vehicle} />
+          ) : latLng || (trip && shapeGeom) ? (
             <IconButton
               label="Focus"
               onClick={latLng ? focusPosition : focusShape}
             >
               <Icon icon={Focus} />
             </IconButton>
-          )}
+          ) : null}
         </div>
         <div className="flex items-center gap-2 text-xs flex-wrap">
           {direction && (
@@ -528,7 +550,7 @@ export function Information({ selected }: { selected: Selected }) {
               </InfoChip>
             </>
           )}
-          {timestamp && <LastUpdated timestamp={timestamp} />}
+          {vehicle && <LastUpdated vehicle={vehicle} />}
           {(shelter || ytShelter) && <Icon icon={Umbrella} label="Shelter" />}
           {false && (
             <IconButton
@@ -645,8 +667,6 @@ export function Information({ selected }: { selected: Selected }) {
                 routeMap={routeMap}
                 shapeMetaMap={shapeMetaMap}
                 mainShapeIds={mainShapeIds}
-                tripVehicleId={tripVehicleId}
-                onSelect={onSelectDeparture}
                 focusKey={shapeId ?? ""}
                 recenterOnResize={!servicesManual}
               />
@@ -662,11 +682,9 @@ export function Information({ selected }: { selected: Selected }) {
             routeMap={routeMap}
             shapeMetaMap={shapeMetaMap}
             mainShapeIds={mainShapeIds}
-            tripVehicleId={tripVehicleId}
-            onSelectDeparture={onSelectDeparture}
           />
         )}
       </div>
     </Panel>
   );
-}
+});

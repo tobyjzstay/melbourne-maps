@@ -3,6 +3,7 @@ import { Route } from "@/types/gtfs";
 import React from "react";
 import { ShapeMeta } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
+import { useSelectDeparture } from "./useSelectDeparture";
 
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
 // still the "next", not yet passed.
@@ -16,8 +17,6 @@ export function ServicesBoard({
   routeMap,
   shapeMetaMap,
   mainShapeIds,
-  tripVehicleId,
-  onSelect,
   focusKey,
   recenterOnResize = true,
 }: {
@@ -25,13 +24,13 @@ export function ServicesBoard({
   routeMap: Map<string, Route> | null | undefined;
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
-  tripVehicleId: Map<string, string> | null | undefined;
-  onSelect: (d: StopDeparture) => void;
   focusKey: string; // changes when the selection changes → re-scroll to the next service
   // Re-center the next service when the list is resized (the section height settles asynchronously).
   // Disabled once the user drags the divider, so manual resizing doesn't yank the scroll position.
   recenterOnResize?: boolean;
 }) {
+  // Owns the live-vehicle-aware selection (see DeparturesView) so per-poll updates stay in this board.
+  const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
 
@@ -91,7 +90,7 @@ export function ServicesBoard({
           shapeMetaMap={shapeMetaMap}
           mainShapeIds={mainShapeIds}
           tripVehicleId={tripVehicleId}
-          onSelect={onSelect}
+          onSelect={onSelectDeparture}
           passed={nextIndex < 0 || i < nextIndex}
           rowRef={i === scrollIndex ? nextRef : undefined}
           statusDot

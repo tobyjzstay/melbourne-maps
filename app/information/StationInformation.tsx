@@ -10,7 +10,6 @@ import { FIT_PADDING } from "../constants";
 import { MapContext, Selected } from "../maps";
 import { StopIcon } from "../stop-icon";
 import { StationDeparturesBoard } from "./DeparturesBoard";
-import { useSelectDeparture } from "./useSelectDeparture";
 
 // Info panel for a rail-station selection: a merged departures board across every platform
 // of the station. Mounted (alongside Information) when `selected.station` is set — see app/maps.tsx.
@@ -21,7 +20,6 @@ export function StationInformation({
 }) {
   const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
-  const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
 
   const focus = React.useCallback(() => {
     if (!map) return;
@@ -62,8 +60,6 @@ export function StationInformation({
           routeMap={routeMap}
           shapeMetaMap={shapeMetaMap}
           mainShapeIds={mainShapeIds}
-          tripVehicleId={tripVehicleId}
-          onSelectDeparture={onSelectDeparture}
         />
       </div>
     </Panel>

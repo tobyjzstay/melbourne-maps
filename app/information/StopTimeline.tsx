@@ -12,17 +12,7 @@ import { LatLng, TimelineStop } from "./types";
 // "now" is still the current stop — not yet passed/visited — even when now is a few seconds past it.
 const toMinute = (ms: number) => Math.floor(ms / 60000);
 
-function StopRow({
-  stop,
-  color,
-  textColor,
-  passed,
-  current,
-  first,
-  last,
-  onSelect: onClick,
-  rowRef,
-}: {
+type StopRowProps = {
   stop: TimelineStop;
   color: string;
   textColor: string;
@@ -30,9 +20,51 @@ function StopRow({
   current: boolean;
   first: boolean;
   last: boolean;
-  onSelect: () => void;
+  onFocus: (position: LatLng) => void;
   rowRef?: React.Ref<HTMLLIElement>;
-}) {
+};
+
+// Re-render a row only when something it renders changes — name, highlight/progress state, colour,
+// accessibility, or its times. useTimelineStops rebuilds a fresh stops array (new objects, same values)
+// on every "now" tick and live-time refresh, so this value comparison skips those no-op rebuilds: only
+// a row whose displayed data actually changed re-renders. A time-only change re-renders just that one
+// row so its StopTimes updates live — and because the name is passed as a stable string child (not a
+// fresh array), the row's auto-scrolling marquee doesn't restart on those time-only re-renders.
+function stopRowEqual(prev: StopRowProps, next: StopRowProps): boolean {
+  return (
+    prev.color === next.color &&
+    prev.textColor === next.textColor &&
+    prev.passed === next.passed &&
+    prev.current === next.current &&
+    prev.first === next.first &&
+    prev.last === next.last &&
+    prev.stop.name === next.stop.name &&
+    prev.stop.skipped === next.stop.skipped &&
+    prev.stop.wheelchairBoarding === next.stop.wheelchairBoarding &&
+    prev.stop.position?.lat === next.stop.position?.lat &&
+    prev.stop.position?.lng === next.stop.position?.lng &&
+    prev.stop.scheduled === next.stop.scheduled &&
+    prev.stop.estimatedTt === next.stop.estimatedTt &&
+    prev.stop.estimatedPtv === next.stop.estimatedPtv
+  );
+}
+
+const StopRow = React.memo(function StopRow({
+  stop,
+  color,
+  textColor,
+  passed,
+  current,
+  first,
+  last,
+  onFocus,
+  rowRef,
+}: StopRowProps) {
+  // Built here rather than passed as a per-row closure so the memo above sees stable props (onFocus is a
+  // stable callback; the stop's position drives the target and is compared in stopRowEqual).
+  const handleClick = () => {
+    if (stop.position) onFocus(stop.position);
+  };
   // Each stop's whole line + marker is one colour: grey once passed (behind the vehicle), the route
   // colour at/ahead of it (so the current stop is fully coloured). A half grey / half route-colour
   // segment therefore appears naturally between the last passed stop and the current one — the
@@ -66,11 +98,11 @@ function StopRow({
           : (e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                onClick();
+                handleClick();
               }
             }
       }
-      onClick={skipped ? undefined : onClick}
+      onClick={skipped ? undefined : handleClick}
       ref={rowRef}
       role={skipped ? undefined : "button"}
       tabIndex={skipped ? undefined : 0}
@@ -145,7 +177,9 @@ function StopRow({
             className={`min-w-0 text-xs font-semibold ${skipped ? "text-inactive" : ""}`}
             auto={current}
           >
-            {formatStopName(stop.name)}{" "}
+            {/* Single string child (not `{name}{" "}`, which is a fresh array each render): keeps the
+                marquee's overflow effect from re-firing — and restarting — on time-only re-renders. */}
+            {`${formatStopName(stop.name)} `}
           </Marquee>
         </span>
         {/* Icon + times pinned right (ml-auto), rendered the same as a served stop — a skipped station
@@ -164,7 +198,7 @@ function StopRow({
       </div>
     </li>
   );
-}
+}, stopRowEqual);
 
 export const StopTimeline = React.memo(function StopTimeline({
   stops,
@@ -294,7 +328,7 @@ export const StopTimeline = React.memo(function StopTimeline({
               current={i === currentIndex}
               first={i === 0}
               last={i === stops.length - 1}
-              onSelect={() => s.position && onFocus(s.position)}
+              onFocus={onFocus}
               rowRef={i === currentIndex ? currentRef : undefined}
             />
           ))}

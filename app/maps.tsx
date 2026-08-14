@@ -55,9 +55,6 @@ export const MapContext = React.createContext<{
   shapeMetaMap: Map<string, ShapeMeta> | null;
   tripShapeMap: Map<string, string> | null;
   stopMap: Map<string, Stop> | null;
-  // Live vehicles, keyed by vehicle id (values carry trip.tripId) — lets the stop
-  // departures board jump to the vehicle running a listed service.
-  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   hiddenIds: Set<string>;
   getVisibility: (id: string) => boolean;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
@@ -72,6 +69,16 @@ export const MapContext = React.createContext<{
   // visibility by mode.
   activeFeeds: Set<string>;
 }>(Object.create(null));
+
+// Live vehicle positions (id → position, values carry trip.tripId), refreshed every poll. Kept in its
+// OWN context, separate from MapContext: vehicleMap gets a new reference on every poll, so bundling it
+// with the (otherwise stable) map data would re-render every MapContext consumer — layers, panels,
+// filters — a few times a second, even the ones that never read a vehicle. Only the departures-board
+// rows consume this directly; the info panel gets its one selected vehicle as a prop (see Maps) so it
+// can stay memoised and only re-render as that vehicle moves.
+export const VehicleContext = React.createContext<
+  Map<string, transit_realtime.IVehiclePosition>
+>(new Map());
 
 export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
@@ -263,7 +270,6 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
-      vehicleMap,
       hiddenIds,
       getVisibility,
       setHiddenIds,
@@ -280,7 +286,6 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
-      vehicleMap,
       hiddenIds,
       getVisibility,
       zoom,
@@ -326,10 +331,14 @@ function Maps() {
             <RailLayer />
             <TramLayer />
             <Navigation />
-            <Information selected={selected} />
-            {selected.station && (
-              <StationInformation station={selected.station} />
-            )}
+            {/* These panels' live bits (departures rows, last-updated chip, focus-to-vehicle button)
+                read vehicles per poll from here; the panels themselves stay memoised. */}
+            <VehicleContext.Provider value={vehicleMap}>
+              <Information selected={selected} />
+              {selected.station && (
+                <StationInformation station={selected.station} />
+              )}
+            </VehicleContext.Provider>
             <Stops />
             <RailStations />
             <MarkersMapContext.Provider value={markersMapRef}>

@@ -33,7 +33,21 @@ export function useIsOverflowing<T extends HTMLElement>(deps: unknown[] = []) {
 
     const resizeObserver = new ResizeObserver(check);
     resizeObserver.observe(el);
-    cleanupRef.current = () => resizeObserver.disconnect();
+
+    // A web font finishing loading after the first measure changes the text width WITHOUT changing the
+    // element's box, so the ResizeObserver won't fire — an overflow that only appears once the real font
+    // swaps in would be missed (e.g. the always-scrolling selected stop truncating but never marqueeing).
+    // Re-measure once fonts are ready. This only updates `overflowing` / the CSS vars; it never bumps
+    // animationKey, so it can't restart a running animation.
+    let cancelled = false;
+    document.fonts.ready.then(() => {
+      if (!cancelled) check();
+    });
+
+    cleanupRef.current = () => {
+      cancelled = true;
+      resizeObserver.disconnect();
+    };
   }, []);
 
   useEffect(() => {

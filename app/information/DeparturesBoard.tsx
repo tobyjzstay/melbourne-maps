@@ -10,13 +10,14 @@ import { SectionDivider } from "../components/SectionDivider";
 import { Status, StatusDot } from "../components/StatusDot";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
-import { MapContext } from "../maps";
+import { VehicleContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
 import { useResizableSecondary } from "./useResizableSecondary";
+import { useSelectDeparture } from "./useSelectDeparture";
 
 export function DepartureRow({
   d,
@@ -51,7 +52,7 @@ export function DepartureRow({
   statusDot?: boolean;
   now?: number;
 }) {
-  const { vehicleMap } = React.useContext(MapContext);
+  const vehicleMap = React.useContext(VehicleContext);
   const route = routeMap?.get(d.routeId);
   const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
@@ -143,9 +144,6 @@ type ViewProps = {
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
-  // Live vehicle id per trip_id, so a row's accessibility matches the vehicle a click opens.
-  tripVehicleId: Map<string, string> | null | undefined;
-  onSelectDeparture: (departure: StopDeparture) => void;
 };
 
 function DeparturesView({
@@ -155,14 +153,15 @@ function DeparturesView({
   routeMap,
   shapeMetaMap,
   mainShapeIds,
-  tripVehicleId,
-  onSelectDeparture,
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
   // Identity of the selected stop/station — resets a manual divider split when the selection changes.
   resetKey: string;
 }) {
+  // Live-vehicle-aware selection lives here (not the host panel) so per-poll vehicle updates re-render
+  // just this board, keeping the (memoised) info panel off the poll path.
+  const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
