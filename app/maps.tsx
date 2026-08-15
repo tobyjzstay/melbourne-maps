@@ -7,14 +7,11 @@ import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP } from "./constants";
-import { Filters } from "./filters";
-import { Information } from "./information";
-import { StationInformation } from "./information/StationInformation";
+import { ResponsivePanels } from "./ResponsivePanels";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { setupMapLayers } from "./lib/map-setup";
 import { buildRoutesGeoJSON } from "./lib/route-geojson";
 import { computeMainShapeIds } from "./lib/variants";
-import { Navigation } from "./navigation";
 import { RailLayer } from "./rail-layer";
 import { RailStations } from "./rail-stations";
 import { Stops } from "./stops";
@@ -334,22 +331,16 @@ function Maps() {
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>
-            {/* Only the filter's status dots depend on which shapes are live; isolate that per-poll
-                churn here so it doesn't re-render the map layers. */}
+            {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
+                sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
+                filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
             <LiveShapesContext.Provider value={liveShapeIds}>
-              <Filters />
+              <VehicleContext.Provider value={vehicleMap}>
+                <ResponsivePanels selected={selected} />
+              </VehicleContext.Provider>
             </LiveShapesContext.Provider>
             <RailLayer />
             <TramLayer />
-            <Navigation />
-            {/* These panels' live bits (departures rows, last-updated chip, focus-to-vehicle button)
-                read vehicles per poll from here; the panels themselves stay memoised. */}
-            <VehicleContext.Provider value={vehicleMap}>
-              <Information selected={selected} />
-              {selected.station && (
-                <StationInformation station={selected.station} />
-              )}
-            </VehicleContext.Provider>
             <Stops />
             <RailStations />
             <MarkersMapContext.Provider value={markersMapRef}>

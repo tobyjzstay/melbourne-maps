@@ -89,13 +89,6 @@ export const VEHICLES = {
   animationMs: 1000,
 } as const;
 
-export const FIT_PADDING = {
-  top: 80,
-  bottom: 80,
-  left: 12 + 320 + 16,
-  right: 12 + 320 + 16,
-} as const;
-
 // Blend a hex colour toward white by a print-style tint fraction (1 = full colour, 0 = white). PTV
 // map typography (Master Style Guide p.174) sets State text at a 75% tint and street names at a 40%
 // tint of Network Grey — the tinted greys computed below.

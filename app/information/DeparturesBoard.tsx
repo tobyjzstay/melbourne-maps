@@ -7,11 +7,13 @@ import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { SectionDivider } from "../components/SectionDivider";
+import { SegmentTabs } from "../components/SegmentTabs";
 import { Status, StatusDot } from "../components/StatusDot";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { VehicleContext } from "../maps";
 import { RouteIcon } from "../route-icon";
+import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { SourceBadge } from "./SourceBadge";
@@ -148,6 +150,9 @@ type ViewProps = {
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
+  // Optional "Connections" content — when present (merged layouts) it becomes the last tab; on desktop
+  // it is rendered separately by the info panel and left undefined here.
+  connections?: React.ReactNode;
 };
 
 function DeparturesView({
@@ -157,6 +162,7 @@ function DeparturesView({
   routeMap,
   shapeMetaMap,
   mainShapeIds,
+  connections,
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
@@ -194,6 +200,31 @@ function DeparturesView({
     return () => clearInterval(id);
   }, []);
 
+  // On the merged layouts (tablet + mobile sheet) swap the draggable Departures/Arrivals split for tabs,
+  // plus a "Connections" tab last when the info panel supplies one.
+  const compact = useLayoutMode() !== "desktop";
+  const [tab, setTab] = React.useState<
+    "departures" | "arrivals" | "connections"
+  >("departures");
+  const sections: {
+    key: "departures" | "arrivals" | "connections";
+    label: string;
+    rows?: StopDeparture[];
+    node?: React.ReactNode;
+  }[] = [];
+  if (departures.length > 0)
+    sections.push({ key: "departures", label: "Departures", rows: departures });
+  if (arrivals.length > 0)
+    sections.push({ key: "arrivals", label: "Arrivals", rows: arrivals });
+  if (connections)
+    sections.push({
+      key: "connections",
+      label: "Connections",
+      node: connections,
+    });
+  const active = sections.find((s) => s.key === tab) ?? sections[0];
+  const compactTabs = compact && sections.length > 1;
+
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
       key={`${d.tripId}-${i}`}
@@ -214,9 +245,43 @@ function DeparturesView({
         <div className="flex h-20 items-center justify-center">
           <Loader2 className="animate-spin" />
         </div>
-      ) : departures.length === 0 && arrivals.length === 0 ? (
+      ) : sections.length === 0 ? (
         <div className="flex h-20 items-center justify-center text-xs text-zinc-500">
           No upcoming services
+        </div>
+      ) : compact && active ? (
+        // gap-1 wrapper so the tab bar (or single heading) + list is the same height in every case —
+        // matches the Information panel's sections, no layout shift when switching tabs ↔ single.
+        <div className="flex min-h-0 flex-1 flex-col gap-1">
+          {compactTabs ? (
+            <SegmentTabs
+              tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
+              value={active.key}
+              onChange={setTab}
+              right={active.rows ? <SourceBadge rows={active.rows} /> : null}
+            />
+          ) : (
+            <Heading>
+              {active.rows ? (
+                <div className="flex w-full items-center justify-between gap-1">
+                  {active.label}
+                  <SourceBadge rows={active.rows} />
+                </div>
+              ) : (
+                active.label
+              )}
+            </Heading>
+          )}
+          {active.rows ? (
+            <ol
+              data-snap-list
+              className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+            >
+              {active.rows.map(row)}
+            </ol>
+          ) : (
+            active.node
+          )}
         </div>
       ) : (
         <>
@@ -236,7 +301,10 @@ function DeparturesView({
                 </div>
               </Heading>
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
-              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+              <ol
+                data-snap-list
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+              >
                 {departures.map(row)}
               </ol>
             </Section>
@@ -261,7 +329,10 @@ function DeparturesView({
                   <SourceBadge rows={arrivals} />
                 </div>
               </Heading>
-              <ol className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+              <ol
+                data-snap-list
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+              >
                 {arrivals.map(row)}
               </ol>
             </Section>

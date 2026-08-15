@@ -3,7 +3,8 @@ import React from "react";
 // Minimum list height (px) each pane keeps when the divider shrinks it: h-36 of rows (the heading sits
 // on top for free and isn't counted). A pane's list may go below this only when it has fewer rows than
 // that — so shrinking never leaves a list scrolling below h-36, nor adds a scrollbar to one that fits.
-const PANE_FLOOR = 120;
+// Also the mobile sheet's "mid" list allowance (5 rows) — see ResponsivePanels.
+export const PANE_FLOOR = 120;
 
 // Natural (box-independent) sizes of a section: `chrome` (the heading + gaps, i.e. the section minus
 // its list box) and `rows` (the summed list-row heights). Null while the list isn't mounted (e.g. a

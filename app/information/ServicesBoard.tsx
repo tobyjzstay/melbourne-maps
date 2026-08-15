@@ -81,7 +81,11 @@ export function ServicesBoard({
   });
 
   return (
-    <ol ref={listRef} className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1">
+    <ol
+      ref={listRef}
+      data-snap-list
+      className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+    >
       {rows.map((d, i) => (
         <DepartureRow
           key={`${d.tripId}-${i}`}

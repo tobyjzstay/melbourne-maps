@@ -11,6 +11,7 @@ import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { getFitOffset } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
@@ -500,10 +501,12 @@ export function Stops() {
       if (!s) return;
       setSelected({ stop: s });
       if (s.stop_lat != null && s.stop_lon != null) {
-        // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in).
+        // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in). The offset drops
+        // the stop into the clear area the panels leave, matching where fitBounds would centre it.
         map.flyTo({
           center: [s.stop_lon, s.stop_lat],
           zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+          offset: getFitOffset(),
         });
       }
     };

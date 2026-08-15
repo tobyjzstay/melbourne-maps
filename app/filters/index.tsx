@@ -3,7 +3,7 @@ import React from "react";
 import { Heading } from "../components/Heading";
 import { Panel } from "../components/Panel";
 import { Section } from "../components/Section";
-import { FIT_PADDING } from "../constants";
+import { getFitPadding } from "../useLayoutMode";
 import { MODES } from "../lib/modes";
 import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
 import { MapSettingsContext } from "../useMapSettings";
@@ -17,7 +17,9 @@ import { RouteRow } from "./RouteRow";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
-export function Filters() {
+// `bare` strips the floating card + positioning so the responsive shell can place the content in a side
+// panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.
+export function Filters({ bare = false }: { bare?: boolean }) {
   const {
     map,
     routeMap,
@@ -186,7 +188,7 @@ export function Filters() {
     const shapes = shapesMap.get(shape_id);
     if (shapes) {
       const bounds = shapeBounds(shapes);
-      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+      if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
     }
     // If the shape isn't loaded, the on-demand effect in maps.tsx fetches it and
     // calls fitBounds once it arrives.
@@ -242,12 +244,15 @@ export function Filters() {
     );
   };
 
-  return (
-    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
+  const body = (
+    <>
       <FilterHeader onCollapseAll={collapseAll} />
+      {/* Sheet peek boundary: the header is the "summary" shown at the smallest snap. */}
+      {bare && <div data-snap="peek" aria-hidden />}
       {/* px-2: breathing-room inset for the scroll region; mode headers bleed back
-          out (-mx-2) to full-bleed dividers, row fills overflow to this edge. */}
-      <div className="flex-1 overflow-y-auto px-2">
+          out (-mx-2) to full-bleed dividers, row fills overflow to this edge.
+          data-snap-list: the sheet reads this region's scrollHeight for its "full" snap. */}
+      <div data-snap-list className="flex-1 overflow-y-auto px-2 pb-2">
         {MODES.map((mode) => {
           const modeGroups = groupsByFeed.get(mode.feed) ?? [];
           // Parent reflects only the routes that actually have a checkbox: variant-less
@@ -300,6 +305,14 @@ export function Filters() {
           );
         })}
       </div>
+    </>
+  );
+
+  return bare ? (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
+  ) : (
+    <Panel className="left-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
+      {body}
     </Panel>
   );
 }

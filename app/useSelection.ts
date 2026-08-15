@@ -1,7 +1,8 @@
 import { Direction, Route, RouteType, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, FIT_PADDING, MAP } from "./constants";
+import { COLORS, MAP } from "./constants";
+import { getFitOffset, getFitPadding } from "./useLayoutMode";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { lineCoords } from "./lib/route-geojson";
@@ -226,6 +227,7 @@ export function useSelection({
         map.flyTo({
           center: [pos.longitude, pos.latitude],
           zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
+          offset: getFitOffset(),
         });
       }
     }
@@ -269,7 +271,7 @@ export function useSelection({
       if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(live);
-        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+        if (bounds && map) map.fitBounds(bounds, { padding: getFitPadding() });
       }
       return;
     }
@@ -294,7 +296,7 @@ export function useSelection({
       if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(shapes);
-        if (bounds && map) map.fitBounds(bounds, { padding: FIT_PADDING });
+        if (bounds && map) map.fitBounds(bounds, { padding: getFitPadding() });
       }
     });
     return () => {
@@ -330,7 +332,7 @@ export function useSelection({
       setSelected({ trip });
       const shapes = shapesMapRef.current?.get(shapeId);
       const bounds = shapes ? shapeBounds(shapes) : null;
-      if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+      if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
     };
     map.on("click", LAYERS.routes.line, handler);
     return () => {

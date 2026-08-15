@@ -1,13 +1,13 @@
 import { Feed } from "@/types/feed";
-import { Focus } from "lucide-react";
+import { Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
-import { FIT_PADDING } from "../constants";
-import { MapContext, Selected } from "../maps";
+import { getFitPadding } from "../useLayoutMode";
+import { MapContext, Selected, SelectedContext } from "../maps";
 import { StopIcon } from "../stop-icon";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 
@@ -15,11 +15,15 @@ import { StationDeparturesBoard } from "./DeparturesBoard";
 // of the station. Mounted (alongside Information) when `selected.station` is set — see app/maps.tsx.
 export function StationInformation({
   station,
+  bare = false,
 }: {
   station: NonNullable<Selected["station"]>;
+  // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
+  bare?: boolean;
 }) {
   const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
+  const { setSelected } = React.useContext(SelectedContext);
 
   const focus = React.useCallback(() => {
     if (!map) return;
@@ -29,11 +33,11 @@ export function StationInformation({
         bounds.extend([s.stop_lon, s.stop_lat]);
     }
     if (!bounds.isEmpty())
-      map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: 17 });
+      map.fitBounds(bounds, { padding: getFitPadding(), maxZoom: 17 });
   }, [map, station.stops]);
 
-  return (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+  const body = (
+    <>
       <div className="flex shrink-0 flex-col gap-2 p-2 pb-0">
         <div className="flex items-center gap-2">
           {/* A rail station takes the metro (train) colour for its stop icon. */}
@@ -52,8 +56,13 @@ export function StationInformation({
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
           </IconButton>
+          <IconButton label="Close" onClick={() => setSelected({})}>
+            <Icon icon={X} />
+          </IconButton>
         </div>
       </div>
+      {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
+      {bare && <div data-snap="peek" aria-hidden />}
       <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
         <StationDeparturesBoard
           stopIds={station.stopIds}
@@ -62,6 +71,16 @@ export function StationInformation({
           mainShapeIds={mainShapeIds}
         />
       </div>
+    </>
+  );
+
+  return bare ? (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2">
+      {body}
+    </div>
+  ) : (
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+      {body}
     </Panel>
   );
 }

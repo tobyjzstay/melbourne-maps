@@ -3,7 +3,8 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
-import { COLORS, FIT_PADDING, STROKE } from "./constants";
+import { COLORS, STROKE } from "./constants";
+import { getFitPadding } from "./useLayoutMode";
 import { Point } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { MapContext } from "./maps";
@@ -102,7 +103,7 @@ export function Navigation() {
             [Math.min(...lngs), Math.min(...lats)],
             [Math.max(...lngs), Math.max(...lats)],
           ],
-          { padding: FIT_PADDING },
+          { padding: getFitPadding() },
         );
       } catch {
         setError("Routing request failed.");

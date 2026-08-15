@@ -16,6 +16,7 @@ import {
   ThermometerSnowflake,
   TrainFront,
   Umbrella,
+  X,
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
@@ -25,17 +26,19 @@ import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { SectionDivider } from "../components/SectionDivider";
-import { COLORS, FIT_PADDING, MAP } from "../constants";
+import { SegmentTabs } from "../components/SegmentTabs";
+import { COLORS, MAP } from "../constants";
+import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
-import { MapContext, Selected, VehicleContext } from "../maps";
-import { MapSettingsContext } from "../useMapSettings";
+import { MapContext, Selected, SelectedContext, VehicleContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
-import { Connections } from "./Connections";
+import { MapSettingsContext } from "../useMapSettings";
+import { Connections, connectionRoutes } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import {
   directionLabels,
@@ -100,6 +103,7 @@ function VehicleFocusButton({
     map.flyTo({
       center: [position.longitude ?? 0, position.latitude ?? 0],
       zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
+      offset: getFitOffset(),
     });
   };
   return (
@@ -115,8 +119,11 @@ function VehicleFocusButton({
 // focus-to-vehicle button. See VehicleContext in app/maps.tsx.
 export const Information = React.memo(function Information({
   selected,
+  bare = false,
 }: {
   selected: Selected;
+  // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
+  bare?: boolean;
 }) {
   const {
     map,
@@ -128,6 +135,7 @@ export const Information = React.memo(function Information({
     mainShapeIds,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
+  const { setSelected } = React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_code, stop_id: _stopId, stop_url } = stop ?? {};
@@ -385,6 +393,7 @@ export const Information = React.memo(function Information({
     map.flyTo({
       center: [latLng.lng, latLng.lat],
       zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+      offset: getFitOffset(),
     });
   }, [map, latLng]);
 
@@ -393,7 +402,7 @@ export const Information = React.memo(function Information({
   const focusShape = React.useCallback(() => {
     if (!map || !shapeGeom) return;
     const bounds = shapeBounds(shapeGeom);
-    if (bounds) map.fitBounds(bounds, { padding: FIT_PADDING });
+    if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
   }, [map, shapeGeom]);
 
   const onFocusStop = React.useCallback(
@@ -402,6 +411,7 @@ export const Information = React.memo(function Information({
       map.flyTo({
         center: [lng, lat],
         zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+        offset: getFitOffset(),
       });
     },
     [map],
@@ -448,17 +458,26 @@ export const Information = React.memo(function Information({
     shapeId,
   );
 
+  // On mobile, swap the draggable Stops/Services split for tabs.
+  const [stopsTab, setStopsTab] = React.useState<"stops" | "services">("stops");
+
   // A station selection is rendered by StationInformation instead (merged departures board).
   if (selected.station) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 
-  return (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+  const hasStops = !!tripId && timelineStops.length > 0;
+  const hasServices = isRouteSelection && serviceRows.length > 0;
+  // Merged layouts (tablet + mobile sheet, i.e. `bare`) with both a Stops timeline and a Services list
+  // swap the draggable split for tabs; a single section just fills as usual.
+  const compactTabs = bare && hasStops && hasServices;
+
+  const body = (
+    <>
       <div
-        className="flex shrink-0 flex-col gap-2 p-2 pb-0"
-        style={{
-          paddingBottom: tripId ? 0 : undefined,
-        }}
+        className="flex shrink-0 flex-col gap-2 p-2"
+        // style={{
+        //   paddingBottom: tripId ? 0 : undefined,
+        // }}
       >
         <div className="group flex items-center gap-2">
           {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
@@ -473,7 +492,9 @@ export const Information = React.memo(function Information({
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
             </Marquee>
-            <Marquee className="block w-full text-xs text-ptv-mid-grey">
+            {/* min-h-4 reserves the subtitle line: a stop's "towards …" direction resolves async, and
+                without this the header grows a row when it appears and resizes the sheet. */}
+            <Marquee className="block min-h-4 w-full text-xs text-ptv-mid-grey">
               {subtitle}
             </Marquee>
           </div>
@@ -487,8 +508,15 @@ export const Information = React.memo(function Information({
               <Icon icon={Focus} />
             </IconButton>
           ) : null}
+          {/* Permanent close: deselects, dismissing the panel in every layout mode. */}
+          <IconButton label="Close" onClick={() => setSelected({})}>
+            <Icon icon={X} />
+          </IconButton>
         </div>
-        <div className="flex items-center gap-2 text-xs flex-wrap">
+        {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
+            accessibility) load async, and without this the row grows from 0 → 16px and resizes the sheet
+            (the mid height is header + a fixed allowance). */}
+        <div className="flex min-h-4 items-center gap-2 text-xs flex-wrap">
           {direction && (
             <InfoChip icon={Milestone} title="Direction">
               {direction}
@@ -624,58 +652,137 @@ export const Information = React.memo(function Information({
           </div>
         )}
       </div>
-      <div
-        ref={bodyRef}
-        className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0"
-      >
-        {tripId && timelineStops.length > 0 && (
-          <div
-            ref={stopsSectionRef}
-            className="flex min-h-0 flex-1 flex-col gap-1"
-            style={stopsStyle}
-          >
-            <Heading>
-              <div className="flex w-full items-center justify-between gap-1">
-                <span>Stops</span>
-                {hasTimes && <SourceBadge rows={timelineStops} />}
-              </div>
-            </Heading>
-            <StopTimeline
-              stops={timelineStops}
-              hasTimes={hasTimes}
-              loading={timelineLoading}
-              focusKey={tripId}
-              color={routeColor}
-              textColor={routeTextColor}
-              onFocus={onFocusStop}
+      {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
+      {bare && <div data-snap="peek" aria-hidden />}
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+        {compactTabs ? (
+          // Same gap-1 wrapper as the single-section case, so the tab bar + list occupy exactly the same
+          // height as a heading + list — switching between them doesn't shift the layout.
+          <div className="flex min-h-0 flex-1 flex-col gap-1">
+            <SegmentTabs
+              tabs={[
+                { key: "stops", label: "Stops" },
+                { key: "services", label: "Services" },
+              ]}
+              value={stopsTab}
+              onChange={setStopsTab}
+              right={
+                stopsTab === "stops" && hasTimes ? (
+                  <SourceBadge rows={timelineStops} />
+                ) : null
+              }
             />
-          </div>
-        )}
-        {isRouteSelection && serviceRows.length > 0 && (
-          <>
-            {tripId && timelineStops.length > 0 && (
-              <SectionDivider
-                onPointerDown={servicesDividerProps.onPointerDown}
+            {stopsTab === "stops" ? (
+              <StopTimeline
+                stops={timelineStops}
+                hasTimes={hasTimes}
+                loading={timelineLoading}
+                focusKey={tripId ?? ""}
+                color={routeColor}
+                textColor={routeTextColor}
+                onFocus={onFocusStop}
               />
-            )}
-            <div
-              ref={servicesSectionRef}
-              className="flex min-h-0 shrink-0 flex-col gap-1"
-              style={servicesStyle}
-            >
-              <Heading>Services</Heading>
+            ) : (
               <ServicesBoard
                 rows={serviceRows}
                 routeMap={routeMap}
                 shapeMetaMap={shapeMetaMap}
                 mainShapeIds={mainShapeIds}
                 focusKey={shapeId ?? ""}
-                recenterOnResize={!servicesManual}
+                recenterOnResize
               />
-            </div>
+            )}
+          </div>
+        ) : bare ? (
+          // Merged layout, single section: just fill and scroll (no draggable split / resizable style).
+          <>
+            {hasStops && (
+              <div className="flex min-h-0 flex-1 flex-col gap-1">
+                <Heading>
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span>Stops</span>
+                    {hasTimes && <SourceBadge rows={timelineStops} />}
+                  </div>
+                </Heading>
+                <StopTimeline
+                  stops={timelineStops}
+                  hasTimes={hasTimes}
+                  loading={timelineLoading}
+                  focusKey={tripId ?? ""}
+                  color={routeColor}
+                  textColor={routeTextColor}
+                  onFocus={onFocusStop}
+                />
+              </div>
+            )}
+            {hasServices && (
+              <div className="flex min-h-0 flex-1 flex-col gap-1">
+                <Heading>Services</Heading>
+                <ServicesBoard
+                  rows={serviceRows}
+                  routeMap={routeMap}
+                  shapeMetaMap={shapeMetaMap}
+                  mainShapeIds={mainShapeIds}
+                  focusKey={shapeId ?? ""}
+                  recenterOnResize
+                />
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {hasStops && (
+              <div
+                ref={stopsSectionRef}
+                className="flex min-h-0 flex-1 flex-col gap-1"
+                style={stopsStyle}
+              >
+                <Heading>
+                  <div className="flex w-full items-center justify-between gap-1">
+                    <span>Stops</span>
+                    {hasTimes && <SourceBadge rows={timelineStops} />}
+                  </div>
+                </Heading>
+                <StopTimeline
+                  stops={timelineStops}
+                  hasTimes={hasTimes}
+                  loading={timelineLoading}
+                  focusKey={tripId ?? ""}
+                  color={routeColor}
+                  textColor={routeTextColor}
+                  onFocus={onFocusStop}
+                />
+              </div>
+            )}
+            {hasServices && (
+              <>
+                {hasStops && (
+                  <SectionDivider
+                    onPointerDown={servicesDividerProps.onPointerDown}
+                  />
+                )}
+                <div
+                  ref={servicesSectionRef}
+                  className="flex min-h-0 shrink-0 flex-col gap-1"
+                  style={servicesStyle}
+                >
+                  <Heading>Services</Heading>
+                  <ServicesBoard
+                    rows={serviceRows}
+                    routeMap={routeMap}
+                    shapeMetaMap={shapeMetaMap}
+                    mainShapeIds={mainShapeIds}
+                    focusKey={shapeId ?? ""}
+                    recenterOnResize={!servicesManual}
+                  />
+                </div>
+              </>
+            )}
           </>
         )}
-        {isStopOnly && stopId && (
+        {/* Desktop keeps Connections as its own section; the merged layouts fold it into the departures
+            board as the last tab (see the `connections` prop below). */}
+        {isStopOnly && stopId && !bare && (
           <Connections info={stopInfo} routeMap={routeMap} />
         )}
         {isStopOnly && stopId && (
@@ -684,9 +791,24 @@ export const Information = React.memo(function Information({
             routeMap={routeMap}
             shapeMetaMap={shapeMetaMap}
             mainShapeIds={mainShapeIds}
+            connections={
+              bare && connectionRoutes(stopInfo, routeMap).length > 0 ? (
+                <Connections info={stopInfo} routeMap={routeMap} bare />
+              ) : undefined
+            }
           />
         )}
       </div>
+    </>
+  );
+
+  return bare ? (
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 pb-0">
+      {body}
+    </div>
+  ) : (
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+      {body}
     </Panel>
   );
 });

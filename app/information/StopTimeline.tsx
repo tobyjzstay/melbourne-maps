@@ -303,7 +303,17 @@ export const StopTimeline = React.memo(function StopTimeline({
       return;
     lastScrolledKey.current = focusKey;
     lastScrolledList.current = list;
-    el.scrollIntoView({ block: "center" });
+    // Scroll the current stop to a ROW-ALIGNED position, roughly centred. scrollIntoView({block:
+    // "center"}) leaves a half-row offset whenever the viewport is an even number of rows — showing a
+    // sliver of the row above and clipping the bottom one. Snapping to a whole row keeps every visible
+    // row intact. offsetTop is relative to the (position:relative) <ol>, so it's a clean multiple of the
+    // row height.
+    const rowH = el.offsetHeight || 1;
+    const rowsAbove = Math.max(
+      0,
+      Math.round((list.clientHeight / rowH - 1) / 2),
+    );
+    list.scrollTop = Math.max(0, el.offsetTop - rowsAbove * rowH);
   });
 
   return (
@@ -316,6 +326,7 @@ export const StopTimeline = React.memo(function StopTimeline({
       ) : (
         <ol
           ref={listRef}
+          data-snap-list
           className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
         >
           {stops.map((s, i) => (
