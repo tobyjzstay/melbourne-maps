@@ -405,12 +405,11 @@ function Marker({
   const stale =
     Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) >
     VEHICLES.staleSeconds;
-  const effectiveColor = stale ? COLORS.stale : (networkColor ?? color);
-  const effectiveTextColor = stale
-    ? COLORS.staleText
-    : networkColor
-      ? COLORS.white
-      : textColor;
+  // A stale vehicle keeps its real route/network colour untouched — the only staleness cue is the
+  // last-updated badge turning grey (see renderLastUpdated). Recolouring the marker itself threw away
+  // route identity and made every stale marker impersonate the one route that is genuinely grey (58).
+  const effectiveColor = networkColor ?? color;
+  const effectiveTextColor = networkColor ? COLORS.white : textColor;
 
   // Vehicle-type pictogram: the mode roundel (by route_type/feed) shown at the
   // marker's bottom-left corner — the same pictograms the filter mode headers use.
@@ -483,6 +482,7 @@ function Marker({
     renderLastUpdated(
       markerContent,
       showVehicleUpdated ? Number(timestamp ?? 0) : 0,
+      stale,
     );
 
     if (!markerRef.current) {
@@ -527,6 +527,7 @@ function Marker({
     showVehicleId,
     showVehicleLabel,
     showVehicleUpdated,
+    stale,
     suffix,
     timestamp,
     vehicleId,
@@ -653,10 +654,18 @@ function formatAge(seconds: number): string {
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
 }
 
-// A small pill showing how long since the vehicle's last report, straddling the
-// marker's bottom-LEFT corner (mirrors the vehicle-type pictogram at bottom-right).
-// `data-ts` lets the shared 1s interval tick the text without a React re-render.
-function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
+const LIVE_PILL_BG = "rgba(0, 0, 0, 0.80)"; // black at 0.8
+const STALE_PILL_BG = "rgba(112, 115, 114, 0.80)"; // PTV mid-grey (#707372) at 0.8
+
+// A small pill showing how long since the vehicle's last report, straddling the marker's bottom-LEFT
+// corner (mirrors the vehicle-type pictogram at bottom-right). `data-ts` lets the shared 1s interval
+// tick the text without a React re-render. Its background is the only staleness cue: black while live,
+// PTV grey once the report is stale (the marker itself keeps its route colour).
+function renderLastUpdated(
+  markerContent: HTMLElement,
+  timestamp: number,
+  stale: boolean,
+) {
   let el = markerContent.querySelector(
     ".vehicle-updated",
   ) as HTMLDivElement | null;
@@ -673,7 +682,6 @@ function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
     el.style.transform = "translate(-50%, -50%)";
     el.style.padding = "0 3px";
     el.style.borderRadius = "6px";
-    el.style.background = "rgba(0, 0, 0, 0.80)";
     el.style.color = "#fff";
     el.style.fontFamily = "var(--font-network-sans)";
     el.style.fontSize = "8px";
@@ -682,6 +690,7 @@ function renderLastUpdated(markerContent: HTMLElement, timestamp: number) {
     el.style.pointerEvents = "none";
     markerContent.appendChild(el);
   }
+  el.style.background = stale ? STALE_PILL_BG : LIVE_PILL_BG;
   el.dataset.ts = String(timestamp);
   const text = formatAge(Math.floor(Date.now() / 1000) - timestamp);
   if (el.textContent !== text) el.textContent = text;

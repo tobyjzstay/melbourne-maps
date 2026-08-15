@@ -5,7 +5,7 @@ import { Filters } from "./filters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
 import { PANE_FLOOR } from "./information/useResizableSecondary";
-import { Selected } from "./maps";
+import { Selected, SelectedContext } from "./maps";
 import { Navigation } from "./navigation";
 import { useLayoutMode } from "./useLayoutMode";
 
@@ -19,15 +19,18 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
   const mode = useLayoutMode();
   const someSelected = Object.values(selected).some(Boolean);
 
-  // Mobile sheet position. Opening a selection raises a collapsed (peek) sheet to half so its details
-  // show — but it never shrinks or collapses a height the user chose: navigating between selections, or
-  // picking a different feature on the map, keeps their current expansion (half stays half, full stays
-  // full). Done at render time (not an effect) so it reacts to selection changes without extra passes.
+  // Mobile sheet position. Raise the sheet to mid whenever the map focuses something: a new selection,
+  // or a focus/pan/fly action (Focus button, tapping a stop/service row), bumps focusNonce (see
+  // SelectedContext). Always to mid — full collapses to mid too, so the focused feature on the map is
+  // visible — and the BottomSheet animates from the current snap. A background trip-sync (a followed
+  // vehicle rolling onto a new trip) does NOT bump focusNonce, so it won't yank the sheet. Done at render
+  // time (not an effect) so it reacts without an extra pass.
+  const { focusNonce } = React.useContext(SelectedContext);
   const [snap, setSnap] = React.useState<Snap>("peek");
-  const [prevSelected, setPrevSelected] = React.useState(someSelected);
-  if (someSelected !== prevSelected) {
-    setPrevSelected(someSelected);
-    if (someSelected && snap === "peek") setSnap("half");
+  const [prevNonce, setPrevNonce] = React.useState(focusNonce);
+  if (focusNonce !== prevNonce) {
+    setPrevNonce(focusNonce);
+    if (someSelected) setSnap("half");
   }
 
   if (mode === "desktop") {

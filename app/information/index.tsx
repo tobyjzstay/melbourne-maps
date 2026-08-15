@@ -409,18 +409,21 @@ export const Information = React.memo(function Information({
   }, [map, shapeGeom, setAutoFocus, refocus]);
 
   // Tapping a specific stop row navigates to that stop — a deliberate move away from the followed
-  // vehicle, so it exits follow mode (the map would otherwise snap back on the next poll).
+  // vehicle, so it exits follow mode (the map would otherwise snap back on the next poll). refocus()
+  // raises the mobile sheet to mid so the stop is visible (focusNonce is watched by ResponsivePanels);
+  // it doesn't re-scroll the list here because autoFocus is now off.
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
       setAutoFocus(false);
+      refocus();
       map.flyTo({
         center: [lng, lat],
         zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
         offset: getFitOffset(),
       });
     },
-    [map, setAutoFocus],
+    [map, setAutoFocus, refocus],
   );
 
   // Merged stop timeline (GTFS base + PTV / GTFS-R / TramTracker estimates). A service date anchors
@@ -660,7 +663,7 @@ export const Information = React.memo(function Information({
       </div>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
       {bare && <div data-snap="peek" aria-hidden />}
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
         {compactTabs ? (
           // Same gap-1 wrapper as the single-section case, so the tab bar + list occupy exactly the same
           // height as a heading + list — switching between them doesn't shift the layout.

@@ -146,6 +146,5 @@ export const COLORS = {
   navRoute: "#22d3ee",
   pinStart: "#22c55e",
   pinEnd: "#ef4444",
-  stale: "#d7d2cb", // --color-ptv-light-warm-grey
-  staleText: "#000000", // --color-black
+  stale: "#d7d2cb", // --color-ptv-light-warm-grey (passed stops; see PASSED_STOP_COLOR)
 } as const;

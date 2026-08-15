@@ -310,6 +310,10 @@ export const StopTimeline = React.memo(function StopTimeline({
     if (!list || currentIndex < 0) return;
     const size = `${list.clientHeight}:${list.scrollHeight}`;
     const prev = last.current;
+    // A fresh mount (switching to this tab, or a new selection) has no scroll position to preserve, so
+    // centre once regardless of follow state. `autoFocus` is shared and stays off after the user scrolled
+    // this list earlier; without this, switching away and back would land at the top instead of centring.
+    const firstRun = prev.idx === -1;
     const changed =
       prev.idx !== currentIndex ||
       prev.nonce !== focusNonce ||
@@ -321,8 +325,24 @@ export const StopTimeline = React.memo(function StopTimeline({
       key: focusKey,
       size,
     };
-    if (autoFocus && changed) scrollToCurrent();
+    if ((autoFocus || firstRun) && changed) scrollToCurrent();
   });
+
+  // The mobile bottom sheet resizes via a CSS height animation (no React commit), so the effect above
+  // can't re-run to re-centre. Observe the list itself and re-centre on any resize while follow is on —
+  // e.g. dragging the sheet full→mid keeps the current stop centred. Gated on autoFocus so a user who
+  // scrolled away isn't pulled back; setting scrollTop doesn't change the observed size, so no RO loop.
+  React.useEffect(() => {
+    const list = listRef.current;
+    // The `loading` dep re-subscribes once the <ol> mounts (it's behind a loading spinner, so listRef is
+    // null on the first runs); scrollToCurrent/autoFocus keep the observer's closure current.
+    if (!list || loading) return;
+    const ro = new ResizeObserver(() => {
+      if (autoFocus) scrollToCurrent();
+    });
+    ro.observe(list);
+    return () => ro.disconnect();
+  }, [autoFocus, scrollToCurrent, loading]);
 
   return (
     // Fill the section so the <ol> is the scroll region — the Stops heading above stays fixed.
@@ -338,7 +358,7 @@ export const StopTimeline = React.memo(function StopTimeline({
           // A user scroll of the list exits follow mode so we stop yanking it back to the current stop.
           onWheel={() => setAutoFocus(false)}
           onTouchMove={() => setAutoFocus(false)}
-          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
         >
           {stops.map((s, i) => (
             <StopRow

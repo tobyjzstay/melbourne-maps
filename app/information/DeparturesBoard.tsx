@@ -275,7 +275,7 @@ function DeparturesView({
           {active.rows ? (
             <ol
               data-snap-list
-              className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+              className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
             >
               {active.rows.map(row)}
             </ol>
@@ -303,7 +303,7 @@ function DeparturesView({
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
               <ol
                 data-snap-list
-                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
               >
                 {departures.map(row)}
               </ol>
@@ -331,7 +331,7 @@ function DeparturesView({
               </Heading>
               <ol
                 data-snap-list
-                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
               >
                 {arrivals.map(row)}
               </ol>
