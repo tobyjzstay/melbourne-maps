@@ -8,8 +8,22 @@ export type LayoutMode = "mobile" | "tablet" | "desktop";
 const MOBILE = "(max-width: 767px)";
 const TABLET = "(min-width: 768px) and (max-width: 1023px)";
 
-// Horizontal room a side panel needs cleared: left-3 margin (12) + w-80 panel (320) + a gap (16).
-const SIDE_PANEL = 12 + 320 + 16;
+// A uniform breathing gap kept between the focused feature and every viewport edge. Each edge's fit
+// padding is this gap PLUS whatever panel occupies that edge (nothing on an open edge, the side panel or
+// bottom sheet otherwise) — so there are no per-edge magic numbers, just gap + panel extent.
+const GAP = 32;
+
+// Extent a left side panel occupies (before the gap): left-3 margin (12) + w-80 panel (320).
+const SIDE_PANEL = 12 + 320;
+
+// The mobile bottom sheet publishes its live "half" (mid) snap height here — a selection auto-expands
+// the sheet to that snap, so it's exactly the vertical room the sheet covers. getFitPadding reads it for
+// the mobile bottom padding instead of guessing a viewport fraction (which over-pads on tall phones,
+// since the mid snap is only ~5 rows tall). null until the sheet mounts + measures.
+let sheetHalfHeight: number | null = null;
+export function setSheetHalfHeight(h: number | null) {
+  sheetHalfHeight = h;
+}
 
 // Padding for map fitBounds/fitScreen so the focused feature clears the panels for the CURRENT layout:
 //   desktop — floating cards on both sides (clear left + right)
@@ -18,19 +32,27 @@ const SIDE_PANEL = 12 + 320 + 16;
 // Read at call time (inside the fit callback), not via the hook, so it always reflects the live viewport
 // without threading the mode through every fit.
 export function getFitPadding() {
-  if (typeof window === "undefined")
-    return { top: 80, bottom: 80, left: SIDE_PANEL, right: SIDE_PANEL };
+  // Cards on both sides (clear left + right); top/bottom are open. Also the SSR fallback.
+  const desktop = {
+    top: GAP,
+    bottom: GAP,
+    left: SIDE_PANEL + GAP,
+    right: SIDE_PANEL + GAP,
+  };
+  if (typeof window === "undefined") return desktop;
   if (window.matchMedia(MOBILE).matches)
     return {
-      top: 60,
-      // Roughly the sheet's "half" height — a selection auto-expands it to there.
-      bottom: Math.round(window.innerHeight * 0.45),
-      left: 24,
-      right: 24,
+      // Sheet on the bottom; every other edge is open. The sheet's live "half" height is exactly what a
+      // selection expands it to; falls back to a rough fraction before the sheet has measured.
+      top: GAP,
+      bottom: (sheetHalfHeight ?? Math.round(window.innerHeight * 0.45)) + GAP,
+      left: GAP,
+      right: GAP,
     };
   if (window.matchMedia(TABLET).matches)
-    return { top: 80, bottom: 80, left: SIDE_PANEL, right: 80 };
-  return { top: 80, bottom: 80, left: SIDE_PANEL, right: SIDE_PANEL };
+    // One left side panel; top/bottom/right are open.
+    return { top: GAP, bottom: GAP, left: SIDE_PANEL + GAP, right: GAP };
+  return desktop;
 }
 
 // Pixel offset for flyTo/easeTo so a centred feature lands in the SAME clear region fitBounds targets

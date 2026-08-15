@@ -50,6 +50,14 @@ export function Navigation() {
     );
     navSourceRef.current = map.getSource(SOURCE) as maplibregl.GeoJSONSource;
     navBuiltRef.current = true;
+    // Remove the layer + source on unmount so a later remount (e.g. resizing across the desktop/mobile
+    // breakpoint, where Navigation is desktop-only) doesn't hit "source already exists" and crash.
+    return () => {
+      if (map.getLayer(LAYER)) map.removeLayer(LAYER);
+      if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      navSourceRef.current = null;
+      navBuiltRef.current = false;
+    };
   }, [map]);
 
   const clearPath = React.useCallback(() => {

@@ -13,7 +13,7 @@ export const MODES: Mode[] = [
     color: COLORS.mode.tram,
     feed: Feed.Tram,
     image: "tram",
-    label: "Trams",
+    label: "Tram",
   },
   {
     color: COLORS.mode.train,

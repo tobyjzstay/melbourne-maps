@@ -1,6 +1,6 @@
+import { Feed } from "@/types/feed";
 import React from "react";
 import { BottomSheet, Snap } from "./BottomSheet";
-import { Panel } from "./components/Panel";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
@@ -33,10 +33,26 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
     if (someSelected) setSnap("half");
   }
 
+  // The single open mode + the routes expanded within it. One source of truth for every layout — the
+  // desktop/tablet accordion (single-open) and the mobile drill-in page all read it. Owned here because
+  // ResponsivePanels re-renders but never remounts on resize, so the state persists when the layout
+  // changes: a mode open on desktop stays open when resized to the mobile page, and vice versa. It also
+  // persists behind a selection (like the desktop filters card). null → the main filters list everywhere.
+  const [openMode, setOpenMode] = React.useState<Feed | null>(null);
+  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+  const filterNav = {
+    openMode,
+    onOpenMode: setOpenMode,
+    expandedIds,
+    setExpandedIds,
+  };
+
   if (mode === "desktop") {
     return (
       <>
-        <Filters />
+        <Filters {...filterNav} />
         <Navigation />
         <Information selected={selected} />
         {selected.station && <StationInformation station={selected.station} />}
@@ -51,23 +67,32 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
     <Information selected={selected} bare />
   ) : null;
 
-  if (mode === "mobile") {
-    // Mid snap = the header + this fixed allowance of the section below it, PRE-computed (BottomSheet
-    // never measures the async list) so the sheet doesn't resize when content loads. Sized to whole rows:
-    //   details — section heading/tab bar (~28) + PANE_FLOOR (5 rows of 24px) + panel padding (~8)
-    //   filters — 4 zones (the mode list sits right under the header, so it gets the full allowance)
-    const halfExtra = details ? PANE_FLOOR + 36 : 4 * 48;
-    return (
-      <BottomSheet snap={snap} onSnapChange={setSnap} halfExtra={halfExtra}>
-        {details ?? <Filters bare />}
-      </BottomSheet>
-    );
-  }
-
-  // tablet: full-height left side panel.
+  // Tablet + mobile share ONE BottomSheet (side panel vs drag-up sheet by variant) so the merged content
+  // instance is reused — not remounted — when resizing across the two; only the variant and Filters'
+  // drillIn change. Mid snap (sheet only) = the header + this allowance, PRE-computed (BottomSheet never
+  // measures the async list) so it doesn't resize when content loads. Sized to whole rows:
+  //   details — section chrome (~28) + PANE_FLOOR (5 rows of 24px) + padding (~8)
+  //   filters — 4 zones (the mode list sits right under the header, so it gets the full allowance)
+  //   mode page — a filters view too, so it matches the MAIN filters' mid height: same 4 zones PLUS the
+  //     header delta, since its header (mode pictogram + name) is ~57px shorter than the main
+  //     FilterHeader (app title + the two toggle rows). Keeps the sheet from resizing when you drill in.
+  const FILTER_HEADER_DELTA = 57;
+  const halfExtra = details
+    ? PANE_FLOOR + 36
+    : openMode
+      ? 4 * 48 + FILTER_HEADER_DELTA
+      : 4 * 48;
   return (
-    <Panel className="bottom-3 left-3 top-3 flex w-80 flex-col overflow-hidden">
-      {details ?? <Filters bare />}
-    </Panel>
+    <BottomSheet
+      variant={mode === "mobile" ? "sheet" : "panel"}
+      snap={snap}
+      onSnapChange={setSnap}
+      halfExtra={halfExtra}
+      // Drives the sheet's height animation: switching between filters and the details view glides between
+      // their mid heights. The mode page is still the filters view (same height), so it doesn't animate.
+      contentKey={details ? "details" : "filters"}
+    >
+      {details ?? <Filters bare drillIn={mode === "mobile"} {...filterNav} />}
+    </BottomSheet>
   );
 }

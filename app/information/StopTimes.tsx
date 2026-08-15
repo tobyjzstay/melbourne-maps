@@ -46,7 +46,7 @@ export function StopTimes({
       {/* Fixed-width, right-aligned box with ~1px headroom over the widest (semibold ≈ 36px) time, so
           the box never grows to fit and the status dot to its left lines up vertically across every row
           whatever the estimate's weight. */}
-      <span className={cn("min-w-[2.3125rem] text-right", timeClass)}>
+      <span className={cn("min-w-[38px] text-right", timeClass)}>
         {hhmm(estimated ?? scheduled!)}
       </span>
     </span>

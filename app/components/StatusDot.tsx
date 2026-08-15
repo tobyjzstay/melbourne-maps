@@ -50,7 +50,7 @@ export function StatusDot({
       )}
       <span
         className={cn(
-          "relative size-1.5 rounded-full",
+          "relative size-1.5 rounded-full pl-0.5",
           live && "animate-pulse",
           ring ? "border-[1.5px] border-live" : className,
         )}

@@ -250,9 +250,7 @@ function DeparturesView({
           No upcoming services
         </div>
       ) : compact && active ? (
-        // gap-1 wrapper so the tab bar (or single heading) + list is the same height in every case —
-        // matches the Information panel's sections, no layout shift when switching tabs ↔ single.
-        <div className="flex min-h-0 flex-1 flex-col gap-1">
+        <>
           {compactTabs ? (
             <SegmentTabs
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
@@ -275,14 +273,17 @@ function DeparturesView({
           {active.rows ? (
             <ol
               data-snap-list
-              className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
+              className="-mx-2 min-h-0 flex-1 overflow-y-auto px-1"
+              // Merged tabs are the bare (mobile/tablet) layout — 8px trailing space, matching the other
+              // lists (StopTimeline / ServicesBoard). The desktop split below gets none.
+              style={{ paddingBottom: "8px" }}
             >
               {active.rows.map(row)}
             </ol>
           ) : (
             active.node
           )}
-        </div>
+        </>
       ) : (
         <>
           {/* Each board renders only when it has services. Departures (primary) fills the panel and
@@ -303,7 +304,7 @@ function DeparturesView({
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
               <ol
                 data-snap-list
-                className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
               >
                 {departures.map(row)}
               </ol>
@@ -331,7 +332,7 @@ function DeparturesView({
               </Heading>
               <ol
                 data-snap-list
-                className="-mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto px-1"
               >
                 {arrivals.map(row)}
               </ol>

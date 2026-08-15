@@ -1,14 +1,15 @@
 import { Feed } from "@/types/feed";
-import { Focus, X } from "lucide-react";
+import { ChevronLeft, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
-import { getFitPadding } from "../useLayoutMode";
+import { Summary } from "../components/Summary";
 import { MapContext, Selected, SelectedContext } from "../maps";
 import { StopIcon } from "../stop-icon";
+import { getFitPadding } from "../useLayoutMode";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 
 // Info panel for a rail-station selection: a merged departures board across every platform
@@ -38,7 +39,7 @@ export function StationInformation({
 
   const body = (
     <>
-      <div className="flex shrink-0 flex-col gap-2 p-2 pb-0">
+      <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {/* A rail station takes the metro (train) colour for its stop icon. */}
           <StopIcon feed={Feed.Train} className="size-6 shrink-0" />
@@ -56,14 +57,21 @@ export function StationInformation({
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
           </IconButton>
-          <IconButton label="Close" onClick={() => setSelected({})}>
-            <Icon icon={X} />
+          {/* Merged layouts (mobile/tablet) navigate back to the filters → back arrow; desktop closes. */}
+          <IconButton
+            label={bare ? "Back" : "Close"}
+            onClick={() => setSelected({})}
+          >
+            <Icon icon={bare ? ChevronLeft : X} />
           </IconButton>
         </div>
-      </div>
+      </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
       {bare && <div data-snap="peek" aria-hidden />}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
+      <div
+        className="flex min-h-0 flex-1 flex-col gap-2 px-4"
+        style={{ paddingBottom: bare ? 0 : "8px" }}
+      >
         <StationDeparturesBoard
           stopIds={station.stopIds}
           routeMap={routeMap}
@@ -75,11 +83,11 @@ export function StationInformation({
   );
 
   return bare ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {body}
     </div>
   ) : (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
       {body}
     </Panel>
   );

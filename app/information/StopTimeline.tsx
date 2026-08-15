@@ -203,6 +203,7 @@ const StopRow = React.memo(function StopRow({
 }, stopRowEqual);
 
 export const StopTimeline = React.memo(function StopTimeline({
+  bare,
   stops,
   hasTimes,
   loading,
@@ -211,6 +212,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   textColor,
   onFocus,
 }: {
+  bare?: boolean;
   stops: TimelineStop[];
   hasTimes: boolean; // true for a live run (times + progress), false for a route
   loading: boolean;
@@ -283,20 +285,26 @@ export const StopTimeline = React.memo(function StopTimeline({
   // Follow mode (see SelectedContext): keep the current stop scrolled into view while it's on.
   const { autoFocus, setAutoFocus, focusNonce } =
     React.useContext(SelectedContext);
-  const scrollToCurrent = React.useCallback(() => {
+  // A manually-tapped stop row to keep centred — set when the user taps a row (which focuses it on the
+  // map without changing the selection), so the list stays anchored to THAT stop through the sheet's
+  // full→mid collapse, instead of the current stop. Cleared on a user scroll or a new selection.
+  const tappedRef = React.useRef<HTMLElement | null>(null);
+  // Row-aligned centring of an element in the list. offsetTop is relative to the (position:relative) <ol>,
+  // so it's a clean multiple of the row height; scrollIntoView({block:"center"}) leaves a half-row offset
+  // on an even row count and also scrolls ancestor containers.
+  const centerEl = React.useCallback((el: HTMLElement) => {
     const list = listRef.current;
-    const el = currentRef.current;
-    if (!list || !el || currentIndex < 0) return;
-    // Row-aligned, roughly centred: scrollIntoView({block:"center"}) leaves a half-row offset when the
-    // viewport is an even number of rows, clipping the top/bottom rows. offsetTop is relative to the
-    // (position:relative) <ol>, so it's a clean multiple of the row height.
+    if (!list) return;
     const rowH = el.offsetHeight || 1;
     const rowsAbove = Math.max(
       0,
       Math.round((list.clientHeight / rowH - 1) / 2),
     );
     list.scrollTop = Math.max(0, el.offsetTop - rowsAbove * rowH);
-  }, [currentIndex]);
+  }, []);
+  const scrollToCurrent = React.useCallback(() => {
+    if (currentRef.current && currentIndex >= 0) centerEl(currentRef.current);
+  }, [centerEl, currentIndex]);
 
   // Keep the current stop centred while follow is on. Re-centres on: the current stop advancing
   // (currentIndex), the Focus button re-arming (focusNonce), a new selection (focusKey), or the list
@@ -325,7 +333,10 @@ export const StopTimeline = React.memo(function StopTimeline({
       key: focusKey,
       size,
     };
-    if ((autoFocus || firstRun) && changed) scrollToCurrent();
+    // A new selection (focusKey) or re-armed follow (autoFocus) forgets a manually-tapped stop.
+    if (prev.key !== focusKey || autoFocus) tappedRef.current = null;
+    if ((autoFocus || firstRun) && changed && !tappedRef.current)
+      scrollToCurrent();
   });
 
   // The mobile bottom sheet resizes via a CSS height animation (no React commit), so the effect above
@@ -338,11 +349,13 @@ export const StopTimeline = React.memo(function StopTimeline({
     // null on the first runs); scrollToCurrent/autoFocus keep the observer's closure current.
     if (!list || loading) return;
     const ro = new ResizeObserver(() => {
-      if (autoFocus) scrollToCurrent();
+      // A tapped stop stays centred through the resize (e.g. full→mid); otherwise follow the current stop.
+      if (tappedRef.current) centerEl(tappedRef.current);
+      else if (autoFocus) scrollToCurrent();
     });
     ro.observe(list);
     return () => ro.disconnect();
-  }, [autoFocus, scrollToCurrent, loading]);
+  }, [autoFocus, scrollToCurrent, centerEl, loading]);
 
   return (
     // Fill the section so the <ol> is the scroll region — the Stops heading above stays fixed.
@@ -355,10 +368,31 @@ export const StopTimeline = React.memo(function StopTimeline({
         <ol
           ref={listRef}
           data-snap-list
-          // A user scroll of the list exits follow mode so we stop yanking it back to the current stop.
-          onWheel={() => setAutoFocus(false)}
-          onTouchMove={() => setAutoFocus(false)}
-          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
+          // Tapping a stop row makes IT the centred row: the row's onFocus pans the map + drops the sheet
+          // to mid, and this anchors the list to that row so it lands centred and stays so through the
+          // resize. Delegated here to get the tapped <li> (role="button" = a real, non-skipped stop)
+          // without a per-row ref.
+          onClick={(e) => {
+            const li = (e.target as HTMLElement).closest("li");
+            if (
+              li?.getAttribute("role") === "button" &&
+              listRef.current?.contains(li)
+            ) {
+              tappedRef.current = li;
+              centerEl(li);
+            }
+          }}
+          // A user scroll exits follow AND forgets a tapped stop, so we stop yanking the list back.
+          onWheel={() => {
+            tappedRef.current = null;
+            setAutoFocus(false);
+          }}
+          onTouchMove={() => {
+            tappedRef.current = null;
+            setAutoFocus(false);
+          }}
+          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+          style={bare ? { paddingBottom: "8px" } : undefined}
         >
           {stops.map((s, i) => (
             <StopRow

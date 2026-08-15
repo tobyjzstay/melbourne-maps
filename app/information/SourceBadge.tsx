@@ -1,6 +1,5 @@
-import { TramFront } from "lucide-react";
-import { Icon } from "../components/Icon";
 import { Status, StatusDot } from "../components/StatusDot";
+import { cn } from "../lib/cn";
 import { EstimateFields } from "./types";
 
 enum Source {
@@ -18,31 +17,26 @@ export function SourceBadge({ rows }: { rows: EstimateFields[] }) {
       ? Source.RealTime
       : Source.Scheduled;
 
-  let color;
+  let className;
   let icon;
 
   switch (source) {
     case Source.TramTracker:
-      color = "text-live";
-      icon = <Icon icon={TramFront} />;
+      className = "text-live font-semibold";
       break;
     case Source.RealTime:
-      color = "text-live";
-      icon = (
-        <span className="mr-1">
-          <StatusDot status={Status.LIVE} />
-        </span>
-      );
+      className = "text-live";
+      icon = <StatusDot status={Status.LIVE} />;
       break;
     default:
     case Source.Scheduled:
-      color = "text-scheduled";
+      className = "text-scheduled";
       icon = null;
       break;
   }
 
   return (
-    <span className={`flex items-center gap-1 ${color}`}>
+    <span className={cn("flex items-center gap-1", className)}>
       {icon}
       {source}
     </span>

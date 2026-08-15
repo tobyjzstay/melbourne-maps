@@ -5,6 +5,7 @@ import {
   Bug,
   Calendar1,
   CalendarRange,
+  ChevronLeft,
   Clock1,
   ExternalLink,
   Focus,
@@ -27,6 +28,7 @@ import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { SectionDivider } from "../components/SectionDivider";
 import { SegmentTabs } from "../components/SegmentTabs";
+import { Summary } from "../components/Summary";
 import { COLORS, MAP } from "../constants";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
@@ -482,12 +484,7 @@ export const Information = React.memo(function Information({
 
   const body = (
     <>
-      <div
-        className="flex shrink-0 flex-col gap-2 p-2"
-        // style={{
-        //   paddingBottom: tripId ? 0 : undefined,
-        // }}
-      >
+      <Summary className="flex-col">
         <div className="group flex items-center gap-2">
           {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
           {stop && (
@@ -517,9 +514,13 @@ export const Information = React.memo(function Information({
               <Icon icon={Focus} />
             </IconButton>
           ) : null}
-          {/* Permanent close: deselects, dismissing the panel in every layout mode. */}
-          <IconButton label="Close" onClick={() => setSelected({})}>
-            <Icon icon={X} />
+          {/* Deselects the panel. In the merged layouts (mobile/tablet) this navigates back to the filters
+              (or the open mode's page), so it reads as a back arrow; desktop is a true close window. */}
+          <IconButton
+            label={bare ? "Back" : "Close"}
+            onClick={() => setSelected({})}
+          >
+            <Icon icon={bare ? ChevronLeft : X} />
           </IconButton>
         </div>
         {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
@@ -660,10 +661,14 @@ export const Information = React.memo(function Information({
             />
           </div>
         )}
-      </div>
+      </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
       {bare && <div data-snap="peek" aria-hidden />}
-      <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2 p-2 pb-0">
+      <div
+        ref={bodyRef}
+        className="flex min-h-0 flex-1 flex-col gap-2 px-4"
+        style={{ paddingBottom: bare ? 0 : "8px" }}
+      >
         {compactTabs ? (
           // Same gap-1 wrapper as the single-section case, so the tab bar + list occupy exactly the same
           // height as a heading + list — switching between them doesn't shift the layout.
@@ -683,6 +688,7 @@ export const Information = React.memo(function Information({
             />
             {stopsTab === "stops" ? (
               <StopTimeline
+                bare={bare}
                 stops={timelineStops}
                 hasTimes={hasTimes}
                 loading={timelineLoading}
@@ -693,6 +699,7 @@ export const Information = React.memo(function Information({
               />
             ) : (
               <ServicesBoard
+                bare={bare}
                 rows={serviceRows}
                 routeMap={routeMap}
                 shapeMetaMap={shapeMetaMap}
@@ -714,6 +721,7 @@ export const Information = React.memo(function Information({
                   </div>
                 </Heading>
                 <StopTimeline
+                  bare={bare}
                   stops={timelineStops}
                   hasTimes={hasTimes}
                   loading={timelineLoading}
@@ -728,6 +736,7 @@ export const Information = React.memo(function Information({
               <div className="flex min-h-0 flex-1 flex-col gap-1">
                 <Heading>Services</Heading>
                 <ServicesBoard
+                  bare={bare}
                   rows={serviceRows}
                   routeMap={routeMap}
                   shapeMetaMap={shapeMetaMap}
@@ -753,6 +762,7 @@ export const Information = React.memo(function Information({
                   </div>
                 </Heading>
                 <StopTimeline
+                  bare={bare}
                   stops={timelineStops}
                   hasTimes={hasTimes}
                   loading={timelineLoading}
@@ -777,6 +787,7 @@ export const Information = React.memo(function Information({
                 >
                   <Heading>Services</Heading>
                   <ServicesBoard
+                    bare={bare}
                     rows={serviceRows}
                     routeMap={routeMap}
                     shapeMetaMap={shapeMetaMap}
@@ -812,11 +823,9 @@ export const Information = React.memo(function Information({
   );
 
   return bare ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden p-2 pb-0">
-      {body}
-    </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden p-2">
+    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
       {body}
     </Panel>
   );

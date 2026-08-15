@@ -1,14 +1,19 @@
+import { Feed } from "@/types/feed";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
+import { ChevronLeft } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { Icon } from "../components/Icon";
+import { IconButton } from "../components/IconButton";
 import { Panel } from "../components/Panel";
 import { Section } from "../components/Section";
-import { getFitPadding } from "../useLayoutMode";
-import { MODES } from "../lib/modes";
-import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
-import { MapSettingsContext } from "../useMapSettings";
-import { getRouteCode } from "../lib/routes";
+import { Summary } from "../components/Summary";
 import { shapeBounds } from "../lib/geo";
+import { MODES } from "../lib/modes";
+import { getRouteCode } from "../lib/routes";
+import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
+import { getFitPadding } from "../useLayoutMode";
+import { MapSettingsContext } from "../useMapSettings";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
@@ -19,7 +24,24 @@ import { buildVariants } from "./variants";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
 // panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.
-export function Filters({ bare = false }: { bare?: boolean }) {
+// The mode-navigation state (`openMode` + `expandedIds`) is owned by ResponsivePanels so it's shared
+// across layouts and survives a resize. `drillIn` (mobile) presents the open mode as a full page (icon +
+// name + routes) with a back arrow; otherwise the wider layouts open it inline as a single-open accordion.
+export function Filters({
+  bare = false,
+  drillIn = false,
+  openMode,
+  onOpenMode,
+  expandedIds,
+  setExpandedIds,
+}: {
+  bare?: boolean;
+  drillIn?: boolean;
+  openMode: Feed | null;
+  onOpenMode: (feed: Feed | null) => void;
+  expandedIds: Set<string>;
+  setExpandedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+}) {
   const {
     map,
     routeMap,
@@ -83,11 +105,6 @@ export function Filters({ bare = false }: { bare?: boolean }) {
     return m;
   }, [routes]);
 
-  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(new Set());
-  // Which mode sections are open.
-  const [expandedModes, setExpandedModes] = React.useState<Set<string>>(
-    () => new Set(),
-  );
   // Wall-clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
   // passes (and rolls over midnight) without a reload. One value drives every row.
   const [now, setNow] = React.useState(() => Date.now());
@@ -95,11 +112,6 @@ export function Filters({ bare = false }: { bare?: boolean }) {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-  // Accordion: opening a mode collapses any other, so there's never more than one
-  // long list — makes "collapse the current one to get back to the menu" the whole
-  // navigation model between modes.
-  const toggleMode = (id: string) =>
-    setExpandedModes((prev) => (prev.has(id) ? new Set() : new Set([id])));
   const toggleNetwork = (id: string) =>
     setNetworkModes((prev) => {
       const next = new Set(prev);
@@ -188,7 +200,13 @@ export function Filters({ bare = false }: { bare?: boolean }) {
     const shapes = shapesMap.get(shape_id);
     if (shapes) {
       const bounds = shapeBounds(shapes);
-      if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
+      // Defer one frame: setSelected swaps the sheet to the (shorter) details view, which republishes its
+      // mid height. Fitting synchronously here would clear the taller filters height instead, floating the
+      // shape above the panel. See getFitPadding / BottomSheet.measure.
+      if (bounds)
+        requestAnimationFrame(() =>
+          map.fitBounds(bounds, { padding: getFitPadding() }),
+        );
     }
     // If the shape isn't loaded, the on-demand effect in maps.tsx fetches it and
     // calls fitBounds once it arrives.
@@ -199,7 +217,7 @@ export function Filters({ bare = false }: { bare?: boolean }) {
   // and the shared hiddenIds.
   const collapseAll = () => {
     setExpandedIds(new Set());
-    setExpandedModes(new Set());
+    onOpenMode(null);
     setHiddenIds(new Set());
   };
 
@@ -244,7 +262,49 @@ export function Filters({ bare = false }: { bare?: boolean }) {
     );
   };
 
-  const body = (
+  // Mobile drill-in: the open mode rendered as a full page, if there is one.
+  const drilled =
+    drillIn && openMode
+      ? (MODES.find((m) => m.feed === openMode) ?? null)
+      : null;
+
+  const body = drilled ? (
+    <>
+      {/* Mode page (mobile): the mode pictogram + name — mirroring the route-variant header (icon then
+          headsign) — with the mode's routes filling the body below. Back sits on the right, matching the
+          details panel's back/close. */}
+      <Summary className="items-center">
+        {drilled.image && (
+          <img
+            src={`/pictograms/${drilled.image}.svg`}
+            alt=""
+            className="vehicle-pictogram size-8 shrink-0"
+            style={{ backgroundColor: drilled.color }}
+          />
+        )}
+        <span className="flex-1 font-semibold">{drilled.label}</span>
+        <IconButton label="Back" onClick={() => onOpenMode(null)}>
+          <Icon icon={ChevronLeft} />
+        </IconButton>
+      </Summary>
+      {/* Sheet peek boundary: this header is the summary shown at the smallest snap. */}
+      <div data-snap="peek" aria-hidden />
+      <div
+        data-snap-list
+        className="flex-1 overflow-y-auto px-2"
+        style={bare ? { paddingBottom: "4px" } : undefined}
+      >
+        {(() => {
+          const groups = groupsByFeed.get(drilled.feed) ?? [];
+          return groups.length > 0 ? (
+            routeRows(groups)
+          ) : (
+            <p className="px-4 py-2 text-xs text-subheading">Loading…</p>
+          );
+        })()}
+      </div>
+    </>
+  ) : (
     <>
       <FilterHeader onCollapseAll={collapseAll} />
       {/* Sheet peek boundary: the header is the "summary" shown at the smallest snap. */}
@@ -252,7 +312,11 @@ export function Filters({ bare = false }: { bare?: boolean }) {
       {/* px-2: breathing-room inset for the scroll region; mode headers bleed back
           out (-mx-2) to full-bleed dividers, row fills overflow to this edge.
           data-snap-list: the sheet reads this region's scrollHeight for its "full" snap. */}
-      <div data-snap-list className="flex-1 overflow-y-auto px-2 pb-2">
+      <div
+        data-snap-list
+        className="flex-1 overflow-y-auto px-2"
+        style={bare ? { paddingBottom: "8px" } : undefined}
+      >
         {MODES.map((mode) => {
           const modeGroups = groupsByFeed.get(mode.feed) ?? [];
           // Parent reflects only the routes that actually have a checkbox: variant-less
@@ -293,8 +357,13 @@ export function Filters({ bare = false }: { bare?: boolean }) {
                   ? () => setShowTracks((v) => !v)
                   : undefined
               }
-              expanded={expandedModes.has(mode.feed)}
-              onToggle={() => toggleMode(mode.feed)}
+              // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open
+              // accordion (only openMode expanded; tapping the open one again closes it). In drill-in mode
+              // expanded=false leaves the chevron pointing right ("go to page").
+              expanded={drillIn ? false : openMode === mode.feed}
+              onToggle={() =>
+                onOpenMode(drillIn || openMode !== mode.feed ? mode.feed : null)
+              }
             >
               {modeGroups.length > 0 ? (
                 routeRows(modeGroups)

@@ -15,6 +15,7 @@ import {
 import React from "react";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { Summary } from "../components/Summary";
 import { MAP } from "../constants";
 import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
 import { MapContext, SelectedContext } from "../maps";
@@ -64,7 +65,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   const ticksVisible = zoom >= MAP.zoom.tick;
 
   return (
-    <div className="flex flex-col border-b border-white/10 px-4 py-3 gap-2">
+    <Summary className="flex-col">
       <div className="flex items-center justify-between min-h-6">
         <h1 className="font-semibold">Melbourne Maps</h1>
         {process.env.NODE_ENV === "development" && (
@@ -184,6 +185,6 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={ListCollapse} />
         </IconButton>
       </div>
-    </div>
+    </Summary>
   );
 }

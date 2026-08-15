@@ -56,8 +56,9 @@ export function Connections({
       // fill this flex-1 tab area and spread the icons apart — pack them to the top instead.
       // overflow-x-hidden: overflow-y-auto alone lets the x-axis compute to auto and show a spurious
       // horizontal scrollbar; clip it.
-      className="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden py-1 pb-2"
-      style={{ gridTemplateColumns: columns }}
+      // 8px trailing space (bare tab only), matching the other lists (StopTimeline / ServicesBoard).
+      className="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden pt-1"
+      style={{ gridTemplateColumns: columns, paddingBottom: "8px" }}
     >
       {cells}
     </div>

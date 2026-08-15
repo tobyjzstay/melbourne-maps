@@ -1,29 +1,38 @@
 import React from "react";
+import { setSheetHalfHeight } from "./useLayoutMode";
 
 export type Snap = "peek" | "half" | "full";
 
 // Never taller than this fraction of the viewport (leaves the map peeking above).
 const MAX_FRACTION = 0.92;
 
-// A bottom sheet whose snap heights are MEASURED from the content, not fixed viewport fractions:
-//   peek — the content's summary: everything up to its [data-snap="peek"] marker (the header)
-//   half — peek + `halfExtra` px (the caller's "at least this much of the sections" allowance)
-//   full — the whole content (header + the natural height of its [data-snap="list"] regions),
-//          capped at MAX_FRACTION of the viewport, after which the inner lists scroll
-// The content itself uses the normal fit layout (it fills the sheet; its lists scroll internally) — the
-// sheet just picks a height that always leaves the sections real room. Handle-only drag so it never
-// fights the inner scroll; the map stays visible behind it.
+// The merged-layout container for tablet + mobile — ONE component so the content instance is reused
+// (not remounted) when resizing across the two: only `variant` and the child props change.
+//   variant="panel" (tablet) — a static full-height side panel; the snap machinery is inert.
+//   variant="sheet" (mobile) — a drag-up bottom sheet whose snap heights are MEASURED from the content:
+//     peek — everything up to its [data-snap="peek"] marker (the header)
+//     half — peek + `halfExtra` px (the caller's "at least this much of the sections" allowance)
+//     full — the whole content (capped at MAX_FRACTION of the viewport, after which the lists scroll)
+// In both, the content fills the container and its lists scroll internally. The drag handle and height
+// management exist only in sheet mode; the body sits at a stable position in both so it survives the swap.
 export function BottomSheet({
+  variant = "sheet",
   snap,
   onSnapChange,
   halfExtra = 180,
+  contentKey,
   children,
 }: {
+  variant?: "sheet" | "panel";
   snap: Snap;
   onSnapChange: (s: Snap) => void;
   halfExtra?: number;
+  // Identifies the current view (e.g. "filters" vs "details"). When it changes, the height difference
+  // between the two views animates even at the same snap — see the settle effect.
+  contentKey?: string;
   children: React.ReactNode;
 }) {
+  const sheet = variant === "sheet";
   const sheetRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
@@ -68,6 +77,10 @@ export function BottomSheet({
   const measure = React.useCallback(() => {
     const next = computeHeights();
     if (!next) return;
+    // Publish the live half height here (during the layout-effect pass, before paint) so a fit fired in
+    // the same interaction — deferred one frame, see the selection handlers — reads the CURRENT content's
+    // mid height, not the previous view's. getFitPadding (useLayoutMode) clears exactly this.
+    setSheetHalfHeight(next.half);
     // Bail if nothing moved — measure re-runs on background re-renders (vehicle polls) that don't change
     // the header, and those must not trigger a re-render.
     setHeights((prev) =>
@@ -81,14 +94,24 @@ export function BottomSheet({
   }, [computeHeights]);
 
   // Re-measure when the content changes (selection, tab switch) or the header reflows (font load).
+  // Sheet variant only — the panel variant is CSS-sized, so there are no snap heights to measure.
   React.useLayoutEffect(() => {
+    if (!sheet) return;
     const body = bodyRef.current;
     if (!body) return;
     measure();
     const ro = new ResizeObserver(() => measure());
     ro.observe(body);
     return () => ro.disconnect();
-  }, [measure, children]);
+  }, [measure, children, sheet]);
+
+  // The half height is published from measure() (above). Clear it when this sheet goes away — the tablet
+  // panel variant is CSS-sized and doesn't drive the mobile bottom padding, and on unmount (→ desktop)
+  // there's no sheet to clear for.
+  React.useEffect(() => {
+    if (!sheet) setSheetHalfHeight(null);
+    return () => setSheetHalfHeight(null);
+  }, [sheet]);
 
   const appliedH = React.useRef<number | null>(null);
   const apply = React.useCallback((h: number, withAnim: boolean) => {
@@ -101,13 +124,31 @@ export function BottomSheet({
     appliedH.current = h;
   }, []);
 
-  // Settle to the current snap's measured height. Animate ONLY when the snap itself changes (drag,
-  // selection); a re-measure at the same snap (content load, tab switch) applies instantly so the sheet
-  // never plays a slow collapse/grow. Never while dragging.
+  // Settle to the current snap's measured height. Animate when the snap itself changes (drag, selection)
+  // OR when the view switches (contentKey change — e.g. filters ⇄ details), so navigating between the two
+  // panels glides between their heights. A plain re-measure at the same snap in the SAME view (content
+  // load, tab switch, a poll nudging metrics) still applies instantly, so the sheet never plays a slow
+  // collapse/grow for those. Never while dragging.
   const prevSnap = React.useRef(snap);
+  const prevContentKey = React.useRef(contentKey);
   React.useLayoutEffect(() => {
+    const el = sheetRef.current;
+    if (!sheet) {
+      // Panel variant (tablet): CSS sizes it (top-3/bottom-3). Clear any inline height left from sheet
+      // mode so a mobile→tablet resize doesn't keep a stale fixed height on the shared element.
+      if (el) {
+        el.style.height = "";
+        el.style.transition = "";
+      }
+      appliedH.current = null;
+      prevSnap.current = snap;
+      prevContentKey.current = contentKey;
+      animate.current = true;
+      return;
+    }
     if (!drag.current) {
       const snapChanged = prevSnap.current !== snap;
+      const viewChanged = prevContentKey.current !== contentKey;
       // On a snap change, aim the animation at a FRESH measurement. Selecting also swaps the content, so
       // `heights` re-measures a render later; without this the animation would target the stale height and
       // then jump instantly to the real one (the "mid state renders instantly" glitch).
@@ -118,12 +159,16 @@ export function BottomSheet({
       // would otherwise re-apply the SAME height with transition:none — instantly killing the animation
       // this pass just started. Only a genuine height change (tab switch content load) re-applies.
       if (target !== appliedH.current) {
-        apply(target, animate.current && snapChanged);
+        apply(target, animate.current && (snapChanged || viewChanged));
+        // Consume the view switch only once its resize has actually been applied. A view swap lands its
+        // fresh height a render after contentKey flips (measure → setHeights → re-render); consuming here
+        // (not unconditionally) keeps `viewChanged` true across that gap so the resize animates.
+        prevContentKey.current = contentKey;
       }
     }
     prevSnap.current = snap;
     animate.current = true;
-  }, [snap, heights, apply, computeHeights]);
+  }, [snap, heights, apply, computeHeights, sheet, contentKey]);
 
   const onDown = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -149,27 +194,39 @@ export function BottomSheet({
   };
 
   return (
+    // overflow-hidden clips the body to the container box. Positioning differs by variant; the rest is
+    // shared. z-10/z-20 and absolute/fixed match the old tablet Panel / mobile sheet respectively.
     <div
       ref={sheetRef}
-      // overflow-hidden so the body (frozen at the mid height, see below) is clipped to the sheet's box
-      // when shorter — the extra content is clipped off the bottom of the screen rather than compressed.
-      className="fixed inset-x-0 bottom-0 z-20 flex flex-col overflow-hidden rounded-t-xl bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur"
+      className={`${
+        sheet
+          ? "fixed inset-x-0 bottom-0 z-20 rounded-t-xl"
+          : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl"
+      } flex flex-col overflow-hidden bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur`}
     >
-      <div
-        ref={handleRef}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        className="flex shrink-0 touch-none cursor-grab items-center justify-center py-3 active:cursor-grabbing"
-      >
-        <div className="h-1.5 w-10 rounded-full bg-white/40" />
-      </div>
+      {/* Drag handle: sheet only. Rendered as a falsy at index 0 in panel mode so the body stays at a
+          stable position and survives the variant swap. */}
+      {sheet && (
+        <div
+          ref={handleRef}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          className="flex shrink-0 touch-none cursor-grab items-center justify-center py-3 active:cursor-grabbing"
+        >
+          <div className="h-1.5 w-10 rounded-full bg-white/40" />
+        </div>
+      )}
       <div
         ref={bodyRef}
-        // The body never shrinks below the MID content height (header + section chrome + 5 rows): below
-        // mid the sheet keeps this layout and the sheet's overflow-hidden clips it off the bottom of the
-        // screen, instead of compressing the lists. Above mid it grows to fill (flex-1) so lists expand.
-        style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
+        // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
+        // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
+        // rather than compressing the lists; above mid it grows (flex-1). Panel: CSS-sized, plain flex-1.
+        style={
+          sheet
+            ? { minHeight: Math.max(0, heights.half - heights.handle) }
+            : undefined
+        }
         className="flex flex-1 flex-col overflow-hidden"
       >
         {children}

@@ -320,7 +320,12 @@ export function useSelection({
       setSelected({ trip });
       const shapes = shapesMapRef.current?.get(shapeId);
       const bounds = shapes ? shapeBounds(shapes) : null;
-      if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
+      // Defer one frame so the sheet swaps to the details view and republishes its (shorter) mid height
+      // first — otherwise the fit clears the taller filters height. See getFitPadding / selectVariant.
+      if (bounds)
+        requestAnimationFrame(() =>
+          map.fitBounds(bounds, { padding: getFitPadding() }),
+        );
     };
     map.on("click", LAYERS.routes.line, handler);
     return () => {

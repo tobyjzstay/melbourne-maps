@@ -14,6 +14,7 @@ const toMinute = (ms: number) => Math.floor(ms / 60000);
 // for each (route icon + destination + time). Past rows are greyed; on selection it scrolls to the
 // next (first not-yet-departed) service, like the stop timeline scrolls to the current stop.
 export function ServicesBoard({
+  bare,
   rows,
   routeMap,
   shapeMetaMap,
@@ -21,6 +22,7 @@ export function ServicesBoard({
   focusKey,
   recenterOnResize = true,
 }: {
+  bare?: boolean;
   rows: StopDeparture[];
   routeMap: Map<string, Route> | null | undefined;
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
@@ -116,7 +118,8 @@ export function ServicesBoard({
       // A user scroll of the list exits follow mode so we stop yanking it back to the next service.
       onWheel={() => setAutoFocus(false)}
       onTouchMove={() => setAutoFocus(false)}
-      className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pb-2 pr-1"
+      className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+      style={bare ? { paddingBottom: "8px" } : undefined}
     >
       {rows.map((d, i) => (
         <DepartureRow
