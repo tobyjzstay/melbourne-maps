@@ -1,8 +1,8 @@
 import { Direction, Route, RouteType, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP } from "./constants";
-import { getFitOffset, getFitPadding } from "./useLayoutMode";
+import { COLORS } from "./constants";
+import { getFitPadding } from "./useLayoutMode";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { lineCoords } from "./lib/route-geojson";
@@ -217,20 +217,8 @@ export function useSelection({
     // to draw the highlighted line.
     const fitToShape = isNewSelection && !selected.vehicle;
 
-    // Zoom onto a newly selected vehicle (like the panel's focus button), from any
-    // entry point — a marker click or a departures-board jump. Runs before the
-    // shape-fetch logic below so it fires regardless of whether the shape is loaded.
-    if (isNewSelection && selected.vehicle) {
-      fittedSelectionRef.current = selected;
-      const pos = selected.vehicle.position;
-      if (map && pos?.latitude != null && pos?.longitude != null) {
-        map.flyTo({
-          center: [pos.longitude, pos.latitude],
-          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
-          offset: getFitOffset(),
-        });
-      }
-    }
+    // A selected vehicle is focused (and followed) by useVehicleFollow, not here — this effect only
+    // fits route-line selections and loads the highlighted shape.
 
     // trip_id known but shape not resolved yet — fetch the trip to get shape_id
     if (

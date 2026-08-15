@@ -18,6 +18,7 @@ import { Stops } from "./stops";
 import { TramLayer } from "./tram-layer";
 import { useLayerVisibility } from "./useLayerVisibility";
 import { useMapData } from "./useMapData";
+import { useVehicleFollow } from "./useVehicleFollow";
 import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
@@ -43,6 +44,15 @@ export type Selected = {
 export const SelectedContext = React.createContext<{
   selected: Selected;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+  // Follow mode: while true, the map keeps re-centring on a selected (moving) vehicle and the
+  // timeline / services list keeps re-scrolling to the current stop / next service. Turned off by a
+  // user pan (vehicle) or a user scroll of the list; re-armed by the Focus button. See useVehicleFollow.
+  autoFocus: boolean;
+  setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
+  // Bumped by the Focus button (and each new selection) — a one-shot "re-focus now" signal the lists
+  // watch to re-scroll even when autoFocus itself didn't change (e.g. a static stop/route re-focus).
+  focusNonce: number;
+  refocus: () => void;
 }>(Object.create(null));
 
 export const MapContext = React.createContext<{
@@ -91,6 +101,26 @@ function Maps() {
   const mapContainer = React.useRef<HTMLDivElement>(null);
   const [map, setMap] = React.useState<maplibregl.Map | null>(null);
   const [selected, setSelected] = React.useState<Selected>({});
+  // Follow mode (see SelectedContext). A new selection re-arms it (render-time, no extra pass); the
+  // Focus button and each new selection also bump focusNonce to re-scroll the lists.
+  const [autoFocus, setAutoFocus] = React.useState(true);
+  const [focusNonce, setFocusNonce] = React.useState(0);
+  const refocus = React.useCallback(() => setFocusNonce((n) => n + 1), []);
+  const [prevSelected, setPrevSelected] = React.useState(selected);
+  if (selected !== prevSelected) {
+    setPrevSelected(selected);
+    // A trip-sync (same physical vehicle continuing into a new run — see the effect below) replaces
+    // `selected` but isn't a fresh user selection, so it must NOT re-arm a follow the user turned off,
+    // nor snap the map back. Re-arm only when the target actually changes. (The timeline still
+    // re-scrolls to the new run via its focusKey = tripId.)
+    const sameVehicle =
+      selected.vehicle?.vehicle?.id != null &&
+      selected.vehicle.vehicle.id === prevSelected.vehicle?.vehicle?.id;
+    if (!sameVehicle) {
+      setAutoFocus(true);
+      setFocusNonce((n) => n + 1);
+    }
+  }
   // Display toggles (their own context — see useMapSettings). Pull the few this component itself
   // needs for the hooks below; the rest reach consumers via MapSettingsContext.
   const settings = useMapSettings();
@@ -259,11 +289,38 @@ function Maps() {
     setLiveShapeIds,
   });
 
-  const selectedContextValue = React.useMemo(
-    () => ({ selected, setSelected }),
-    // setSelected is a stable React dispatcher; selected is the only real dep.
+  // Follow the selected vehicle on the map while autoFocus is on (re-centres each poll).
+  useVehicleFollow({ map, selected, autoFocus, setAutoFocus, vehicleMap });
 
-    [selected],
+  // A watched vehicle can finish its run and start a new trip/route while it stays selected.
+  // selected.vehicle is only the snapshot from selection time, so when the live feed reports a
+  // different trip for the same physical vehicle, swap in the fresh position — this reloads the route
+  // and stop timeline for the new run (and, being a new `selected`, re-arms focus). Guarded on tripId
+  // so an unchanged trip doesn't churn every poll. Only works when the feed gives a stable vehicle id
+  // (the map key falls back to tripId, which itself changes on a new trip).
+  React.useEffect(() => {
+    const v = selected.vehicle;
+    if (!v?.vehicle?.id) return;
+    const live = vehicleMap.get(v.vehicle.id);
+    if (live && live.trip?.tripId !== v.trip?.tripId) {
+      // Syncing an external polled store into the selection; the tripId guard means this fires only on
+      // an actual trip change (not every poll), so it can't cascade.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setSelected((s) => (s.vehicle === v ? { ...s, vehicle: live } : s));
+    }
+  }, [selected, vehicleMap]);
+
+  const selectedContextValue = React.useMemo(
+    () => ({
+      selected,
+      setSelected,
+      autoFocus,
+      setAutoFocus,
+      focusNonce,
+      refocus,
+    }),
+    // setSelected/setAutoFocus/refocus are stable; selected/autoFocus/focusNonce are the real deps.
+    [selected, autoFocus, focusNonce, refocus],
   );
 
   const mapContextValue = React.useMemo(

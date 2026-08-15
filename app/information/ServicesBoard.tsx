@@ -1,6 +1,7 @@
 import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
 import React from "react";
+import { SelectedContext } from "../maps";
 import { ShapeMeta } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
 import { useSelectDeparture } from "./useSelectDeparture";
@@ -49,41 +50,38 @@ export function ServicesBoard({
   // Scroll target: the next service, or — when the day's services are all done — the last one.
   const scrollIndex = nextIndex >= 0 ? nextIndex : rows.length - 1;
 
-  // Scroll the target service into view once per selection (mirrors StopTimeline). No dependency array —
-  // the guard re-scrolls when the <ol> is a new DOM node (re-mount) even if focusKey is unchanged, but
-  // not on every "now" tick. It also re-scrolls when the list's box (clientHeight) or content
-  // (scrollHeight) changes: the section height is measured asynchronously (useResizableSecondary) and,
-  // on first selection, the rows stream in and settle their heights after the first scroll — both would
-  // otherwise leave the target off-centre. clientHeight/scrollHeight only change on layout, never on a
-  // user scroll, so this doesn't fight manual scrolling, and neither changes on the "now" tick.
-  const lastScrolledKey = React.useRef<string | null>(null);
-  const lastScrolledList = React.useRef<HTMLOListElement | null>(null);
-  const lastScrolledSize = React.useRef("");
+  // Follow mode (see SelectedContext): keep the next service centred while it's on. Re-centres on: the
+  // next service advancing (scrollIndex), the Focus button re-arming (focusNonce), a new selection
+  // (focusKey), or a section resize (divider drag / async height settle) while recentring is enabled.
+  // clientHeight/scrollHeight only change on layout, never on a user scroll, and the "now" tick changes
+  // none of these — so this doesn't fight the user. Off once the user scrolls (onWheel/onTouchMove).
+  const { autoFocus, setAutoFocus, focusNonce } =
+    React.useContext(SelectedContext);
+  const last = React.useRef({ idx: -1, nonce: -1, size: "", key: "" });
   React.useLayoutEffect(() => {
-    if (scrollIndex < 0) return;
     const list = listRef.current;
     const el = nextRef.current;
-    if (!list || !el) return;
-    const size = `${list.clientHeight}:${list.scrollHeight}`;
-    // Track size every render so toggling recenterOnResize (drag start) can't itself trigger a scroll;
-    // only an actual change re-centers, and only while recentering is enabled.
-    const sizeChanged = recenterOnResize && size !== lastScrolledSize.current;
-    lastScrolledSize.current = size;
-    if (
-      focusKey === lastScrolledKey.current &&
-      list === lastScrolledList.current &&
-      !sizeChanged
-    )
-      return;
-    lastScrolledKey.current = focusKey;
-    lastScrolledList.current = list;
-    el.scrollIntoView({ block: "center" });
+    if (!list || !el || scrollIndex < 0) return;
+    const size = recenterOnResize
+      ? `${list.clientHeight}:${list.scrollHeight}`
+      : last.current.size;
+    const prev = last.current;
+    const changed =
+      prev.idx !== scrollIndex ||
+      prev.nonce !== focusNonce ||
+      prev.size !== size ||
+      prev.key !== focusKey;
+    last.current = { idx: scrollIndex, nonce: focusNonce, size, key: focusKey };
+    if (autoFocus && changed) el.scrollIntoView({ block: "center" });
   });
 
   return (
     <ol
       ref={listRef}
       data-snap-list
+      // A user scroll of the list exits follow mode so we stop yanking it back to the next service.
+      onWheel={() => setAutoFocus(false)}
+      onTouchMove={() => setAutoFocus(false)}
       className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
     >
       {rows.map((d, i) => (

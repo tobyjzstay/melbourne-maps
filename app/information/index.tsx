@@ -28,15 +28,15 @@ import { Panel } from "../components/Panel";
 import { SectionDivider } from "../components/SectionDivider";
 import { SegmentTabs } from "../components/SegmentTabs";
 import { COLORS, MAP } from "../constants";
-import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
-import { MapContext, Selected, SelectedContext, VehicleContext } from "../maps";
+import { MapContext, Selected, SelectedContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
+import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { MapSettingsContext } from "../useMapSettings";
 import { Connections, connectionRoutes } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
@@ -83,31 +83,25 @@ function joinIds(ids: string[]): string {
   return `${ids[0].slice(0, cut)}: ${ids.map((id) => id.slice(cut)).join(", ")}`;
 }
 
-// Focus button for a live-vehicle selection: reads the vehicle's moving position from VehicleContext so
-// clicking always recentres on where it is NOW. Isolating that per-poll read here keeps it out of the
-// (memoised) Information panel — only this button re-renders as the vehicle moves.
-function VehicleFocusButton({
-  vehicle,
-}: {
-  vehicle: NonNullable<Selected["vehicle"]>;
-}) {
-  const { map } = React.useContext(MapContext);
-  const vehicleMap = React.useContext(VehicleContext);
-  const live =
-    vehicleMap.get(vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? "") ??
-    vehicle;
-  const position = live.position;
-  if (!position) return null;
-  const onFocus = () => {
-    if (!map) return;
-    map.flyTo({
-      center: [position.longitude ?? 0, position.latitude ?? 0],
-      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle),
-      offset: getFitOffset(),
+// Focus button for a live-vehicle selection: a follow-mode TOGGLE styled like the filter toggles (the
+// `active` prop dims it when off). While on, the map keeps re-centring on the vehicle as it moves and
+// the stop timeline follows the current stop (see useVehicleFollow / StopTimeline). A user pan or
+// list-scroll turns it off; pressing this re-arms it. Reads only follow state from SelectedContext, so
+// it re-renders on toggle — not per poll.
+function VehicleFocusButton() {
+  const { autoFocus, setAutoFocus, refocus } =
+    React.useContext(SelectedContext);
+  const toggle = () =>
+    setAutoFocus((v) => {
+      if (!v) refocus(); // turning follow back on re-scrolls the timeline too
+      return !v;
     });
-  };
   return (
-    <IconButton label="Focus" onClick={onFocus}>
+    <IconButton
+      label={autoFocus ? "Following vehicle" : "Follow vehicle"}
+      onClick={toggle}
+      active={autoFocus}
+    >
       <Icon icon={Focus} />
     </IconButton>
   );
@@ -115,8 +109,9 @@ function VehicleFocusButton({
 
 // Memoised on `selected` alone, which only changes on a user action — so the panel body never
 // re-renders on a vehicle poll. Everything that must track live vehicle data reads VehicleContext itself
-// and re-renders in isolation: the departures/services boards, the "last updated" chip, and the
-// focus-to-vehicle button. See VehicleContext in app/maps.tsx.
+// and re-renders in isolation: the departures/services boards and the "last updated" chip. The
+// follow-vehicle button reads only follow state from SelectedContext, so it re-renders on toggle, not
+// per poll. See VehicleContext in app/maps.tsx.
 export const Information = React.memo(function Information({
   selected,
   bare = false,
@@ -135,7 +130,8 @@ export const Information = React.memo(function Information({
     mainShapeIds,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
-  const { setSelected } = React.useContext(SelectedContext);
+  const { setSelected, setAutoFocus, refocus } =
+    React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_code, stop_id: _stopId, stop_url } = stop ?? {};
@@ -386,8 +382,13 @@ export const Information = React.memo(function Information({
     return { lat: stop.stop_lat ?? 0, lng: stop.stop_lon ?? 0 };
   }, [stop]);
 
+  // A static (stop/route) selection isn't "followed" like a moving vehicle, so its Focus button is a
+  // one-shot: re-centre the map AND re-arm the list auto-scroll (setAutoFocus(true) + refocus), matching
+  // the fresh-selection state.
   const focusPosition = React.useCallback(() => {
     if (!map || !latLng) return;
+    setAutoFocus(true);
+    refocus();
     // flyTo animates pan + zoom together, so it eases in smoothly even from a far
     // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
     map.flyTo({
@@ -395,26 +396,31 @@ export const Information = React.memo(function Information({
       zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
       offset: getFitOffset(),
     });
-  }, [map, latLng]);
+  }, [map, latLng, setAutoFocus, refocus]);
 
   // Fit the whole route shape into view — same result as clicking its line on the map.
   const shapeGeom = shapeId ? shapesMap?.get(shapeId) : undefined;
   const focusShape = React.useCallback(() => {
     if (!map || !shapeGeom) return;
+    setAutoFocus(true);
+    refocus();
     const bounds = shapeBounds(shapeGeom);
     if (bounds) map.fitBounds(bounds, { padding: getFitPadding() });
-  }, [map, shapeGeom]);
+  }, [map, shapeGeom, setAutoFocus, refocus]);
 
+  // Tapping a specific stop row navigates to that stop — a deliberate move away from the followed
+  // vehicle, so it exits follow mode (the map would otherwise snap back on the next poll).
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
       if (!map) return;
+      setAutoFocus(false);
       map.flyTo({
         center: [lng, lat],
         zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
         offset: getFitOffset(),
       });
     },
-    [map],
+    [map, setAutoFocus],
   );
 
   // Merged stop timeline (GTFS base + PTV / GTFS-R / TramTracker estimates). A service date anchors
@@ -499,7 +505,7 @@ export const Information = React.memo(function Information({
             </Marquee>
           </div>
           {vehicle ? (
-            <VehicleFocusButton vehicle={vehicle} />
+            <VehicleFocusButton />
           ) : latLng || (trip && shapeGeom) ? (
             <IconButton
               label="Focus"

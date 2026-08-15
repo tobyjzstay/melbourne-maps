@@ -12,6 +12,7 @@ import {
   Point,
   toCardinal,
 } from "./lib/geo";
+import { easeInOutQuad } from "./lib/ease";
 import { gtfsLocalToUtcIso } from "./lib/gtfs";
 import { MODES } from "./lib/modes";
 import { getRouteColors } from "./lib/routes";
@@ -592,10 +593,6 @@ function stepAnimationPosition(
         endLng,
       ),
     );
-}
-
-function easeInOutQuad(t: number) {
-  return t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
 }
 
 // ─── Marker color override ────────────────────────────────────────────────

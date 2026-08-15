@@ -4,6 +4,7 @@ import React from "react";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { formatStopName } from "../lib/stop-name";
+import { SelectedContext } from "../maps";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
@@ -83,6 +84,7 @@ const StopRow = React.memo(function StopRow({
 
   return (
     <li
+      aria-current={current ? "true" : undefined}
       // px-2 aligns with the padded header; the row fill spans full-width because the <ol> is
       // bled past the container p-2 (-mx-2 there). Fixed height keeps every row identical
       // regardless of a live row's extra time/icon content. A skipped station isn't selectable
@@ -278,42 +280,48 @@ export const StopTimeline = React.memo(function StopTimeline({
     return idx >= stops.length ? -1 : idx;
   }, [hasTimes, firstColor, originPending, stops]);
 
-  // Scroll the current stop into view synchronously on the first render after
-  // data lands for this focusKey, before the browser paints (no visible jump).
-  // Runs unconditionally (Rules of Hooks); the guard inside handles skipping.
-  const lastScrolledKey = React.useRef<string | null>(null);
-  const lastScrolledList = React.useRef<HTMLOListElement | null>(null);
-  // No dependency array — runs after every render. Guards handle the logic:
-  // 1. skip until there is a valid current stop
-  // 2. skip if both focusKey AND the <ol> element are unchanged — this
-  //    deliberately re-scrolls when the <ol> is a new DOM node (StrictMode
-  //    double-invoke, or re-mount after a deselect) even if focusKey is the
-  //    same, because the new element starts at scrollTop = 0.
-  // 3. skip (without committing) while the refs aren't in the DOM yet so the
-  //    next render automatically retries.
-  React.useLayoutEffect(() => {
-    if (currentIndex < 0) return;
+  // Follow mode (see SelectedContext): keep the current stop scrolled into view while it's on.
+  const { autoFocus, setAutoFocus, focusNonce } =
+    React.useContext(SelectedContext);
+  const scrollToCurrent = React.useCallback(() => {
     const list = listRef.current;
     const el = currentRef.current;
-    if (!list || !el) return;
-    if (
-      focusKey === lastScrolledKey.current &&
-      list === lastScrolledList.current
-    )
-      return;
-    lastScrolledKey.current = focusKey;
-    lastScrolledList.current = list;
-    // Scroll the current stop to a ROW-ALIGNED position, roughly centred. scrollIntoView({block:
-    // "center"}) leaves a half-row offset whenever the viewport is an even number of rows — showing a
-    // sliver of the row above and clipping the bottom one. Snapping to a whole row keeps every visible
-    // row intact. offsetTop is relative to the (position:relative) <ol>, so it's a clean multiple of the
-    // row height.
+    if (!list || !el || currentIndex < 0) return;
+    // Row-aligned, roughly centred: scrollIntoView({block:"center"}) leaves a half-row offset when the
+    // viewport is an even number of rows, clipping the top/bottom rows. offsetTop is relative to the
+    // (position:relative) <ol>, so it's a clean multiple of the row height.
     const rowH = el.offsetHeight || 1;
     const rowsAbove = Math.max(
       0,
       Math.round((list.clientHeight / rowH - 1) / 2),
     );
     list.scrollTop = Math.max(0, el.offsetTop - rowsAbove * rowH);
+  }, [currentIndex]);
+
+  // Keep the current stop centred while follow is on. Re-centres on: the current stop advancing
+  // (currentIndex), the Focus button re-arming (focusNonce), a new selection (focusKey), or the list
+  // resizing — the panel/sheet settles to its height asynchronously after selection, and without this
+  // the very first scroll lands against a stale clientHeight and the current stop ends up off-centre.
+  // Runs every commit and only scrolls when one of those changed, so it never fights a user scroll
+  // (which turns follow off via onWheel/onTouchMove; clientHeight/scrollHeight change only on layout).
+  const last = React.useRef({ idx: -1, nonce: -1, key: "", size: "" });
+  React.useLayoutEffect(() => {
+    const list = listRef.current;
+    if (!list || currentIndex < 0) return;
+    const size = `${list.clientHeight}:${list.scrollHeight}`;
+    const prev = last.current;
+    const changed =
+      prev.idx !== currentIndex ||
+      prev.nonce !== focusNonce ||
+      prev.key !== focusKey ||
+      prev.size !== size;
+    last.current = {
+      idx: currentIndex,
+      nonce: focusNonce,
+      key: focusKey,
+      size,
+    };
+    if (autoFocus && changed) scrollToCurrent();
   });
 
   return (
@@ -327,6 +335,9 @@ export const StopTimeline = React.memo(function StopTimeline({
         <ol
           ref={listRef}
           data-snap-list
+          // A user scroll of the list exits follow mode so we stop yanking it back to the current stop.
+          onWheel={() => setAutoFocus(false)}
+          onTouchMove={() => setAutoFocus(false)}
           className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
         >
           {stops.map((s, i) => (
