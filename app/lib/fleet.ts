@@ -6,7 +6,7 @@ export type Fleet = {
   airConditioned?: boolean;
   ids?: FleetId[];
   image?: string;
-  label: string;
+  label?: string;
   name?: string;
 };
 
@@ -23,6 +23,8 @@ export function getFleet(
       return getRailFleet(vehicleId);
     case RouteType.UrbanRail:
       return getUrbanRailFleet(vehicleId);
+    case RouteType.RegionalCoach:
+      return getRegionalCoachFleet(vehicleId);
     default:
       return null;
   }
@@ -36,44 +38,80 @@ function getTramFleet(vehicleId: string): Fleet | null {
   const n = parseInt(vehicleId, 10);
   if (Number.isNaN(n)) return null;
 
-  if (n >= 116 && n <= 230) return { label: "Z3", image: "z3" };
-  if (n >= 232 && n <= 258) return { label: "A1", image: "a" };
-  if (n >= 259 && n <= 300) return { label: "A2", image: "a" };
-  if (n >= 856 && n <= 1020) return { label: "W8", image: "w8" };
+  if (n >= 116 && n <= 230) return { label: "Z3", image: "/fleet/tram/z3.png" };
+  if (n >= 232 && n <= 258) return { label: "A1", image: "/fleet/tram/a.png" };
+  if (n >= 259 && n <= 300) return { label: "A2", image: "/fleet/tram/a.png" };
+  if (n >= 856 && n <= 1020)
+    return { label: "W8", image: "/fleet/tram/w8.png" };
   if (n >= 2003 && n <= 2132)
-    return { label: "B2", image: "b2", airConditioned: true };
+    return { label: "B2", image: "/fleet/tram/b2.png", airConditioned: true };
   if (n >= 3001 && n <= 3036)
-    return { label: "C1", image: "c1", accessible: true, airConditioned: true };
+    return {
+      label: "C1",
+      image: "/fleet/tram/c1.png",
+      accessible: true,
+      airConditioned: true,
+    };
   if ([5103, 5106, 5111, 5113, 5123].includes(n))
-    return { label: "C2", image: "c2", accessible: true, airConditioned: true };
+    return {
+      label: "C2",
+      image: "/fleet/tram/c2.png",
+      accessible: true,
+      airConditioned: true,
+    };
   if (n >= 3501 && n <= 3538)
-    return { label: "D1", image: "d1", accessible: true, airConditioned: true };
+    return {
+      label: "D1",
+      image: "/fleet/tram/d1.png",
+      accessible: true,
+      airConditioned: true,
+    };
   if (n >= 5001 && n <= 5021)
-    return { label: "D2", image: "d2", accessible: true, airConditioned: true };
+    return {
+      label: "D2",
+      image: "/fleet/tram/d2.png",
+      accessible: true,
+      airConditioned: true,
+    };
   if (n >= 6001 && n <= 6050) {
     if ([6018, 6019, 6020, 6023, 6029, 6030, 6043].includes(n))
       return {
         label: "E1.5",
         name: "E1",
-        image: "e",
+        image: "/fleet/tram/e.png",
         accessible: true,
         airConditioned: true,
       };
-    return { label: "E1", image: "e", accessible: true, airConditioned: true };
+    return {
+      label: "E1",
+      image: "/fleet/tram/e.png",
+      accessible: true,
+      airConditioned: true,
+    };
   }
   if (n >= 6051 && n <= 6100) {
-    if ([6059].includes(n))
+    if ([6059, 6080].includes(n))
       return {
         label: "E1.5",
         name: "E2",
-        image: "e",
+        image: "/fleet/tram/e.png",
         accessible: true,
         airConditioned: true,
       };
-    return { label: "E2", image: "e", accessible: true, airConditioned: true };
+    return {
+      label: "E2",
+      image: "/fleet/tram/e.png",
+      accessible: true,
+      airConditioned: true,
+    };
   }
   if (n >= 7001 && n <= 7100)
-    return { label: "G1", image: "g1", accessible: true, airConditioned: true };
+    return {
+      label: "G1",
+      image: "/fleet/tram/g1.png",
+      accessible: true,
+      airConditioned: true,
+    };
 
   return null;
 }
@@ -87,7 +125,12 @@ function getRailFleet(vehicleId: string): Fleet | null {
   const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
     {
       regex: /^S?70(?:0[1-9]|1\d|2[012])$/,
-      fleet: { label: "S", name: "Sprinter", airConditioned: true },
+      fleet: {
+        label: "S",
+        name: "Sprinter",
+        image: "/fleet/regional-train/sprinter.png",
+        airConditioned: true,
+      },
     },
     {
       regex:
@@ -95,6 +138,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
       fleet: {
         label: "3VL",
         name: "VLocity",
+        image: "/fleet/regional-train/vlocity.png",
         accessible: true,
         airConditioned: true,
       },
@@ -104,6 +148,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
       fleet: {
         label: "3VR",
         name: "VLocity",
+        image: "/fleet/regional-train/vlocity.png",
         accessible: true,
         airConditioned: true,
       },
@@ -113,6 +158,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
       fleet: {
         label: "3VS",
         name: "VLocity",
+        image: "/fleet/regional-train/vlocity.png",
         accessible: true,
         airConditioned: true,
       },
@@ -542,6 +588,10 @@ function buildComengMaps() {
   }
 
   return { carMap, unitMap };
+}
+
+function getRegionalCoachFleet(_vehicleId: string): Fleet | null {
+  return { image: "/fleet/coach/coach.png" };
 }
 
 /**

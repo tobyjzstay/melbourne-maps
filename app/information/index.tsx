@@ -656,11 +656,7 @@ export const Information = React.memo(function Information({
         {image && (
           <div className="flex w-fit items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={`/trams/${image}.png`}
-              alt={label}
-              className="block h-8"
-            />
+            <img src={image} alt={label} className="block h-8 select-none" />
           </div>
         )}
       </Summary>

@@ -281,7 +281,7 @@ export function Filters({
           <img
             src={`/pictograms/${drilled.image}.svg`}
             alt=""
-            className="vehicle-pictogram size-8 shrink-0"
+            className="vehicle-pictogram size-8 shrink-0 select-none"
             style={{ backgroundColor: drilled.color }}
           />
         )}

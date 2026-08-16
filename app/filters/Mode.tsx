@@ -64,7 +64,7 @@ export function Mode({
             <img
               src={`/pictograms/${image}.svg`}
               alt=""
-              className="vehicle-pictogram size-8 shrink-0"
+              className="vehicle-pictogram size-8 shrink-0 select-none"
               style={{
                 backgroundColor: color,
               }}
