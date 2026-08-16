@@ -107,7 +107,22 @@ export function useResizableSecondary(
         body.getBoundingClientRect().top +
         parseFloat(bcs.paddingTop) +
         parseFloat(bcs.borderTopWidth);
-      const available = sectionsBottom - sectionsTop;
+      // The sections live in the body's content box, which — with the panel at max height — ends ABOVE
+      // the panel's content bottom by the bottom padding/border of the body and of every ancestor up to
+      // the panel (each is a bottom-flush flex-1 child: the body, and for the nested departures board its
+      // wrapping panel body too). Subtract them, or `available` runs long (e.g. by the body's 8px
+      // paddingBottom) and the secondary's cap over-reserves — scrolling the primary with room to spare.
+      let gapBelow = 0;
+      for (
+        let el: HTMLElement | null = body;
+        el && el !== panel;
+        el = el.parentElement
+      ) {
+        const cs = getComputedStyle(el);
+        gapBelow +=
+          parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth);
+      }
+      const available = sectionsBottom - sectionsTop - gapBelow;
 
       // Space consumed between the two sections (gaps + divider). Just secondary.top − primary.bottom:
       // constant regardless of the flex-1 primary's height, since they're adjacent in the column.
