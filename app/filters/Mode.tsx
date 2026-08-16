@@ -58,6 +58,9 @@ export function Mode({
         />
         <span className="flex flex-1 items-center gap-2 text-left">
           {image && (
+            // CSS-masked local SVG pictogram tinted via backgroundColor; next/image can't mask it and
+            // offers no benefit here.
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={`/pictograms/${image}.svg`}
               alt=""

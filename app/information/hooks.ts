@@ -188,22 +188,25 @@ export function useStationDepartures(stopIds: string[]) {
 // Live per-stop delays (GTFS-R TripUpdates) for the selected trip, refreshed while
 // open. These fill in estimated times where the PTV run pattern has none — most
 // importantly trams, for which PTV exposes no real-time in the pattern endpoint.
+type StopDelays = { stopSequence: number; delay: number | null }[];
+const EMPTY_DELAYS: StopDelays = [];
+
 export function useTripStopDelays(tripId: string | null | undefined) {
-  const [delays, setDelays] = React.useState<
-    { stopSequence: number; delay: number | null }[]
-  >([]);
+  // State is keyed by the trip it was fetched for. When tripId is null or has changed but the fetch
+  // hasn't landed yet, render returns the (stable) empty value — so there's no synchronous reset
+  // setState in the effect (which would cascade renders), and stale data never leaks across a change.
+  const [state, setState] = React.useState<{ key: string; delays: StopDelays }>(
+    { key: "", delays: EMPTY_DELAYS },
+  );
   React.useEffect(() => {
-    if (!tripId) {
-      setDelays([]);
-      return;
-    }
+    if (!tripId) return;
     let cancelled = false;
     const load = async () => {
       try {
         const d = await getTripStopDelays(tripId);
-        if (!cancelled) setDelays(d);
+        if (!cancelled) setState({ key: tripId, delays: d });
       } catch {
-        if (!cancelled) setDelays([]);
+        if (!cancelled) setState({ key: tripId, delays: EMPTY_DELAYS });
       }
     };
     load();
@@ -213,44 +216,51 @@ export function useTripStopDelays(tripId: string | null | undefined) {
       clearInterval(id);
     };
   }, [tripId]);
-  return delays;
+  return state.key === tripId ? state.delays : EMPTY_DELAYS;
 }
 
 // TramTracker per-stop predicted arrivals for a physical tram (its fleet number),
 // keyed by GTFS stop_id, plus the running route-variant suffix. The default real-time
 // source for trams — preferred over PTV and the GTFS-R delay overlay. Refreshed every
 // 20s while a tram is selected.
+type TramRun = {
+  byStop: Map<string, string>;
+  suffix: string;
+  routeNo: string;
+  up: boolean;
+};
+const EMPTY_RUN: TramRun = {
+  byStop: new Map<string, string>(),
+  suffix: "",
+  routeNo: "",
+  up: false,
+};
+
 export function useTramTrackerRun(tramNo: string | null | undefined) {
-  const [run, setRun] = React.useState<{
-    byStop: Map<string, string>;
-    suffix: string;
-    routeNo: string;
-    up: boolean;
-  }>(() => ({
-    byStop: new Map<string, string>(),
-    suffix: "",
-    routeNo: "",
-    up: false,
-  }));
+  // Keyed by tram number (see useTripStopDelays) — no synchronous reset in the effect; a missing/changed
+  // tramNo renders the stable empty run until the fetch lands.
+  const [state, setState] = React.useState<{ key: string; run: TramRun }>({
+    key: "",
+    run: EMPTY_RUN,
+  });
   React.useEffect(() => {
-    if (!tramNo) {
-      setRun({ byStop: new Map(), suffix: "", routeNo: "", up: false });
-      return;
-    }
+    if (!tramNo) return;
     let cancelled = false;
     const load = async () => {
       try {
         const { stops, suffix, routeNo, up } = await getTramTrackerRun(tramNo);
         if (!cancelled)
-          setRun({
-            byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
-            suffix,
-            routeNo,
-            up,
+          setState({
+            key: tramNo,
+            run: {
+              byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
+              suffix,
+              routeNo,
+              up,
+            },
           });
       } catch {
-        if (!cancelled)
-          setRun({ byStop: new Map(), suffix: "", routeNo: "", up: false });
+        if (!cancelled) setState({ key: tramNo, run: EMPTY_RUN });
       }
     };
     load();
@@ -260,26 +270,31 @@ export function useTramTrackerRun(tramNo: string | null | undefined) {
       clearInterval(id);
     };
   }, [tramNo]);
-  return run;
+  return state.key === tramNo ? state.run : EMPTY_RUN;
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.
+const EMPTY_STOP_NOS: number[] = [];
+
 export function useTramTrackerStopNos(stopId: string | null | undefined) {
-  const [stopNos, setStopNos] = React.useState<number[]>([]);
+  // Keyed by stop (see useTripStopDelays) — no synchronous reset in the effect.
+  const [state, setState] = React.useState<{ key: string; nos: number[] }>({
+    key: "",
+    nos: EMPTY_STOP_NOS,
+  });
   React.useEffect(() => {
-    if (!stopId) {
-      setStopNos([]);
-      return;
-    }
+    if (!stopId) return;
     let cancelled = false;
     getTramTrackerStopNos(stopId)
-      .then((n) => !cancelled && setStopNos(n))
-      .catch(() => !cancelled && setStopNos([]));
+      .then((n) => !cancelled && setState({ key: stopId, nos: n }))
+      .catch(
+        () => !cancelled && setState({ key: stopId, nos: EMPTY_STOP_NOS }),
+      );
     return () => {
       cancelled = true;
     };
   }, [stopId]);
-  return stopNos;
+  return state.key === stopId ? state.nos : EMPTY_STOP_NOS;
 }
 
 // The full TramTracker detail for a selected stop (accessibility, fare zone, shelter,
@@ -287,19 +302,21 @@ export function useTramTrackerStopNos(stopId: string | null | undefined) {
 export function useStopInfo(
   stopId: string | null | undefined,
 ): StopInfo | null {
-  const [info, setInfo] = React.useState<StopInfo | null>(null);
+  // Keyed by stop (see useTripStopDelays) — no synchronous reset in the effect; a missing/changed stop
+  // renders null until the fetch lands, without leaking the previous stop's info.
+  const [state, setState] = React.useState<{
+    key: string;
+    info: StopInfo | null;
+  }>({ key: "", info: null });
   React.useEffect(() => {
-    if (!stopId) {
-      setInfo(null);
-      return;
-    }
+    if (!stopId) return;
     let cancelled = false;
     getStopInfo(stopId)
-      .then((d) => !cancelled && setInfo(d))
+      .then((d) => !cancelled && setState({ key: stopId, info: d }))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
   }, [stopId]);
-  return info;
+  return state.key === stopId ? state.info : null;
 }

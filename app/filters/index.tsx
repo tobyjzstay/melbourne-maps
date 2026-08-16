@@ -275,6 +275,9 @@ export function Filters({
           details panel's back/close. */}
       <Summary className="items-center">
         {drilled.image && (
+          // CSS-masked local SVG pictogram tinted via backgroundColor; next/image can't mask it and
+          // offers no benefit here.
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={`/pictograms/${drilled.image}.svg`}
             alt=""

@@ -21,7 +21,6 @@ const LAYER = LAYERS.tram.line;
 export function TramLayer() {
   const { map } = React.useContext(MapContext);
   const { showTracks } = React.useContext(MapSettingsContext);
-  const [loading, setLoading] = React.useState(false);
   const builtRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -40,7 +39,6 @@ export function TramLayer() {
 
     let cancelled = false;
     (async () => {
-      setLoading(true);
       try {
         const data: Layout = await (await fetch("/api/tracklayout")).json();
         if (cancelled || builtRef.current) return;
@@ -74,8 +72,8 @@ export function TramLayer() {
           insertMapLayerBefore(map, ZIndexLayer.TRACK),
         );
         builtRef.current = true;
-      } finally {
-        if (!cancelled) setLoading(false);
+      } catch {
+        // Track layout fetch failed — leave the layer unbuilt; a later showTracks toggle retries.
       }
     })();
     return () => {

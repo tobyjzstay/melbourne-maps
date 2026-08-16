@@ -11,6 +11,9 @@ import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
 
+// Stable empty so render can return it without minting a new array each pass (which would churn deps).
+const EMPTY_SKIPS: TripSkip[] = [];
+
 // Build the merged stop timeline for the selected trip/route: GTFS stops as the base (map
 // positions + local scheduled times), overlaid with the live estimates — PTV run pattern,
 // GTFS-R TripUpdate delays, and TramTracker predictions. Handles fetching the GTFS stop_times
@@ -36,66 +39,65 @@ export function useTimelineStops({
   // day, so static route/variant selections get no past/current/next highlighting.
   serviceDate: string | null;
 }): { timelineStops: TimelineStop[]; hasTimes: boolean; loading: boolean } {
-  // Fetch the trip's GTFS scheduled stops + the stations it passes without stopping (express runs)
-  // together, on demand.
-  const [gtfsData, setGtfsData] = React.useState<StopTime[] | null>(null);
-  const [skips, setSkips] = React.useState<TripSkip[]>([]);
-  const [loading, setLoading] = React.useState(false);
   // Stable dep + fetch param for the merged case.
   const variantKey = variantShapeIds?.length ? variantShapeIds.join(",") : "";
+  // One key identifying the current fetch input (merged variant OR single trip). The fetched data is
+  // stored against it, so render derives `loading`/empty below — no synchronous reset setState in the
+  // effect (which would cascade renders), and one input's data never leaks into another's view.
+  const inputKey = variantKey
+    ? `v:${variantKey}`
+    : gtfsTripId
+      ? `t:${gtfsTripId}`
+      : "";
+  const [fetched, setFetched] = React.useState<{
+    key: string;
+    gtfsData: StopTime[] | null;
+    skips: TripSkip[];
+  }>({ key: "", gtfsData: null, skips: EMPTY_SKIPS });
   React.useEffect(() => {
+    if (!inputKey) return;
     let cancelled = false;
     // Merged variant: fetch the union of the group's served stops (no skips — they're all served).
     if (variantKey) {
-      setLoading(true);
-      setSkips([]);
       getVariantStops(variantKey.split(","))
         .then((d) => {
-          if (!cancelled) {
-            setGtfsData(d);
-            setLoading(false);
-          }
+          if (!cancelled)
+            setFetched({ key: inputKey, gtfsData: d, skips: EMPTY_SKIPS });
         })
         .catch(() => {
-          if (!cancelled) {
-            setGtfsData(null);
-            setLoading(false);
-          }
+          if (!cancelled)
+            setFetched({ key: inputKey, gtfsData: null, skips: EMPTY_SKIPS });
         });
       return () => {
         cancelled = true;
       };
     }
-    if (!gtfsTripId) {
-      setGtfsData(null);
-      setSkips([]);
-      return;
-    }
-    setLoading(true);
-    getStopTimesForTrip(gtfsTripId)
-      .then((d) => {
-        if (!cancelled) {
-          setGtfsData(d);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setGtfsData(null);
-          setLoading(false);
-        }
+    // Single trip: its scheduled stops + the stations it skips (express runs), fetched together so both
+    // land in one commit. (inputKey non-empty + not variant ⇒ gtfsTripId is set; guard narrows for TS.)
+    if (!gtfsTripId)
+      return () => {
+        cancelled = true;
+      };
+    Promise.allSettled([
+      getStopTimesForTrip(gtfsTripId),
+      getSkipsForTrip(gtfsTripId),
+    ]).then(([dRes, sRes]) => {
+      if (cancelled) return;
+      setFetched({
+        key: inputKey,
+        gtfsData: dRes.status === "fulfilled" ? dRes.value : null,
+        skips: sRes.status === "fulfilled" ? sRes.value : EMPTY_SKIPS,
       });
-    getSkipsForTrip(gtfsTripId)
-      .then((s) => {
-        if (!cancelled) setSkips(s);
-      })
-      .catch(() => {
-        if (!cancelled) setSkips([]);
-      });
+    });
     return () => {
       cancelled = true;
     };
-  }, [gtfsTripId, variantKey]);
+  }, [inputKey, variantKey, gtfsTripId]);
+
+  // Derived (no reset setState): empty until this input's fetch lands; `loading` = have input, no data yet.
+  const loading = inputKey !== "" && fetched.key !== inputKey;
+  const gtfsData = fetched.key === inputKey ? fetched.gtfsData : null;
+  const skips = fetched.key === inputKey ? fetched.skips : EMPTY_SKIPS;
 
   // "now" (ticked) so the estimate gate below re-evaluates as time passes without a Date.now() in render.
   const [now, setNow] = React.useState(() => Date.now());

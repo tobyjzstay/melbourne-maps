@@ -214,6 +214,10 @@ export const Vehicles = React.memo(function Vehicles({
 
   return (
     <>
+      {/* headingCache (read/written below) is an intentional cross-render memo of resolved headings,
+          keyed by vehicle + position — it saves recomputing ~1000 headings on every pan/zoom re-render
+          (positions unchanged). A deliberate render cache, hence the ref-in-render suppression. */}
+      {/* eslint-disable-next-line react-hooks/refs */}
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
         if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap)
           return null;
@@ -417,6 +421,9 @@ function Marker({
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { color, textColor } = getRouteColors(route);
   const stale =
+    // Wall-clock staleness (position older than staleSeconds). Intentionally reads the clock in render —
+    // it's re-evaluated on each 5s vehicle poll re-render, which is the only cadence staleness needs.
+    // eslint-disable-next-line react-hooks/purity
     Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) >
     VEHICLES.staleSeconds;
   // A stale vehicle keeps its real route/network colour untouched — the only staleness cue is the
