@@ -219,7 +219,21 @@ export const Vehicles = React.memo(function Vehicles({
           return null;
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
-        if (lat == null || lon == null) return null;
+        // Reject missing OR out-of-range coordinates: the feed occasionally emits a garbage/swapped
+        // position (e.g. a longitude in the latitude slot, >90), which would crash marker.setLngLat
+        // ("Invalid LngLat latitude value") mid-animation and take down the whole map. Drop the vehicle
+        // instead — it reappears once it reports a sane position.
+        if (
+          lat == null ||
+          lon == null ||
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lon) ||
+          lat < -90 ||
+          lat > 90 ||
+          lon < -180 ||
+          lon > 180
+        )
+          return null;
         // Viewport culling FIRST — off-screen vehicles skip route/heading resolution
         // and never mount a MapLibre marker, so only on-screen markers are positioned
         // each frame. This is the main lever against pan/zoom lag with ~1000 vehicles.
