@@ -57,6 +57,7 @@ import { dirname } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
+import { patchStopPlatforms } from "./patch-stop-platforms";
 import { reclassifyRailStopModes } from "./reclassify-rail-stops";
 
 const GTFS_URL =
@@ -628,6 +629,12 @@ async function ingest(archivePath: string) {
   log("Reclassifying rail stop modes by service…");
   const rc = reclassifyRailStopModes(db);
   log(`  rail-served stops=${rc.served}, stops updated=${rc.changed}`);
+
+  // Fill in platform_codes the feed omits (e.g. Southern Cross metro platforms) so the Platforms list
+  // can label them. Real feed codes always win — see scripts/patch-stop-platforms.ts.
+  log("Patching missing stop platform codes…");
+  const pp = patchStopPlatforms(db);
+  log(`  platform codes patched=${pp.patched}`);
 
   // ─── shape tables (geometries + per-shape classification) ───────────────────
   // The client's {g,s} and {g,s,m} shape payloads are assembled from these at

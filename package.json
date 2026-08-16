@@ -20,7 +20,8 @@
     "ingest": "tsx scripts/ingest-gtfs.ts",
     "migrate:skips": "tsx scripts/build-skips.ts",
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
-    "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts"
+    "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts",
+    "migrate:stop-platforms": "tsx scripts/patch-stop-platforms.ts"
   },
   "dependencies": {
     "gtfs-realtime-bindings": "^1.1.1",
