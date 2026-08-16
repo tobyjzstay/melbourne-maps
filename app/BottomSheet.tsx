@@ -202,7 +202,7 @@ export function BottomSheet({
         sheet
           ? "fixed inset-x-0 bottom-0 z-20 rounded-t-xl"
           : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl"
-      } flex flex-col overflow-hidden bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur`}
+      } flex select-none flex-col overflow-hidden bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur`}
     >
       {/* Drag handle: sheet only. Rendered as a falsy at index 0 in panel mode so the body stays at a
           stable position and survives the variant swap. */}

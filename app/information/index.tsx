@@ -485,7 +485,7 @@ export const Information = React.memo(function Information({
   const body = (
     <>
       <Summary className="flex-col">
-        <div className="group flex items-center gap-2">
+        <div className="flex items-center gap-2">
           {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
           {stop && (
             <StopIcon
@@ -494,7 +494,9 @@ export const Information = React.memo(function Information({
               className="size-6 shrink-0"
             />
           )}
-          <div className="min-w-0 flex-1">
+          {/* `group` scopes the (non-auto) subtitle marquee's hover trigger to the text block only, so
+              hovering the icon or the Focus/Close buttons doesn't start it scrolling. */}
+          <div className="group min-w-0 flex-1">
             <Marquee auto className="block w-full text-md font-semibold">
               {title}
             </Marquee>

@@ -12,7 +12,9 @@ export function Panel({
   return (
     <div
       className={cn(
-        "absolute z-10 rounded-xl bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur",
+        // select-none: the panel chrome (rows, headers, tabs) is native-app UI, not selectable text —
+        // so a click-drag or Ctrl+A doesn't highlight stop/service/route rows. Cascades to all children.
+        "absolute z-10 select-none rounded-xl bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur",
         className,
       )}
       {...props}

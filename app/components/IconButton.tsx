@@ -25,7 +25,8 @@ export function IconButton({
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        "shrink-0 rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent",
+        // select-none: never let the button (or its label, when disabled) be text-selected/highlighted.
+        "shrink-0 select-none rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent",
         active === false && "opacity-50",
         className,
       )}

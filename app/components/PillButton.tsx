@@ -18,7 +18,7 @@ export function PillButton({
     <button
       onClick={onClick}
       className={cn(
-        "rounded-md px-2 py-1 text-xs font-medium",
+        "select-none rounded-md px-2 py-1 text-xs font-medium",
         active ? "bg-cyan-500 text-zinc-900" : "bg-white/10 hover:bg-white/20",
         className,
       )}
