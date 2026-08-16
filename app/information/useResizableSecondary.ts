@@ -6,6 +6,11 @@ import React from "react";
 // Also the mobile sheet's "mid" list allowance (5 rows) — see ResponsivePanels.
 export const PANE_FLOOR = 120;
 
+// The most rows the auxiliary lists (Connections, Platforms) show before scrolling — the same cap in
+// every layout (desktop section / merged tab), so those sections stay compact. Each list applies it in
+// its own row unit (24px list rows vs the smaller route-icon rows).
+export const MAX_LIST_ROWS = 5;
+
 // Natural (box-independent) sizes of a section: `chrome` (the heading + gaps, i.e. the section minus
 // its list box) and `rows` (the summed list-row heights). Null while the list isn't mounted (e.g. a
 // loading spinner). Rows are summed rather than read from scrollHeight, which clamps up to the

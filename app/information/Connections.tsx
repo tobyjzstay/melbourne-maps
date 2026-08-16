@@ -5,6 +5,10 @@ import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { routeZOrder } from "../lib/z-index";
 import { BOX, RouteIcon, SIZES } from "../route-icon";
+import { MAX_LIST_ROWS } from "./useResizableSecondary";
+
+// gap-1 between grid rows/cols, in px.
+const GRID_GAP = 4;
 
 // The connecting routes served at this stop (trams, then trains, then buses), resolved to Route objects
 // and ordered like the map. Exported so callers can tell whether there are any before rendering a tab.
@@ -48,24 +52,35 @@ export function Connections({
     <RouteIcon key={route.route_id} route={route} size={size} />
   ));
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;
+  // Cap at MAX_LIST_ROWS icon-rows, then scroll — the same cap in every layout (see Platforms). One row
+  // is a route icon (BOX.height * the size scale) plus the inter-row gap.
+  const maxHeight =
+    MAX_LIST_ROWS * BOX.height * SIZES[size] + (MAX_LIST_ROWS - 1) * GRID_GAP;
 
   return bare ? (
     <div
       data-snap-list
-      // content-start: a grid defaults to align-content:stretch, which would inflate the auto rows to
-      // fill this flex-1 tab area and spread the icons apart — pack them to the top instead.
+      // content-start: a grid defaults to align-content:stretch, which would inflate the auto rows and
+      // spread the icons apart — pack them to the top instead.
       // overflow-x-hidden: overflow-y-auto alone lets the x-axis compute to auto and show a spurious
       // horizontal scrollbar; clip it.
       // 8px trailing space (bare tab only), matching the other lists (StopTimeline / ServicesBoard).
-      className="grid min-h-0 flex-1 content-start gap-1 overflow-y-auto overflow-x-hidden pt-1"
-      style={{ gridTemplateColumns: columns, paddingBottom: "8px" }}
+      className="grid content-start gap-1 overflow-y-auto overflow-x-hidden"
+      style={{
+        gridTemplateColumns: columns,
+        maxHeight,
+        paddingBottom: "8px",
+      }}
     >
       {cells}
     </div>
   ) : (
     <Section>
       <Heading>Connections</Heading>
-      <div className="grid gap-1" style={{ gridTemplateColumns: columns }}>
+      <div
+        className="grid gap-1 overflow-y-auto overflow-x-hidden"
+        style={{ gridTemplateColumns: columns, maxHeight }}
+      >
         {cells}
       </div>
     </Section>

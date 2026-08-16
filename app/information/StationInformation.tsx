@@ -1,4 +1,5 @@
 import { Feed } from "@/types/feed";
+import { Stop } from "@/types/gtfs";
 import { ChevronLeft, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -7,10 +8,12 @@ import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
+import { MAP } from "../constants";
 import { MapContext, Selected, SelectedContext } from "../maps";
 import { StopIcon } from "../stop-icon";
-import { getFitPadding } from "../useLayoutMode";
+import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { StationDeparturesBoard } from "./DeparturesBoard";
+import { Platforms, platformStops } from "./Platforms";
 
 // Info panel for a rail-station selection: a merged departures board across every platform
 // of the station. Mounted (alongside Information) when `selected.station` is set — see app/maps.tsx.
@@ -36,6 +39,25 @@ export function StationInformation({
     if (!bounds.isEmpty())
       map.fitBounds(bounds, { padding: getFitPadding(), maxZoom: 17 });
   }, [map, station.stops]);
+
+  // The station's coded platforms (Southern Cross etc. have none → no Platforms list). Selecting a row
+  // drills into that platform stop and flies to it, exactly like clicking its circle on the map.
+  const platforms = React.useMemo(
+    () => platformStops(station.stops),
+    [station.stops],
+  );
+  const selectPlatform = React.useCallback(
+    (stop: Stop) => {
+      setSelected({ stop });
+      if (map && stop.stop_lat != null && stop.stop_lon != null)
+        map.flyTo({
+          center: [stop.stop_lon, stop.stop_lat],
+          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+          offset: getFitOffset(),
+        });
+    },
+    [map, setSelected],
+  );
 
   const body = (
     <>
@@ -72,20 +94,28 @@ export function StationInformation({
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
+        {/* Desktop shows Platforms as its own section above the departures board (like Connections on a
+            stop); the merged layouts fold it into the board as the last tab instead. */}
+        {!bare && platforms.length > 0 && (
+          <Platforms stops={station.stops} onSelect={selectPlatform} />
+        )}
         <StationDeparturesBoard
           stopIds={station.stopIds}
           routeMap={routeMap}
           shapeMetaMap={shapeMetaMap}
           mainShapeIds={mainShapeIds}
+          platforms={
+            bare && platforms.length > 0 ? (
+              <Platforms stops={station.stops} onSelect={selectPlatform} bare />
+            ) : undefined
+          }
         />
       </div>
     </>
   );
 
   return bare ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {body}
-    </div>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
     <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
       {body}

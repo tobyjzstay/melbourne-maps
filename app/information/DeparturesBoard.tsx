@@ -153,6 +153,9 @@ type ViewProps = {
   // Optional "Connections" content — when present (merged layouts) it becomes the last tab; on desktop
   // it is rendered separately by the info panel and left undefined here.
   connections?: React.ReactNode;
+  // Optional "Platforms" content (station selection) — same deal: a last tab in the merged layouts,
+  // rendered as its own section on desktop.
+  platforms?: React.ReactNode;
 };
 
 function DeparturesView({
@@ -163,6 +166,7 @@ function DeparturesView({
   shapeMetaMap,
   mainShapeIds,
   connections,
+  platforms,
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
@@ -204,10 +208,10 @@ function DeparturesView({
   // plus a "Connections" tab last when the info panel supplies one.
   const compact = useLayoutMode() !== "desktop";
   const [tab, setTab] = React.useState<
-    "departures" | "arrivals" | "connections"
+    "departures" | "arrivals" | "connections" | "platforms"
   >("departures");
   const sections: {
-    key: "departures" | "arrivals" | "connections";
+    key: "departures" | "arrivals" | "connections" | "platforms";
     label: string;
     rows?: StopDeparture[];
     node?: React.ReactNode;
@@ -222,6 +226,8 @@ function DeparturesView({
       label: "Connections",
       node: connections,
     });
+  if (platforms)
+    sections.push({ key: "platforms", label: "Platforms", node: platforms });
   const active = sections.find((s) => s.key === tab) ?? sections[0];
   const compactTabs = compact && sections.length > 1;
 
