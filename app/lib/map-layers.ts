@@ -41,6 +41,7 @@ export const LAYERS = {
   selectedRoute: {
     line: "selected-route-line",
     hatch: "selected-route-hatch",
+    double: "selected-route-double",
   },
   stops: {
     circle: "stops-circle",
@@ -52,6 +53,9 @@ export const LAYERS = {
   },
   stopTicks: {
     symbol: "stop-ticks-symbol",
+    // Terminus caps of the selected route, drawn ABOVE the selection highlight (the base `symbol`
+    // layer sits under the lines). See app/stops.tsx.
+    terminusSelected: "stop-ticks-terminus-selected",
   },
   tram: {
     line: "tram-line",

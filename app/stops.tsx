@@ -110,6 +110,15 @@ const MODE_NETWORK_COLOR = new Map<string, string>(
 // for the whole network by /api/route-ticks; here we just render them. Constants in MAP.stroke.tick.
 const TICK_SOURCE = SOURCES.stopTicks;
 const TICK_LAYER = LAYERS.stopTicks.symbol;
+// Second tick layer: the SELECTED route's terminus caps, drawn on top of the selection highlight (the
+// base TICK_LAYER is under the polylines, so the thick highlight buries them). Only its filter differs.
+const TICK_TERMINUS_LAYER = LAYERS.stopTicks.terminusSelected;
+// A filter that matches nothing — the terminus-on-top layer is empty until a route is selected.
+const MATCH_NONE: maplibregl.FilterSpecification = [
+  "in",
+  ["get", "shape_id"],
+  ["literal", []],
+];
 const TICK_IMAGE_ID = "stop-tick";
 // Terminus cap image (route ends): a flat bar crossing the line, centre-anchored on the foot, so it
 // reaches `reach` past each edge — like the stop-timeline terminus. It's 2× the tick length (a tick
@@ -711,8 +720,35 @@ export function Stops() {
       // covers the tick's inner half and only its reach past the edge shows.
       insertMapLayerBefore(map, ZIndexLayer.POLYLINE),
     );
+    // Selected route's terminus caps, drawn ABOVE the selection highlight (below stops) so the thick
+    // selected polyline doesn't bury the route's end caps. Same source/layout as TICK_LAYER, but always
+    // the selected cap image and centre anchor (it only ever shows termini). Empty until a route is
+    // selected — the selection effect sets its filter.
+    map.addLayer(
+      {
+        id: TICK_TERMINUS_LAYER,
+        type: "symbol",
+        source: TICK_SOURCE,
+        minzoom: MAP.zoom.tick,
+        layout: {
+          "icon-image": tickImageExpr(true),
+          "icon-rotate": ["get", "bearing"],
+          "icon-rotation-alignment": "map",
+          "icon-anchor": "center",
+          "icon-allow-overlap": true,
+          "icon-ignore-placement": true,
+          "icon-size": 1,
+          "symbol-sort-key": ["get", "sortKey"],
+        },
+        paint: { "icon-color": ["get", "color"] },
+        filter: MATCH_NONE,
+      },
+      insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
     return () => {
       try {
+        if (map.getLayer(TICK_TERMINUS_LAYER))
+          map.removeLayer(TICK_TERMINUS_LAYER);
         if (map.getLayer(TICK_LAYER)) map.removeLayer(TICK_LAYER);
         if (map.getSource(TICK_SOURCE)) map.removeSource(TICK_SOURCE);
       } catch {
@@ -755,11 +791,10 @@ export function Stops() {
   // zoom appearance, like the direction arrows. ──────────────────────────────────────────────────
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    map.setLayoutProperty(
-      TICK_LAYER,
-      "visibility",
-      showTicks ? "visible" : "none",
-    );
+    const vis = showTicks ? "visible" : "none";
+    map.setLayoutProperty(TICK_LAYER, "visibility", vis);
+    if (map.getLayer(TICK_TERMINUS_LAYER))
+      map.setLayoutProperty(TICK_TERMINUS_LAYER, "visibility", vis);
   }, [map, showTicks]);
 
   // ─── Direction ticks: follow what the route lines render. Selected route/variant → only that exact
@@ -770,12 +805,20 @@ export function Stops() {
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
     if (renderIds) {
-      map.setFilter(TICK_LAYER, [
+      const onShape: maplibregl.FilterSpecification = [
         "==",
         ["get", "shape_id"],
         resolvedShapeId ?? "",
-      ] as Filter);
+      ];
+      map.setFilter(TICK_LAYER, onShape);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(true)); // larger ticks on the selected route
+      // The same shape's termini, but drawn on TOP of the selection highlight (see TICK_TERMINUS_LAYER).
+      if (map.getLayer(TICK_TERMINUS_LAYER))
+        map.setFilter(TICK_TERMINUS_LAYER, [
+          "all",
+          onShape,
+          ["==", ["get", "terminus"], true],
+        ] as Filter);
     } else if (token) {
       // A selection is active but its stops haven't resolved yet — keep the current filter rather than
       // flashing every tick back on during the switch (mirrors the stop-circle sync).
@@ -793,6 +836,9 @@ export function Stops() {
         ]);
       map.setFilter(TICK_LAYER, ["all", ...browse] as Filter);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(false));
+      // No selection → nothing on top (browse termini stay under the lines, via TICK_LAYER).
+      if (map.getLayer(TICK_TERMINUS_LAYER))
+        map.setFilter(TICK_TERMINUS_LAYER, MATCH_NONE);
     }
   }, [map, renderIds, resolvedShapeId, token, hiddenIds, nightMode]);
 

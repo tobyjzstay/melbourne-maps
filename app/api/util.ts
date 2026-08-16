@@ -410,7 +410,7 @@ export async function getMainShapesData(): Promise<Response> {
 // (~34M segment ops projecting ~60k stops onto ~935k geometry points) runs once and is cached, so
 // the client just renders the gzipped GeoJSON FeatureCollection at /api/route-ticks.
 export async function getRouteTicks(): Promise<Response> {
-  const key = "route-ticks:v9"; // bump when the tick payload changes (added per-stop label directions)
+  const key = "route-ticks:v10"; // bump when the tick payload changes (v10: rail-replacement variant ticks)
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -491,8 +491,13 @@ export async function getRouteTicks(): Promise<Response> {
   for (const sh of shapes) {
     if (!sh.trip_id) continue;
     const info = sh.route_id ? routeInfo.get(sh.route_id) : undefined;
-    // Keep only rendered shapes: any route's main shape, plus every tram (route_type 0) variant.
-    if (!sh.is_main && info?.routeType !== 0) continue;
+    // Keep only rendered/selectable shapes: any route's main shape, every tram (route_type 0) variant,
+    // plus every rail-replacement ("-R") variant. A rail-replacement route's selected trip is usually a
+    // NON-main variant, and without its ticks here the whole selected line loses its stop ticks (only the
+    // main shape would carry them) — so emit ticks for all their variants (a small set).
+    const isMainOrTram = !!sh.is_main || info?.routeType === 0;
+    const isRailReplacement = (sh.route_id ?? "").endsWith("-R:");
+    if (!isMainOrTram && !isRailReplacement) continue;
     const coords = geomByIdx.get(sh.geom_idx);
     if (!coords || coords.length < 4) continue;
     const path: { latitude: number; longitude: number }[] = [];
@@ -522,9 +527,11 @@ export async function getRouteTicks(): Promise<Response> {
 
       // Direction from the line toward the stop: where the name label is placed (opposite the tick).
       // Record it per stop against this shape's sortKey so the top (visible) route decides the label side.
+      // Only browse-visible shapes (main / tram) drive it — non-main "-R" variants emit tick features but
+      // must not flip a stop's label side, since they're only shown on selection.
       const towardBearing = bearing(foot, s);
       const prevDir = stopDir.get(stopRows[idx].stop_id);
-      if (!prevDir || sortKey > prevDir.sortKey)
+      if (isMainOrTram && (!prevDir || sortKey > prevDir.sortKey))
         stopDir.set(stopRows[idx].stop_id, { sortKey, bearing: towardBearing });
 
       // A normal tick sits at the polyline point nearest the stop, pointing toward the stop. A terminus

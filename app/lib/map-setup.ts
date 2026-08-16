@@ -243,6 +243,23 @@ export function setupMapLayers(m: maplibregl.Map) {
       insertMapLayerBefore(m, ZIndexLayer.STOP),
     );
   }
+  // White centre stripe over a selected double-line service (p.166): Stony Point / Flemington
+  // Racecourse. Same treatment as routes-line-double, but at the selected line-width — a white centre
+  // of 1/3 the width over the coloured highlight. Only the feature carrying `double: true` shows it.
+  m.addLayer(
+    {
+      id: LAYERS.selectedRoute.double,
+      type: "line",
+      source: SOURCES.selectedRoute,
+      layout: { "line-join": "round", "line-cap": "square" },
+      paint: {
+        "line-color": COLORS.white,
+        "line-width": MAP.stroke.selected / 3,
+      },
+      filter: ["==", ["get", "double"], true],
+    },
+    insertMapLayerBefore(m, ZIndexLayer.STOP),
+  );
   // Direction arrows for the selected route — the white inner arrow only, drawn ON TOP of the
   // highlight line (above the selected tier, below stops) so it stays visible inside the line.
   // (No outer here — the coloured arrow belongs to unselected routes; adding it would sit on top

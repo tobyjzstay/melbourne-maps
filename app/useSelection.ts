@@ -5,6 +5,7 @@ import { COLORS } from "./constants";
 import { getFitPadding } from "./useLayoutMode";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
+import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
 import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
 import { mergeGroupShapeIds } from "./lib/variants";
@@ -147,6 +148,10 @@ export function useSelection({
       selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
     const route = routeId ? routeMap?.get(routeId) : undefined;
     const color = route ? getRouteColors(route).color : COLORS.unknownRoute;
+    // A "double line" service (p.166): Stony Point / Flemington Racecourse. Drawn with a white centre
+    // stripe (via selected-route-double), matching how it renders on the base map. Per route_id, so it
+    // applies to every shape of the route.
+    const double = !!routeId && DOUBLE_LINE_ROUTE_IDS.has(routeId);
 
     const features = [];
     for (const sid of groupShapeIds) {
@@ -160,7 +165,7 @@ export function useSelection({
         route?.route_type === RouteType.Tram && !mainShapeIds.has(sid);
       features.push({
         type: "Feature",
-        properties: { color, hatched },
+        properties: { color, hatched, double },
         geometry: { type: "LineString", coordinates },
       });
     }
