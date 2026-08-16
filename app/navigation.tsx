@@ -53,8 +53,15 @@ export function Navigation() {
     // Remove the layer + source on unmount so a later remount (e.g. resizing across the desktop/mobile
     // breakpoint, where Navigation is desktop-only) doesn't hit "source already exists" and crash.
     return () => {
-      if (map.getLayer(LAYER)) map.removeLayer(LAYER);
-      if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      // The map may already be gone (a dev HMR full remount removes it via @refresh reset, taking its
+      // layers/source with it) — guard so a throwing cleanup doesn't wedge hot reload into a hard refresh.
+      // The refs still reset either way, so the next mount rebuilds on the fresh map.
+      try {
+        if (map.getLayer(LAYER)) map.removeLayer(LAYER);
+        if (map.getSource(SOURCE)) map.removeSource(SOURCE);
+      } catch {
+        // Map already torn down — nothing to clean up.
+      }
       navSourceRef.current = null;
       navBuiltRef.current = false;
     };
