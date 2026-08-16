@@ -6,6 +6,24 @@ export type Snap = "peek" | "half" | "full";
 // Never taller than this fraction of the viewport (leaves the map peeking above).
 const MAX_FRACTION = 0.92;
 
+// How far a press must travel before it's treated as a drag (below this it's a tap/click on a row).
+const DRAG_THRESHOLD = 6;
+
+// Nearest scrollable ancestor of `from`, stopping before `within` (the sheet body, which never scrolls
+// itself). Used to arbitrate a drag-anywhere gesture against an inner list: while a list can still absorb
+// the scroll, it wins; only once it's at its edge does the drag move the whole sheet.
+function findScroller(
+  from: HTMLElement | null,
+  within: HTMLElement | null,
+): HTMLElement | null {
+  for (let el = from; el && el !== within; el = el.parentElement) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight)
+      return el;
+  }
+  return null;
+}
+
 // The merged-layout container for tablet + mobile — ONE component so the content instance is reused
 // (not remounted) when resizing across the two: only `variant` and the child props change.
 //   variant="panel" (tablet) — a static full-height side panel; the snap machinery is inert.
@@ -36,7 +54,13 @@ export function BottomSheet({
   const sheetRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
-  const drag = React.useRef<{ y: number; h: number } | null>(null);
+  const drag = React.useRef<{
+    startX: number;
+    startY: number;
+    y: number; // last clientY — deltas are consumed incrementally so scroll↔drag can hand off mid-gesture
+    scroller: HTMLElement | null; // inner list under the finger (touch only); null → drag the sheet directly
+    mode: "undecided" | "active" | "dead"; // dead = decided horizontal, ignore the rest of the gesture
+  } | null>(null);
   const animate = React.useRef(false);
   const [heights, setHeights] = React.useState({
     peek: 200,
@@ -113,6 +137,18 @@ export function BottomSheet({
     return () => setSheetHalfHeight(null);
   }, [sheet]);
 
+  // Block text selection inside the sheet body (sheet variant only). The header is `select-text`, and on
+  // touch a press-drag over selectable text starts a native selection that fires pointercancel and kills the
+  // drag (verified). Preventing `selectstart` stops that at the source without touching pointerdown's default,
+  // so tap→click on rows/checkboxes still fires. The tablet panel keeps selection (it isn't draggable).
+  React.useEffect(() => {
+    const body = bodyRef.current;
+    if (!sheet || !body) return;
+    const block = (e: Event) => e.preventDefault();
+    body.addEventListener("selectstart", block);
+    return () => body.removeEventListener("selectstart", block);
+  }, [sheet]);
+
   const appliedH = React.useRef<number | null>(null);
   const apply = React.useCallback((h: number, withAnim: boolean) => {
     const el = sheetRef.current;
@@ -170,24 +206,100 @@ export function BottomSheet({
     animate.current = true;
   }, [snap, heights, apply, computeHeights, sheet, contentKey]);
 
-  const onDown = (e: React.PointerEvent) => {
+  // Move the sheet by `delta` px (+ grows, − shrinks), clamped to [peek, full]. Returns the amount NOT
+  // absorbed (i.e. the sheet was already at that clamp), so the caller can spill the leftover into a list.
+  const dragSheet = React.useCallback(
+    (delta: number) => {
+      const cur = appliedH.current ?? sheetRef.current?.offsetHeight ?? 0;
+      const next = Math.max(heights.peek, Math.min(heights.full, cur + delta));
+      if (next !== cur) apply(next, false);
+      return delta - (next - cur);
+    },
+    [apply, heights],
+  );
+
+  // Handle: an unconditional sheet drag from the first pixel — it sits above the content, over nothing scrollable.
+  const onHandleDown = (e: React.PointerEvent) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { y: e.clientY, h: sheetRef.current?.offsetHeight ?? 0 };
+    drag.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      y: e.clientY,
+      scroller: null,
+      mode: "active",
+    };
   };
+
+  // Body: a drag can start anywhere (like Google Maps). The gesture is a single vertical "scroll chain" over
+  // the inner list (if the finger is on one) and the sheet — see onMove. We DON'T capture on press: a pure tap
+  // must stay a tap (capturing to the body would redirect the click off the row and eat it). We only capture
+  // once movement crosses the threshold and we commit to a drag. `[&_*]:touch-none` (below) is what stops the
+  // browser claiming a native scroll before then — without it the inner list would scroll and pointercancel
+  // the gesture. Mouse leaves `scroller` null (lists scroll via the wheel), so a press-drag just moves the sheet.
+  const onBodyDown = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    drag.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      y: e.clientY,
+      scroller:
+        e.pointerType === "touch"
+          ? findScroller(e.target as HTMLElement, bodyRef.current)
+          : null,
+      mode: "undecided",
+    };
+  };
+
   const onMove = (e: React.PointerEvent) => {
-    if (!drag.current) return;
-    const h = drag.current.h - (e.clientY - drag.current.y);
-    apply(Math.max(heights.peek, Math.min(heights.full, h)), false);
+    const d = drag.current;
+    if (!d) return;
+    if (d.mode === "undecided") {
+      const dx = e.clientX - d.startX;
+      const dy = e.clientY - d.startY;
+      // Below the threshold it's still a tap — let it fall through to the row's click (no preventDefault yet).
+      if (Math.abs(dy) < DRAG_THRESHOLD && Math.abs(dx) < DRAG_THRESHOLD) return;
+      // Horizontal intent — nothing scrolls sideways here, so just sit the gesture out.
+      if (Math.abs(dx) > Math.abs(dy)) {
+        d.mode = "dead";
+        return;
+      }
+      d.mode = "active";
+      d.y = e.clientY; // rebaseline so the threshold slop doesn't jump the sheet
+      // Capture now (not on press): keeps the events coming for the rest of the drag without stealing the
+      // click from a plain tap that never crossed the threshold.
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    if (d.mode !== "active") return;
+    // Incremental finger delta since the last move (+ down / − up), routed along the scroll chain.
+    let dy = e.clientY - d.y;
+    d.y = e.clientY;
+    const sc = d.scroller;
+    if (dy > 0) {
+      // Pull DOWN: scroll the list toward its top first, then collapse the sheet with the leftover.
+      if (sc && sc.scrollTop > 0) {
+        const consumed = Math.min(sc.scrollTop, dy);
+        sc.scrollTop -= consumed;
+        dy -= consumed;
+      }
+      if (dy > 0) dragSheet(-dy);
+    } else if (dy < 0) {
+      // Pull UP: expand the sheet toward full first, then scroll the list toward its bottom.
+      const leftover = dragSheet(-dy); // -dy>0 grows the sheet; return is the unabsorbed up-px once full
+      if (leftover > 0 && sc) sc.scrollTop += leftover;
+    }
+    e.preventDefault();
   };
-  const onUp = (e: React.PointerEvent) => {
-    if (!drag.current) return;
-    const h = drag.current.h - (e.clientY - drag.current.y);
+
+  const onUp = () => {
+    const d = drag.current;
     drag.current = null;
+    if (!d || d.mode !== "active") return;
+    const h = appliedH.current ?? sheetRef.current?.offsetHeight ?? heights.peek;
     let nearest: Snap = "peek";
     let best = Infinity;
     for (const s of ["full", "half", "peek"] as Snap[]) {
-      const d = Math.abs(heights[s] - h);
-      if (d < best) [best, nearest] = [d, s];
+      const dist = Math.abs(heights[s] - h);
+      if (dist < best) [best, nearest] = [dist, s];
     }
     apply(heights[nearest], true);
     if (nearest !== snap) onSnapChange(nearest);
@@ -196,23 +308,26 @@ export function BottomSheet({
   return (
     // overflow-hidden clips the body to the container box. Positioning differs by variant; the rest is
     // shared. z-10/z-20 and absolute/fixed match the old tablet Panel / mobile sheet respectively.
+    // Mobile (sheet) is a SOLID surface — no backdrop-blur (a large blurred sheet is costly on low-end
+    // devices and hurts contrast over the busy map). The tablet panel keeps the glass look, like desktop.
     <div
       ref={sheetRef}
       className={`${
         sheet
-          ? "fixed inset-x-0 bottom-0 z-20 rounded-t-xl"
-          : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl"
-      } flex select-none flex-col overflow-hidden bg-ptv-black-10/80 text-text shadow-2xl ring-1 ring-white/20 backdrop-blur`}
+          ? "fixed inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
+          : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl bg-ptv-black-10/80 backdrop-blur"
+      } flex select-none flex-col overflow-hidden text-text shadow-2xl ring-1 ring-white/20`}
     >
       {/* Drag handle: sheet only. Rendered as a falsy at index 0 in panel mode so the body stays at a
           stable position and survives the variant swap. */}
       {sheet && (
         <div
           ref={handleRef}
-          onPointerDown={onDown}
+          onPointerDown={onHandleDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
-          className="flex shrink-0 touch-none cursor-grab items-center justify-center py-3 active:cursor-grabbing"
+          onPointerCancel={onUp}
+          className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
         >
           <div className="h-1.5 w-10 rounded-full bg-white/40" />
         </div>
@@ -227,7 +342,20 @@ export function BottomSheet({
             ? { minHeight: Math.max(0, heights.half - heights.handle) }
             : undefined
         }
-        className="flex flex-1 flex-col overflow-hidden"
+        // Drag-anywhere (sheet only): the body drives a single vertical scroll chain (inner list → sheet)
+        // from a press anywhere — see onMove/onBodyDown. We scroll the inner lists manually, so the browser
+        // must never claim a native scroll (that fires pointercancel and kills the drag). touch-action:none is
+        // needed on the SCROLLERS themselves, not just the body: the intersection that decides a touch's
+        // allowed actions stops at the nearest scroll container, so an ancestor's touch-none doesn't reach an
+        // inner overflow list. `[&_*]:touch-none` applies it to every descendant. The panel variant (tablet)
+        // keeps default touch-action so its lists scroll natively.
+        onPointerDown={sheet ? onBodyDown : undefined}
+        onPointerMove={sheet ? onMove : undefined}
+        onPointerUp={sheet ? onUp : undefined}
+        onPointerCancel={sheet ? onUp : undefined}
+        className={`flex flex-1 flex-col overflow-hidden ${
+          sheet ? "touch-none [&_*]:touch-none" : ""
+        }`}
       >
         {children}
       </div>

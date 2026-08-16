@@ -516,8 +516,10 @@ export const Information = React.memo(function Information({
               <Icon icon={Focus} />
             </IconButton>
           ) : null}
-          {/* Deselects the panel. In the merged layouts (mobile/tablet) this navigates back to the filters
-              (or the open mode's page), so it reads as a back arrow; desktop is a true close window. */}
+          {/* Icon reflects what dismiss DOES, which differs by layout. Mobile/tablet (bare): the sheet is
+              one persistent surface whose content swaps, so dismissing transitions BACK to the browse
+              content (filters, or the mode page — which itself shows ←) → back arrow. Desktop: a separate
+              floating card that vanishes to reveal the map → a true close (X). */}
           <IconButton
             label={bare ? "Back" : "Close"}
             onClick={() => setSelected({})}

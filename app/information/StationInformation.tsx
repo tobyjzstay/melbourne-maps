@@ -79,7 +79,8 @@ export function StationInformation({
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
           </IconButton>
-          {/* Merged layouts (mobile/tablet) navigate back to the filters → back arrow; desktop closes. */}
+          {/* bare (mobile/tablet) transitions back to the browse sheet → back arrow; desktop is a floating
+              card that closes → X. See Information for the reasoning. */}
           <IconButton
             label={bare ? "Back" : "Close"}
             onClick={() => setSelected({})}
