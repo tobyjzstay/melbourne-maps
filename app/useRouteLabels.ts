@@ -3,6 +3,7 @@ import { Route, Shape } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP } from "./constants";
+import { isReplacementBus } from "./filters/groups";
 import { LabelItem, layoutLabels } from "./lib/label-layout";
 import { LABEL_PR, makeLabelImage } from "./lib/map-images";
 import { LAYERS, SOURCES } from "./lib/map-layers";
@@ -36,6 +37,7 @@ export function useRouteLabels({
   nightMode,
   networkModes,
   showRouteLabels,
+  selectedRoute,
 }: {
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
@@ -45,6 +47,8 @@ export function useRouteLabels({
   nightMode: boolean;
   networkModes: Set<string>;
   showRouteLabels: boolean;
+  // A route/vehicle/trip is selected → the base lines are hidden, so hide their labels too.
+  selectedRoute: boolean;
 }) {
   // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
   const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());
@@ -156,10 +160,13 @@ export function useRouteLabels({
         if (!route) continue;
         const { color, textColor } = getRouteColors(route);
         const feed = route.feed ?? String(route.route_type);
-        const overridden = nightMode || networkModes.has(feed);
+        // Rail-replacement buses sit in the metro-train feed but aren't part of that network — exclude
+        // them from the service-network colour so their chip keeps its own colour.
+        const networked = networkModes.has(feed) && !isReplacementBus(route);
+        const overridden = nightMode || networked;
         const bg = nightMode
           ? COLORS.night
-          : networkModes.has(feed)
+          : networked
             ? (MODE_COLORS.get(feed) ?? color)
             : color;
         // Order key: mode first, then route within the mode — matches the line stacking.
@@ -221,15 +228,16 @@ export function useRouteLabels({
     return () => void map.off("moveend", onMoveEnd);
   }, [map, rebuildLabels]);
 
-  // Route-code labels visibility toggle (from the filter panel).
+  // Route-code labels visibility: the panel toggle, and hidden while a route is selected (the base lines
+  // they belong to are hidden then — see useLayerVisibility).
   React.useEffect(() => {
     if (!map || !map.getLayer(LAYERS.routeLabels.code)) return;
     map.setLayoutProperty(
       LAYERS.routeLabels.code,
       "visibility",
-      showRouteLabels ? "visible" : "none",
+      showRouteLabels && !selectedRoute ? "visible" : "none",
     );
-  }, [map, showRouteLabels]);
+  }, [map, showRouteLabels, selectedRoute]);
 
   // Draw each combined-label image on demand: MapLibre asks for an icon id the layer needs but
   // hasn't got; we render the row of coloured code boxes for that corridor's route set.

@@ -499,9 +499,11 @@ export const Information = React.memo(function Information({
             <Marquee auto className="block w-full text-lg md:text-base font-semibold">
               {title}
             </Marquee>
-            {/* min-h-4 reserves the subtitle line: a stop's "towards …" direction resolves async, and
-                without this the header grows a row when it appears and resizes the sheet. */}
-            <Marquee className="block min-h-4 w-full text-sm text-ptv-mid-grey md:text-xs">
+            {/* Reserve the subtitle line so the header doesn't grow (and resize/re-centre the sheet) when
+                a stop's "towards …" direction resolves async. The reserve must match the RENDERED line
+                height at each breakpoint — text-sm is 20px (min-h-5), md:text-xs is 16px (md:min-h-4);
+                the old flat min-h-4 under-reserved on mobile, so the sheet still grew ~4px. */}
+            <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey md:min-h-4 md:text-xs">
               {subtitle}
             </Marquee>
           </div>

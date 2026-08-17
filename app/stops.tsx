@@ -11,7 +11,7 @@ import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
-import { getFitOffset } from "./useLayoutMode";
+import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
@@ -257,6 +257,8 @@ export function Stops() {
     React.useContext(MapSettingsContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
+  // The sheet's live mid height — the focus effect re-runs when it settles (see below).
+  const sheetHalfHeight = useSheetHalfHeight();
 
   // route_id → a representative trip_id (prefer the "main" shape), so a vehicle we
   // can't resolve to a specific static trip can still fall back to its route's
@@ -494,7 +496,10 @@ export function Stops() {
     );
 
     // Hover → native tooltip (title) with the stop name + pointer cursor.
-    // Click → select the stop and pan/zoom to it (like focusing it in the panel).
+    // Click → select the stop. The pan/zoom to it is driven by the focus effect below (keyed on the
+    // selection), NOT here: the mobile sheet swaps to the details view on selection and republishes its
+    // (different) mid height, which the fit offset clears — firing the fly from a React effect lets it
+    // read that settled height by the commit lifecycle instead of racing it (see the focus effect).
     const onMove = (e: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = "pointer";
       map.getCanvas().title =
@@ -509,15 +514,6 @@ export function Stops() {
       const s = id ? stopMap.get(id) : undefined;
       if (!s) return;
       setSelected({ stop: s });
-      if (s.stop_lat != null && s.stop_lon != null) {
-        // flyTo eases pan + zoom together (setZoom snapped zoom, then panTo jumped in). The offset drops
-        // the stop into the clear area the panels leave, matching where fitBounds would centre it.
-        map.flyTo({
-          center: [s.stop_lon, s.stop_lat],
-          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
-          offset: getFitOffset(),
-        });
-      }
     };
     map.on("mousemove", CIRCLE, onMove);
     map.on("mouseleave", CIRCLE, onLeave);
@@ -540,6 +536,29 @@ export function Stops() {
       }
     };
   }, [map, stopMap, setSelected]);
+
+  // Focus a newly-selected stop: pan + zoom so it lands in the clear area the panels leave (the offset
+  // mirrors where fitBounds would centre it). Driven from an effect keyed on the selected stop — not the
+  // click handler — so it fires AFTER the selection's render commits: by then the mobile sheet has swapped
+  // to the details view and BottomSheet's layout effect has republished its (different) mid height, so
+  // getFitOffset reads the SETTLED height by React's commit lifecycle (layout effects run before this
+  // passive effect) instead of racing it with a frame timer. Mirrors the vehicle's useVehicleFollow; the
+  // Focus button / stop-row taps re-centre from their own handlers, where the details view is already
+  // mounted and its height settled.
+  //
+  // Also re-runs on `sheetHalfHeight`: the header's "towards …" line (and any info chips) resolve a beat
+  // after the first commit, growing the mid height. When that settles, this re-fits onto the corrected
+  // offset — zeroing the small first-fit residual. `zoom` is Math.max so the re-centre never zooms out and
+  // continues a still-running zoom-in; keyed on `stop` identity otherwise → one fit per fresh selection.
+  React.useEffect(() => {
+    if (!map || !stop || stop.stop_lat == null || stop.stop_lon == null) return;
+    void sheetHalfHeight; // dependency-only: re-centre when the settled mid height changes
+    map.flyTo({
+      center: [stop.stop_lon, stop.stop_lat],
+      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+      offset: getFitOffset(),
+    });
+  }, [map, stop, sheetHalfHeight]);
 
   // ─── Sync filters/appearance with current selection ──────────────────────────
   React.useEffect(() => {

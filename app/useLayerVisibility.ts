@@ -19,6 +19,7 @@ export function useLayerVisibility({
   nightMode,
   mainShapeIds,
   showArrows,
+  selectedRoute,
 }: {
   map: maplibregl.Map | null;
   hiddenIds: Set<string>;
@@ -26,19 +27,41 @@ export function useLayerVisibility({
   nightMode: boolean;
   mainShapeIds: Set<string>;
   showArrows: boolean;
+  // A route/vehicle/trip is selected → collapse the map to just that route's shape.
+  selectedRoute: boolean;
 }) {
-  // Direction-arrow visibility toggle (from the filter panel) — the route-coloured arrows under
-  // every line and the white arrow on the selected route.
+  // Route-line isolation + direction-arrow toggle. On a selection the whole base route-line family hides
+  // (like the vehicle markers isolating to the selected variant); the selected-route highlight layers,
+  // which live on their own source, still draw the selected shape in its colour. Arrows follow the panel
+  // toggle — and the per-route (outer) arrows also hide under isolation, while the selected-route (inner)
+  // arrow on the highlighted line stays.
   React.useEffect(() => {
     if (!map) return;
-    const visibility = showArrows ? "visible" : "none";
+    const base = selectedRoute ? "none" : "visible";
     for (const id of [
-      arrowLayer(SOURCES.routes, "outer"),
-      arrowLayer(SOURCES.selectedRoute, "inner"),
+      LAYERS.routes.line,
+      LAYERS.routes.double,
+      LAYERS.routes.hatch,
+      hatchEdgeLayer(LAYERS.routes.line, "a"),
+      hatchEdgeLayer(LAYERS.routes.line, "b"),
     ]) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", visibility);
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", base);
     }
-  }, [map, showArrows]);
+    const outer = arrowLayer(SOURCES.routes, "outer");
+    if (map.getLayer(outer))
+      map.setLayoutProperty(
+        outer,
+        "visibility",
+        showArrows && !selectedRoute ? "visible" : "none",
+      );
+    const inner = arrowLayer(SOURCES.selectedRoute, "inner");
+    if (map.getLayer(inner))
+      map.setLayoutProperty(
+        inner,
+        "visibility",
+        showArrows ? "visible" : "none",
+      );
+  }, [map, showArrows, selectedRoute]);
 
   // Update the routes-line filter + colour whenever visibility/network state
   // changes. Networked modes ("service network" view) render in their single mode
@@ -107,17 +130,25 @@ export function useLayerVisibility({
     // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
 
     const networked = [...networkModes];
+    // The service-network single-colour override, keyed by feed — but rail-replacement buses ride in the
+    // metro-train feed without being part of that network, so they fall through to their own colour.
+    const networkMatch = [
+      "case",
+      ["==", ["get", "is_replacement"], true],
+      ["get", "color"],
+      [
+        "match",
+        ["get", "feed"],
+        ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]),
+        ["get", "color"],
+      ],
+    ];
     // Night view overrides everything with the single night colour; otherwise the
     // service-network single-colour override, else each route's own colour.
     const colorExpr = (nightMode
       ? COLORS.night
       : networked.length > 0
-        ? [
-            "match",
-            ["get", "feed"],
-            ...networked.flatMap((f) => [f, MODE_COLORS.get(f) ?? "#000000"]),
-            ["get", "color"],
-          ]
+        ? networkMatch
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
     // Direction arrows follow the same colour as the lines: the single mode colour in the

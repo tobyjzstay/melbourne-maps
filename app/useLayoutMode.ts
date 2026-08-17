@@ -21,8 +21,28 @@ const SIDE_PANEL = 12 + 320;
 // the mobile bottom padding instead of guessing a viewport fraction (which over-pads on tall phones,
 // since the mid snap is only ~5 rows tall). null until the sheet mounts + measures.
 let sheetHalfHeight: number | null = null;
+const sheetHalfHeightListeners = new Set<() => void>();
 export function setSheetHalfHeight(h: number | null) {
+  // Only notify on a real change: measure() re-publishes on every background re-render (vehicle polls),
+  // and a no-op notify would re-fire the focus re-centre (see useSheetHalfHeight) needlessly.
+  if (h === sheetHalfHeight) return;
   sheetHalfHeight = h;
+  for (const fn of sheetHalfHeightListeners) fn();
+}
+
+// Reactive read of the sheet's live "half" height. A focus effect depends on this so it re-centres when
+// the details header finishes computing and republishes a taller/shorter mid height — zeroing the small
+// first-fit residual (the fit fires on the first commit, a hair before the header's async lines settle).
+// The value is client-only; the SSR snapshot is null (no sheet).
+export function useSheetHalfHeight(): number | null {
+  return React.useSyncExternalStore(
+    (fn) => {
+      sheetHalfHeightListeners.add(fn);
+      return () => sheetHalfHeightListeners.delete(fn);
+    },
+    () => sheetHalfHeight,
+    () => null,
+  );
 }
 
 // Padding for map fitBounds/fitScreen so the focused feature clears the panels for the CURRENT layout:

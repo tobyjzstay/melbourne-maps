@@ -4,7 +4,7 @@ import React from "react";
 import { MAP, VEHICLES } from "./constants";
 import { easeInOutQuad } from "./lib/ease";
 import type { Selected } from "./maps";
-import { getFitOffset } from "./useLayoutMode";
+import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
 
 // Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE
 // position each poll — read fresh from `vehicleMap`, since `selected.vehicle` is only the snapshot from
@@ -30,6 +30,9 @@ export function useVehicleFollow({
     focused: false,
   });
 
+  // The sheet's live mid height — re-centre (below) when it settles, not just on the next poll.
+  const sheetHalfHeight = useSheetHalfHeight();
+
   React.useEffect(() => {
     if (!map || !selected.vehicle || !autoFocus) {
       // Not following → mark unfocused so re-arming (autoFocus back on) counts as a fresh session.
@@ -43,6 +46,7 @@ export function useVehicleFollow({
     // Zoom in when the session starts (new selection or just re-armed); otherwise just re-centre.
     const zoomIn = session.current.sel !== selected || !session.current.focused;
     session.current = { sel: selected, focused: true };
+    void sheetHalfHeight; // dependency-only: re-centre (no re-zoom) when the settled mid height changes
     // Per-poll re-centre matches the marker's glide exactly — same duration (VEHICLES.animationMs) and
     // same easing (easeInOutQuad) — so the camera and marker move as one and the marker stays pinned to
     // the focus point throughout, instead of drifting off and snapping back. The session-start zoom-in
@@ -56,7 +60,7 @@ export function useVehicleFollow({
       duration: zoomIn ? 700 : VEHICLES.animationMs,
       easing: easeInOutQuad,
     });
-  }, [map, selected, autoFocus, vehicleMap]);
+  }, [map, selected, autoFocus, vehicleMap, sheetHalfHeight]);
 
   // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
   // panning it shouldn't stop its list auto-scroll). movestart carries an originalEvent for user

@@ -246,6 +246,10 @@ function Maps() {
     [shapeMetaMap],
   );
 
+  // A route/vehicle/trip selection isolates the map to just that route's shape (the selected-route highlight
+  // draws it) — the base route lines, their labels and per-route arrows all hide, like the vehicle markers.
+  const selectedRoute = Boolean(selected.trip || selected.vehicle);
+
   // Combined route-code labels along shared corridors (owns the routeLabels source + chip images).
   useRouteLabels({
     map,
@@ -256,6 +260,7 @@ function Maps() {
     nightMode,
     networkModes,
     showRouteLabels,
+    selectedRoute,
   });
 
   // Populate (or refresh) the routes GeoJSON source on data change.
@@ -276,6 +281,7 @@ function Maps() {
     nightMode,
     mainShapeIds,
     showArrows,
+    selectedRoute,
   });
 
   // Track the map zoom (on settle) so the panel can disable toggles for layers hidden at this zoom.

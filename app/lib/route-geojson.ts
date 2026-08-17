@@ -1,4 +1,5 @@
 import { Route, Shape } from "@/types/gtfs";
+import { isReplacementBus } from "../filters/groups";
 import { ShapeMeta } from "../util";
 import { MODES } from "./modes";
 import { getRouteColors } from "./routes";
@@ -81,6 +82,9 @@ export function buildRoutesGeoJSON(
       // Future lines are single alignments drawn once per direction (overlapping), so a per-line
       // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
       is_future: (route.route_type as number) === FUTURE_ROUTE_TYPE,
+      // Rail-replacement buses share the metro-train feed but aren't part of that network — flagged so
+      // the service-network colour override keeps their own colour instead of painting them as trains.
+      is_replacement: isReplacementBus(route),
     };
 
     features.push({

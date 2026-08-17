@@ -5,6 +5,7 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "./constants";
+import { isReplacementBus } from "./filters/groups";
 import {
   Bearing,
   bearingAlongShape,
@@ -334,11 +335,19 @@ export const Vehicles = React.memo(function Vehicles({
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked).
         if (!activeFeeds.has(routeFeed)) return null;
-        const networkColor = nightMode
-          ? COLORS.night
-          : networkModes.has(routeFeed)
-            ? MODE_COLORS.get(routeFeed)
-            : undefined;
+        // A selection isolates the map to this route drawn in its OWN colour (matching the selected-route
+        // line highlight, which always uses the route colour), so the service-network / Night-Network
+        // single-colour override is dropped for the shown (selected) markers. Browse view keeps the overlay.
+        const isolating = selectedVehicleId != null || selectedShapeId != null;
+        const networkColor = isolating
+          ? undefined
+          : nightMode
+            ? COLORS.night
+            : // Rail-replacement buses sit in the metro-train feed but aren't part of that network — keep
+              // their own colour so the service-network overlay doesn't paint them as trains.
+              networkModes.has(routeFeed) && !isReplacementBus(route)
+              ? MODE_COLORS.get(routeFeed)
+              : undefined;
         // Selection overrides browse visibility (like the stops/ticks): a pinned vehicle shows only
         // itself; a selected route/variant shows only vehicles running that variant — the vehicle's
         // shape shares the selected shape's variant key (its merge group or pattern, catching the exact
