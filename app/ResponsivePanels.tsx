@@ -33,20 +33,24 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
     if (someSelected) setSnap("half");
   }
 
-  // The single open mode + the routes expanded within it. One source of truth for every layout — the
-  // desktop/tablet accordion (single-open) and the mobile drill-in page all read it. Owned here because
-  // ResponsivePanels re-renders but never remounts on resize, so the state persists when the layout
-  // changes: a mode open on desktop stays open when resized to the mobile page, and vice versa. It also
-  // persists behind a selection (like the desktop filters card). null → the main filters list everywhere.
+  // The single open mode + the single open route within it. One source of truth for every layout — the
+  // desktop/tablet single-open accordion and the mobile drill-in pages (mode → route variants) all read it.
+  // Owned here because ResponsivePanels re-renders but never remounts on resize, so the state persists when
+  // the layout changes: a mode/route open on desktop stays open when resized to the mobile page, and vice
+  // versa. It also persists behind a selection (like the desktop filters card). null → the main list.
   const [openMode, setOpenMode] = React.useState<Feed | null>(null);
-  const [expandedIds, setExpandedIds] = React.useState<Set<string>>(
-    () => new Set(),
-  );
+  // Only one route expands at a time. Cleared whenever the open mode changes — a route belongs to one mode,
+  // so leaving/entering a mode drops any drilled route.
+  const [openRoute, setOpenRoute] = React.useState<string | null>(null);
+  const onOpenMode = React.useCallback((feed: Feed | null) => {
+    setOpenMode(feed);
+    setOpenRoute(null);
+  }, []);
   const filterNav = {
     openMode,
-    onOpenMode: setOpenMode,
-    expandedIds,
-    setExpandedIds,
+    onOpenMode,
+    openRoute,
+    onOpenRoute: setOpenRoute,
   };
 
   if (mode === "desktop") {

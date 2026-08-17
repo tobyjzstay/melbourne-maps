@@ -1,0 +1,111 @@
+import { Direction, Route } from "@/types/gtfs";
+import React from "react";
+import { Heading } from "../components/Heading";
+import { Section } from "../components/Section";
+import { SegmentTabs } from "../components/SegmentTabs";
+import { getRouteCode } from "../lib/routes";
+import { variantSuffix } from "../lib/variants";
+import { ShapeMeta } from "../util";
+import { compareIconText } from "./format";
+import { variantStatus } from "./status";
+import { Variant } from "./types";
+import { VariantButton } from "./VariantButton";
+import { makeVariantComparator } from "./variants";
+
+// A route's Outbound/Inbound variant lists. Rendered two ways: inline under an expanded RouteRow on
+// desktop/tablet (stacked sections), and as the body of the mobile route-variants drill page (the two
+// directions switch via tabs, like the departures board). `drill` picks the page layout — full-bleed, md
+// icons, and tabs instead of stacked headings.
+export function RouteVariants({
+  route,
+  variants,
+  liveShapeIds,
+  now,
+  shapeMetaMap,
+  mainShapeIds,
+  onSelectVariant,
+  drill = false,
+}: {
+  route: Route;
+  variants: Variant[];
+  liveShapeIds: Set<string>;
+  now: number;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  mainShapeIds: Set<string>;
+  onSelectVariant: (variant: Variant) => void;
+  drill?: boolean;
+}) {
+  const suffixOf = (variant: Variant) =>
+    variantSuffix(
+      variant.trip.shape_id
+        ? shapeMetaMap?.get(variant.trip.shape_id)?.kind
+        : undefined,
+      route.route_type,
+      variant.shapeIds.some((id) => mainShapeIds.has(id)),
+    );
+
+  const iconText = (variant: Variant) =>
+    (getRouteCode(route) ?? "") + suffixOf(variant);
+
+  const compareVariants = makeVariantComparator();
+  const byIcon = (a: Variant, b: Variant) =>
+    compareIconText(iconText(a), iconText(b)) || compareVariants(a, b);
+
+  const sections = [
+    {
+      label: "Outbound",
+      variants: variants
+        .filter((v) => v.direction === Direction.Outbound)
+        .sort(byIcon),
+    },
+    {
+      label: "Inbound",
+      variants: variants
+        .filter((v) => v.direction === Direction.Inbound)
+        .sort(byIcon),
+    },
+  ].filter(({ variants }) => variants.length > 0);
+
+  const renderVariant = (variant: Variant, i: number) => (
+    <VariantButton
+      key={variant.trip.shape_id ?? i}
+      route={route}
+      variant={variant}
+      suffix={suffixOf(variant)}
+      status={variantStatus(variant, liveShapeIds, now)}
+      onSelect={() => onSelectVariant(variant)}
+      size={drill ? "md" : "sm"}
+    />
+  );
+
+  // The label of the tab last chosen (`null` → default to the first section). Falls back to the first
+  // section when the label isn't present, so a route with only one direction still renders.
+  const [tab, setTab] = React.useState<string | null>(null);
+
+  // Drill page with both directions → switch them via tabs. Inline expansion, or a single-direction route,
+  // just stacks the section(s) with a heading each.
+  if (drill && sections.length > 1) {
+    const active = sections.find((s) => s.label === tab) ?? sections[0];
+    return (
+      <Section className="px-2 py-1">
+        <SegmentTabs
+          tabs={sections.map((s) => ({ key: s.label, label: s.label }))}
+          value={active.label}
+          onChange={setTab}
+        />
+        <div className="-mx-2">{active.variants.map(renderVariant)}</div>
+      </Section>
+    );
+  }
+
+  return (
+    <>
+      {sections.map(({ label, variants }) => (
+        <Section className={drill ? "px-2 py-1" : "pl-8 pr-2 py-1"} key={label}>
+          <Heading>{label}</Heading>
+          <div className="-mx-2">{variants.map(renderVariant)}</div>
+        </Section>
+      ))}
+    </>
+  );
+}

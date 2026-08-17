@@ -1,6 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
-import { ChevronLeft, Focus, X } from "lucide-react";
+import { Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
@@ -79,13 +79,9 @@ export function StationInformation({
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
           </IconButton>
-          {/* bare (mobile/tablet) transitions back to the browse sheet → back arrow; desktop is a floating
-              card that closes → X. See Information for the reasoning. */}
-          <IconButton
-            label={bare ? "Back" : "Close"}
-            onClick={() => setSelected({})}
-          >
-            <Icon icon={bare ? ChevronLeft : X} />
+          {/* Always an X (close) — dismissing deselects. See Information. */}
+          <IconButton label="Close" onClick={() => setSelected({})}>
+            <Icon icon={X} />
           </IconButton>
         </div>
       </Summary>

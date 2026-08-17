@@ -5,6 +5,7 @@ import React from "react";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Section } from "../components/Section";
 import { Summary } from "../components/Summary";
@@ -12,35 +13,37 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
 import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
+import { RouteIcon } from "../route-icon";
 import { getFitPadding } from "../useLayoutMode";
 import { MapSettingsContext } from "../useMapSettings";
 import { FilterHeader } from "./FilterHeader";
-import { compareIconText } from "./format";
+import { compareIconText, getName } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
 import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
+import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
 // panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.
-// The mode-navigation state (`openMode` + `expandedIds`) is owned by ResponsivePanels so it's shared
-// across layouts and survives a resize. `drillIn` (mobile) presents the open mode as a full page (icon +
-// name + routes) with a back arrow; otherwise the wider layouts open it inline as a single-open accordion.
+// The navigation state (`openMode` + `openRoute`, both single-open) is owned by ResponsivePanels so it's
+// shared across layouts and survives a resize. `drillIn` (mobile) presents the open mode — and then the open
+// route's variants — as full drill pages with a back arrow; the wider layouts open them inline (single-open).
 export function Filters({
   bare = false,
   drillIn = false,
   openMode,
   onOpenMode,
-  expandedIds,
-  setExpandedIds,
+  openRoute,
+  onOpenRoute,
 }: {
   bare?: boolean;
   drillIn?: boolean;
   openMode: Feed | null;
   onOpenMode: (feed: Feed | null) => void;
-  expandedIds: Set<string>;
-  setExpandedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  openRoute: string | null;
+  onOpenRoute: (routeId: string | null) => void;
 }) {
   const {
     map,
@@ -184,13 +187,10 @@ export function Filters({
       return next;
     });
 
+  // Open a route's variants — single-open. On mobile (drillIn) always drill into its page; on desktop/tablet
+  // toggle the inline expansion (re-tapping the open route closes it).
   const toggleExpanded = (routeId: string) =>
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(routeId)) next.delete(routeId);
-      else next.add(routeId);
-      return next;
-    });
+    onOpenRoute(drillIn || openRoute !== routeId ? routeId : null);
 
   const selectVariant = (variant: Variant) => {
     if (!map || !shapesMap) return;
@@ -216,7 +216,7 @@ export function Filters({
   // rather than a pure collapse. Owned here because it spans local expansion state
   // and the shared hiddenIds.
   const collapseAll = () => {
-    setExpandedIds(new Set());
+    onOpenRoute(null);
     onOpenMode(null);
     setHiddenIds(new Set());
   };
@@ -229,7 +229,8 @@ export function Filters({
       key={group.key}
       route={group.route}
       checked={group.memberIds.every((id) => !hiddenIds.has(id))}
-      expanded={expandedIds.has(group.route.route_id)}
+      // Mobile drills into the route-variants page (never inline); desktop/tablet expand inline, single-open.
+      expanded={drillIn ? false : openRoute === group.route.route_id}
       variants={variantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
       now={now}
@@ -238,7 +239,6 @@ export function Filters({
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group.route.route_id)}
       onSelectVariant={selectVariant}
-      mobile={drillIn}
     />
   );
 
@@ -268,8 +268,53 @@ export function Filters({
     drillIn && openMode
       ? (MODES.find((m) => m.feed === openMode) ?? null)
       : null;
+  // A level deeper: a drilled route within the drilled mode → its variants page.
+  const drilledGroup =
+    drilled && openRoute
+      ? ((groupsByFeed.get(drilled.feed) ?? []).find(
+          (g) => g.route.route_id === openRoute,
+        ) ?? null)
+      : null;
 
-  const body = drilled ? (
+  const body = drilledGroup ? (
+    <>
+      {/* Route-variants drill page (mobile): route icon + name, back to the mode page, its variants below. */}
+      <Summary className="items-center">
+        <RouteIcon route={drilledGroup.route} size="lg" showNightRoute />
+        <Marquee
+          auto
+          className="min-w-0 flex-1 text-lg md:text-base font-semibold"
+        >
+          {getName(
+            drilledGroup.route.route_type,
+            drilledGroup.route.route_long_name ??
+              drilledGroup.route.route_short_name,
+          )}
+        </Marquee>
+        <IconButton label="Back" onClick={() => onOpenRoute(null)}>
+          <Icon icon={ChevronLeft} />
+        </IconButton>
+      </Summary>
+      {/* Sheet peek boundary: this header is the summary shown at the smallest snap. */}
+      <div data-snap="peek" aria-hidden />
+      <div
+        data-snap-list
+        className="flex-1 overflow-y-auto px-2"
+        style={bare ? { paddingBottom: "4px" } : undefined}
+      >
+        <RouteVariants
+          route={drilledGroup.route}
+          variants={variantsByGroup.get(drilledGroup.key) ?? []}
+          liveShapeIds={liveShapeIds}
+          now={now}
+          shapeMetaMap={shapeMetaMap}
+          mainShapeIds={mainShapeIds}
+          onSelectVariant={selectVariant}
+          drill
+        />
+      </div>
+    </>
+  ) : drilled ? (
     <>
       {/* Mode page (mobile): the mode pictogram + name — mirroring the route-variant header (icon then
           headsign) — with the mode's routes filling the body below. Back sits on the right, matching the

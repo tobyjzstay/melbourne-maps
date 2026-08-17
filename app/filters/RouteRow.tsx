@@ -1,25 +1,22 @@
-import { Direction, Route } from "@/types/gtfs";
+import { Route } from "@/types/gtfs";
 import { ChevronRight } from "lucide-react";
 import { Checkbox } from "../components/Checkbox";
-import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
-import { Section } from "../components/Section";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
-import { getRouteCode } from "../lib/routes";
-import { variantSuffix } from "../lib/variants";
 import { RouteIcon } from "../route-icon";
 import { ShapeMeta } from "../util";
-import { compareIconText, getName } from "./format";
-import { routeStatus, variantStatus } from "./status";
+import { getName } from "./format";
+import { RouteVariants } from "./RouteVariants";
+import { routeStatus } from "./status";
 import { Variant } from "./types";
-import { VariantButton } from "./VariantButton";
-import { makeVariantComparator } from "./variants";
 
 type RouteRowProps = {
   route: Route;
   checked: boolean;
+  // Desktop/tablet: whether the route's variants show inline (single-open). Always false on mobile, where
+  // the row drills into a route-variants page instead of expanding.
   expanded: boolean;
   variants: Variant[];
   liveShapeIds: Set<string>;
@@ -29,8 +26,6 @@ type RouteRowProps = {
   onToggle: () => void;
   onToggleExpanded: () => void;
   onSelectVariant: (variant: Variant) => void;
-  // Mobile only → bigger "md" variant icons (matching the row); tablet + desktop stay "sm".
-  mobile?: boolean;
 };
 
 export function RouteRow({
@@ -45,42 +40,10 @@ export function RouteRow({
   onToggle,
   onToggleExpanded,
   onSelectVariant,
-  mobile = false,
 }: RouteRowProps) {
   const { route_short_name, route_long_name } = route;
 
   const name = getName(route.route_type, route_long_name ?? route_short_name);
-
-  const suffixOf = (variant: Variant) =>
-    variantSuffix(
-      variant.trip.shape_id
-        ? shapeMetaMap?.get(variant.trip.shape_id)?.kind
-        : undefined,
-      route.route_type,
-      variant.shapeIds.some((id) => mainShapeIds.has(id)),
-    );
-
-  const iconText = (variant: Variant) =>
-    (getRouteCode(route) ?? "") + suffixOf(variant);
-
-  const compareVariants = makeVariantComparator();
-  const byIcon = (a: Variant, b: Variant) =>
-    compareIconText(iconText(a), iconText(b)) || compareVariants(a, b);
-
-  const sections = [
-    {
-      label: "Outbound",
-      variants: variants
-        .filter((v) => v.direction === Direction.Outbound)
-        .sort(byIcon),
-    },
-    {
-      label: "Inbound",
-      variants: variants
-        .filter((v) => v.direction === Direction.Inbound)
-        .sort(byIcon),
-    },
-  ].filter(({ variants }) => variants.length > 0);
 
   return (
     <li>
@@ -89,7 +52,7 @@ export function RouteRow({
         {variants.length > 0 ? (
           <Checkbox checked={checked} onChange={onToggle} />
         ) : (
-          // Spacer aligning variant-less rows' content with the checkboxed ones (same 24/16px box).
+          // Spacer aligning variant-less rows' content with the checkboxed ones (same 20/16px box).
           <div className="size-5 shrink-0 md:size-4" aria-hidden />
         )}
         <button
@@ -113,26 +76,19 @@ export function RouteRow({
           )}
         </button>
       </div>
+      {/* Inline variants (desktop/tablet, single-open). On mobile `expanded` is forced false — tapping the
+          row drills into the route-variants page instead (see Filters). */}
       {expanded && variants.length > 0 && (
         <div className="pb-1">
-          {sections.map(({ label, variants }) => (
-            <Section className="pl-8 pr-2 py-1" key={label}>
-              <Heading>{label}</Heading>
-              <div className="-mx-2">
-                {variants.map((variant, i) => (
-                  <VariantButton
-                    key={variant.trip.shape_id ?? i}
-                    route={route}
-                    variant={variant}
-                    suffix={suffixOf(variant)}
-                    status={variantStatus(variant, liveShapeIds, now)}
-                    onSelect={() => onSelectVariant(variant)}
-                    size={mobile ? "md" : "sm"}
-                  />
-                ))}
-              </div>
-            </Section>
-          ))}
+          <RouteVariants
+            route={route}
+            variants={variants}
+            liveShapeIds={liveShapeIds}
+            now={now}
+            shapeMetaMap={shapeMetaMap}
+            mainShapeIds={mainShapeIds}
+            onSelectVariant={onSelectVariant}
+          />
         </div>
       )}
     </li>

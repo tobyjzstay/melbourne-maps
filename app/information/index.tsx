@@ -5,7 +5,6 @@ import {
   Bug,
   Calendar1,
   CalendarRange,
-  ChevronLeft,
   Clock1,
   ExternalLink,
   Focus,
@@ -516,15 +515,10 @@ export const Information = React.memo(function Information({
               <Icon icon={Focus} />
             </IconButton>
           ) : null}
-          {/* Icon reflects what dismiss DOES, which differs by layout. Mobile/tablet (bare): the sheet is
-              one persistent surface whose content swaps, so dismissing transitions BACK to the browse
-              content (filters, or the mode page — which itself shows ←) → back arrow. Desktop: a separate
-              floating card that vanishes to reveal the map → a true close (X). */}
-          <IconButton
-            label={bare ? "Back" : "Close"}
-            onClick={() => setSelected({})}
-          >
-            <Icon icon={bare ? ChevronLeft : X} />
+          {/* Always an X (close) — dismissing deselects, revealing the map (desktop) or the browse sheet
+              (mobile/tablet). */}
+          <IconButton label="Close" onClick={() => setSelected({})}>
+            <Icon icon={X} />
           </IconButton>
         </div>
         {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
