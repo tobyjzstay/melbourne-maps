@@ -26,7 +26,9 @@ export function IconButton({
       aria-pressed={active}
       className={cn(
         // select-none: never let the button (or its label, when disabled) be text-selected/highlighted.
-        "shrink-0 select-none rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent",
+        // Icon sizing is driven from here so call sites stay size-agnostic: mobile gets a bigger 32px touch
+        // target (24px glyph + p-1), reverting to the compact 24px/16px on md+ (tablet + desktop, mouse).
+        "inline-flex shrink-0 select-none items-center justify-center rounded p-1 transition hover:bg-hover disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent [&_svg]:size-6 md:[&_svg]:size-4",
         active === false && "opacity-50",
         className,
       )}

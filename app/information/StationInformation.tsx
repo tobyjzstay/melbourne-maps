@@ -68,11 +68,11 @@ export function StationInformation({
           <div className="min-w-0 flex-1">
             <Marquee
               auto
-              className="block w-full text-heading text-md font-semibold"
+              className="block w-full text-heading text-lg md:text-base font-semibold"
             >
               {station.name}
             </Marquee>
-            <span className="block w-full text-xs text-subheading">
+            <span className="block w-full text-sm text-subheading md:text-xs">
               {station.stopIds.length} platforms
             </span>
           </div>

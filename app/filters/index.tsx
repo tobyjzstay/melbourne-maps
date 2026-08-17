@@ -238,6 +238,7 @@ export function Filters({
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group.route.route_id)}
       onSelectVariant={selectVariant}
+      mobile={drillIn}
     />
   );
 
@@ -285,7 +286,7 @@ export function Filters({
             style={{ backgroundColor: drilled.color }}
           />
         )}
-        <span className="flex-1 font-semibold">{drilled.label}</span>
+        <span className="flex-1 text-lg md:text-base font-semibold">{drilled.label}</span>
         <IconButton label="Back" onClick={() => onOpenMode(null)}>
           <Icon icon={ChevronLeft} />
         </IconButton>
@@ -302,7 +303,7 @@ export function Filters({
           return groups.length > 0 ? (
             routeRows(groups)
           ) : (
-            <p className="px-4 py-2 text-xs text-subheading">Loading…</p>
+            <p className="px-4 py-2 text-sm text-subheading md:text-xs">Loading…</p>
           );
         })()}
       </div>
@@ -371,7 +372,7 @@ export function Filters({
               {modeGroups.length > 0 ? (
                 routeRows(modeGroups)
               ) : (
-                <p className="px-4 py-2 text-xs text-subheading">Loading…</p>
+                <p className="px-4 py-2 text-sm text-subheading md:text-xs">Loading…</p>
               )}
             </Mode>
           );

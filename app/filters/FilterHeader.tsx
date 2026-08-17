@@ -67,7 +67,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   return (
     <Summary className="flex-col">
       <div className="flex items-center justify-between min-h-6">
-        <h1 className="font-semibold">Melbourne Maps</h1>
+        <h1 className="text-lg md:text-base font-semibold">Melbourne Maps</h1>
         {process.env.NODE_ENV === "development" && (
           <IconButton
             onClick={() => setDebugMode((v) => !v)}
@@ -78,7 +78,10 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           </IconButton>
         )}
       </div>
-      <div className="flex gap-1">
+      {/* Toggles + the rail selector share one wrapping row. gap-2 on mobile matches the 8dp spacing the
+          32px touch targets want (tightening to gap-1 on md+); flex-wrap lets them fall to a second line on
+          a narrow screen instead of overflowing. */}
+      <div className="flex flex-wrap items-center gap-2 md:gap-1">
         <IconButton
           onClick={() => setShowVehicles((v) => !v)}
           active={showVehicles}
@@ -159,11 +162,13 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
         >
           <Icon icon={Moon} />
         </IconButton>
-      </div>
-      <div className="flex align-center justify-between gap-1">
-        <label className="flex items-center gap-1 text-xs">
+        {/* OSM rail selector shares the wrapping toggle row — a 24px glyph (control-sized, footprint 32px
+            with m-1) + a ~32px-tall select, reverting to the compact desktop sizing on md+. It flows in
+            after the toggles and wraps with them. */}
+        <label className="flex items-center gap-2 text-sm md:gap-1 md:text-xs">
           <Icon
             icon={TrainTrack}
+            control
             className={`shrink-0 m-1 transition ${railNetwork ? "" : "opacity-50"}`}
           />
           <select
@@ -171,7 +176,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             onChange={(e) =>
               setRailNetwork((e.target.value || null) as RailCategory | null)
             }
-            className="rounded bg-white/10 px-1.5 py-1 text-xs outline-none"
+            className="rounded bg-white/10 px-2 py-1.5 text-sm outline-none md:px-1.5 md:py-1 md:text-xs"
           >
             <option value="">Off</option>
             {RAIL_CATEGORIES.map((c) => (
@@ -181,6 +186,10 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             ))}
           </select>
         </label>
+      </div>
+      {/* Collapse all: hidden on mobile (you browse modes via drill-in pages there, so there's no inline
+          accordion to collapse); shown right-aligned on md+. */}
+      <div className="hidden justify-end md:flex">
         <IconButton onClick={onCollapseAll} label="Collapse all">
           <Icon icon={ListCollapse} />
         </IconButton>

@@ -111,7 +111,9 @@ export function DepartureRow({
       ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      className={`group flex cursor-pointer items-center gap-1 rounded px-2 py-1 max-h-6 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
+      // min-h-7 on mobile gives a 28px touch target (min-height wins over max-h-6); md+ reverts to the
+      // compact 24px row (mouse). Same rule across the tappable rows — Platforms, RouteRow, StopTimeline.
+      className={`group flex min-h-7 cursor-pointer items-center gap-1 rounded px-2 py-1 max-h-6 hover:bg-hover focus:bg-focus md:min-h-0 ${passed ? "text-inactive" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -123,7 +125,7 @@ export function DepartureRow({
       }}
     >
       {route && <RouteIcon route={route} suffix={suffix} />}
-      <Marquee className="min-w-0 flex-1 font-semibold text-xs">
+      <Marquee className="min-w-0 flex-1 font-semibold text-sm md:text-xs">
         {d.destination || d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
@@ -252,7 +254,7 @@ function DeparturesView({
           <Loader2 className="animate-spin" />
         </div>
       ) : sections.length === 0 ? (
-        <div className="flex h-20 items-center justify-center text-xs text-zinc-500">
+        <div className="flex h-20 items-center justify-center text-sm text-zinc-500 md:text-xs">
           No upcoming services
         </div>
       ) : compact && active ? (

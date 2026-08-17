@@ -4,10 +4,10 @@ import React from "react";
 import { Panel } from "./components/Panel";
 import { PillButton } from "./components/PillButton";
 import { COLORS, STROKE } from "./constants";
-import { getFitPadding } from "./useLayoutMode";
 import { Point } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { MapContext } from "./maps";
+import { getFitPadding } from "./useLayoutMode";
 
 const PIN_COLOR = [COLORS.pinStart, COLORS.pinEnd]; // A = green, B = red
 const SOURCE = SOURCES.navigation;
@@ -189,7 +189,7 @@ export function Navigation() {
   return (
     <Panel className="bottom-3 left-3 w-64">
       <div className="flex items-center justify-between gap-2 px-4 py-3">
-        <h2 className="text-sm font-semibold">Tram navigation</h2>
+        <h2 className="text-base md:text-sm font-semibold">Tram navigation</h2>
         <PillButton
           active={active}
           onClick={() => {
@@ -203,7 +203,7 @@ export function Navigation() {
       </div>
 
       {active && (
-        <div className="border-t border-white/10 px-4 py-3 text-xs">
+        <div className="border-t border-white/10 px-4 py-3 text-sm md:text-xs">
           <ol className="space-y-1 text-zinc-300">
             <li className={points.length >= 1 ? "text-emerald-400" : ""}>
               ① Click the map to set <b>A</b> (start){points[0] && " ✓"}

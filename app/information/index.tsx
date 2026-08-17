@@ -497,12 +497,12 @@ export const Information = React.memo(function Information({
           {/* `group` scopes the (non-auto) subtitle marquee's hover trigger to the text block only, so
               hovering the icon or the Focus/Close buttons doesn't start it scrolling. */}
           <div className="group min-w-0 flex-1">
-            <Marquee auto className="block w-full text-md font-semibold">
+            <Marquee auto className="block w-full text-lg md:text-base font-semibold">
               {title}
             </Marquee>
             {/* min-h-4 reserves the subtitle line: a stop's "towards …" direction resolves async, and
                 without this the header grows a row when it appears and resizes the sheet. */}
-            <Marquee className="block min-h-4 w-full text-xs text-ptv-mid-grey">
+            <Marquee className="block min-h-4 w-full text-sm text-ptv-mid-grey md:text-xs">
               {subtitle}
             </Marquee>
           </div>
@@ -530,7 +530,7 @@ export const Information = React.memo(function Information({
         {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
             accessibility) load async, and without this the row grows from 0 → 16px and resizes the sheet
             (the mid height is header + a fixed allowance). */}
-        <div className="flex min-h-4 items-center gap-2 text-xs flex-wrap">
+        <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap md:text-xs">
           {direction && (
             <InfoChip icon={Milestone} title="Direction">
               {direction}

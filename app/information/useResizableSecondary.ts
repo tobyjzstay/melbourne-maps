@@ -1,15 +1,22 @@
 import React from "react";
 
-// Minimum list height (px) each pane keeps when the divider shrinks it: h-36 of rows (the heading sits
-// on top for free and isn't counted). A pane's list may go below this only when it has fewer rows than
-// that — so shrinking never leaves a list scrolling below h-36, nor adds a scrollbar to one that fits.
-// Also the mobile sheet's "mid" list allowance (5 rows) — see ResponsivePanels.
-export const PANE_FLOOR = 120;
-
 // The most rows the auxiliary lists (Connections, Platforms) show before scrolling — the same cap in
 // every layout (desktop section / merged tab), so those sections stay compact. Each list applies it in
 // its own row unit (24px list rows vs the smaller route-icon rows).
 export const MAX_LIST_ROWS = 5;
+
+// List-row heights the pane floors below are sized in. The mobile sheet enlarges rows to a 28px touch
+// target (min-h-7); desktop/tablet keep the compact 24px (min-h-7 md:min-h-0). The floors count whole
+// rows, so each layout must use the height it actually renders — otherwise "5 rows" clips mid-row.
+const LIST_ROW_H = 24;
+const LIST_ROW_H_MOBILE = 28;
+
+// Minimum list height (px) each pane keeps when the divider shrinks it: MAX_LIST_ROWS rows (the heading
+// sits on top for free and isn't counted). A pane's list may go below this only when it has fewer rows —
+// so shrinking never leaves a list scrolling below the floor, nor adds a scrollbar to one that fits.
+export const PANE_FLOOR = MAX_LIST_ROWS * LIST_ROW_H; // 120 — desktop/tablet 24px rows
+// The same 5-row allowance for the mobile sheet's "mid" snap, whose rows are 28px — see ResponsivePanels.
+export const PANE_FLOOR_MOBILE = MAX_LIST_ROWS * LIST_ROW_H_MOBILE; // 140 (5 × 28)
 
 // Natural (box-independent) sizes of a section: `chrome` (the heading + gaps, i.e. the section minus
 // its list box) and `rows` (the summed list-row heights). Null while the list isn't mounted (e.g. a

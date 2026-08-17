@@ -18,7 +18,7 @@ export function SegmentTabs<T extends string>({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-3 text-xs font-medium uppercase tracking-wide">
+    <div className="flex shrink-0 items-center gap-3 text-sm font-medium uppercase tracking-wide md:text-xs">
       {tabs.map((t) => (
         <button
           key={t.key}

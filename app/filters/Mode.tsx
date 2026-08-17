@@ -1,5 +1,5 @@
 import { ChevronRight, Route as RouteIcon, TrainTrack } from "lucide-react";
-import React from "react";
+import { Checkbox } from "../components/Checkbox";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { cn } from "../lib/cn";
@@ -32,11 +32,6 @@ export function Mode({
   onToggle: () => void;
   children: React.ReactNode;
 }) {
-  const checkboxRef = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => {
-    if (checkboxRef.current) checkboxRef.current.indeterminate = indeterminate;
-  }, [indeterminate]);
-
   const mode = MODES.find((m) => m.label === name);
 
   const { color, image } = mode ?? {};
@@ -44,17 +39,17 @@ export function Mode({
   return (
     <>
       <div
-        className={`${expanded ? "sticky top-0 z-20 bg-ptv-black-20" : ""} -mx-2 flex items-center gap-2 px-2 py-2`}
+        // px-2 insets the header content on every layout. md:-mx-2 additionally bleeds the header box
+        // full-width on md+ so its sticky expanded background spans the panel edge-to-edge; mobile modes
+        // drill into a page (never expand inline), so there's no full-bleed background to do there.
+        className={`${expanded ? "sticky top-0 z-20 bg-ptv-black-20" : ""} flex items-center gap-2 px-2 py-2 md:-mx-2`}
         onClick={onToggle}
       >
-        <input
-          ref={checkboxRef}
-          type="checkbox"
+        <Checkbox
           checked={checked}
-          onClick={(e) => e.stopPropagation()}
-          onChange={() => onToggleAll()}
-          aria-label={`Show or hide all ${name}`}
-          className="h-4 w-4 shrink-0 accent-accent"
+          indeterminate={indeterminate}
+          onChange={onToggleAll}
+          label={`Show or hide all ${name}`}
         />
         <span className="flex flex-1 items-center gap-2 text-left">
           {image && (
@@ -70,8 +65,10 @@ export function Mode({
               }}
             />
           )}
-          <span className="text-sm font-semibold">{name}</span>
-          <span className="text-xs tabular-nums opacity-80">{count}</span>
+          <span className="text-base md:text-sm font-semibold">{name}</span>
+          <span className="text-sm tabular-nums opacity-80 md:text-xs">
+            {count}
+          </span>
         </span>
         {onToggleTrack && (
           <IconButton
@@ -103,6 +100,7 @@ export function Mode({
         >
           <Icon
             icon={ChevronRight}
+            control
             className={cn("transition", expanded && "rotate-90")}
           />
         </span>

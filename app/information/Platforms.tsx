@@ -43,7 +43,8 @@ function PlatformRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width because
       // the <ol> is bled past the container padding (-mx-2). Matches DepartureRow.
-      className="group flex max-h-6 cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      // min-h-7 → 28px touch target on mobile (min-height wins over max-h-6); md+ keeps the 24px row.
+      className="group flex min-h-7 max-h-6 cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus md:min-h-0"
       role="button"
       tabIndex={0}
       onClick={select}
@@ -55,7 +56,7 @@ function PlatformRow({
       }}
     >
       <StopIcon feed={Feed.Train} className="size-4 shrink-0" />
-      <Marquee className="min-w-0 flex-1 text-xs font-semibold">
+      <Marquee className="min-w-0 flex-1 text-sm font-semibold md:text-xs">
         Platform {stop.platform_code}
       </Marquee>
     </li>

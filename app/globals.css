@@ -271,12 +271,16 @@ body {
 }
 
 /* Negative delay fast-forwards to position 0 so text is immediately
-   readable on first hover. display:inline-block enables translateX. */
-.group:hover .marquee.animate {
-  display: inline-block;
-  will-change: transform;
-  animation: marquee var(--marquee-duration, 4s) linear infinite;
-  animation-delay: var(--marquee-delay, 0s);
+   readable on first hover. display:inline-block enables translateX.
+   hover:hover only — on a touch device a tap synthesises :hover and would scroll the text on select; there
+   the non-auto marquees stay put (only the always-on `animate-auto` variant below moves on mobile). */
+@media (hover: hover) {
+  .group:hover .marquee.animate {
+    display: inline-block;
+    will-change: transform;
+    animation: marquee var(--marquee-duration, 4s) linear infinite;
+    animation-delay: var(--marquee-delay, 0s);
+  }
 }
 
 /* Always-on variant — same animation, no hover needed. */

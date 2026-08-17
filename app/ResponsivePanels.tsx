@@ -4,7 +4,7 @@ import { BottomSheet, Snap } from "./BottomSheet";
 import { Filters } from "./filters";
 import { Information } from "./information";
 import { StationInformation } from "./information/StationInformation";
-import { PANE_FLOOR } from "./information/useResizableSecondary";
+import { PANE_FLOOR_MOBILE } from "./information/useResizableSecondary";
 import { Selected, SelectedContext } from "./maps";
 import { Navigation } from "./navigation";
 import { useLayoutMode } from "./useLayoutMode";
@@ -71,14 +71,15 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
   // instance is reused — not remounted — when resizing across the two; only the variant and Filters'
   // drillIn change. Mid snap (sheet only) = the header + this allowance, PRE-computed (BottomSheet never
   // measures the async list) so it doesn't resize when content loads. Sized to whole rows:
-  //   details — section chrome (~28) + PANE_FLOOR (5 rows of 24px) + padding (~8)
+  //   details — section chrome (~28) + PANE_FLOOR_MOBILE (5 rows of 28px, the sheet's enlarged rows) + padding (~8)
   //   filters — 4 zones (the mode list sits right under the header, so it gets the full allowance)
   //   mode page — a filters view too, so it matches the MAIN filters' mid height: same 4 zones PLUS the
-  //     header delta, since its header (mode pictogram + name) is ~57px shorter than the main
-  //     FilterHeader (app title + the two toggle rows). Keeps the sheet from resizing when you drill in.
-  const FILTER_HEADER_DELTA = 57;
+  //     header delta, since its header (mode pictogram + name) is ~80px shorter than the main FilterHeader
+  //     (app title + the toggle row that wraps the rail selector onto a second line). Keeps the sheet from
+  //     resizing when you drill in — measured 151px vs 71px across 360–414px widths.
+  const FILTER_HEADER_DELTA = 80;
   const halfExtra = details
-    ? PANE_FLOOR + 36
+    ? PANE_FLOOR_MOBILE + 36
     : openMode
       ? 4 * 48 + FILTER_HEADER_DELTA
       : 4 * 48;

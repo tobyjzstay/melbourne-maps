@@ -5,12 +5,23 @@ export function Icon({
   icon: Glyph,
   label,
   className,
+  control = false,
 }: {
   icon: LucideIcon;
   label?: string;
   className?: string;
+  // Size the glyph like an icon button — 24px on mobile, 16px on md+ — for an interactive indicator that
+  // sits outside an IconButton (e.g. the chevron on a clickable expand/collapse row). Off by default: a
+  // decorative glyph stays a fixed 16px everywhere.
+  control?: boolean;
 }) {
-  const glyph = <Glyph className={cn("size-4 shrink-0", className)} />;
+  // IconButton sizes its own glyph the same way (its [&_svg]:size-6 md:[&_svg]:size-4), so a `control` icon
+  // and a real icon button stay consistent, while decorative icons never grow.
+  const glyph = (
+    <Glyph
+      className={cn(control ? "size-6 md:size-4" : "size-4", "shrink-0", className)}
+    />
+  );
 
   return label ? (
     <span title={label} className="shrink-0">
