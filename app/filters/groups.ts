@@ -24,3 +24,24 @@ export function groupKey(route: Route): string {
     "\x1f",
   );
 }
+
+// The feeds a first-time visitor sees — trams, metro trains and regional trains. Everything else (buses,
+// coaches, SkyBus, interstate, SRL, MAR) starts hidden.
+const DEFAULT_SHOWN_FEEDS = new Set<string>([
+  Feed.Tram,
+  Feed.Train,
+  Feed.RegionalTrain,
+]);
+
+// route_ids to hide for that default view: any route outside a shown feed, plus every rail-replacement bus
+// (they live in the metro-train feed but shouldn't show). Data-dependent, so it's computed from the loaded
+// routes and applied only when the user has no saved selection yet — see maps.tsx.
+export function defaultHiddenRouteIds(routes: Iterable<Route>): Set<string> {
+  const hidden = new Set<string>();
+  for (const route of routes) {
+    const feed = route.feed ?? String(route.route_type);
+    if (!DEFAULT_SHOWN_FEEDS.has(feed) || isReplacementBus(route))
+      hidden.add(route.route_id);
+  }
+  return hidden;
+}

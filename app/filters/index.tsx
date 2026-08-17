@@ -58,7 +58,7 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
-  const { networkModes, setNetworkModes, showTracks, setShowTracks } =
+  const { networkModes, showTracks, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
 
@@ -116,11 +116,11 @@ export function Filters({
     return () => clearInterval(id);
   }, []);
   const toggleNetwork = (id: string) =>
-    setNetworkModes((prev) => {
-      const next = new Set(prev);
+    update((s) => {
+      const next = new Set(s.networkModes);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      return next;
+      return { networkModes: next };
     });
   // Show/hide a whole mode by toggling every child route's hidden state — the mode
   // checkbox is a true parent of its route checkboxes (all/some/none), so there's
@@ -403,7 +403,7 @@ export function Filters({
               }
               onToggleTrack={
                 mode.feed === String(RouteType.Tram)
-                  ? () => setShowTracks((v) => !v)
+                  ? () => toggle("showTracks")
                   : undefined
               }
               // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open

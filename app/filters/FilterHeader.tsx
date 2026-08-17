@@ -28,27 +28,18 @@ import { MapSettingsContext } from "../useMapSettings";
 export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   const {
     railNetwork,
-    setRailNetwork,
     showVehicles,
-    setShowVehicles,
     showVehicleId,
-    setShowVehicleId,
     showVehicleLabel,
-    setShowVehicleLabel,
     showVehicleType,
-    setShowVehicleType,
     showVehicleUpdated,
-    setShowVehicleUpdated,
     debugMode,
-    setDebugMode,
     nightMode,
-    setNightMode,
     showRouteLabels,
-    setShowRouteLabels,
     showArrows,
-    setShowArrows,
     showTicks,
-    setShowTicks,
+    update,
+    toggle,
   } = React.useContext(MapSettingsContext);
   const { zoom } = React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
@@ -70,7 +61,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
         <h1 className="text-lg md:text-base font-semibold">Melbourne Maps</h1>
         {process.env.NODE_ENV === "development" && (
           <IconButton
-            onClick={() => setDebugMode((v) => !v)}
+            onClick={() => toggle("debugMode")}
             active={debugMode}
             label={`${debugMode ? "Disable" : "Enable"} debug mode`}
           >
@@ -83,17 +74,19 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           a narrow screen instead of overflowing. */}
       <div className="flex flex-wrap items-center gap-2 md:gap-1">
         <IconButton
-          onClick={() => setShowVehicles((v) => !v)}
+          onClick={() => toggle("showVehicles")}
           active={showVehicles}
           label="Vehicles"
         >
           <Icon icon={Car} />
         </IconButton>
         <IconButton
-          onClick={() => {
-            setShowVehicleLabel(false);
-            setShowVehicleId((v) => !v);
-          }}
+          onClick={() =>
+            update((s) => ({
+              showVehicleLabel: false,
+              showVehicleId: !s.showVehicleId,
+            }))
+          }
           disabled={!showVehicles}
           active={showVehicleId}
           label="IDs"
@@ -101,10 +94,12 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={IdCard} />
         </IconButton>
         <IconButton
-          onClick={() => {
-            setShowVehicleId(false);
-            setShowVehicleLabel((v) => !v);
-          }}
+          onClick={() =>
+            update((s) => ({
+              showVehicleId: false,
+              showVehicleLabel: !s.showVehicleLabel,
+            }))
+          }
           disabled={!showVehicles}
           active={showVehicleLabel}
           label="Classes"
@@ -112,7 +107,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={Shapes} />
         </IconButton>
         <IconButton
-          onClick={() => setShowVehicleType((v) => !v)}
+          onClick={() => toggle("showVehicleType")}
           disabled={!showVehicles}
           active={showVehicleType}
           label="Types"
@@ -120,7 +115,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={Tag} />
         </IconButton>
         <IconButton
-          onClick={() => setShowVehicleUpdated((v) => !v)}
+          onClick={() => toggle("showVehicleUpdated")}
           disabled={!showVehicles}
           active={showVehicleUpdated}
           label="Last Updated"
@@ -128,7 +123,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={CalendarArrowUp} />
         </IconButton>
         <IconButton
-          onClick={() => setShowRouteLabels((v) => !v)}
+          onClick={() => toggle("showRouteLabels")}
           disabled={!labelsVisible}
           active={showRouteLabels}
           label={labelsVisible ? "Labels" : "Labels (zoom in to show)"}
@@ -136,7 +131,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={Signpost} />
         </IconButton>
         <IconButton
-          onClick={() => setShowArrows((v) => !v)}
+          onClick={() => toggle("showArrows")}
           disabled={!arrowsVisible}
           active={showArrows}
           label={
@@ -148,7 +143,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={Milestone} />
         </IconButton>
         <IconButton
-          onClick={() => setShowTicks((v) => !v)}
+          onClick={() => toggle("showTicks")}
           disabled={!ticksVisible}
           active={showTicks}
           label={ticksVisible ? "Stop ticks" : "Stop ticks (zoom in to show)"}
@@ -156,7 +151,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <Icon icon={GitCommitHorizontal} />
         </IconButton>
         <IconButton
-          onClick={() => setNightMode((v) => !v)}
+          onClick={() => toggle("nightMode")}
           active={nightMode}
           label="Night Network"
         >
@@ -174,7 +169,9 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           <select
             value={railNetwork ?? ""}
             onChange={(e) =>
-              setRailNetwork((e.target.value || null) as RailCategory | null)
+              update({
+                railNetwork: (e.target.value || null) as RailCategory | null,
+              })
             }
             className="rounded bg-white/10 px-2 py-1.5 text-sm outline-none md:px-1.5 md:py-1 md:text-xs"
           >

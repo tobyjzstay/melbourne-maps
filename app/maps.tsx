@@ -7,7 +7,9 @@ import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP } from "./constants";
+import { defaultHiddenRouteIds } from "./filters/groups";
 import { ResponsivePanels } from "./ResponsivePanels";
+import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { setupMapLayers } from "./lib/map-setup";
 import { buildRoutesGeoJSON } from "./lib/route-geojson";
@@ -184,7 +186,28 @@ function Maps() {
     new Set(),
   );
 
-  const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(new Set());
+  // Persisted alongside the display settings (see filterPersist). Lazy-init from storage (client-only, so
+  // no hydration concern). A stored id for a route that no longer exists is harmless — it simply matches
+  // nothing — so no validation against the current routeMap is needed on load.
+  const [storedHidden] = React.useState(loadHiddenRoutes);
+  const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(
+    () => new Set(storedHidden ?? undefined),
+  );
+  // First-time visitors (no saved selection) get the default view once the routes load: show only trams,
+  // metro trains and regional trains, with rail-replacement buses hidden. A user who has ever changed the
+  // filters has a stored selection, so we never override it. Ref, not state — it only gates a one-shot.
+  const appliedDefault = React.useRef(storedHidden !== null);
+  React.useEffect(() => {
+    if (appliedDefault.current || !routeMap) return;
+    appliedDefault.current = true;
+    setHiddenIds(defaultHiddenRouteIds(routeMap.values()));
+  }, [routeMap]);
+  // Persist on change — but not the transient empty placeholder a first-time user holds before the default
+  // is applied, or a reload in that window would strand them on "everything shown".
+  React.useEffect(() => {
+    if (!appliedDefault.current) return;
+    saveHiddenRoutes([...hiddenIds]);
+  }, [hiddenIds]);
   const getVisibility = React.useCallback(
     (id: string) => !hiddenIds.has(id),
     [hiddenIds],

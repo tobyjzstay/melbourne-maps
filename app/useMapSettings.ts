@@ -1,115 +1,125 @@
 import React from "react";
+import {
+  loadStoredSettings,
+  saveStoredSettings,
+  StoredSettings,
+} from "./lib/filterPersist";
 import { RailCategory } from "./lib/rail";
 
-// Display toggles from the filter panel: which overlays/markers show, plus the service-network and
-// Night Network views. Split out of the map's data context (see MapContext) so toggling one doesn't
-// re-render data consumers, and a vehicle poll doesn't re-render toggle-only consumers.
+// The user's display/filter settings from the filter panel — one plain object so it's a single source of
+// truth and a clean unit to persist later (see useMapSettings). Split out of the map's data context (see
+// MapContext) so toggling one doesn't re-render data consumers, and a vehicle poll doesn't re-render
+// toggle-only consumers.
+//
+// networkModes stays a Set for cheap membership checks at draw time; a future localStorage boundary will
+// map it to/from an array (JSON can't serialise a Set). `debugMode` is dev-only and shouldn't be persisted.
 export type MapSettings = {
   // Physical tram track layout overlay.
   showTracks: boolean;
-  setShowTracks: React.Dispatch<React.SetStateAction<boolean>>;
   // Which heavy-rail category (if any) is overlaid.
   railNetwork: RailCategory | null;
-  setRailNetwork: React.Dispatch<React.SetStateAction<RailCategory | null>>;
   // Master toggle for all live vehicle markers.
   showVehicles: boolean;
-  setShowVehicles: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleId: boolean;
-  setShowVehicleId: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleLabel: boolean;
-  setShowVehicleLabel: React.Dispatch<React.SetStateAction<boolean>>;
   showVehicleType: boolean;
-  setShowVehicleType: React.Dispatch<React.SetStateAction<boolean>>;
   // The per-marker "last updated" (age) badge.
   showVehicleUpdated: boolean;
-  setShowVehicleUpdated: React.Dispatch<React.SetStateAction<boolean>>;
   // Debug mode (development only): numbered shape vertices + raw ID fields in the info panel.
   debugMode: boolean;
-  setDebugMode: React.Dispatch<React.SetStateAction<boolean>>;
   // Combined route-code labels along the polylines.
   showRouteLabels: boolean;
-  setShowRouteLabels: React.Dispatch<React.SetStateAction<boolean>>;
   // One-way direction arrows along the route lines (PTV MSG p.175).
   showArrows: boolean;
-  setShowArrows: React.Dispatch<React.SetStateAction<boolean>>;
   // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps.
   showTicks: boolean;
-  setShowTicks: React.Dispatch<React.SetStateAction<boolean>>;
   // Modes drawn as a single-colour "service network" overlay rather than per-route.
   networkModes: Set<string>;
-  setNetworkModes: React.Dispatch<React.SetStateAction<Set<string>>>;
   // Night Network view: show only night routes, all in the night colour.
   nightMode: boolean;
-  setNightMode: React.Dispatch<React.SetStateAction<boolean>>;
 };
 
-export const MapSettingsContext = React.createContext<MapSettings>(
+export const DEFAULT_SETTINGS: MapSettings = {
+  showTracks: false,
+  railNetwork: null,
+  showVehicles: true,
+  showVehicleId: false,
+  showVehicleLabel: false,
+  showVehicleType: true,
+  showVehicleUpdated: true,
+  debugMode: false,
+  showRouteLabels: true,
+  showArrows: false,
+  showTicks: false,
+  networkModes: new Set(),
+  nightMode: false,
+};
+
+// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes railNetwork/networkModes).
+type BooleanKeys<T> = {
+  [K in keyof T]: T[K] extends boolean ? K : never;
+}[keyof T];
+
+// A partial patch, or a function of the current settings (for updates that read the old value — a Set
+// toggle, or a mutually-exclusive pair). Merged over the current settings.
+export type SettingsPatch =
+  | Partial<MapSettings>
+  | ((prev: MapSettings) => Partial<MapSettings>);
+
+// The context spreads the settings values (so consumers keep reading `showVehicles` etc. directly) and adds
+// the two writers. `update` covers everything; `toggle` is a shorthand for flipping a single boolean.
+export type MapSettingsValue = MapSettings & {
+  update: (patch: SettingsPatch) => void;
+  toggle: (key: BooleanKeys<MapSettings>) => void;
+};
+
+export const MapSettingsContext = React.createContext<MapSettingsValue>(
   Object.create(null),
 );
 
-export function useMapSettings(): MapSettings {
-  const [showTracks, setShowTracks] = React.useState(false);
-  const [railNetwork, setRailNetwork] = React.useState<RailCategory | null>(
-    null,
-  );
-  const [showVehicles, setShowVehicles] = React.useState(true);
-  const [showVehicleId, setShowVehicleId] = React.useState(false);
-  const [showVehicleLabel, setShowVehicleLabel] = React.useState(false);
-  const [showVehicleType, setShowVehicleType] = React.useState(true);
-  const [showVehicleUpdated, setShowVehicleUpdated] = React.useState(true);
-  const [debugMode, setDebugMode] = React.useState(false);
-  const [showRouteLabels, setShowRouteLabels] = React.useState(true);
-  const [showArrows, setShowArrows] = React.useState(true);
-  const [showTicks, setShowTicks] = React.useState(true);
-  const [networkModes, setNetworkModes] = React.useState<Set<string>>(
-    () => new Set(),
-  );
-  const [nightMode, setNightMode] = React.useState(false);
+// Restore a persisted blob, merged over the defaults so a newly-added toggle gets its default rather than
+// `undefined`. `debugMode` is never restored (dev-only), and `networkModes` comes back from its array.
+function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+    networkModes: new Set(stored?.networkModes),
+    debugMode: false,
+  };
+}
 
-  // Setters are stable, so only the values drive the memo.
+// The inverse: drop the runtime-only `debugMode` and flatten the Set for JSON.
+function serialize({ debugMode, networkModes, ...rest }: MapSettings): StoredSettings {
+  void debugMode;
+  return { ...rest, networkModes: [...networkModes] };
+}
+
+export function useMapSettings(): MapSettingsValue {
+  // Client-only (see filterPersist), so reading storage in the lazy initializer is safe — no flash, no
+  // hydration mismatch.
+  const [settings, setSettings] = React.useState<MapSettings>(() =>
+    hydrate(loadStoredSettings()),
+  );
+
+  // Persist on change. Runs on mount too, harmlessly re-writing the hydrated state.
+  React.useEffect(() => {
+    saveStoredSettings(serialize(settings));
+  }, [settings]);
+
+  const update = React.useCallback((patch: SettingsPatch) => {
+    setSettings((prev) => ({
+      ...prev,
+      ...(typeof patch === "function" ? patch(prev) : patch),
+    }));
+  }, []);
+  const toggle = React.useCallback(
+    (key: BooleanKeys<MapSettings>) =>
+      setSettings((prev) => ({ ...prev, [key]: !prev[key] })),
+    [],
+  );
+
   return React.useMemo(
-    () => ({
-      showTracks,
-      setShowTracks,
-      railNetwork,
-      setRailNetwork,
-      showVehicles,
-      setShowVehicles,
-      showVehicleId,
-      setShowVehicleId,
-      showVehicleLabel,
-      setShowVehicleLabel,
-      showVehicleType,
-      setShowVehicleType,
-      showVehicleUpdated,
-      setShowVehicleUpdated,
-      debugMode,
-      setDebugMode,
-      showRouteLabels,
-      setShowRouteLabels,
-      showArrows,
-      setShowArrows,
-      showTicks,
-      setShowTicks,
-      networkModes,
-      setNetworkModes,
-      nightMode,
-      setNightMode,
-    }),
-    [
-      showTracks,
-      railNetwork,
-      showVehicles,
-      showVehicleId,
-      showVehicleLabel,
-      showVehicleType,
-      showVehicleUpdated,
-      debugMode,
-      showRouteLabels,
-      showArrows,
-      showTicks,
-      networkModes,
-      nightMode,
-    ],
+    () => ({ ...settings, update, toggle }),
+    [settings, update, toggle],
   );
 }
