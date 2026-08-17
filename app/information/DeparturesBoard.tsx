@@ -198,6 +198,16 @@ function DeparturesView({
     resetKey,
   );
 
+  // Reset every list to the top when the selection changes (switching between stops, or between a parent
+  // station's platforms). The scroll containers persist across the content swap — same DOM node, new rows —
+  // so a scrolled position would otherwise carry into the new stop. Layout effect so there's no flash of the
+  // old offset before the reset.
+  React.useLayoutEffect(() => {
+    bodyRef.current
+      ?.querySelectorAll<HTMLElement>("[data-snap-list]")
+      .forEach((el) => (el.scrollTop = 0));
+  }, [resetKey]);
+
   // "now" (ticked) drives the SCHEDULED (ongoing) dot without a Date.now() in render — same as the
   // Services board.
   const [now, setNow] = React.useState(() => Date.now());

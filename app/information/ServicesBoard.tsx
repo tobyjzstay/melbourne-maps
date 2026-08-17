@@ -63,17 +63,24 @@ export function ServicesBoard({
   // el.scrollIntoView({ block: "center" }): scrollIntoView also scrolls ancestor containers and centres
   // relative to the viewport, which left the next service off-centre within the list on init. offsetTop
   // is relative to the (position:relative) <ol>, so it's a clean multiple of the row height.
-  const scrollToNext = React.useCallback(() => {
-    const list = listRef.current;
-    const el = nextRef.current;
-    if (!list || !el || scrollIndex < 0) return;
-    const rowH = el.offsetHeight || 1;
-    const rowsAbove = Math.max(
-      0,
-      Math.round((list.clientHeight / rowH - 1) / 2),
-    );
-    list.scrollTop = Math.max(0, el.offsetTop - rowsAbove * rowH);
-  }, [scrollIndex]);
+  const scrollToNext = React.useCallback(
+    (smooth = false) => {
+      const list = listRef.current;
+      const el = nextRef.current;
+      if (!list || !el || scrollIndex < 0) return;
+      const rowH = el.offsetHeight || 1;
+      const rowsAbove = Math.max(
+        0,
+        Math.round((list.clientHeight / rowH - 1) / 2),
+      );
+      const top = Math.max(0, el.offsetTop - rowsAbove * rowH);
+      // Smooth only when the next service advanced (or Focus re-armed) — see the effect below; resize
+      // re-centres and the first placement snap instantly.
+      if (smooth) list.scrollTo({ top, behavior: "smooth" });
+      else list.scrollTop = top;
+    },
+    [scrollIndex],
+  );
 
   const last = React.useRef({ idx: -1, nonce: -1, size: "", key: "" });
   React.useLayoutEffect(() => {
@@ -92,9 +99,12 @@ export function ServicesBoard({
       prev.nonce !== focusNonce ||
       prev.size !== size ||
       prev.key !== focusKey;
+    // Animate a re-centre that keeps the SAME list at the SAME size — the next service advanced, or Focus
+    // was re-armed. A new selection (focusKey), first mount, or a height settle (size) snaps instantly.
+    const smooth = !firstRun && prev.key === focusKey && prev.size === size;
     last.current = { idx: scrollIndex, nonce: focusNonce, size, key: focusKey };
     if ((!autoFocus && !firstRun) || !changed) return;
-    scrollToNext();
+    scrollToNext(smooth);
   });
 
   // The mobile bottom sheet resizes via a CSS height animation (no React commit), so the effect above

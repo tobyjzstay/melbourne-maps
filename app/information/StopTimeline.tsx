@@ -294,7 +294,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   // Row-aligned centring of an element in the list. offsetTop is relative to the (position:relative) <ol>,
   // so it's a clean multiple of the row height; scrollIntoView({block:"center"}) leaves a half-row offset
   // on an even row count and also scrolls ancestor containers.
-  const centerEl = React.useCallback((el: HTMLElement) => {
+  const centerEl = React.useCallback((el: HTMLElement, smooth = false) => {
     const list = listRef.current;
     if (!list) return;
     const rowH = el.offsetHeight || 1;
@@ -302,11 +302,19 @@ export const StopTimeline = React.memo(function StopTimeline({
       0,
       Math.round((list.clientHeight / rowH - 1) / 2),
     );
-    list.scrollTop = Math.max(0, el.offsetTop - rowsAbove * rowH);
+    const top = Math.max(0, el.offsetTop - rowsAbove * rowH);
+    // Smooth only for a user tapping a stop. Follow-mode and resize re-centres stay instant so they track
+    // the advancing current stop / the sheet's own height animation without visibly lagging behind it.
+    if (smooth) list.scrollTo({ top, behavior: "smooth" });
+    else list.scrollTop = top;
   }, []);
-  const scrollToCurrent = React.useCallback(() => {
-    if (currentRef.current && currentIndex >= 0) centerEl(currentRef.current);
-  }, [centerEl, currentIndex]);
+  const scrollToCurrent = React.useCallback(
+    (smooth = false) => {
+      if (currentRef.current && currentIndex >= 0)
+        centerEl(currentRef.current, smooth);
+    },
+    [centerEl, currentIndex],
+  );
 
   // Keep the current stop centred while follow is on. Re-centres on: the current stop advancing
   // (currentIndex), the Focus button re-arming (focusNonce), a new selection (focusKey), or the list
@@ -329,6 +337,10 @@ export const StopTimeline = React.memo(function StopTimeline({
       prev.nonce !== focusNonce ||
       prev.key !== focusKey ||
       prev.size !== size;
+    // Animate a re-centre that keeps the SAME trip at the SAME size — i.e. the current stop advanced while
+    // following, or Focus was re-armed. A new selection (focusKey), the first mount, or a height settle
+    // (size) snaps into place instantly instead.
+    const smooth = !firstRun && prev.key === focusKey && prev.size === size;
     last.current = {
       idx: currentIndex,
       nonce: focusNonce,
@@ -338,7 +350,7 @@ export const StopTimeline = React.memo(function StopTimeline({
     // A new selection (focusKey) or re-armed follow (autoFocus) forgets a manually-tapped stop.
     if (prev.key !== focusKey || autoFocus) tappedRef.current = null;
     if ((autoFocus || firstRun) && changed && !tappedRef.current)
-      scrollToCurrent();
+      scrollToCurrent(smooth);
   });
 
   // The mobile bottom sheet resizes via a CSS height animation (no React commit), so the effect above
@@ -381,7 +393,7 @@ export const StopTimeline = React.memo(function StopTimeline({
               listRef.current?.contains(li)
             ) {
               tappedRef.current = li;
-              centerEl(li);
+              centerEl(li, true);
             }
           }}
           // A user scroll exits follow AND forgets a tapped stop, so we stop yanking the list back.
