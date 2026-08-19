@@ -1,4 +1,8 @@
-import { ChevronRight, Route as RouteIcon, TrainTrack } from "lucide-react";
+import {
+  ChevronRight,
+  Network,
+  TrainTrack
+} from "lucide-react";
 import { Checkbox } from "../components/Checkbox";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
@@ -91,7 +95,7 @@ export function Mode({
               onToggleNetwork();
             }}
           >
-            <Icon icon={RouteIcon} />
+            <Icon icon={Network} />
           </IconButton>
         )}
         <span

@@ -89,9 +89,10 @@ const StopRow = React.memo(function StopRow({
       // bled past the container p-2 (-mx-2 there). Fixed height keeps every row identical
       // regardless of a live row's extra time/icon content. A skipped station isn't selectable
       // (the trip doesn't stop there), so its row is non-interactive.
-      // h-7 → 28px touch target on mobile, md+ reverts to 24px (h-6). The centre line is two flex-1
-      // segments, so it stays continuous and centred at either height (see below).
-      className={`group flex h-7 items-stretch gap-2 rounded px-2 md:h-6 ${
+      // Compact list rows like the info-panel platforms: 32px touch target on the mobile sheet (min-h-8),
+      // 24px on tablet/desktop (md:min-h-6). The centre line is two flex-1 segments, so it stays
+      // continuous and centred at any row height (see below).
+      className={`group flex min-h-8 md:min-h-6 items-stretch gap-2 rounded px-2 ${
         skipped
           ? "cursor-default"
           : "cursor-pointer hover:bg-hover focus:bg-focus"

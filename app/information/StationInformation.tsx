@@ -1,17 +1,19 @@
-import { Feed } from "@/types/feed";
-import { Stop } from "@/types/gtfs";
-import { Focus, X } from "lucide-react";
+import { RouteType, Stop } from "@/types/gtfs";
+import { Bug, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
 import { MAP } from "../constants";
+import { stationCode } from "../lib/rail-stations";
 import { MapContext, Selected, SelectedContext } from "../maps";
-import { StopIcon } from "../stop-icon";
+import { RouteIcon } from "../route-icon";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
+import { MapSettingsContext } from "../useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { Platforms, platformStops } from "./Platforms";
 
@@ -28,6 +30,7 @@ export function StationInformation({
   const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
+  const { debugMode } = React.useContext(MapSettingsContext);
 
   const focus = React.useCallback(() => {
     if (!map) return;
@@ -63,8 +66,12 @@ export function StationInformation({
     <>
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
-          {/* A rail station takes the metro (train) colour for its stop icon. */}
-          <StopIcon feed={Feed.Train} className="size-6 shrink-0" />
+          {/* Station route-badge: its code (e.g. "MCE") in the metro (train) colour with white text. */}
+          <RouteIcon
+            routeType={RouteType.UrbanRail}
+            code={stationCode(station.id)}
+            size="lg"
+          />
           <div className="min-w-0 flex-1">
             <Marquee
               auto
@@ -72,9 +79,6 @@ export function StationInformation({
             >
               {station.name}
             </Marquee>
-            <span className="block w-full text-sm text-subheading md:text-xs">
-              {station.stopIds.length} platforms
-            </span>
           </div>
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
@@ -84,6 +88,19 @@ export function StationInformation({
             <Icon icon={X} />
           </IconButton>
         </div>
+        {process.env.NODE_ENV === "development" && debugMode && (
+          <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm md:text-xs">
+            {/* The parent-station stop_id (e.g. "vic:rail:ARR") and its platform stop_ids. */}
+            <InfoChip icon={Bug} title="Station ID">
+              {station.id}
+            </InfoChip>
+            {station.stopIds.length > 0 && (
+              <InfoChip icon={Bug} title="Platform IDs">
+                {station.stopIds.join(", ")}
+              </InfoChip>
+            )}
+          </div>
+        )}
       </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
       {bare && <div data-snap="peek" aria-hidden />}

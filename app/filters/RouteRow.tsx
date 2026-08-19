@@ -47,8 +47,8 @@ export function RouteRow({
 
   return (
     <li>
-      {/* min-h-7 → 28px touch target on mobile (min-height wins over max-h-6); md+ keeps the 24px row. */}
-      <div className="flex min-h-7 items-center gap-2 rounded px-2 py-1 max-h-6 hover:bg-hover md:min-h-0">
+      {/* min-h-7 (28px) floor, content-driven — matches the list rows across the app (see SearchBar). */}
+      <div className="flex min-h-8 md:min-h-7 items-center gap-2 rounded px-2 py-1 hover:bg-hover">
         {variants.length > 0 ? (
           <Checkbox checked={checked} onChange={onToggle} />
         ) : (

@@ -8,7 +8,8 @@ import { isRailReplacementStop } from "../lib/stop-name";
 import { StopIcon } from "../stop-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
-// One platform row (max-h-6); MAX_LIST_ROWS of these is the list's cap in every layout — see Connections.
+// One platform row's desktop height (min-h-8 md:min-h-6 → 24px on desktop, where this cap applies —
+// platforms nest under the station like route variants); MAX_LIST_ROWS of these caps the list. See Connections.
 const ROW_H = 24;
 const MAX_HEIGHT = MAX_LIST_ROWS * ROW_H;
 
@@ -43,8 +44,9 @@ function PlatformRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width because
       // the <ol> is bled past the container padding (-mx-2). Matches DepartureRow.
-      // min-h-7 → 28px touch target on mobile (min-height wins over max-h-6); md+ keeps the 24px row.
-      className="group flex min-h-7 max-h-6 cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus md:min-h-0"
+      // Platform rows nest under the station like route variants: 32px touch target on the mobile sheet
+      // (min-h-8), compact 24px on tablet/desktop (md:min-h-6). Content-driven above that.
+      className="group flex min-h-8 md:min-h-6 cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}
@@ -90,7 +92,7 @@ export function Platforms({
       data-snap-list
       // -mx-2: bleed the list past the container padding so rows fill full-width. Capped at 5 rows then
       // scroll (see Connections). 8px trailing space, matching the other bare lists.
-      className="-mx-2 overflow-y-auto px-1"
+      className="-mx-2 overflow-y-auto pr-1"
       style={{ paddingBottom: "8px" }}
     >
       {rows}
@@ -101,7 +103,7 @@ export function Platforms({
       {/* Capped at 5 rows then scroll, so a long list (e.g. Flinders St) never squeezes the board. */}
       <ol
         data-snap-list
-        className="-mx-2 overflow-y-auto px-1"
+        className="-mx-2 overflow-y-auto pr-1"
         style={{ maxHeight: MAX_HEIGHT }}
       >
         {rows}

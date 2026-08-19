@@ -502,7 +502,10 @@ export const Information = React.memo(function Information({
           {/* `group` scopes the (non-auto) subtitle marquee's hover trigger to the text block only, so
               hovering the icon or the Focus/Close buttons doesn't start it scrolling. */}
           <div className="group min-w-0 flex-1">
-            <Marquee auto className="block w-full text-lg md:text-base font-semibold">
+            <Marquee
+              auto
+              className="block w-full text-lg md:text-base font-semibold"
+            >
               {title}
             </Marquee>
             {/* Reserve the subtitle line so the header doesn't grow (and resize/re-centre the sheet) when
@@ -513,21 +516,23 @@ export const Information = React.memo(function Information({
               {subtitle}
             </Marquee>
           </div>
-          {vehicle ? (
-            <VehicleFocusButton />
-          ) : latLng || (trip && shapeGeom) ? (
-            <IconButton
-              label="Focus"
-              onClick={latLng ? focusPosition : focusShape}
-            >
-              <Icon icon={Focus} />
-            </IconButton>
-          ) : null}
-          {/* Always an X (close) — dismissing deselects, revealing the map (desktop) or the browse sheet
+          <div className="flex gap-1">
+            {vehicle ? (
+              <VehicleFocusButton />
+            ) : latLng || (trip && shapeGeom) ? (
+              <IconButton
+                label="Focus"
+                onClick={latLng ? focusPosition : focusShape}
+              >
+                <Icon icon={Focus} />
+              </IconButton>
+            ) : null}
+            {/* Always an X (close) — dismissing deselects, revealing the map (desktop) or the browse sheet
               (mobile/tablet). */}
-          <IconButton label="Close" onClick={() => setSelected({})}>
-            <Icon icon={X} />
-          </IconButton>
+            <IconButton label="Close" onClick={() => setSelected({})}>
+              <Icon icon={X} />
+            </IconButton>
+          </div>
         </div>
         {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
             accessibility) load async, and without this the row grows from 0 → 16px and resizes the sheet

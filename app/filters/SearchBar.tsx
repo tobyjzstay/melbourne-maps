@@ -378,7 +378,7 @@ function RouteHeaderRow({
   now: number;
 }) {
   return (
-    <div className="group flex w-full cursor-default items-center gap-1 rounded px-2 py-1 pl-3 text-left text-sm font-semibold md:text-xs">
+    <div className="group flex min-h-8 md:min-h-7 w-full cursor-default items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs">
       <span className="flex w-9 shrink-0 justify-center">
         <RouteIcon route={route.route} size="md" />
       </span>
@@ -411,8 +411,9 @@ function RowButton({
   liveShapeIds: Set<string>;
   now: number;
 }) {
-  // A selectable row. Nested children (a route variant, a station platform) are indented under their
-  // header; a stop/vehicle/station-header is a top-level row.
+  // Child rows are indented (pl-8) under their parent header — route variants under a route, platform rows
+  // under a station — mirroring the Filters panel's route→variant indent (RouteVariants' pl-8). Top-level
+  // rows (stops, vehicles) keep the standard inset so their icons line up with each other.
   const nested = row.kind === "routeVariant" || row.kind === "stationPlatform";
   let icon: React.ReactNode;
   let primary: string;
@@ -477,19 +478,24 @@ function RowButton({
         onSelect();
       }}
       onMouseEnter={onMouseEnter}
+      // Info-panel-style rows, all content-driven with a min-height floor: a single-line row floors at
+      // min-h-7 (28px, matching the list rows across the app); a row with a subtext stacks primary +
+      // secondary and floors at min-h-10 (40px). Child rows indent under their parent header (pl-8).
       className={`group flex w-full items-center gap-1 rounded px-2 py-1 text-left text-sm font-semibold hover:bg-hover md:text-xs ${
-        nested ? "pl-6" : "pl-3"
-      } ${active ? "bg-hover" : ""}`}
+        secondary ? "min-h-10" : "min-h-8 md:min-h-7"
+      } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <Marquee className="block w-full">{primary}</Marquee>
-        {secondary && (
+      {secondary ? (
+        <span className="flex min-w-0 flex-1 flex-col justify-center leading-tight">
+          <Marquee className="block w-full">{primary}</Marquee>
           <Marquee className="block w-full text-xs font-normal text-ptv-mid-grey">
             {secondary}
           </Marquee>
-        )}
-      </span>
+        </span>
+      ) : (
+        <Marquee className="w-0 flex-1">{primary}</Marquee>
+      )}
       {dot && <span className="flex shrink-0 items-center">{dot}</span>}
     </button>
   );

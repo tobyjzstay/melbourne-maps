@@ -111,9 +111,8 @@ export function DepartureRow({
       ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      // min-h-7 on mobile gives a 28px touch target (min-height wins over max-h-6); md+ reverts to the
-      // compact 24px row (mouse). Same rule across the tappable rows — Platforms, RouteRow, StopTimeline.
-      className={`group flex min-h-7 cursor-pointer items-center gap-1 rounded px-2 py-1 max-h-6 hover:bg-hover focus:bg-focus md:min-h-0 ${passed ? "text-inactive" : ""}`}
+      // min-h-7 (28px) floor, content-driven. Same rule across the list rows — Platforms, RouteRow, StopTimeline.
+      className={`group flex min-h-8 md:min-h-7 cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -291,7 +290,7 @@ function DeparturesView({
           {active.rows ? (
             <ol
               data-snap-list
-              className="-mx-2 min-h-0 flex-1 overflow-y-auto px-1"
+              className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
               // Merged tabs are the bare (mobile/tablet) layout — 8px trailing space, matching the other
               // lists (StopTimeline / ServicesBoard). The desktop split below gets none.
               style={{ paddingBottom: "8px" }}
@@ -350,7 +349,7 @@ function DeparturesView({
               </Heading>
               <ol
                 data-snap-list
-                className="-mx-2 min-h-0 flex-1 overflow-y-auto px-1"
+                className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
               >
                 {arrivals.map(row)}
               </ol>

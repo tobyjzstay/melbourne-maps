@@ -118,9 +118,9 @@ export const COLORS = {
     specialEvent: "#ce0058", // --color-alert-special-event
   },
   track: {
-    tram: "#333434", // --color-ptv-network-grey
-    rail: "#333434", // --color-ptv-network-grey
-    service: "#333434", // --color-ptv-network-grey
+    tram: "#6d6e71", // --color-ptv-black-70
+    rail: "#6d6e71", // --color-ptv-black-70
+    service: "#6d6e71", // --color-ptv-black-70
   },
   map: {
     pavement: "#d4d4cd", // --color-map-pavement
