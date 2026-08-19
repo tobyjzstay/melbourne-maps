@@ -65,6 +65,12 @@ export function useMapData() {
     Promise.all([getStopMap(), getTramStopNames()]).then(
       ([stops, tramNames]) => {
         if (cancelled || !stops) return;
+        // Parse the tram stop number from the raw GTFS name's "#45"/"#D2" suffix BEFORE the TramTracker
+        // overlay replaces the name (which drops it). Kept for "#45"/"Stop 45" search — see search.ts.
+        for (const s of stops.values()) {
+          const m = s.stop_name?.match(/#([A-Za-z0-9]+)\s*$/);
+          if (m) s.designation = m[1];
+        }
         // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
         if (tramNames)
           for (const [id, name] of tramNames) {

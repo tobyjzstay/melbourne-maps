@@ -29,6 +29,9 @@ export type Stop = {
   // A stop shared by metro + regional rail carries both, so it stays visible
   // while either mode is enabled. Populated server-side in parseRawZip.
   modes?: string[];
+  // Tram route stop number, parsed client-side from the "#45"/"#D2" suffix of the GTFS name (the suffix is
+  // stripped for display, and the TramTracker name overlay drops it too). Searched only as "#45"/"Stop 45".
+  designation?: string;
 };
 
 export enum LocationType {

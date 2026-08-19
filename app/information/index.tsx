@@ -29,6 +29,7 @@ import { SectionDivider } from "../components/SectionDivider";
 import { SegmentTabs } from "../components/SegmentTabs";
 import { Summary } from "../components/Summary";
 import { COLORS, MAP } from "../constants";
+import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
@@ -351,7 +352,10 @@ export const Information = React.memo(function Information({
     stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const direction = direction_id != null ? directionLabels[direction_id] : null;
 
-  const title = trip_headsign || formatStopName(_name ?? stop?.stop_name);
+  // Format the destination like the filter/search (getName strips the tram "- Stop Dn" suffix).
+  const title =
+    (trip_headsign && getName(route_type ?? RouteType.Bus, trip_headsign)) ||
+    formatStopName(_name ?? stop?.stop_name);
   // For a rail platform, append "Platform X" to the subtitle (title stays the station name). Only
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
@@ -471,8 +475,10 @@ export const Information = React.memo(function Information({
   // On mobile, swap the draggable Stops/Services split for tabs.
   const [stopsTab, setStopsTab] = React.useState<"stops" | "services">("stops");
 
-  // A station selection is rendered by StationInformation instead (merged departures board).
+  // A station selection is rendered by StationInformation, a fleet selection by FleetInformation (which
+  // hands a located tram back here as a trip/departure — clearing `fleet` — so this then renders it).
   if (selected.station) return null;
+  if (selected.fleet) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 
   const hasStops = !!tripId && timelineStops.length > 0;
@@ -580,10 +586,10 @@ export const Information = React.memo(function Information({
           {false && startDateTime && (
             <>
               <InfoChip icon={Calendar1} title="Start date">
-                {startDateTime.toLocaleDateString()}
+                {startDateTime?.toLocaleDateString()}
               </InfoChip>
               <InfoChip icon={Clock1} title="Start time">
-                {startDateTime.toLocaleTimeString(undefined, {
+                {startDateTime?.toLocaleTimeString(undefined, {
                   hour: "numeric",
                   minute: "numeric",
                 })}

@@ -167,7 +167,13 @@ function getRailFleet(vehicleId: string): Fleet | null {
 
   for (const car of cars) {
     for (const { regex, fleet } of fleets) {
-      if (regex.test(car)) return fleet;
+      if (regex.test(car)) {
+        // Canonical display id: the class prefix (V for VLocity, S for Sprinter) + the number, uppercase —
+        // so a bare or lower-case input ("1201", "v1201") still renders as "V1201".
+        const digits = car.replace(/\D/g, "");
+        const prefix = fleet.name === "Sprinter" ? "S" : "V";
+        return { ...fleet, ids: [{ id: `${prefix}${digits}`, unit: "" }] };
+      }
     }
   }
 
@@ -652,3 +658,40 @@ function buildHcmtMaps() {
 
   return { carMap, unitMap };
 }
+
+export type FleetRosterEntry = {
+  routeType: RouteType;
+  id: string;
+  fleet: Fleet;
+};
+
+// Every known fleet vehicle enumerated from the rosters above — tram/regional numeric ranges plus every
+// metro unit — each with a representative id (a number, or a metro car that resolves its full set) and its
+// fleet. Lets search offer "dummy" vehicles by class even when none are live. Built once, lazily. A number
+// in the 7001–7022 tram/Sprinter overlap yields BOTH a tram and a regional entry (distinct classes to
+// search); a typed-number lookup still prefers trams via getFleet's order.
+export const getFleetRoster = once((): FleetRosterEntry[] => {
+  const out: FleetRosterEntry[] = [];
+  for (let n = 1; n <= 7100; n++) {
+    const id = String(n);
+    const tram = getTramFleet(id);
+    if (tram) out.push({ routeType: RouteType.Tram, id, fleet: tram });
+    const rail = getRailFleet(id);
+    if (rail) out.push({ routeType: RouteType.Rail, id, fleet: rail });
+  }
+  // One entry per metro unit; its first car resolves the full (multi-car) fleet.
+  for (const maps of [
+    xt1Maps(),
+    comengMaps(),
+    siemensMaps(),
+    xt2Maps(),
+    hcmtMaps(),
+  ]) {
+    for (const cars of maps.unitMap.values()) {
+      const fleet = getUrbanRailFleet(cars[0]);
+      if (fleet)
+        out.push({ routeType: RouteType.UrbanRail, id: cars[0], fleet });
+    }
+  }
+  return out;
+});

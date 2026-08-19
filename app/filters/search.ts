@@ -1,0 +1,727 @@
+import { Feed } from "@/types/feed";
+import {
+  Direction,
+  LocationType,
+  Route,
+  RouteType,
+  Shape,
+  Stop,
+  Trip,
+} from "@/types/gtfs";
+import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
+import { platformStops } from "../information/Platforms";
+import { Fleet, getFleet, getFleetRoster } from "../lib/fleet";
+import { MODES } from "../lib/modes";
+import { once } from "../lib/once";
+import { buildRailStations, stationCode } from "../lib/rail-stations";
+import { getRouteCode } from "../lib/routes";
+import { formatStopName } from "../lib/stop-name";
+import { TRAM_STOP_MAP } from "../lib/tram-stop-map";
+import { variantSuffix } from "../lib/variants";
+import { PatternSchedule, ShapeMeta } from "../util";
+import { compareIconText, getName } from "./format";
+import { groupKey } from "./groups";
+import { Variant } from "./types";
+import { buildVariants } from "./variants";
+
+// Mode priority for sorting within a kind — MODES order (Tram, Metro Train, Regional Train, Bus, …).
+const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
+const modeRankOf = (feed: string | undefined) =>
+  MODE_RANK.get(feed ?? "") ?? MODES.length;
+
+// A rail station in the shape the SelectedContext expects (see Selected.station in app/maps.tsx).
+export type StationSel = {
+  id: string;
+  name: string;
+  stopIds: string[];
+  stops: Stop[];
+};
+
+// One of a route's variants, rendered nested under its route wrapper (see SearchResult "route").
+export type RouteVariantHit = {
+  key: string;
+  headsign: string; // the variant's destination — its primary line
+  direction: string; // "Inbound" / "Outbound" — the subtext
+  suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
+  trip: Trip; // selecting the variant selects/highlights this trip
+  variant: Variant; // schedule + shapeIds for the live status dot (variantStatus)
+};
+
+// One of a station's coded platforms, rendered nested under its station wrapper.
+export type PlatformHit = {
+  key: string;
+  label: string; // "Platform 9"
+  stop: Stop; // selecting it flies to that platform (like the map / StationInformation)
+};
+
+// One typed hit. Stops/stations are single rows (`label` primary, `sub` muted second line). A route is a
+// wrapper: its `label` (code) drives the icon + ranking, `name` is the header line, and `variants` are its
+// distinct destinations rendered nested under it.
+export type SearchResult =
+  | { kind: "stop"; key: string; label: string; sub: string | null; stop: Stop }
+  | {
+      kind: "station";
+      key: string;
+      label: string; // the station name — the wrapper header's line (selectable → merged station board)
+      station: StationSel;
+      platforms: PlatformHit[]; // the station's coded platforms, rendered nested under it
+    }
+  | {
+      kind: "route";
+      key: string;
+      label: string; // the route code — drives the icon and the ranking sort key
+      name: string | null; // route_long_name — the wrapper header's line (not itself selectable)
+      route: Route;
+      variants: RouteVariantHit[]; // the route's variants, rendered nested under it
+    }
+  | {
+      kind: "vehicle";
+      key: string;
+      label: string; // route code — the icon + the ranking sort key
+      route: Route; // for the route badge
+      primary: string; // destination (headsign)
+      secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
+      vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
+    }
+  | {
+      // A fleet number the user typed that isn't live right now — a "dummy" built from fleet.ts alone (no
+      // GTFS-RT). Shows the vehicle's class/image; selecting it opens the fleet panel, which for trams
+      // locates the physical tram via TramTracker. See dummyFleetEntry / Selected.fleet.
+      kind: "fleet";
+      key: string;
+      label: string; // the fleet number — the ranking sort key
+      routeType: RouteType; // drives getFleet + whether a TramTracker locate is possible
+      vehicleId: string; // the typed fleet number
+      fleet: Fleet; // class / image / accessibility to display
+      primary: string; // the (absent) live headsign — empty, so the row renders N/A like a live vehicle
+      secondary: string | null; // fleet identity: class · number, e.g. "Z3 · 213"
+    };
+
+// A searchable term is tagged by field so matching can apply per-field rules — a minimum query length and a
+// match mode (substring / prefix / exact). Reduces noise: a code or id is only a hit when you type it (near)
+// in full, while names still match on any fragment.
+type TermKind =
+  | "name"
+  | "routeCode"
+  | "stationCode"
+  | "stopId"
+  | "vehicleId"
+  | "vehicleIdNum"
+  | "vehicleClass"
+  | "stopDesignation"; // the tram stop number ("#45"/"D2") — matched only as "#45" / "Stop 45" (see below)
+type MatchMode = "substring" | "prefix" | "exact";
+type Term = { t: string; k: TermKind };
+const TERM_RULES: Record<
+  Exclude<TermKind, "stopDesignation">,
+  { minLen: number; mode: MatchMode }
+> = {
+  name: { minLen: 2, mode: "substring" }, // stop/route names + (literal) headsigns
+  routeCode: { minLen: 1, mode: "exact" }, // "19" is route 19, not 190/191/G19
+  stationCode: { minLen: 2, mode: "exact" }, // rail station code, exact: "MCE" → Melbourne Central
+  stopId: { minLen: 1, mode: "exact" }, // stop_code / TramTracker StopNo — the whole number
+  vehicleId: { minLen: 3, mode: "exact" }, // full fleet/car id ("213", "V2227", "9027M")
+  vehicleIdNum: { minLen: 3, mode: "exact" }, // its digits-only core — matches a notch below a full id
+  vehicleClass: { minLen: 1, mode: "prefix" }, // class prefix to an alpha→digit boundary: "C"→C1/C2 not CE
+};
+
+// An index entry: the tagged terms we match a query against, plus the result to return on a hit.
+type Entry = { terms: Term[]; result: SearchResult };
+
+const lower = (s: string) => s.toLowerCase();
+const T = (t: string, k: TermKind): Term => ({ t, k });
+
+// A vehicle's identity subtext: class · unit · id, dropping any part that's absent (and de-duping identical
+// parts, e.g. an unknown fleet whose class label equals its id).
+const joinIdentity = (...parts: (string | undefined)[]) =>
+  [...new Set(parts.filter((p): p is string => !!p))].join(" · ");
+
+// stop_id → TramTracker StopNo(s), inverted once from the StopNo→stop_id bridge. Trams carry no GTFS
+// stop_code, so this is the only way to search a tram stop by the number on its physical flag. An "A & B"
+// stop can be reached by more than one StopNo, so the values are arrays.
+const STOP_NOS_BY_STOP_ID: Map<string, number[]> = (() => {
+  const m = new Map<string, number[]>();
+  for (const [no, stopId] of Object.entries(TRAM_STOP_MAP)) {
+    if (!stopId) continue;
+    const list = m.get(stopId);
+    if (list) list.push(Number(no));
+    else m.set(stopId, [Number(no)]);
+  }
+  return m;
+})();
+
+// Build the in-memory search index from the already-loaded base data (no fetch). Rail platforms are folded
+// into their parent station (so a station shows once, not one row per platform); every other stop is its
+// own entry. Routes index their displayed code (getRouteCode) plus their long/short names and each
+// variant's headsign, and expand to one entry per variant (via buildVariants, exactly like the filter) so
+// every distinct destination/direction is searchable and selecting one highlights + fits that path. Cheap
+// enough to rebuild, but the inputs are stable post-load so the caller memoises it.
+export function buildSearchIndex({
+  stopMap,
+  routeMap,
+  shapeMetaMap,
+  shapesMap,
+  patternSchedule,
+  mainShapeIds,
+}: {
+  stopMap: Map<string, Stop> | null;
+  routeMap: Map<string, Route> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  patternSchedule: PatternSchedule | null;
+  mainShapeIds: Set<string>;
+}): Entry[] {
+  const entries: Entry[] = [];
+
+  const stationStopIds = new Set<string>();
+  if (stopMap) {
+    // Stations first, and remember their platform ids so those stops don't also list individually.
+    for (const st of buildRailStations(stopMap)) {
+      for (const s of st.stops) stationStopIds.add(s.stop_id);
+      const platforms: PlatformHit[] = platformStops(st.stops).map((s) => ({
+        key: `platform:${s.stop_id}`,
+        label: `Platform ${s.platform_code}`,
+        stop: s,
+      }));
+      const terms: Term[] = [T(lower(st.name), "name")];
+      const code = stationCode(st.id); // the badge code — "MCE", "RMD" — searchable
+      if (code) terms.push(T(lower(code), "stationCode"));
+      entries.push({
+        terms,
+        result: {
+          kind: "station",
+          key: `station:${st.id}`,
+          label: st.name,
+          station: {
+            id: st.id,
+            name: st.name,
+            stopIds: st.stops.map((s) => s.stop_id),
+            stops: st.stops,
+          },
+          platforms,
+        },
+      });
+    }
+    // Individual stops (tram/bus/single-platform rail) — skip unmappable ones, station platforms, and
+    // non-boardable nodes (a parent Station/Entrance/Node often shares the station's name, so it would
+    // show as a bare duplicate row).
+    for (const s of stopMap.values()) {
+      if (stationStopIds.has(s.stop_id)) continue;
+      if (s.location_type != null && s.location_type !== LocationType.Stop)
+        continue;
+      if (s.stop_lat == null || s.stop_lon == null) continue;
+      const clean = formatStopName(s.stop_name ?? "");
+      const terms: Term[] = [T(lower(clean), "name")];
+      const raw = lower(s.stop_name ?? "");
+      if (raw && raw !== lower(clean)) terms.push(T(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
+      if (s.stop_code) terms.push(T(lower(String(s.stop_code)), "stopId"));
+      // Tram stops: make their TramTracker StopNo(s) searchable, and show them as the stop number (a tram
+      // stop has no GTFS stop_code, so this is its passenger-facing number).
+      const ttNos = STOP_NOS_BY_STOP_ID.get(s.stop_id);
+      if (ttNos) for (const n of ttNos) terms.push(T(String(n), "stopId"));
+      // Tram stop number (from the "#45"/"#D2" name suffix) — searched only as "#45"/"Stop 45".
+      if (s.designation) terms.push(T(lower(s.designation), "stopDesignation"));
+      // Sub-line stop number. The passenger stop number (bus/coach stop_code, or a tram's "#45" route stop
+      // number) takes the "Stop N" label; the TramTracker StopNo follows after " · ". A stop with only a
+      // TramTracker StopNo shows it bare (it isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
+      const stopNo = s.stop_code ?? s.designation;
+      const tt = ttNos?.length ? ttNos.join(", ") : null;
+      const stopNumber = stopNo
+        ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}`
+        : tt;
+      entries.push({
+        terms,
+        result: {
+          kind: "stop",
+          key: `stop:${s.stop_id}`,
+          label: clean,
+          sub: stopNumber,
+          stop: s,
+        },
+      });
+    }
+  }
+
+  if (routeMap && shapeMetaMap && shapesMap) {
+    // Mirror the filter's route model: collapse the route_ids GTFS splits one service across (same
+    // groupKey = feed + short + long name) into one route, then build its variants with the same
+    // buildVariants (stop-pattern grouping via mergeGroup + schedule). So search shows exactly the routes
+    // and variants the filter does — every distinct destination/direction, each once, with a live status
+    // dot. This is grouping the SAME route's ids, not de-duping distinct entries.
+    const tripsByGroup = new Map<string, Trip[]>();
+    const routeByGroup = new Map<string, Route>();
+    for (const [shapeId, meta] of shapeMetaMap) {
+      const route = routeMap.get(meta.route_id);
+      if (!route) continue;
+      const gkey = groupKey(route);
+      if (!routeByGroup.has(gkey)) routeByGroup.set(gkey, route);
+      const trip: Trip = {
+        trip_id: meta.trip_id,
+        route_id: meta.route_id as Trip["route_id"],
+        shape_id: shapeId,
+        trip_headsign: meta.headsign,
+        direction_id: meta.direction as Direction,
+        service_id: "",
+      };
+      const list = tripsByGroup.get(gkey);
+      if (list) list.push(trip);
+      else tripsByGroup.set(gkey, [trip]);
+    }
+    for (const [gkey, trips] of tripsByGroup) {
+      const route = routeByGroup.get(gkey)!;
+      const code = getRouteCode(route) ?? "";
+      const long = route.route_long_name ?? "";
+      const short = route.route_short_name ?? "";
+      // Route-level terms (code + names); each variant's headsign is added below so a destination search
+      // still finds the route. One wrapper entry per route carries all its variants.
+      const terms: Term[] = [T(lower(code), "routeCode")];
+      if (long) terms.push(T(lower(long), "name"));
+      if (short && lower(short) !== lower(code)) terms.push(T(lower(short), "name"));
+      const variants: RouteVariantHit[] = [];
+      for (const variant of buildVariants(
+        trips,
+        shapesMap,
+        shapeMetaMap,
+        patternSchedule,
+      )) {
+        const { trip } = variant;
+        const shapeId = trip.shape_id;
+        if (!shapeId) continue;
+        // The literal displayed headsign — getName strips the tram "- Stop Dn" suffix, and we match that
+        // (not the raw), so a route isn't surfaced by a short-working's "… Stop 19" on a bare "19".
+        const headsign =
+          getName(route.route_type, trip.trip_headsign ?? "") || long || code;
+        if (trip.trip_headsign) terms.push(T(lower(headsign), "name"));
+        variants.push({
+          key: `variant:${shapeId}`,
+          headsign,
+          direction:
+            variant.direction === Direction.Inbound ? "Inbound" : "Outbound",
+          suffix: variantSuffix(
+            shapeMetaMap.get(shapeId)?.kind,
+            route.route_type,
+            mainShapeIds.has(shapeId),
+          ),
+          trip,
+          variant,
+        });
+      }
+      if (variants.length === 0) continue;
+      // Order variants: variant kind via icon text (main "19" → alternative "19a" → depot "19d"), then
+      // Outbound before Inbound, then headsign A-Z, then trip count desc, then trip id as a stable final
+      // tie-break so ties never re-order between renders.
+      variants.sort(
+        (a, b) =>
+          compareIconText(code + a.suffix, code + b.suffix) ||
+          a.variant.direction - b.variant.direction ||
+          a.headsign.localeCompare(b.headsign, undefined, { numeric: true }) ||
+          b.variant.tripCount - a.variant.tripCount ||
+          a.trip.trip_id.localeCompare(b.trip.trip_id),
+      );
+      entries.push({
+        terms,
+        result: {
+          kind: "route",
+          key: `route:${gkey}`,
+          label: code,
+          // Header name formatted like the filter's RouteRow (getName).
+          name: long ? getName(route.route_type, long) : null,
+          route,
+          variants,
+        },
+      });
+    }
+  }
+
+  return entries;
+}
+
+// Build the index over the LIVE vehicles (vehicleMap). Unlike the base index this is dynamic — the caller
+// rebuilds it each poll (~hundreds of entries, cheap). Each vehicle resolves its route + destination from
+// the already-loaded maps (trip → shape via tripShapeMap → shapeMetaMap) and its physical identity from the
+// pure getFleet(), so it's searchable by route, destination, fleet class, and fleet/unit number — no fetch.
+export function buildVehicleIndex({
+  vehicleMap,
+  routeMap,
+  shapeMetaMap,
+  tripShapeMap,
+}: {
+  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
+  routeMap: Map<string, Route> | null;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  tripShapeMap: Map<string, string> | null;
+}): Entry[] {
+  const entries: Entry[] = [];
+  if (!routeMap) return entries;
+  for (const [mapKey, v] of vehicleMap) {
+    const tripId = v.trip?.tripId ?? v.vehicle?.id ?? "";
+    const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
+    const meta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
+    const routeId = v.trip?.routeId ?? meta?.route_id;
+    const route = routeId ? routeMap.get(routeId) : undefined;
+    if (!route) continue; // need a route for the badge + route-based fields
+
+    const code = getRouteCode(route) ?? "";
+    const rawHeadsign = meta?.headsign ?? "";
+    const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
+    const vehicleId = v.vehicle?.id ?? "";
+    const fleet = vehicleId ? getFleet(route.route_type, vehicleId) : undefined;
+    const name = fleet?.name || "";
+    const label = fleet?.label || v.vehicle?.label || "";
+    const carIds = fleet?.ids?.map((f) => f.id) ?? [];
+    const units = fleet?.ids?.map((f) => f.unit) ?? [];
+    const idDisplay = carIds.join(", ") || vehicleId;
+    const unitDisplay = units.filter(Boolean).join(", ");
+    // Identity subtext: class · unit · id — e.g. "Z3 · 213" (tram, no unit) or "X'Trapolis 100 (XT1) ·
+    // HILL-02 · 869M-1635T-870M" (rail). Missing parts are dropped.
+    const cls = name && label ? `${name} (${label})` : label || name;
+    const identity = joinIdentity(cls, unitDisplay, idDisplay);
+
+    const terms: Term[] = [];
+    if (code) terms.push(T(lower(code), "routeCode"));
+    if (headsign) terms.push(T(lower(headsign), "name")); // literal (stripped) destination
+    if (v.vehicle?.label) terms.push(T(lower(v.vehicle.label), "vehicleClass"));
+    if (fleet) for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
+    // Every id we know for this vehicle — the feed id + fleet car/unit ids — split on "-" so a metro set
+    // "9027M-9927M" (or a long run-id) is matchable per car. Each fleet-number-shaped token indexes its
+    // full form (exact: "213"/"v2227"/"9027m") and, when it has letters, its digits-only core (exact, one
+    // rank lower — so "2000" puts id 2000 above V2000). The alpha is thus optional but the number is whole.
+    for (const raw of [vehicleId, ...carIds, ...units]) {
+      if (!raw) continue;
+      for (const part of raw.split("-")) {
+        if (!/^[a-z]*\d+[a-z]*$/i.test(part)) continue;
+        const full = lower(part);
+        terms.push(T(full, "vehicleId"));
+        const core = part.replace(/\D/g, "");
+        if (core !== full) terms.push(T(core, "vehicleIdNum"));
+      }
+    }
+    if (terms.length === 0) continue;
+
+    entries.push({
+      terms,
+      result: {
+        kind: "vehicle",
+        key: `vehicle:${mapKey}`,
+        label: code,
+        route,
+        primary: headsign || route.route_long_name || `Vehicle ${idDisplay}`,
+        secondary: identity || null,
+        vehicle: v,
+      },
+    });
+  }
+  return entries;
+}
+
+// Modes whose fleet numbers are enumerable from fleet.ts (getFleet validates an id against the roster's
+// ranges/maps). Ordered so a number that could belong to more than one mode resolves to the likelier one.
+// RegionalCoach is deliberately excluded: it has no roster (getFleet returns a generic coach for ANY id),
+// so it can't distinguish a real number from a typo — every query would otherwise yield a coach dummy.
+const FLEET_MODES: RouteType[] = [
+  RouteType.Tram,
+  RouteType.Rail,
+  RouteType.UrbanRail,
+];
+
+// The class-like tokens a fleet is searchable by (as vehicleClass, so the alpha-boundary prefix rule
+// applies): its label, its name, each unit's type prefix (leading letters of a unit id, 2+ chars — so
+// "HILL"/"IRS"/"NIRS" from "HILL-02"), and the fleet designator letter of its id ("V1201" → "V" VLocity,
+// "S7001" → "S" Sprinter; metro/tram ids start with a digit, so none). Deduped.
+function fleetClassTokens(fleet: Fleet): string[] {
+  const out = new Set<string>();
+  if (fleet.label) out.add(lower(fleet.label));
+  if (fleet.name) out.add(lower(fleet.name));
+  for (const f of fleet.ids ?? []) {
+    const unitPrefix = f.unit.match(/^[a-z]{2,}/i)?.[0];
+    if (unitPrefix) out.add(lower(unitPrefix));
+    const idPrefix = f.id.match(/^[a-z]+/i)?.[0];
+    if (idPrefix) out.add(lower(idPrefix));
+  }
+  return [...out];
+}
+
+// Build a fleet SearchResult + its match terms (class + every id/car it carries), shared by the typed-number
+// dummy and the class-roster enumeration below. `vehicleId` is what selecting the row looks up — a tram
+// number, or a metro car that getFleet re-expands to the whole set. Matched like a live vehicle: by class
+// (label/name/unit-prefix) and by any id, full or digits-only core.
+function fleetEntry(routeType: RouteType, vehicleId: string, fleet: Fleet): Entry {
+  const name = fleet.name || "";
+  const label = fleet.label || "";
+  const cls = name && label ? `${name} (${label})` : label || name;
+  const number = fleet.ids?.map((f) => f.id).join(", ") || vehicleId;
+  const unitDisplay = fleet.ids?.map((f) => f.unit).filter(Boolean).join(", ");
+  const identity = joinIdentity(cls, unitDisplay, number); // class · unit · id
+
+  const terms: Term[] = [];
+  for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
+  const ids = new Set<string>([vehicleId]);
+  for (const f of fleet.ids ?? []) {
+    ids.add(f.id);
+    ids.add(f.unit);
+  }
+  for (const raw of ids)
+    for (const part of raw.split(/[-,\s]+/)) {
+      if (!/^[a-z]*\d+[a-z]*$/i.test(part)) continue;
+      const full = lower(part);
+      terms.push(T(full, "vehicleId"));
+      const core = part.replace(/\D/g, "");
+      if (core !== full) terms.push(T(core, "vehicleIdNum"));
+    }
+
+  return {
+    terms,
+    result: {
+      kind: "fleet",
+      key: `fleet:${routeType}:${vehicleId}`,
+      label: number, // ranking sort key (a fleet-number tie-break)
+      routeType,
+      vehicleId,
+      fleet,
+      // Rendered in the live-vehicle format: no live headsign (the row shows N/A), the fleet class · number
+      // as its secondary identity line — exactly a live vehicle's secondary.
+      primary: "",
+      secondary: identity,
+    },
+  };
+}
+
+// The whole fleet roster (fleet.ts) pre-built into match-ready entries, with each vehicle's class strings and
+// the ids to check for liveness pulled out. Built once, lazily on the first class search.
+type RosterItem = { entry: Entry; classes: string[]; liveKeys: string[] };
+const fleetRosterIndex = once((): RosterItem[] =>
+  getFleetRoster().map(({ routeType, id, fleet }) => {
+    const entry = fleetEntry(routeType, id, fleet);
+    const classes = fleetClassTokens(fleet);
+    const liveKeys = entry.terms
+      .filter((t) => t.k === "vehicleId" || t.k === "vehicleIdNum")
+      .map((t) => t.t);
+    return { entry, classes, liveKeys };
+  }),
+);
+
+// The "dummy" fleet vehicles a query matches (from fleet.ts, no live feed). A fleet-number query resolves to
+// the single vehicle carrying it (getFleet validates it — "21" isn't a real number, so nothing); a class
+// name/label (e.g. "z3", "comeng", or exact "s") enumerates that class's roster so a dummy is searchable by
+// class exactly like a live vehicle. Either way we drop any that are currently live — the live result (with
+// route + position) is richer. Called per keystroke with the set of live fleet ids.
+export function dummyFleetEntries(query: string, liveIds: Set<string>): Entry[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  // A fleet-number-shaped query → the one vehicle it names, if valid and not already live.
+  if (/^[a-z]*\d+[a-z]*$/.test(q)) {
+    for (const routeType of FLEET_MODES) {
+      const fleet = getFleet(routeType, q);
+      if (fleet) return liveIds.has(q) ? [] : [fleetEntry(routeType, q, fleet)];
+    }
+  }
+  // Otherwise a class query (label/name) → every roster vehicle of that class, minus the live ones.
+  const out: Entry[] = [];
+  for (const item of fleetRosterIndex()) {
+    if (!item.classes.some((c) => classMatches(c, q))) continue;
+    if (item.liveKeys.some((k) => liveIds.has(k))) continue;
+    out.push(item.entry);
+  }
+  return out;
+}
+
+// Results are grouped in a fixed order (the dropdown renders a separator between groups). Live vehicles and
+// their not-live "dummy" counterparts share ONE group, so a class query interleaves them into a single
+// id-sorted list. Every match is shown — the dropdown scrolls (see SearchBar's max-h) rather than dropping.
+const RESULT_GROUPS: SearchResult["kind"][][] = [
+  ["route"],
+  ["vehicle", "fleet"],
+  ["station"],
+  ["stop"],
+];
+
+// The mode a result sorts by (MODES order) — its route's mode, the metro mode for a station, or the
+// highest-priority mode a stop serves.
+function modeRank(r: SearchResult): number {
+  if (r.kind === "station") return modeRankOf(Feed.Train);
+  if (r.kind === "route" || r.kind === "vehicle")
+    return modeRankOf(r.route.feed ?? String(r.route.route_type));
+  if (r.kind === "fleet") return modeRankOf(String(r.routeType));
+  const modes = r.stop.modes;
+  return modes?.length ? Math.min(...modes.map(modeRankOf)) : MODES.length;
+}
+
+const num = (s: string | null | undefined) => Number(s) || 0;
+// A vehicle/fleet id's leading number — parseInt, not Number, so a metro set ("9027M-9127M-…") still yields
+// its first car's number instead of NaN.
+const leadNum = (s: string | null | undefined) => parseInt(String(s ?? ""), 10) || 0;
+// The number a stop sorts by on a numeric query — its GTFS stop_code, else its TramTracker StopNo.
+const stopNum = (s: Stop) =>
+  s.stop_code ? num(s.stop_code) : (STOP_NOS_BY_STOP_ID.get(s.stop_id)?.[0] ?? 0);
+
+// Every distinct fleet class token — label/name (Z3, B2, Comeng, HCMT, …) and unit-type prefix (HILL, IRS,
+// NIRS, …) — lower-cased, from the roster. Built once. Drives the class-query detection below.
+const FLEET_CLASSES = once((): string[] => {
+  const s = new Set<string>();
+  for (const { fleet } of getFleetRoster())
+    for (const c of fleetClassTokens(fleet)) s.add(c);
+  return [...s];
+});
+// Whether a query names a fleet class: a prefix of a class label/name that lands on an alpha→digit (or end)
+// boundary — so "c" → "c1"/"c2" and "e" → "e1"/"e1.5"/"e2", but NOT "ce" (Comeng) or "comeng". A named class
+// is reached by its full label ("ce", "sm", "xt1") or full name ("comeng"). Mirrors vehicleClass matching in
+// searchIndex.
+const classMatches = (c: string, q: string) =>
+  c.startsWith(q) && !/[a-z]/i.test(c.charAt(q.length));
+// A class query — the text names a fleet class, so vehicles/dummies match by their vehicleClass term and
+// live + dummy vehicles merge into one id-sorted list (see searchIndex).
+const isClassQuery = (q: string) =>
+  FLEET_CLASSES().some((c) => classMatches(c, q));
+
+// A vehicle/fleet result and its sorting id — live vehicles and dummies share this so a class query can
+// interleave them into one id-ordered list.
+const isVehicleish = (r: SearchResult) =>
+  r.kind === "vehicle" || r.kind === "fleet";
+const fleetIdOf = (r: SearchResult) =>
+  r.kind === "vehicle"
+    ? leadNum(r.vehicle.vehicle?.id)
+    : r.kind === "fleet"
+      ? leadNum(r.label)
+      : 0;
+
+// Tie-break within a group (a and b are the same kind, unless it's the merged vehicle+fleet group): by name
+// A-Z, by route order (numeric code), by stop/fleet number.
+function kindTiebreak(a: SearchResult, b: SearchResult, numeric: boolean): number {
+  if (a.kind === "route" && b.kind === "route")
+    return compareIconText(a.label, b.label);
+  if (a.kind === "vehicle" && b.kind === "vehicle")
+    return (
+      compareIconText(a.label, b.label) || // route
+      a.primary.localeCompare(b.primary) || // then variant (destination/headsign)
+      leadNum(a.vehicle.vehicle?.id) - leadNum(b.vehicle.vehicle?.id) // same variant → by vehicle id
+    );
+  if (a.kind === "stop" && b.kind === "stop")
+    return numeric
+      ? stopNum(b.stop) - stopNum(a.stop) // highest first
+      : a.label.localeCompare(b.label);
+  if (a.kind === "fleet" && b.kind === "fleet")
+    return leadNum(a.label) - leadNum(b.label); // by fleet number, ascending
+  return a.label.localeCompare(b.label); // stations (and any fallback) → name A-Z
+}
+
+// Which variants to nest under a matched route. If the match hit the route ITSELF — its code (exact) or
+// name (substring) — keep them all; only when the match was purely a variant's headsign (a destination
+// search that didn't also name the route) do we trim to the matching variants.
+function nestedVariants(
+  r: Extract<SearchResult, { kind: "route" }>,
+  q: string,
+): RouteVariantHit[] {
+  const code = r.label.toLowerCase();
+  const long = (r.route.route_long_name ?? "").toLowerCase();
+  const short = (r.route.route_short_name ?? "").toLowerCase();
+  const parentMatch =
+    code === q || // route code (exact)
+    (q.length >= 2 && // route name (substring, 2+)
+      (long.includes(q) || (short !== code && short.includes(q))));
+  if (parentMatch || q.length < 2) return r.variants;
+  const matched = r.variants.filter((v) => v.headsign.toLowerCase().includes(q));
+  return matched.length ? matched : r.variants;
+}
+
+// Scan the entry lists (static base + live vehicles), then group by kind in the fixed order above. Within a
+// kind: mode (Tram, Metro Train, …) → match band (strong first) → fine score → kind tie-break → a stable
+// key (so equal rows never re-order between renders/polls). Each group is capped.
+export function searchIndex(
+  entryLists: Entry[][],
+  query: string,
+): SearchResult[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const numeric = /\d/.test(q);
+  const classQuery = isClassQuery(q); // naming a fleet class → vehicles/fleet sort by id
+  // A "stop designation" query — "#45", "#d2", "stop 45", "stop d2". When set, ONLY tram stop-number terms
+  // match (exact), so the designation is reachable but a bare "45" never triggers it.
+  const desig =
+    q.match(/^#\s*([a-z]?\d+[a-z]?)$/)?.[1] ??
+    q.match(/^stop\s+([a-z]?\d+[a-z]?)$/)?.[1] ??
+    null;
+  const scored: {
+    band: number;
+    score: number;
+    mk: TermKind | null;
+    r: SearchResult;
+  }[] = [];
+  for (const entries of entryLists)
+    for (const e of entries) {
+      let best = Infinity;
+      let bestLen = Infinity;
+      let bestKind: TermKind | null = null;
+      for (const { t, k } of e.terms) {
+        if (k === "stopDesignation") {
+          if (desig !== null && t === desig && best > 0) {
+            best = 0;
+            bestLen = t.length;
+            bestKind = k;
+          }
+          continue;
+        }
+        if (desig !== null) continue; // a designation query matches nothing but designations
+        const rule = TERM_RULES[k];
+        if (q.length < rule.minLen) continue; // too short to match this field
+        let s: number;
+        if (rule.mode === "exact") {
+          if (t !== q) continue;
+          s = k === "vehicleIdNum" ? 1 : 0; // a digits-only id match ranks below a full-id match
+        } else {
+          const i = t.indexOf(q);
+          if (i === -1) continue;
+          if (rule.mode === "prefix") {
+            if (i !== 0) continue; // must match from the start
+            // A class prefix must land on an alpha→digit (or end) boundary: "c" matches "c1"/"c2" but not
+            // "ce"/"comeng"; a named class is reached by its full label/name. (Station codes prefix freely.)
+            if (k === "vehicleClass" && /[a-z]/i.test(t.charAt(q.length)))
+              continue;
+          }
+          s = t === q ? 0 : i === 0 ? 1 : t[i - 1] === " " ? 2 : 3;
+        }
+        if (s < best || (s === best && t.length < bestLen)) {
+          best = s;
+          bestLen = t.length;
+          bestKind = k;
+        }
+      }
+      if (best === Infinity) continue;
+      // Coarse band: exact/prefix (strong) > word-start > substring.
+      scored.push({
+        band: best <= 1 ? 0 : best === 2 ? 1 : 2,
+        score: best,
+        mk: bestKind,
+        r: e.result,
+      });
+    }
+  const out: SearchResult[] = [];
+  for (const kinds of RESULT_GROUPS) {
+    let group = scored.filter((s) => kinds.includes(s.r.kind));
+    // On a class query, the vehicle/fleet group is that class's vehicles — drop incidental matches that hit
+    // only a headsign/route substring ("hill" in "Swan Hill"), keeping the true vehicleClass matches.
+    if (classQuery && kinds.includes("vehicle"))
+      group = group.filter((s) => s.mk === "vehicleClass");
+    group.sort((a, b) => {
+      // A class query flattens the live vehicles + dummies of that class into one id-ordered list (band /
+      // mode / kind ignored, so a dummy sits at its numeric position among the live ones).
+      if (classQuery && isVehicleish(a.r) && isVehicleish(b.r))
+        return fleetIdOf(a.r) - fleetIdOf(b.r) || a.r.key.localeCompare(b.r.key);
+      // Otherwise: relevance first (strong matches lead), then mode is the tie-break WITHIN a band (Tram,
+      // Metro Train, …), then fine score, then the kind's own order, then a stable key.
+      return (
+        a.band - b.band ||
+        modeRank(a.r) - modeRank(b.r) ||
+        a.score - b.score ||
+        kindTiebreak(a.r, b.r, numeric) ||
+        a.r.key.localeCompare(b.r.key)
+      );
+    });
+    for (const s of group) {
+      const r = s.r;
+      if (r.kind === "route") {
+        const vs = nestedVariants(r, q);
+        out.push(vs === r.variants ? r : { ...r, variants: vs });
+      } else out.push(r);
+    }
+  }
+  return out;
+}

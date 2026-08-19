@@ -30,23 +30,30 @@ export function RouteIcon({
   showVehicleLabel,
   suffix = "",
   vehicle,
+  routeType,
+  code,
 }: {
-  route: Route;
+  // Optional: with no route (e.g. a not-live "dummy" fleet vehicle, or a station) the badge takes the mode's
+  // colour — pass `routeType` so it knows which mode (else it falls back to the unknown-route colour).
+  route?: Route;
   size?: IconSize;
   showNightRoute?: boolean;
   showVehicleId?: boolean;
   showVehicleLabel?: boolean;
   suffix?: string;
   vehicle?: transit_realtime.IVehiclePosition["vehicle"];
+  routeType?: RouteType;
+  // Overrides the badge text — e.g. a station code ("MCE") when there's no route.
+  code?: string;
 }) {
-  const { color: backgroundColor, textColor } = getRouteColors(route);
+  const { color: backgroundColor, textColor } = getRouteColors(route, routeType);
 
   const scale = SIZES[size];
 
-  const { route_type } = route;
+  const { route_type } = route ?? {};
   const { id: vehicleId } = vehicle ?? {};
 
-  const routeCode = getRouteCode(route);
+  const routeCode = code ?? (route ? getRouteCode(route) : FALLBACK_NAME);
   let name = routeCode + suffix;
   if (vehicle) {
     const { ids: units, label } = getFleet(route_type, vehicleId ?? "") ?? {};
@@ -55,7 +62,7 @@ export function RouteIcon({
     else if (showVehicleLabel) name = label || vehicle?.label || FALLBACK_NAME;
   }
 
-  const nightRoute = showNightRoute && isNightRoute(route);
+  const nightRoute = showNightRoute && route && isNightRoute(route);
 
   const lines = iconLines(name);
   const multiLine = lines.length > 1;

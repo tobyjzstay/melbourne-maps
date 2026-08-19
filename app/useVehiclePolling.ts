@@ -105,14 +105,50 @@ export function useVehiclePolling({
 
         setVehicleMap((prev) => {
           const next = new Map(prev);
-          const seen = new Set<string>();
+
+          type Entry = {
+            id: string;
+            vehicle: transit_realtime.IVehiclePosition;
+            cars: string[];
+            ts: number;
+          };
+          const entries: Entry[] = [];
           feed.entity?.forEach(({ vehicle }) => {
             if (!vehicle) return;
             const id = vehicle.vehicle?.id ?? vehicle.trip?.tripId;
             if (!id) return;
-            next.set(id, vehicle);
-            seen.add(id);
+            // A rail consist's id is its cars joined by "-" (e.g. "1635T-869M-870M"). Take only the metro
+            // M/T car numbers — bus/tram/V-Line ids have no such segment, so they never dedup below.
+            const cars = id
+              .toUpperCase()
+              .split("-")
+              .filter((s) => /^\d+[MT]$/.test(s));
+            entries.push({ id, vehicle, cars, ts: Number(vehicle.timestamp) || 0 });
           });
+
+          // A physical rail car can't be in two consists at once, yet the feed briefly reports both while a
+          // unit couples/decouples (e.g. a 3-car "…-869M-870M" and the 6-car it just joined). For each
+          // shared car keep only the freshest report — newest timestamp, then the larger consist, then id
+          // for stability — and drop (and un-render) any consist superseded on one of its cars.
+          const better = (a: Entry, b: Entry) =>
+            a.ts !== b.ts
+              ? a.ts > b.ts
+              : a.cars.length !== b.cars.length
+                ? a.cars.length > b.cars.length
+                : a.id > b.id;
+          const owner = new Map<string, Entry>();
+          for (const e of entries)
+            for (const c of e.cars) {
+              const cur = owner.get(c);
+              if (!cur || better(e, cur)) owner.set(c, e);
+            }
+
+          const seen = new Set<string>();
+          for (const e of entries) {
+            if (e.cars.some((c) => owner.get(c) !== e)) continue; // superseded by a fresher consist
+            next.set(e.id, e.vehicle);
+            seen.add(e.id);
+          }
           prev.forEach((_, id) => {
             if (seen.has(id)) return;
             next.delete(id);

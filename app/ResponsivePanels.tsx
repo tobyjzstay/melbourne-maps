@@ -3,10 +3,12 @@ import React from "react";
 import { BottomSheet, Snap } from "./BottomSheet";
 import { Filters } from "./filters";
 import { Information } from "./information";
+import { FleetInformation } from "./information/FleetInformation";
 import { StationInformation } from "./information/StationInformation";
 import { PANE_FLOOR_MOBILE } from "./information/useResizableSecondary";
 import { Selected, SelectedContext } from "./maps";
 import { Navigation } from "./navigation";
+import { SheetContext } from "./SheetContext";
 import { useLayoutMode } from "./useLayoutMode";
 
 // Chooses the panel layout by screen size:
@@ -53,20 +55,30 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
     onOpenRoute: setOpenRoute,
   };
 
+  // Let the search bar expand the sheet on mobile so its dropdown has room (the sheet clips overflow at a
+  // low snap). Only mobile's drag-up sheet needs it — the tablet/desktop panels are already full-height.
+  const sheetCtx = React.useMemo(
+    () => ({ raise: () => mode === "mobile" && setSnap("full") }),
+    [mode],
+  );
+
   if (mode === "desktop") {
     return (
-      <>
+      <SheetContext.Provider value={sheetCtx}>
         <Filters {...filterNav} />
         <Navigation />
         <Information selected={selected} />
         {selected.station && <StationInformation station={selected.station} />}
-      </>
+        {selected.fleet && <FleetInformation fleet={selected.fleet} />}
+      </SheetContext.Provider>
     );
   }
 
   // Merged (tablet + mobile): the details view for the current selection, else the filter list.
   const details = selected.station ? (
     <StationInformation station={selected.station} bare />
+  ) : selected.fleet ? (
+    <FleetInformation fleet={selected.fleet} bare />
   ) : someSelected ? (
     <Information selected={selected} bare />
   ) : null;
@@ -88,16 +100,18 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
       ? 4 * 48 + FILTER_HEADER_DELTA
       : 4 * 48;
   return (
-    <BottomSheet
-      variant={mode === "mobile" ? "sheet" : "panel"}
-      snap={snap}
-      onSnapChange={setSnap}
-      halfExtra={halfExtra}
-      // Drives the sheet's height animation: switching between filters and the details view glides between
-      // their mid heights. The mode page is still the filters view (same height), so it doesn't animate.
-      contentKey={details ? "details" : "filters"}
-    >
-      {details ?? <Filters bare drillIn={mode === "mobile"} {...filterNav} />}
-    </BottomSheet>
+    <SheetContext.Provider value={sheetCtx}>
+      <BottomSheet
+        variant={mode === "mobile" ? "sheet" : "panel"}
+        snap={snap}
+        onSnapChange={setSnap}
+        halfExtra={halfExtra}
+        // Drives the sheet's height animation: switching between filters and the details view glides between
+        // their mid heights. The mode page is still the filters view (same height), so it doesn't animate.
+        contentKey={details ? "details" : "filters"}
+      >
+        {details ?? <Filters bare drillIn={mode === "mobile"} {...filterNav} />}
+      </BottomSheet>
+    </SheetContext.Provider>
   );
 }

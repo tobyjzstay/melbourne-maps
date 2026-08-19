@@ -2,7 +2,7 @@
 "use client";
 
 import { StopDeparture } from "@/types/departures";
-import { Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -41,6 +41,9 @@ export type Selected = {
   // A rail station (all platforms of one parent_station) selected by clicking the shaded
   // station hull — shows a merged departures board across every platform. See app/stations.tsx.
   station?: { id: string; name: string; stopIds: string[]; stops: Stop[] };
+  // A fleet number searched but not live right now — a "dummy" vehicle. The panel shows its class/image
+  // (via getFleet) and, for trams, locates the physical tram through TramTracker. See FleetInformation.
+  fleet?: { vehicleId: string; routeType: RouteType };
 };
 
 export const SelectedContext = React.createContext<{

@@ -8,6 +8,9 @@ export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
 // A rail station: the parent station's rail platforms, plus its display name.
 export type RailStation = { id: string; name: string; stops: Stop[] };
 
+// The short station code from a parent-station id ("vic:rail:MCE" → "MCE"), for the station route-badge.
+export const stationCode = (id: string) => id.split(":").pop()?.toUpperCase() ?? "";
+
 // Trim a platform stop name to the station name as a fallback when the parent station record isn't
 // in stopMap (e.g. "Southern Cross Station/Platform 1" → "Southern Cross Station").
 const stationNameFrom = (name: string | undefined) =>
