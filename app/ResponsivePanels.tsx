@@ -87,7 +87,7 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
   // instance is reused — not remounted — when resizing across the two; only the variant and Filters'
   // drillIn change. Mid snap (sheet only) = the header + this allowance, PRE-computed (BottomSheet never
   // measures the async list) so it doesn't resize when content loads. Sized to whole rows:
-  //   details — section chrome (~28) + PANE_FLOOR_MOBILE (5 rows of 32px, the mobile sheet's min-h-8 rows) + padding (~8)
+  //   details — section chrome (~28) + PANE_FLOOR_MOBILE (5 rows of 32px (mobile min-h-8)) + padding (~8)
   //   filters — 4 zones (the mode list sits right under the header, so it gets the full allowance)
   //   mode page — a filters view too, so it matches the MAIN filters' mid height: same 4 zones PLUS the
   //     header delta, since its header (mode pictogram + name) is ~80px shorter than the main FilterHeader

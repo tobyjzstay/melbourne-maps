@@ -31,9 +31,8 @@ export function VariantButton({
     <button
       type="button"
       onClick={onSelect}
-      // Route-variant row: mobile-sheet 32px touch target (min-h-8), compact 24px on tablet/desktop
-      // (md:min-h-6) so variants read as tighter children under their route. Content-driven above that.
-      className="group flex min-h-8 md:min-h-6 w-full items-center gap-1 rounded px-2 py-1 text-left font-semibold text-sm hover:bg-hover md:text-xs"
+      // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — matches every list row.
+      className="group flex min-h-8 py-1 md:min-h-6 md:py-0.5 w-full items-center gap-1 rounded px-2 text-left font-semibold text-sm hover:bg-hover md:text-xs"
     >
       <RouteIcon route={route} size={size} suffix={suffix} />
       <Marquee className="w-0 flex-1">{name}</Marquee>

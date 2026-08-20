@@ -1,5 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { DB_PATH } from "@/app/api/gtfs-data";
 import { MODES } from "@/app/lib/modes";
 
 const ROUTE_ID_PREFIX = "aus:vic:vic-";
@@ -13,8 +15,13 @@ const MODE_ORDER = new Map(MODES.map((m, i) => [m.feed, i]));
 const modeRank = (route) => MODE_ORDER.get(route.feed) ?? MODES.length;
 
 async function main() {
-  const response = await fetch("http://localhost:3000/api/gtfs/routes");
-  const routes = await response.json();
+  // Read the routes straight from the ingested DB — the `json` column is the exact row shape the
+  // /api/gtfs/routes endpoint serves (see getData), so this needs no running dev server.
+  const db = new DatabaseSync(DB_PATH, { readOnly: true });
+  const routes = db
+    .prepare("SELECT json FROM routes")
+    .all()
+    .map((r) => JSON.parse(r.json));
 
   routes.sort((a, b) => {
     const ra = modeRank(a);
@@ -49,6 +56,7 @@ function getRouteIdParts(route) {
     case 102: // Long Distance Rail
     case 204: // Regional Coach
     case 400: // Urban Rail
+    case 900: // Synthetic future rail (SRL/MAR) — see FUTURE_ROUTE_TYPE; ids look like rail
       parts = route.route_id
         .substring(ROUTE_ID_PREFIX.length)
         .replace(/:$/, "")

@@ -8,8 +8,7 @@ import { isRailReplacementStop } from "../lib/stop-name";
 import { StopIcon } from "../stop-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
-// One platform row's desktop height (min-h-8 md:min-h-6 → 24px on desktop, where this cap applies —
-// platforms nest under the station like route variants); MAX_LIST_ROWS of these caps the list. See Connections.
+// One platform row (desktop md:min-h-6 = 24px, where this cap applies); MAX_LIST_ROWS of these caps the list. See Connections.
 const ROW_H = 24;
 const MAX_HEIGHT = MAX_LIST_ROWS * ROW_H;
 
@@ -44,9 +43,8 @@ function PlatformRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width because
       // the <ol> is bled past the container padding (-mx-2). Matches DepartureRow.
-      // Platform rows nest under the station like route variants: 32px touch target on the mobile sheet
-      // (min-h-8), compact 24px on tablet/desktop (md:min-h-6). Content-driven above that.
-      className="group flex min-h-8 md:min-h-6 cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-hover focus:bg-focus"
+      // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — matches every list row.
+      className="group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}

@@ -44,13 +44,50 @@ export function buildTrackLayout(tracks: TramTracks): TrackLayout {
 
 // Physical tram track network from OpenStreetMap (geometry + topology: switches,
 // crossovers, and per-track direction). This is what GTFS shapes can't provide.
-const OVERPASS = "https://overpass-api.de/api/interpreter";
+// Tried in order — the public .de instance is frequently busy/rate-limited, so we fall back to a mirror.
+const OVERPASS_ENDPOINTS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
 const BBOX = "-38.05,144.84,-37.66,145.18"; // Melbourne metro tram area
 const QUERY = `[out:json][timeout:180];way["railway"="tram"](${BBOX});(._;>;);out;`;
+// Client-side ceiling per endpoint. Node's fetch has NO default timeout, so without this a stalled
+// connection (Overpass busy: socket accepted, no response) hangs forever — never resolving, never
+// rejecting, so the caller's retry never fires. Aborting converts a stall into a rejection, so we move
+// on to the next endpoint / retry. Kept well below the retry×endpoint budget: this bbox is tiny, so a
+// healthy Overpass answers in seconds — a connection silent for 90s is stalled, not slow.
+const FETCH_TIMEOUT_MS = 90_000;
 const CACHE_KEY = "tram-tracks";
 const CACHE_MS = 7 * 86400000; // the rail network barely changes
 
 let pending: Promise<TramTracks> | null = null;
+
+// One endpoint attempt, bounded by an AbortController. The timer stays armed through the body read
+// (response.json()), not just the headers, so a mid-stream stall also aborts — the signal cancels the
+// whole fetch + its body stream.
+async function queryOverpass(
+  endpoint: string,
+): Promise<Parameters<typeof parse>[0]> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": "melbourne-maps/0.1 (tram track routing)",
+      },
+      body: `data=${encodeURIComponent(QUERY)}`,
+      cache: "no-store",
+      signal: ac.signal,
+    });
+    console.info(getTimestamp(), "POST", response.status, endpoint);
+    if (!response.ok) throw new Error(`Overpass ${response.status}`);
+    return (await response.json()) as Parameters<typeof parse>[0];
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export async function getTramTracks(): Promise<TramTracks> {
   const cached = cache.get(CACHE_KEY) as TramTracks | null;
@@ -59,20 +96,21 @@ export async function getTramTracks(): Promise<TramTracks> {
 
   pending = (async () => {
     try {
-      const response = await fetch(OVERPASS, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "User-Agent": "melbourne-maps/0.1 (tram track routing)",
-        },
-        body: `data=${encodeURIComponent(QUERY)}`,
-        cache: "no-store",
-      });
-      console.info(getTimestamp(), "POST", response.status, OVERPASS);
-      if (!response.ok) throw new Error(`Overpass ${response.status}`);
-      const tracks = parse(await response.json());
-      cache.put(CACHE_KEY, tracks, CACHE_MS);
-      return tracks;
+      let lastErr: unknown;
+      for (const endpoint of OVERPASS_ENDPOINTS) {
+        try {
+          const tracks = parse(await queryOverpass(endpoint));
+          cache.put(CACHE_KEY, tracks, CACHE_MS);
+          return tracks;
+        } catch (err) {
+          lastErr = err;
+          console.warn(
+            getTimestamp(),
+            `Overpass endpoint failed (${endpoint}): ${err}`,
+          );
+        }
+      }
+      throw lastErr ?? new Error("Overpass: all endpoints failed");
     } finally {
       pending = null;
     }

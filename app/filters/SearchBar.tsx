@@ -1,12 +1,13 @@
 import { Feed } from "@/types/feed";
 import { RouteType, Trip } from "@/types/gtfs";
-import { Search, X } from "lucide-react";
+import { ChevronRight, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Select } from "../components/Select";
 import { Status, StatusDot } from "../components/StatusDot";
+import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { stationCode } from "../lib/rail-stations";
@@ -99,6 +100,24 @@ export function SearchBar() {
   const [focused, setFocused] = React.useState(false);
   const [active, setActive] = React.useState(-1); // keyboard-highlighted row
   const inputRef = React.useRef<HTMLInputElement>(null);
+  // The highlighted row's <li>, scrolled into view as arrow-key nav moves past the dropdown's max-h.
+  const activeRef = React.useRef<HTMLLIElement>(null);
+  React.useEffect(() => {
+    if (active >= 0) activeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  // Parent result keys (route / station) whose children (variants / platforms) are collapsed. Default
+  // expanded; toggled by the header's chevron (see the flatten below and RouteHeaderRow / RowButton).
+  const [collapsed, setCollapsed] = React.useState<Set<string>>(new Set());
+  const toggleCollapse = React.useCallback((key: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    // Keep the keyboard highlight on the parent (its index is unchanged — only the rows below it appear/
+    // disappear), so ←/→ can toggle in place.
+  }, []);
 
   // Wall-clock ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
   const [now, setNow] = React.useState(() => Date.now());
@@ -123,8 +142,14 @@ export function SearchBar() {
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   const vehicleIndex = React.useMemo(
     () =>
-      buildVehicleIndex({ vehicleMap, routeMap, shapeMetaMap, tripShapeMap }),
-    [vehicleMap, routeMap, shapeMetaMap, tripShapeMap],
+      buildVehicleIndex({
+        vehicleMap,
+        routeMap,
+        shapeMetaMap,
+        tripShapeMap,
+        mainShapeIds,
+      }),
+    [vehicleMap, routeMap, shapeMetaMap, tripShapeMap, mainShapeIds],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
   // we skip the "dummy" fallback for it.
@@ -159,18 +184,20 @@ export function SearchBar() {
     for (const r of filtered) {
       if (r.kind === "route") {
         out.push({ key: r.key, kind: "routeHeader", route: r });
-        for (const v of r.variants)
-          out.push({ key: v.key, kind: "routeVariant", route: r, v });
+        if (!collapsed.has(r.key))
+          for (const v of r.variants)
+            out.push({ key: v.key, kind: "routeVariant", route: r, v });
       } else if (r.kind === "station") {
         out.push({ key: r.key, kind: "stationHeader", station: r });
-        for (const platform of r.platforms)
-          out.push({ key: platform.key, kind: "stationPlatform", station: r, platform });
+        if (!collapsed.has(r.key))
+          for (const platform of r.platforms)
+            out.push({ key: platform.key, kind: "stationPlatform", station: r, platform });
       } else {
         out.push({ key: r.key, kind: r.kind, result: r });
       }
     }
     return out;
-  }, [filtered]);
+  }, [filtered, collapsed]);
 
   const open = focused && query.trim().length > 0;
 
@@ -239,11 +266,20 @@ export function SearchBar() {
     [map, fitTrip, setSelected],
   );
 
-  // Keyboard nav moves only over selectable rows — headers (labels) and separators are skipped.
   const firstSelectable = React.useCallback(
     () => rows.findIndex(isSelectable),
     [rows],
   );
+  // The collapsible-parent key at a row index (route header, or a station header that has platforms),
+  // else null — drives ←/→ expand/collapse and Enter-toggles-a-route-header.
+  const parentKeyAt = (idx: number): string | null => {
+    const row = rows[idx];
+    if (!row) return null;
+    if (row.kind === "routeHeader") return row.route.key;
+    if (row.kind === "stationHeader" && row.station.platforms.length)
+      return row.station.key;
+    return null;
+  };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       if (query) setQuery("");
@@ -251,25 +287,103 @@ export function SearchBar() {
       return;
     }
     if (!open || rows.length === 0) return;
+    // Arrow nav lands on EVERY row (headers included) so a parent can be reached and toggled — headers
+    // just aren't "selected" on Enter (see below).
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => {
-        for (let i = a + 1; i < rows.length; i++)
-          if (isSelectable(rows[i])) return i;
-        return a < 0 ? firstSelectable() : a;
-      });
+      setActive((a) => (a + 1 < rows.length ? a + 1 : a < 0 ? 0 : a));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((a) => {
-        for (let i = a - 1; i >= 0; i--) if (isSelectable(rows[i])) return i;
-        return a;
-      });
+      setActive((a) => (a > 0 ? a - 1 : a));
+    } else if (e.key === "ArrowRight") {
+      // Expand the active parent (no-op elsewhere).
+      const key = parentKeyAt(active);
+      if (key && collapsed.has(key)) {
+        e.preventDefault();
+        toggleCollapse(key);
+      }
+    } else if (e.key === "ArrowLeft") {
+      // Collapse the active parent (no-op elsewhere).
+      const key = parentKeyAt(active);
+      if (key && !collapsed.has(key)) {
+        e.preventDefault();
+        toggleCollapse(key);
+      }
     } else if (e.key === "Enter") {
       e.preventDefault();
       const idx = active >= 0 ? active : firstSelectable();
-      if (idx >= 0) selectRow(rows[idx]);
+      const row = rows[idx];
+      if (!row) return;
+      // A route header has no selection of its own, so Enter toggles it; everything else selects.
+      if (row.kind === "routeHeader") toggleCollapse(row.route.key);
+      else selectRow(row);
     }
   };
+
+  // One row's inner content (header or button); the <li> wrapper + ref are added by the grouping below.
+  const renderInner = (row: Row, i: number) => {
+    if (row.kind === "routeHeader")
+      return (
+        <RouteHeaderRow
+          route={row.route}
+          active={i === active}
+          expanded={!collapsed.has(row.route.key)}
+          onToggle={() => toggleCollapse(row.route.key)}
+          liveShapeIds={liveShapeIds}
+          now={now}
+        />
+      );
+    let stationExpanded: boolean | undefined;
+    let stationToggle: (() => void) | undefined;
+    if (row.kind === "stationHeader" && row.station.platforms.length) {
+      const key = row.station.key;
+      stationExpanded = !collapsed.has(key);
+      stationToggle = () => toggleCollapse(key);
+    }
+    return (
+      <RowButton
+        row={row}
+        active={i === active}
+        onMouseEnter={() => setActive(i)}
+        onSelect={() => selectRow(row)}
+        expanded={stationExpanded}
+        onToggle={stationToggle}
+        liveShapeIds={liveShapeIds}
+        now={now}
+      />
+    );
+  };
+  const rowLi = (row: Row, i: number) => (
+    <li key={row.key} ref={i === active ? activeRef : undefined}>
+      {renderInner(row, i)}
+    </li>
+  );
+  // Build the result list: a parent's children (variants / platforms) are wrapped in a py-1 sub-list so
+  // the group is set off from its header above and the next group below — mirroring the Filters panel's
+  // RouteVariants. The flat `rows` indices are preserved for keyboard nav / active highlight.
+  const resultItems: React.ReactNode[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    resultItems.push(rowLi(row, i));
+    const childKind =
+      row.kind === "routeHeader"
+        ? "routeVariant"
+        : row.kind === "stationHeader"
+          ? "stationPlatform"
+          : null;
+    if (!childKind) continue;
+    const kids: number[] = [];
+    let j = i + 1;
+    while (j < rows.length && rows[j].kind === childKind) kids.push(j++);
+    if (kids.length) {
+      resultItems.push(
+        <li key={`${row.key}\x1fkids`}>
+          <ul className="py-1">{kids.map((idx) => rowLi(rows[idx], idx))}</ul>
+        </li>,
+      );
+      i = j - 1;
+    }
+  }
 
   return (
     <div
@@ -333,32 +447,11 @@ export function SearchBar() {
       </div>
 
       {open && (
-        <ul className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto overscroll-contain rounded-lg bg-ptv-white p-1 shadow-lg ring-1 ring-black/10">
+        <ul className="absolute inset-x-0 top-full z-30 mt-1 flex max-h-72 flex-col overflow-y-auto overscroll-contain rounded-lg bg-ptv-white p-1 shadow-lg ring-1 ring-black/10">
           {rows.length === 0 ? (
             <li className="px-3 py-2 text-sm text-ptv-mid-grey">No matches</li>
           ) : (
-            rows.map((row, i) =>
-              row.kind === "routeHeader" ? (
-                <li key={row.key}>
-                  <RouteHeaderRow
-                    route={row.route}
-                    liveShapeIds={liveShapeIds}
-                    now={now}
-                  />
-                </li>
-              ) : (
-                <li key={row.key}>
-                  <RowButton
-                    row={row}
-                    active={i === active}
-                    onMouseEnter={() => setActive(i)}
-                    onSelect={() => selectRow(row)}
-                    liveShapeIds={liveShapeIds}
-                    now={now}
-                  />
-                </li>
-              ),
-            )
+            resultItems
           )}
         </ul>
       )}
@@ -366,33 +459,55 @@ export function SearchBar() {
   );
 }
 
-// The route wrapper: a non-interactive label (its name + aggregate status). Not selectable — "the route"
-// is ambiguous between its directions/variants — so the actionable rows are the variants nested under it.
+// The route wrapper: a label (its name + aggregate status). Not itself selectable — "the route" is
+// ambiguous between its directions/variants, so the actionable rows are the variants nested under it.
+// Since a plain click would do nothing, the whole row instead toggles its variants' expand/collapse (a
+// chevron mirrors the state — like the Filters panel's RouteRow).
 function RouteHeaderRow({
   route,
+  active,
+  expanded,
+  onToggle,
   liveShapeIds,
   now,
 }: {
   route: RouteResult;
+  active: boolean;
+  expanded: boolean;
+  onToggle: () => void;
   liveShapeIds: Set<string>;
   now: number;
 }) {
   return (
-    <div className="group flex min-h-8 md:min-h-7 w-full cursor-default items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs">
+    <button
+      type="button"
+      // onMouseDown (not onClick) + preventDefault so toggling doesn't blur the input and close the list.
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onToggle();
+      }}
+      aria-expanded={expanded}
+      className={`group flex min-h-8 md:min-h-6 w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold hover:bg-hover md:text-xs ${active ? "bg-hover" : ""}`}
+    >
       <span className="flex w-9 shrink-0 justify-center">
-        <RouteIcon route={route.route} size="md" />
+        {/* The parent shows the route's main icon (no variant suffix) with its night-route marker if any,
+            like the Filters RouteRow; the per-variant suffix is shown on the variant rows below. */}
+        <RouteIcon route={route.route} size="md" showNightRoute />
       </span>
       <Marquee className="w-0 flex-1">{route.name ?? route.label}</Marquee>
-      <span className="flex shrink-0 items-center">
-        <StatusDot
-          status={routeStatus(
-            route.variants.map((v) => v.variant),
-            liveShapeIds,
-            now,
-          )}
-        />
-      </span>
-    </div>
+      <Icon
+        icon={ChevronRight}
+        control
+        className={cn("shrink-0 transition", expanded && "rotate-90")}
+      />
+      <StatusDot
+        status={routeStatus(
+          route.variants.map((v) => v.variant),
+          liveShapeIds,
+          now,
+        )}
+      />
+    </button>
   );
 }
 
@@ -401,6 +516,8 @@ function RowButton({
   active,
   onMouseEnter,
   onSelect,
+  expanded,
+  onToggle,
   liveShapeIds,
   now,
 }: {
@@ -408,6 +525,10 @@ function RowButton({
   active: boolean;
   onMouseEnter: () => void;
   onSelect: () => void;
+  // Set only for a collapsible parent (a station header with platforms): renders a chevron that
+  // expands/collapses its children without triggering the row's own select.
+  expanded?: boolean;
+  onToggle?: () => void;
   liveShapeIds: Set<string>;
   now: number;
 }) {
@@ -445,7 +566,13 @@ function RowButton({
     icon = <StopIcon feed={feed} className="size-5" />;
     primary = row.platform.label;
   } else if (row.result.kind === "vehicle") {
-    icon = <RouteIcon route={row.result.route} size="md" />;
+    icon = (
+      <RouteIcon
+        route={row.result.route}
+        size="md"
+        suffix={row.result.suffix}
+      />
+    );
     primary = row.result.primary;
     secondary = row.result.secondary;
     dot = <StatusDot status={Status.LIVE} />; // it's off the live feed
@@ -478,23 +605,46 @@ function RowButton({
         onSelect();
       }}
       onMouseEnter={onMouseEnter}
-      // Info-panel-style rows, all content-driven with a min-height floor: a single-line row floors at
-      // min-h-7 (28px, matching the list rows across the app); a row with a subtext stacks primary +
-      // secondary and floors at min-h-10 (40px). Child rows indent under their parent header (pl-8).
-      className={`group flex w-full items-center gap-1 rounded px-2 py-1 text-left text-sm font-semibold hover:bg-hover md:text-xs ${
-        secondary ? "min-h-10" : "min-h-8 md:min-h-7"
+      // Single-line rows: min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop), matching every list row.
+      // A row with a subtext stacks primary + secondary: min-h-12 py-1 (48px mobile) / md:min-h-10
+      // md:py-0.5 (40px desktop). Child rows indent under their parent header (pl-8).
+      className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold hover:bg-hover md:text-xs ${
+        secondary ? "min-h-12 py-1 md:min-h-10 md:py-0.5" : "min-h-8 py-1 md:min-h-6 md:py-0.5"
       } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>
       {secondary ? (
         <span className="flex min-w-0 flex-1 flex-col justify-center leading-tight">
           <Marquee className="block w-full">{primary}</Marquee>
-          <Marquee className="block w-full text-xs font-normal text-ptv-mid-grey">
+          <Marquee className="block w-full text-sm font-normal text-ptv-mid-grey md:text-xs">
             {secondary}
           </Marquee>
         </span>
       ) : (
         <Marquee className="w-0 flex-1">{primary}</Marquee>
+      )}
+      {onToggle && (
+        <span
+          // A nested toggle inside the selectable station row: stopPropagation so tapping the chevron
+          // expands/collapses instead of selecting the station. onMouseDown (like the row) fires before
+          // the input's blur closes the list.
+          role="button"
+          tabIndex={-1}
+          aria-label={expanded ? "Collapse" : "Expand"}
+          aria-expanded={expanded}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggle();
+          }}
+          className="flex shrink-0 items-center"
+        >
+          <Icon
+            icon={ChevronRight}
+            control
+            className={cn("transition", expanded && "rotate-90")}
+          />
+        </span>
       )}
       {dot && <span className="flex shrink-0 items-center">{dot}</span>}
     </button>

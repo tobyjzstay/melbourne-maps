@@ -9,6 +9,7 @@ import { Section } from "../components/Section";
 import { SectionDivider } from "../components/SectionDivider";
 import { SegmentTabs } from "../components/SegmentTabs";
 import { Status, StatusDot } from "../components/StatusDot";
+import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { VehicleContext } from "../maps";
@@ -111,8 +112,8 @@ export function DepartureRow({
       ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      // min-h-7 (28px) floor, content-driven. Same rule across the list rows — Platforms, RouteRow, StopTimeline.
-      className={`group flex min-h-8 md:min-h-7 cursor-pointer items-center gap-1 rounded px-2 py-1 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
+      // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — same rule across every list row.
+      className={`group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -125,7 +126,8 @@ export function DepartureRow({
     >
       {route && <RouteIcon route={route} suffix={suffix} />}
       <Marquee className="min-w-0 flex-1 font-semibold text-sm md:text-xs">
-        {d.destination || d.routeNumber}
+        {/* Parse the headsign like everywhere else — strips the tram " - Stop N" suffix (see getName). */}
+        {(d.destination && getName(d.routeType, d.destination)) || d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
       <StopTimes

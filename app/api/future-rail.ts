@@ -1,6 +1,6 @@
 import type { RouteId } from "@/generated/route-ids";
 import { Feed } from "@/types/feed";
-import { Route } from "@/types/gtfs";
+import { Route, RouteType } from "@/types/gtfs";
 import { OsmNode, OsmWay } from "@/types/tramtracks";
 import { ROUTE_ID_PREFIX } from "../lib/routes";
 import { formatStopName } from "../lib/stop-name";
@@ -13,10 +13,6 @@ import { getRailStations } from "./util";
 // as GTFS lines (a dedicated mode, a coloured icon, per-direction variants,
 // stops), so a new line is just a config: which ways, how to group them into
 // phases, and a curated station list.
-
-// route_type not in the GTFS enum — keeps getRouteCode on its default branch (icon
-// shows route_short_name) and never matches the tram/bus night-route paths.
-export const FUTURE_ROUTE_TYPE = 900;
 
 export type FutureRailConfig = {
   feed: Feed; // mode key (matches MODES + the client feed tag)
@@ -636,7 +632,9 @@ export async function buildFutureRail(
       route_id: rid as RouteId,
       route_short_name: config.shortName,
       route_long_name: longName,
-      route_type: FUTURE_ROUTE_TYPE as Route["route_type"],
+      // SRL and MAR both ride the metro network → metro route_type. The line's distinct SRL/MAR identity
+      // (colour, icon, "future" styling) comes from its `feed`, not route_type.
+      route_type: RouteType.UrbanRail,
       route_color: color,
       route_text_color: "FFFFFF",
       feed: config.feed,

@@ -10,7 +10,8 @@
 //   pnpm run generate:train-station-routes
 import { DB_PATH, TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
 import { RouteId } from "@/generated/route-ids";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
 
@@ -20,7 +21,8 @@ const ROUTE_KEY_BY_ID = new Map<string, string>(
   Object.entries(RouteId).map(([k, v]) => [v, k]),
 );
 
-const OUT_PATH = "app/generated/train-station-routes.ts";
+// Top-level generated/ dir (== the `@/generated/…` import path, alongside route-ids.ts).
+const OUT_PATH = "generated/train-station-routes.ts";
 
 // Normalise a station name for matching: drop the "Railway Station"/"Station" suffix and
 // all non-alphanumerics (so "Glen Huntly", "Glenhuntly Station" and "GLENHUNTLY" agree).
@@ -100,6 +102,7 @@ export const TRAIN_STATION_ROUTES: Record<string, RouteId[]> = {
 ${lines.join("\n")}
 };
 `;
+  await mkdir(dirname(OUT_PATH), { recursive: true });
   await writeFile(OUT_PATH, file);
   console.log(
     `Wrote ${OUT_PATH} — ${matched}/${sorted.length} stations matched (${sorted.length - matched} need manual mapping).`,

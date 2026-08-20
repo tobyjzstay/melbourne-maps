@@ -79,6 +79,7 @@ export type SearchResult =
       key: string;
       label: string; // route code — the icon + the ranking sort key
       route: Route; // for the route badge
+      suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
       primary: string; // destination (headsign)
       secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
       vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
@@ -344,11 +345,15 @@ export function buildVehicleIndex({
   routeMap,
   shapeMetaMap,
   tripShapeMap,
+  mainShapeIds,
 }: {
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   routeMap: Map<string, Route> | null;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   tripShapeMap: Map<string, string> | null;
+  // The main shape per (route, direction) — so a vehicle on a non-main pattern gets the variant suffix
+  // (tram "a"/"d") on its icon, matching the route-variant rows.
+  mainShapeIds: Set<string>;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
@@ -361,6 +366,11 @@ export function buildVehicleIndex({
     if (!route) continue; // need a route for the badge + route-based fields
 
     const code = getRouteCode(route) ?? "";
+    const suffix = variantSuffix(
+      meta?.kind,
+      route.route_type,
+      !!shapeId && mainShapeIds.has(shapeId),
+    );
     const rawHeadsign = meta?.headsign ?? "";
     const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
     const vehicleId = v.vehicle?.id ?? "";
@@ -404,6 +414,7 @@ export function buildVehicleIndex({
         key: `vehicle:${mapKey}`,
         label: code,
         route,
+        suffix,
         primary: headsign || route.route_long_name || `Vehicle ${idDisplay}`,
         secondary: identity || null,
         vehicle: v,
@@ -582,6 +593,25 @@ const fleetIdOf = (r: SearchResult) =>
     : r.kind === "fleet"
       ? leadNum(r.label)
       : 0;
+// The unit id a vehicle/fleet result sorts by for a unit query — the set's unit that STARTS WITH the query
+// ("irs" → "irs-05"). This matters because a live vehicle is often a coupled consist whose getFleet spans
+// several units, sometimes across classes ("XT2017-11" + "HILL-28"): we must sort by the unit that actually
+// matched, not the alphabetically-first one. A metro set's unit number also orders more sensibly than its
+// car ids (they aren't monotonic — HCMT HILL-03's cars are lower than HILL-01's). No unit matches for a
+// class-label query (e.g. "z3") or a unit-less tram, so it returns "" and the result falls through to
+// vehicle-id order. getFleet is pure, so a live vehicle re-derives its set(s) the same way its entry did.
+const unitOf = (r: SearchResult, q: string): string => {
+  const fleet =
+    r.kind === "fleet"
+      ? r.fleet
+      : r.kind === "vehicle"
+        ? getFleet(r.route.route_type, r.vehicle.vehicle?.id ?? "")
+        : undefined;
+  const matching = (fleet?.ids ?? [])
+    .map((f) => lower(f.unit))
+    .filter((u) => u.startsWith(q) && !/[a-z]/i.test(u.charAt(q.length)));
+  return matching.sort()[0] ?? "";
+};
 
 // Tie-break within a group (a and b are the same kind, unless it's the merged vehicle+fleet group): by name
 // A-Z, by route order (numeric code), by stop/fleet number.
@@ -700,11 +730,25 @@ export function searchIndex(
     // only a headsign/route substring ("hill" in "Swan Hill"), keeping the true vehicleClass matches.
     if (classQuery && kinds.includes("vehicle"))
       group = group.filter((s) => s.mk === "vehicleClass");
+    // Each vehicle/fleet's unit id, resolved once (getFleet re-derivation) so the class/unit sort below
+    // doesn't call getFleet per comparison.
+    const unitBy = new Map<SearchResult, string>();
+    if (classQuery && kinds.includes("vehicle"))
+      for (const s of group) unitBy.set(s.r, unitOf(s.r, q));
     group.sort((a, b) => {
-      // A class query flattens the live vehicles + dummies of that class into one id-ordered list (band /
-      // mode / kind ignored, so a dummy sits at its numeric position among the live ones).
+      // A class/unit query flattens the live vehicles + dummies of that class into one list (band/score
+      // ignored, so a dummy sits at its natural position among the live ones): mode first (keep the mode
+      // grouping), then the set's unit (HILL-01 < HILL-02 — a metro unit orders more sensibly than its
+      // non-monotonic car ids), then vehicle id. Trams have no unit, so they fall straight to id order.
       if (classQuery && isVehicleish(a.r) && isVehicleish(b.r))
-        return fleetIdOf(a.r) - fleetIdOf(b.r) || a.r.key.localeCompare(b.r.key);
+        return (
+          modeRank(a.r) - modeRank(b.r) ||
+          (unitBy.get(a.r) ?? "").localeCompare(unitBy.get(b.r) ?? "", undefined, {
+            numeric: true,
+          }) ||
+          fleetIdOf(a.r) - fleetIdOf(b.r) ||
+          a.r.key.localeCompare(b.r.key)
+        );
       // Otherwise: relevance first (strong matches lead), then mode is the tie-break WITHIN a band (Tram,
       // Metro Train, …), then fine score, then the kind's own order, then a stable key.
       return (

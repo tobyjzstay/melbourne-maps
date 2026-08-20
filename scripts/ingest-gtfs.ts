@@ -51,9 +51,11 @@ import type {
 import { WheelchairBoarding } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
-import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { createWriteStream, existsSync } from "node:fs";
+import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
@@ -62,6 +64,9 @@ import { reclassifyRailStopModes } from "./reclassify-rail-stops";
 
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
+// Abort the archive download if no bytes arrive for this long (idle/stall guard — not a total cap, so a
+// slow-but-progressing download still completes). See fetchArchive.
+const DOWNLOAD_IDLE_MS = 60_000;
 const BATCH = 20_000; // rows per SQLite transaction during bulk insert
 
 const ts = () => new Date().toISOString().slice(11, 19);
@@ -145,11 +150,35 @@ async function ensureArchive(explicit?: string): Promise<string> {
   }
   await mkdir(dirname(SOURCE_ZIP), { recursive: true });
   log("Downloading", GTFS_URL);
-  const res = await fetch(GTFS_URL, { cache: "no-store" });
-  if (!res.ok) throw new Error(`GTFS download failed: ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  await writeFile(SOURCE_ZIP, buf);
-  log("Downloaded", mb(buf.length));
+  // The archive is large (streamed to disk, not buffered in memory). Node's fetch has no default
+  // timeout, so guard against a stalled connection with an IDLE timeout — abort only if NO bytes arrive
+  // for DOWNLOAD_IDLE_MS (bumped on every chunk), so a slow-but-progressing download is never killed,
+  // while a truly stuck one aborts instead of hanging forever.
+  const ac = new AbortController();
+  let idle = setTimeout(() => ac.abort(), DOWNLOAD_IDLE_MS);
+  const bump = () => {
+    clearTimeout(idle);
+    idle = setTimeout(() => ac.abort(), DOWNLOAD_IDLE_MS);
+  };
+  try {
+    const res = await fetch(GTFS_URL, { cache: "no-store", signal: ac.signal });
+    if (!res.ok) throw new Error(`GTFS download failed: ${res.status}`);
+    if (!res.body) throw new Error("GTFS download: empty response body");
+    const out = createWriteStream(SOURCE_ZIP);
+    let bytes = 0;
+    // res.body is DOM's ReadableStream type; at runtime it's the node/undici one fromWeb accepts.
+    const body = res.body as Parameters<typeof Readable.fromWeb>[0];
+    for await (const chunk of Readable.fromWeb(body)) {
+      bump();
+      bytes += chunk.length;
+      if (!out.write(chunk)) await once(out, "drain");
+    }
+    out.end();
+    await once(out, "finish");
+    log("Downloaded", mb(bytes));
+  } finally {
+    clearTimeout(idle);
+  }
   return SOURCE_ZIP;
 }
 

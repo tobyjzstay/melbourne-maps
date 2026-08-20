@@ -1,3 +1,4 @@
+import { Feed } from "@/types/feed";
 import { Route, Shape } from "@/types/gtfs";
 import { isReplacementBus } from "../filters/groups";
 import { ShapeMeta } from "../util";
@@ -5,9 +6,9 @@ import { MODES } from "./modes";
 import { getRouteColors } from "./routes";
 import { routeZOrder } from "./z-index";
 
-// Synthetic future-rail routes (SRL/MAR) — see FUTURE_ROUTE_TYPE in app/api/future-rail.ts. Kept as a
-// literal here so the client bundle never imports the server module.
-const FUTURE_ROUTE_TYPE = 900;
+// The synthetic not-yet-operational lines (SRL/MAR) — see app/api/future-rail.ts. They ride the metro
+// route_type, so the "future" flag keys off their dedicated feed (mode) instead of route_type.
+const FUTURE_FEEDS = new Set<string>([Feed.SRL, Feed.MAR]);
 
 // Mode (feed) → stacking rank (its index in MODES). Route lines stack by mode first (trams on top …
 // through to interstate), matching the marker/stop order, then by route within a mode. Using MODES
@@ -81,7 +82,7 @@ export function buildRoutesGeoJSON(
       is_main: isMain,
       // Future lines are single alignments drawn once per direction (overlapping), so a per-line
       // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
-      is_future: (route.route_type as number) === FUTURE_ROUTE_TYPE,
+      is_future: FUTURE_FEEDS.has(feed),
       // Rail-replacement buses share the metro-train feed but aren't part of that network — flagged so
       // the service-network colour override keeps their own colour instead of painting them as trains.
       is_replacement: isReplacementBus(route),
