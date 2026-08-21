@@ -1,8 +1,15 @@
 import React from "react";
 
-// Lets a deep panel child (the search bar) ask the mobile bottom sheet to expand, so an overlay it opens
-// (the search results dropdown) isn't clipped by the sheet's overflow-hidden box at a low snap. Provided by
-// ResponsivePanels (which owns the snap); a no-op on desktop/tablet, whose panels are already full-height.
-export const SheetContext = React.createContext<{ raise: () => void }>({
+// Lets a deep panel child ask the mobile bottom sheet to react to its own layout changes:
+//   raise()     — jump the sheet to full (the search bar, so its results dropdown isn't clipped)
+//   remeasure() — re-track the sheet height to the header's CURRENT size, frame-by-frame for a moment, so
+//                 an animated header change (the Filters toggle-row opening) grows/shrinks the sheet in
+//                 sync — keeping content below it (the search) visually anchored.
+// Provided by ResponsivePanels (which owns the snap); both no-ops on desktop/tablet (panels are full-height).
+export const SheetContext = React.createContext<{
+  raise: () => void;
+  remeasure: () => void;
+}>({
   raise: () => {},
+  remeasure: () => {},
 });

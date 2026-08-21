@@ -4,7 +4,7 @@ import React from "react";
 import { MAP, VEHICLES } from "./constants";
 import { easeInOutQuad } from "./lib/ease";
 import type { Selected } from "./maps";
-import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
+import { getFitOffset, useSheetHeight } from "./useLayoutMode";
 
 // Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE
 // position each poll — read fresh from `vehicleMap`, since `selected.vehicle` is only the snapshot from
@@ -24,14 +24,22 @@ export function useVehicleFollow({
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }) {
-  // Which selection we're following, and whether this session has already zoomed in.
-  const session = React.useRef<{ sel: Selected | null; focused: boolean }>({
+  // Which selection we're following, whether this session has already zoomed in, and the zoom it settled
+  // on (re-used by every re-centre so one can't undo the zoom-in — see below).
+  const session = React.useRef<{
+    sel: Selected | null;
+    focused: boolean;
+    zoom: number;
+  }>({
     sel: null,
     focused: false,
+    zoom: 0,
   });
 
-  // The sheet's live mid height — re-centre (below) when it settles, not just on the next poll.
-  const sheetHalfHeight = useSheetHalfHeight();
+  // The sheet's CURRENT settled snap height — re-centre (below) when it changes (the sheet settles to a
+  // new snap, e.g. dragged from half to peek), so the followed vehicle re-fits the map now visible above
+  // it. getFitOffset reads this (capped at the mid height, so full is a no-op — see getFitPadding).
+  const sheetHeight = useSheetHeight();
 
   React.useEffect(() => {
     if (!map || !selected.vehicle || !autoFocus) {
@@ -45,22 +53,28 @@ export function useVehicleFollow({
     if (pos?.latitude == null || pos?.longitude == null) return;
     // Zoom in when the session starts (new selection or just re-armed); otherwise just re-centre.
     const zoomIn = session.current.sel !== selected || !session.current.focused;
-    session.current = { sel: selected, focused: true };
-    void sheetHalfHeight; // dependency-only: re-centre (no re-zoom) when the settled mid height changes
+    // The session's target zoom, captured once at start and re-used by every re-centre. Crucially the
+    // re-centre still passes `zoom: targetZoom` rather than omitting it — omitting freezes the camera at
+    // its CURRENT zoom, so a re-centre firing mid-zoom-in (on mobile the sheet publishes a new mid height
+    // a frame after selection, re-running this effect) would cancel the zoom, leaving the vehicle merely
+    // centred at the old zoom. Passing the same target keeps the zoom-in going / holds it steady.
+    const targetZoom = zoomIn
+      ? Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle)
+      : session.current.zoom;
+    session.current = { sel: selected, focused: true, zoom: targetZoom };
+    void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
     // Per-poll re-centre matches the marker's glide exactly — same duration (VEHICLES.animationMs) and
     // same easing (easeInOutQuad) — so the camera and marker move as one and the marker stays pinned to
     // the focus point throughout, instead of drifting off and snapping back. The session-start zoom-in
-    // is a distinct focus gesture (it also changes zoom), but shares the easing for a consistent feel.
+    // is a distinct focus gesture (longer duration), but shares the easing for a consistent feel.
     map.easeTo({
       center: [pos.longitude, pos.latitude],
-      ...(zoomIn
-        ? { zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle) }
-        : {}),
+      zoom: targetZoom,
       offset: getFitOffset(),
       duration: zoomIn ? 700 : VEHICLES.animationMs,
       easing: easeInOutQuad,
     });
-  }, [map, selected, autoFocus, vehicleMap, sheetHalfHeight]);
+  }, [map, selected, autoFocus, vehicleMap, sheetHeight]);
 
   // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
   // panning it shouldn't stop its list auto-scroll). movestart carries an originalEvent for user

@@ -232,13 +232,18 @@ export async function resolveRunPattern(params: {
         : iso
       : null;
 
-  const stops: RunStop[] = sortedDeps.map((d) => ({
-    sequence: d.departure_sequence,
-    stopId: d.stop_id,
-    stopName: pattern.stops?.[d.stop_id]?.stop_name ?? String(d.stop_id),
-    scheduled: realign(d.scheduled_departure_utc),
-    estimated: realign(d.estimated_departure_utc),
-  }));
+  const stops: RunStop[] = sortedDeps.map((d) => {
+    const s = pattern.stops?.[d.stop_id];
+    return {
+      sequence: d.departure_sequence,
+      stopId: d.stop_id,
+      stopName: s?.stop_name ?? String(d.stop_id),
+      lat: s?.stop_latitude ?? null,
+      lon: s?.stop_longitude ?? null,
+      scheduled: realign(d.scheduled_departure_utc),
+      estimated: realign(d.estimated_departure_utc),
+    };
+  });
 
   return {
     runRef,

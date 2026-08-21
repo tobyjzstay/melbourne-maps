@@ -1,12 +1,13 @@
 import { Feed } from "@/types/feed";
 import { RouteType, Trip } from "@/types/gtfs";
-import { ChevronRight, Search, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { Car, ChevronRight, CircleSmall, Route, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Select } from "../components/Select";
-import { Status, StatusDot } from "../components/StatusDot";
+import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
@@ -19,7 +20,6 @@ import {
   VehicleContext,
 } from "../maps";
 import { RouteIcon } from "../route-icon";
-import { SheetContext } from "../SheetContext";
 import { StopIcon } from "../stop-icon";
 import { getFitPadding } from "../useLayoutMode";
 import {
@@ -27,6 +27,7 @@ import {
   buildVehicleIndex,
   dummyFleetEntries,
   PlatformHit,
+  routeIdentityMatch,
   RouteVariantHit,
   searchIndex,
   SearchResult,
@@ -38,7 +39,10 @@ type StationResult = Extract<SearchResult, { kind: "station" }>;
 
 // A flat render/keyboard row. A route or station expands into a header row plus one nested row per child
 // (variant / platform), so it's the searchable unit and its parts sit beneath it.
-type SingleResult = Extract<SearchResult, { kind: "stop" | "vehicle" | "fleet" }>;
+type SingleResult = Extract<
+  SearchResult,
+  { kind: "stop" | "vehicle" | "fleet" }
+>;
 type Row =
   | { key: string; kind: "stop" | "vehicle" | "fleet"; result: SingleResult }
   | { key: string; kind: "stationHeader"; station: StationResult }
@@ -72,12 +76,29 @@ const CATEGORY_LABELS: Record<Category, string> = {
   stop: "Stop",
   vehicle: "Vehicle",
 };
+// Leading icon shown in the category field (like the search icon in the input): route → signpost,
+// stop → map pin, vehicle → car (matching the Vehicles toggle in FilterHeader).
+const CATEGORY_ICONS: Record<Category, LucideIcon> = {
+  route: Route,
+  stop: CircleSmall,
+  vehicle: Car,
+};
 
 // The search input under the app title (see FilterHeader), with a results dropdown over stops, rail
 // stations and routes — all matched in-memory against the already-loaded base data (no backend). Routes are
 // grouped: the route is the wrapper, its variants (destinations) nest under it. Picking any row selects +
 // focuses it exactly like clicking it on the map / in the filter list.
-export function SearchBar() {
+export function SearchBar({
+  focused,
+  setFocused,
+  fill = false,
+}: {
+  // Focus is owned by FloatingSearch so it can switch the mobile layout to a full-screen search on focus.
+  focused: boolean;
+  setFocused: (v: boolean) => void;
+  // Results fill the available height (mobile full-screen) rather than a bounded dropdown (desktop panel).
+  fill?: boolean;
+}) {
   const {
     map,
     stopMap,
@@ -89,7 +110,6 @@ export function SearchBar() {
     mainShapeIds,
   } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
-  const { raise } = React.useContext(SheetContext);
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
   const liveShapeIds = React.useContext(LiveShapesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
@@ -97,27 +117,52 @@ export function SearchBar() {
 
   const [query, setQuery] = React.useState("");
   const [category, setCategory] = React.useState<Category>("route");
-  const [focused, setFocused] = React.useState(false);
-  const [active, setActive] = React.useState(-1); // keyboard-highlighted row
+  const [active, setActive] = React.useState(-1); // highlighted row (keyboard or hover)
+  // What set the current highlight: a hover clears when the pointer leaves the row, but keyboard nav
+  // persists (so a highlight the mouse isn't on only stays if the keyboard put it there).
+  const activeSource = React.useRef<"mouse" | "keyboard">("keyboard");
+  // The last pointer position we acted on. Content scrolling under a STATIONARY cursor (keyboard nav's
+  // scrollIntoView, or a wheel) fires mouseover/enter/leave on the rows that slide under the pointer at the
+  // SAME coordinates — which would otherwise hijack the keyboard highlight. So a hover only counts when the
+  // pointer actually MOVED (coords differ from the last one we acted on); a same-spot event is a scroll.
+  const lastPointer = React.useRef<{ x: number; y: number } | null>(null);
+  const pointerMoved = (e: React.MouseEvent) =>
+    !lastPointer.current ||
+    lastPointer.current.x !== e.clientX ||
+    lastPointer.current.y !== e.clientY;
+  // Move the highlight to the hovered row — only on real pointer movement (see pointerMoved).
+  const hoverRow = (i: number, e: React.MouseEvent) => {
+    if (!pointerMoved(e)) return;
+    lastPointer.current = { x: e.clientX, y: e.clientY };
+    activeSource.current = "mouse";
+    setActive(i);
+  };
+  // Pointer left a row — drop the highlight if the pointer was driving it (a keyboard highlight stays),
+  // and only on a real move (a scroll-induced leave at the same spot is ignored).
+  const leaveRow = (e: React.MouseEvent) => {
+    if (!pointerMoved(e)) return;
+    if (activeSource.current === "mouse") setActive(-1);
+  };
   const inputRef = React.useRef<HTMLInputElement>(null);
+  // Stable ids for the combobox/tree ARIA wiring: the popup (aria-controls) and each row (the input's
+  // aria-activedescendant points at the highlighted row's id — a "virtual focus" while focus stays here).
+  const baseId = React.useId();
+  const listId = `${baseId}-list`;
+  const optId = (i: number) => `${baseId}-opt-${i}`;
   // The highlighted row's <li>, scrolled into view as arrow-key nav moves past the dropdown's max-h.
+  // Only for keyboard nav — a hover shouldn't yank a partially-visible row into view under the cursor.
   const activeRef = React.useRef<HTMLLIElement>(null);
   React.useEffect(() => {
-    if (active >= 0) activeRef.current?.scrollIntoView({ block: "nearest" });
+    if (active >= 0 && activeSource.current === "keyboard")
+      activeRef.current?.scrollIntoView({ block: "nearest" });
   }, [active]);
-  // Parent result keys (route / station) whose children (variants / platforms) are collapsed. Default
-  // expanded; toggled by the header's chevron (see the flatten below and RouteHeaderRow / RowButton).
-  const [collapsed, setCollapsed] = React.useState<Set<string>>(new Set());
-  const toggleCollapse = React.useCallback((key: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-    // Keep the keyboard highlight on the parent (its index is unchanged — only the rows below it appear/
-    // disappear), so ←/→ can toggle in place.
-  }, []);
+  // Per-query manual expand/collapse of parents (route / station): the keys the user flipped from their
+  // auto default (see `expanded` below), tagged with the query they were made for so they reset when the
+  // query changes and the auto behaviour takes over again.
+  const [expandOverride, setExpandOverride] = React.useState<{
+    q: string;
+    keys: Set<string>;
+  }>({ q: "", keys: new Set() });
 
   // Wall-clock ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
   const [now, setNow] = React.useState(() => Date.now());
@@ -148,8 +193,16 @@ export function SearchBar() {
         shapeMetaMap,
         tripShapeMap,
         mainShapeIds,
+        patternSchedule,
       }),
-    [vehicleMap, routeMap, shapeMetaMap, tripShapeMap, mainShapeIds],
+    [
+      vehicleMap,
+      routeMap,
+      shapeMetaMap,
+      tripShapeMap,
+      mainShapeIds,
+      patternSchedule,
+    ],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
   // we skip the "dummy" fallback for it.
@@ -178,26 +231,72 @@ export function SearchBar() {
     const kinds = CATEGORY_KINDS[category];
     return results.filter((r) => kinds.includes(r.kind));
   }, [results, category]);
+  const q = deferredQuery.trim().toLowerCase();
+  // Parents open by DEFAULT for this query: a lone parent (nothing to disambiguate — just show it), else
+  // only routes matched via a child (a variant headsign, not the route's own code/name), so the matching
+  // variant is visible. Everything else stays collapsed.
+  const autoExpand = React.useMemo(() => {
+    const parents = filtered.filter(
+      (r) => r.kind === "route" || r.kind === "station",
+    );
+    const set = new Set<string>();
+    if (parents.length === 1) {
+      set.add(parents[0].key);
+    } else {
+      for (const r of parents)
+        if (r.kind === "route" && q.length >= 2 && !routeIdentityMatch(r, q))
+          set.add(r.key);
+    }
+    return set;
+  }, [filtered, q]);
+  // Effective expanded set = the auto default, with the user's per-query manual toggles flipped in.
+  const expanded = React.useMemo(() => {
+    const set = new Set(autoExpand);
+    if (expandOverride.q === q)
+      for (const key of expandOverride.keys) {
+        if (set.has(key)) set.delete(key);
+        else set.add(key);
+      }
+    return set;
+  }, [autoExpand, expandOverride, q]);
+  // Toggle a parent's expansion, recorded as a manual override for the current query. Keeps the keyboard
+  // highlight on the parent (its row index is unchanged — only the rows below appear/disappear).
+  const toggleCollapse = React.useCallback(
+    (key: string) => {
+      setExpandOverride((prev) => {
+        const keys = prev.q === q ? new Set(prev.keys) : new Set<string>();
+        if (keys.has(key)) keys.delete(key);
+        else keys.add(key);
+        return { q, keys };
+      });
+    },
+    [q],
+  );
   // Flatten to the render/keyboard list: a route/station expands into a header + its child rows.
   const rows = React.useMemo<Row[]>(() => {
     const out: Row[] = [];
     for (const r of filtered) {
       if (r.kind === "route") {
         out.push({ key: r.key, kind: "routeHeader", route: r });
-        if (!collapsed.has(r.key))
+        if (expanded.has(r.key))
           for (const v of r.variants)
             out.push({ key: v.key, kind: "routeVariant", route: r, v });
       } else if (r.kind === "station") {
         out.push({ key: r.key, kind: "stationHeader", station: r });
-        if (!collapsed.has(r.key))
+        if (expanded.has(r.key))
           for (const platform of r.platforms)
-            out.push({ key: platform.key, kind: "stationPlatform", station: r, platform });
+            out.push({
+              key: platform.key,
+              kind: "stationPlatform",
+              station: r,
+              platform,
+            });
       } else {
         out.push({ key: r.key, kind: r.kind, result: r });
       }
     }
     return out;
-  }, [filtered, collapsed]);
+  }, [filtered, expanded]);
 
   const open = focused && query.trim().length > 0;
 
@@ -263,7 +362,7 @@ export function SearchBar() {
       // The stop-focus effect (app/stops.tsx) flies to it — no explicit fit here.
       setSelected({ stop: row.result.stop });
     },
-    [map, fitTrip, setSelected],
+    [map, fitTrip, setSelected, setFocused],
   );
 
   const firstSelectable = React.useCallback(
@@ -291,21 +390,23 @@ export function SearchBar() {
     // just aren't "selected" on Enter (see below).
     if (e.key === "ArrowDown") {
       e.preventDefault();
+      activeSource.current = "keyboard";
       setActive((a) => (a + 1 < rows.length ? a + 1 : a < 0 ? 0 : a));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
+      activeSource.current = "keyboard";
       setActive((a) => (a > 0 ? a - 1 : a));
     } else if (e.key === "ArrowRight") {
       // Expand the active parent (no-op elsewhere).
       const key = parentKeyAt(active);
-      if (key && collapsed.has(key)) {
+      if (key && !expanded.has(key)) {
         e.preventDefault();
         toggleCollapse(key);
       }
     } else if (e.key === "ArrowLeft") {
       // Collapse the active parent (no-op elsewhere).
       const key = parentKeyAt(active);
-      if (key && !collapsed.has(key)) {
+      if (key && expanded.has(key)) {
         e.preventDefault();
         toggleCollapse(key);
       }
@@ -321,13 +422,20 @@ export function SearchBar() {
   };
 
   // One row's inner content (header or button); the <li> wrapper + ref are added by the grouping below.
+  // `id` + `level` feed the combobox/tree ARIA (aria-activedescendant, aria-level).
   const renderInner = (row: Row, i: number) => {
+    const id = optId(i);
+    const level =
+      row.kind === "routeVariant" || row.kind === "stationPlatform" ? 2 : 1;
     if (row.kind === "routeHeader")
       return (
         <RouteHeaderRow
+          id={id}
           route={row.route}
           active={i === active}
-          expanded={!collapsed.has(row.route.key)}
+          onMouseMove={(e) => hoverRow(i, e)}
+          onMouseLeave={leaveRow}
+          expanded={expanded.has(row.route.key)}
           onToggle={() => toggleCollapse(row.route.key)}
           liveShapeIds={liveShapeIds}
           now={now}
@@ -337,14 +445,17 @@ export function SearchBar() {
     let stationToggle: (() => void) | undefined;
     if (row.kind === "stationHeader" && row.station.platforms.length) {
       const key = row.station.key;
-      stationExpanded = !collapsed.has(key);
+      stationExpanded = expanded.has(key);
       stationToggle = () => toggleCollapse(key);
     }
     return (
       <RowButton
+        id={id}
+        level={level}
         row={row}
         active={i === active}
-        onMouseEnter={() => setActive(i)}
+        onMouseMove={(e) => hoverRow(i, e)}
+        onMouseLeave={leaveRow}
         onSelect={() => selectRow(row)}
         expanded={stationExpanded}
         onToggle={stationToggle}
@@ -353,8 +464,9 @@ export function SearchBar() {
       />
     );
   };
+  // <li role="none"> — the treeitem role lives on the inner button so aria-activedescendant can target it.
   const rowLi = (row: Row, i: number) => (
-    <li key={row.key} ref={i === active ? activeRef : undefined}>
+    <li key={row.key} role="none" ref={i === active ? activeRef : undefined}>
       {renderInner(row, i)}
     </li>
   );
@@ -377,8 +489,8 @@ export function SearchBar() {
     while (j < rows.length && rows[j].kind === childKind) kids.push(j++);
     if (kids.length) {
       resultItems.push(
-        <li key={`${row.key}\x1fkids`}>
-          <ul className="py-1">{kids.map((idx) => rowLi(rows[idx], idx))}</ul>
+        <li key={`${row.key}\x1fkids`} role="none">
+          <ul role="group">{kids.map((idx) => rowLi(rows[idx], idx))}</ul>
         </li>,
       );
       i = j - 1;
@@ -387,15 +499,17 @@ export function SearchBar() {
 
   return (
     <div
-      className="relative w-full"
+      // `fill` (mobile in-sheet, focused): grow to fill the sheet so the results (flex-1) expand into it.
+      className={cn("flex min-h-0 w-full flex-col", fill && "flex-1")}
       // Blur closes the dropdown; a click on a row fires first (onMouseDown → preventDefault keeps focus).
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node))
           setFocused(false);
       }}
     >
-      <div className="flex w-full items-center gap-2 rounded bg-white/10 px-2 py-1.5 md:gap-1 md:px-1.5 md:py-1">
-        {/* Category filter — narrows the results to one kind. Divider separates it from the search field. */}
+      <div className="flex w-full shrink-0 items-center gap-2 px-4 pb-2 md:pt-2">
+        {/* Category select + search box — both the light-grey ptv field colour, like the other fields. The
+            category icon sits inside its field the same way the search icon sits inside the input. */}
         <Select
           value={category}
           onChange={(v) => {
@@ -407,49 +521,79 @@ export function SearchBar() {
             label: CATEGORY_LABELS[c],
           }))}
           aria-label="Search category"
-          className="shrink-0 border-r border-black/10 bg-transparent pr-2"
+          icon={CATEGORY_ICONS[category]}
+          iconClassName="opacity-60"
+          className="shrink-0 md:min-h-7"
         />
-        <Icon icon={Search} control className="shrink-0 opacity-60" />
-        <input
-          ref={inputRef}
-          type="search"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setActive(-1);
-            setFocused(true); // typing re-opens after a selection closed it
-          }}
-          onFocus={() => {
-            setFocused(true);
-            raise(); // mobile: expand the sheet so the dropdown has room
-          }}
-          onClick={() => setFocused(true)} // clicking back into it re-opens the dropdown
-          onKeyDown={onKeyDown}
-          placeholder={`Search ${CATEGORY_LABELS[category].toLowerCase()}s…`}
-          aria-label="Search"
-          className="w-full bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey md:text-xs [&::-webkit-search-cancel-button]:hidden"
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label="Clear search"
-            // Select before the input's blur closes anything (preventDefault keeps focus on the input).
-            onMouseDown={(e) => {
-              e.preventDefault();
-              setQuery("");
+        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded bg-ptv-black-20 px-2 py-1.5 md:min-h-7">
+          <Icon icon={Search} className="shrink-0 opacity-60" />
+          <input
+            ref={inputRef}
+            type="search"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
               setActive(-1);
+              setFocused(true); // typing re-opens after a selection closed it
             }}
-            className="shrink-0 opacity-60 hover:opacity-100"
-          >
-            <Icon icon={X} control />
-          </button>
-        )}
+            onFocus={() => setFocused(true)}
+            onClick={() => setFocused(true)} // clicking back into it re-opens the dropdown
+            onKeyDown={onKeyDown}
+            placeholder={`Search ${CATEGORY_LABELS[category].toLowerCase()}s…`}
+            aria-label="Search"
+            // Combobox with a tree popup: focus stays in this input; a "virtual focus" (aria-
+            // activedescendant) tracks the highlighted row so ↑↓/←→/Enter drive the tree while typing
+            // still lands here. See the WAI-ARIA Combobox + Tree View patterns.
+            role="combobox"
+            aria-autocomplete="list"
+            aria-haspopup="tree"
+            aria-expanded={open}
+            aria-controls={open ? listId : undefined}
+            aria-activedescendant={
+              open && active >= 0 ? optId(active) : undefined
+            }
+            className="w-full bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey md:text-xs [&::-webkit-search-cancel-button]:hidden"
+          />
+          {(query || fill) && (
+            <button
+              type="button"
+              aria-label={query ? "Clear search" : "Close search"}
+              // preventDefault keeps focus on the input. With a query, clear it; when it's already empty
+              // (only shown in the mobile full-screen mode, where `fill` is set), close the search instead.
+              onMouseDown={(e) => {
+                e.preventDefault();
+                if (query) {
+                  setQuery("");
+                  setActive(-1);
+                } else {
+                  setFocused(false);
+                  inputRef.current?.blur();
+                }
+              }}
+              className="shrink-0 opacity-60 hover:opacity-100"
+            >
+              <Icon icon={X} />
+            </button>
+          )}
+        </div>
       </div>
 
       {open && (
-        <ul className="absolute inset-x-0 top-full z-30 mt-1 flex max-h-72 flex-col overflow-y-auto overscroll-contain rounded-lg bg-ptv-white p-1 shadow-lg ring-1 ring-black/10">
+        <ul
+          id={listId}
+          role="tree"
+          aria-label="Search results"
+          className={`flex min-h-0 flex-col overflow-y-auto overscroll-contain gap-1 p-2 pt-0 ${
+            fill ? "flex-1" : "max-h-72"
+          }`}
+        >
           {rows.length === 0 ? (
-            <li className="px-3 py-2 text-sm text-ptv-mid-grey">No matches</li>
+            <li
+              role="none"
+              className="flex justify-center p-2 text-subheading text-base md:text-sm"
+            >
+              No matches
+            </li>
           ) : (
             resultItems
           )}
@@ -464,15 +608,21 @@ export function SearchBar() {
 // Since a plain click would do nothing, the whole row instead toggles its variants' expand/collapse (a
 // chevron mirrors the state — like the Filters panel's RouteRow).
 function RouteHeaderRow({
+  id,
   route,
   active,
+  onMouseMove,
+  onMouseLeave,
   expanded,
   onToggle,
   liveShapeIds,
   now,
 }: {
+  id: string;
   route: RouteResult;
   active: boolean;
+  onMouseMove: (e: React.MouseEvent) => void;
+  onMouseLeave: (e: React.MouseEvent) => void;
   expanded: boolean;
   onToggle: () => void;
   liveShapeIds: Set<string>;
@@ -481,13 +631,25 @@ function RouteHeaderRow({
   return (
     <button
       type="button"
+      // Combobox popup item: role=treeitem + id (aria-activedescendant target), tabIndex=-1 so Tab moves
+      // out of the widget rather than into each row — the input keeps focus. aria-selected mirrors the
+      // virtual-focus highlight; aria-expanded exposes the collapsible variants.
+      id={id}
+      role="treeitem"
+      tabIndex={-1}
+      aria-level={1}
+      aria-selected={active}
+      aria-expanded={expanded}
       // onMouseDown (not onClick) + preventDefault so toggling doesn't blur the input and close the list.
       onMouseDown={(e) => {
         e.preventDefault();
         onToggle();
       }}
-      aria-expanded={expanded}
-      className={`group flex min-h-8 md:min-h-6 w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold hover:bg-hover md:text-xs ${active ? "bg-hover" : ""}`}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
+      // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
+      // :hover — so only ever one row is highlighted at a time.
+      className={`group flex min-h-8 md:min-h-6 w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">
         {/* The parent shows the route's main icon (no variant suffix) with its night-route marker if any,
@@ -512,18 +674,24 @@ function RouteHeaderRow({
 }
 
 function RowButton({
+  id,
+  level,
   row,
   active,
-  onMouseEnter,
+  onMouseMove,
+  onMouseLeave,
   onSelect,
   expanded,
   onToggle,
   liveShapeIds,
   now,
 }: {
+  id: string;
+  level: number;
   row: Exclude<Row, { kind: "routeHeader" | "separator" }>;
   active: boolean;
-  onMouseEnter: () => void;
+  onMouseMove: (e: React.MouseEvent) => void;
+  onMouseLeave: (e: React.MouseEvent) => void;
   onSelect: () => void;
   // Set only for a collapsible parent (a station header with platforms): renders a chevron that
   // expands/collapses its children without triggering the row's own select.
@@ -562,7 +730,8 @@ function RowButton({
     primary = row.station.label;
   } else if (row.kind === "stationPlatform") {
     const pf = row.platform.stop;
-    const feed = MODES.find((m) => pf.modes?.includes(m.feed))?.feed ?? Feed.Train;
+    const feed =
+      MODES.find((m) => pf.modes?.includes(m.feed))?.feed ?? Feed.Train;
     icon = <StopIcon feed={feed} className="size-5" />;
     primary = row.platform.label;
   } else if (row.result.kind === "vehicle") {
@@ -573,9 +742,11 @@ function RowButton({
         suffix={row.result.suffix}
       />
     );
-    primary = row.result.primary;
+    // A live vehicle whose trip carries no headsign shows "N/A" (like a not-live dummy).
+    primary = row.result.primary || "N/A";
     secondary = row.result.secondary;
-    dot = <StatusDot status={Status.LIVE} />; // it's off the live feed
+    // LIVE when on a scheduled variant, UNSCHEDULED (amber) for an off-schedule run — matches the filter.
+    dot = <StatusDot status={row.result.status} />;
   } else if (row.result.kind === "fleet") {
     // A not-live "dummy" vehicle — rendered like a live vehicle, but with no route (RouteIcon shows its N/A
     // badge in the mode colour) and no live headsign (→ N/A primary); the fleet identity is the secondary.
@@ -599,17 +770,30 @@ function RowButton({
   return (
     <button
       type="button"
+      // Combobox popup item — see RouteHeaderRow. aria-expanded is set only for a collapsible parent (a
+      // station header with platforms); it's undefined (unrendered) for leaf rows.
+      id={id}
+      role="treeitem"
+      tabIndex={-1}
+      aria-level={level}
+      aria-selected={active}
+      aria-expanded={expanded}
       // Select before the input's blur closes the list.
       onMouseDown={(e) => {
         e.preventDefault();
         onSelect();
       }}
-      onMouseEnter={onMouseEnter}
+      onMouseMove={onMouseMove}
+      onMouseLeave={onMouseLeave}
       // Single-line rows: min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop), matching every list row.
       // A row with a subtext stacks primary + secondary: min-h-12 py-1 (48px mobile) / md:min-h-10
       // md:py-0.5 (40px desktop). Child rows indent under their parent header (pl-8).
-      className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold hover:bg-hover md:text-xs ${
-        secondary ? "min-h-12 py-1 md:min-h-10 md:py-0.5" : "min-h-8 py-1 md:min-h-6 md:py-0.5"
+      // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
+      // :hover — so only ever one row is highlighted at a time.
+      className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold md:text-xs ${
+        secondary
+          ? "min-h-12 py-1 md:min-h-10 md:py-0.5"
+          : "min-h-8 py-1 md:min-h-6 md:py-0.5"
       } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>

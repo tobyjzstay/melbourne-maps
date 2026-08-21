@@ -35,6 +35,10 @@ export function getFleet(
  * @see {@link https://vicsig.net/index.php?page=trams&section=rollingstock|Vicsig }
  */
 function getTramFleet(vehicleId: string): Fleet | null {
+  // Tram fleet numbers are pure digits. Reject anything with letters (a metro car "858M", or a typo
+  // "858X") so parseInt doesn't silently truncate it to a tram — the metro/"M"/"T" ids are only valid
+  // for the rail fleets, which validate them strictly.
+  if (!/^\d+$/.test(vehicleId)) return null;
   const n = parseInt(vehicleId, 10);
   if (Number.isNaN(n)) return null;
 

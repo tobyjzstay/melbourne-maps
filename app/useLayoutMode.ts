@@ -45,6 +45,31 @@ export function useSheetHalfHeight(): number | null {
   );
 }
 
+// The sheet's CURRENT settled snap height (peek / half / full) — published on settle (not mid-drag). Lets a
+// fit centre the feature in the map actually visible above the sheet at the current snap, rather than always
+// assuming the mid height: at peek the sheet is short (large clear area), at half it's the mid height. It's
+// capped at the mid height in getFitPadding, so the max/full snap doesn't reserve the whole screen (there's
+// no meaningful map to centre in then — we just leave the fit as it is at half). null until the sheet mounts.
+let sheetHeight: number | null = null;
+const sheetHeightListeners = new Set<() => void>();
+export function setSheetHeight(h: number | null) {
+  if (h === sheetHeight) return;
+  sheetHeight = h;
+  for (const fn of sheetHeightListeners) fn();
+}
+// Reactive read — useVehicleFollow depends on it so the followed vehicle re-centres when the snap changes
+// (e.g. the user drags the sheet from half down to peek, opening up more map).
+export function useSheetHeight(): number | null {
+  return React.useSyncExternalStore(
+    (fn) => {
+      sheetHeightListeners.add(fn);
+      return () => sheetHeightListeners.delete(fn);
+    },
+    () => sheetHeight,
+    () => null,
+  );
+}
+
 // Padding for map fitBounds/fitScreen so the focused feature clears the panels for the CURRENT layout:
 //   desktop — floating cards on both sides (clear left + right)
 //   tablet  — one left side panel (clear left)
@@ -60,15 +85,15 @@ export function getFitPadding() {
     right: SIDE_PANEL + GAP,
   };
   if (typeof window === "undefined") return desktop;
-  if (window.matchMedia(MOBILE).matches)
-    return {
-      // Sheet on the bottom; every other edge is open. The sheet's live "half" height is exactly what a
-      // selection expands it to; falls back to a rough fraction before the sheet has measured.
-      top: GAP,
-      bottom: (sheetHalfHeight ?? Math.round(window.innerHeight * 0.45)) + GAP,
-      left: GAP,
-      right: GAP,
-    };
+  if (window.matchMedia(MOBILE).matches) {
+    // Sheet on the bottom; every other edge is open. Reserve the sheet's CURRENT snap height so the feature
+    // centres in the map actually visible above it — but capped at the mid height, so the max/full snap
+    // doesn't reserve the whole screen (we don't fit against full — see setSheetHeight). Falls back to a
+    // rough fraction before the sheet has measured.
+    const half = sheetHalfHeight ?? Math.round(window.innerHeight * 0.45);
+    const reserve = Math.min(sheetHeight ?? half, half);
+    return { top: GAP, bottom: reserve + GAP, left: GAP, right: GAP };
+  }
   if (window.matchMedia(TABLET).matches)
     // One left side panel; top/bottom/right are open.
     return { top: GAP, bottom: GAP, left: SIDE_PANEL + GAP, right: GAP };

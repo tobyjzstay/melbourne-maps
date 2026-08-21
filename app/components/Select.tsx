@@ -1,37 +1,67 @@
+import { LucideIcon } from "lucide-react";
 import React from "react";
+import { cn } from "../lib/cn";
+import { Icon } from "./Icon";
 
 export type SelectOption = { value: string; label: string };
 
-// A thin styling wrapper over a native <select>: shared type-ahead / accessibility / dropdown behaviour,
-// consistent base text sizing, and an options array instead of hand-written <option>s. Layout/skin (bg,
-// padding, borders) comes from `className`. Used by the rail OSM selector and the search category dropdown.
+// A native <select> dressed as one of the app's grey rounded "fields", with an optional leading icon
+// adornment. The icon is absolutely positioned so the <select> can span the FULL field width — that way the
+// browser's options popup (whose width tracks the select's box) is as wide as the whole field, icon
+// included, instead of starting after a sibling icon. Field height comes from the caller's `className`
+// (min-h-*, base is min-h-8 for mobile); bg-transparent on the select lets the wrapper's grey/rounding show
+// through. Used by the rail OSM selector and the search category dropdown.
 export function Select({
   value,
   onChange,
   options,
+  icon,
+  iconClassName = "",
   className = "",
   ...props
 }: {
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
+  // Optional leading glyph, e.g. the rail-network or search-category icon.
+  icon?: LucideIcon;
+  // Extra classes for the icon (e.g. the rail selector dims it when nothing is selected). Opacity lives
+  // here, not in a base class, so callers can override it without losing to same-property CSS ordering.
+  iconClassName?: string;
   className?: string;
 } & Omit<
   React.SelectHTMLAttributes<HTMLSelectElement>,
   "value" | "onChange" | "children"
 >) {
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={`cursor-pointer text-sm outline-none md:text-xs ${className}`}
-      {...props}
+    <div
+      className={cn(
+        "relative flex min-h-8 items-center rounded bg-ptv-black-20",
+        className,
+      )}
     >
-      {options.map((o) => (
-        <option key={o.value} value={o.value}>
-          {o.label}
-        </option>
-      ))}
-    </select>
+      {icon && (
+        <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center">
+          <Icon icon={icon} className={iconClassName} />
+        </span>
+      )}
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        // w-full + self-stretch so the select fills the field (full width → full-width popup; full height →
+        // full click target). pl-8 clears the overlaid icon; without one, normal px-2.
+        className={cn(
+          "min-w-0 w-full cursor-pointer self-stretch bg-transparent text-sm outline-none md:text-xs",
+          icon ? "pl-8 pr-2" : "px-2",
+        )}
+        {...props}
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }

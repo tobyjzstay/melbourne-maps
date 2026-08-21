@@ -7,6 +7,7 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { MapSettingsContext } from "./useMapSettings";
 
 const SOURCE = SOURCES.railStations;
 const FILL = LAYERS.railStations.fill;
@@ -15,8 +16,10 @@ const OUTLINE = LAYERS.railStations.outline;
 // (browse); `LABEL_SEL` shows the selected station's name at any zoom (like a selected stop label).
 const LABEL = LAYERS.railStations.label;
 const LABEL_SEL = LAYERS.railStations.selectedLabel;
-// The selected station's outline, kept visible at any zoom (the base OUTLINE has a minzoom).
-// No fill — the selection isn't re-shaded, just outlined. Filtered to the selected station_id.
+// The selected station's shaded hull + outline, kept visible at any zoom (the base FILL/OUTLINE have
+// a minzoom) and regardless of the Stops toggle — selecting a parent stop always shows its shaded
+// background. Both filtered to the selected station_id; the browse FILL excludes it (no doubled shade).
+const SEL_FILL = LAYERS.railStations.selectedFill;
 const SEL_OUTLINE = LAYERS.railStations.selectedOutline;
 const HIDDEN_STATION = [
   "in",
@@ -31,6 +34,7 @@ const HIDDEN_STATION = [
 export function RailStations() {
   const { map, stopMap, activeFeeds } = React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
+  const { showStops } = React.useContext(MapSettingsContext);
 
   const stations = React.useMemo(() => buildRailStations(stopMap), [stopMap]);
 
@@ -89,6 +93,20 @@ export function RailStations() {
           "fill-color": COLORS.mode.train,
           "fill-opacity": MAP.station.fillOpacity,
         },
+      },
+      insertMapLayerBefore(map, ZIndexLayer.STOP),
+    );
+    // Selected station's shaded hull (no minzoom), kept at any zoom + regardless of the Stops toggle.
+    map.addLayer(
+      {
+        id: SEL_FILL,
+        type: "fill",
+        source: SOURCE,
+        paint: {
+          "fill-color": COLORS.mode.train,
+          "fill-opacity": MAP.station.fillOpacity,
+        },
+        filter: HIDDEN_STATION,
       },
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
@@ -195,6 +213,7 @@ export function RailStations() {
         if (map.getLayer(LABEL)) map.removeLayer(LABEL);
         if (map.getLayer(SEL_OUTLINE)) map.removeLayer(SEL_OUTLINE);
         if (map.getLayer(OUTLINE)) map.removeLayer(OUTLINE);
+        if (map.getLayer(SEL_FILL)) map.removeLayer(SEL_FILL);
         if (map.getLayer(FILL)) map.removeLayer(FILL);
         if (map.getSource(SOURCE)) map.removeSource(SOURCE);
       } catch {
@@ -203,20 +222,33 @@ export function RailStations() {
     };
   }, [map, stations, setSelected]);
 
-  // Hide the stations when no rail/regional mode is visible (mirrors the stop layer's mode gate), or
+  // Hide the browse hulls when no rail/regional mode is visible (mirrors the stop layer's mode gate),
   // when a route (trip/vehicle) is selected — then the map shows only that route's stops, so the
-  // station hulls would just clutter. (A bare stop or a station selection keeps them.)
+  // station hulls would just clutter — or when stops are toggled off (the hull IS the parent-stop
+  // visual). A bare stop or a station selection keeps its own hull via the SEL_* layers below.
   React.useEffect(() => {
     if (!map || !map.getLayer(FILL)) return;
     const routeSelected = !!(selected.trip ?? selected.vehicle);
     const visible =
-      !routeSelected && [...RAIL_MODES].some((m) => activeFeeds?.has(m));
+      !routeSelected &&
+      showStops &&
+      [...RAIL_MODES].some((m) => activeFeeds?.has(m));
     // The hull, its outline and the browse name label share the same gate.
     for (const id of [FILL, OUTLINE, LABEL])
       map.setLayoutProperty(id, "visibility", visible ? "visible" : "none");
-  }, [map, activeFeeds, stations, selected]);
+    // Exclude the selected station from the browse fill so SEL_FILL (drawn at any zoom, even with
+    // stops off) doesn't paint a second, darker shade over it.
+    const selId = selected.station?.id;
+    map.setFilter(
+      FILL,
+      selId
+        ? (["!=", ["get", "station_id"], selId] as maplibregl.FilterSpecification)
+        : undefined,
+    );
+  }, [map, activeFeeds, stations, selected, showStops]);
 
-  // Selected station's outline + name label → shown at any zoom (like a selected stop).
+  // Selected station's shaded hull + outline + name label → shown at any zoom (like a selected stop),
+  // regardless of the Stops toggle.
   React.useEffect(() => {
     if (!map || !map.getLayer(LABEL_SEL)) return;
     const id = selected.station?.id;
@@ -225,6 +257,7 @@ export function RailStations() {
       : HIDDEN_STATION;
     map.setFilter(LABEL_SEL, filter);
     if (map.getLayer(SEL_OUTLINE)) map.setFilter(SEL_OUTLINE, filter);
+    if (map.getLayer(SEL_FILL)) map.setFilter(SEL_FILL, filter);
   }, [map, selected, stations]);
 
   return null;

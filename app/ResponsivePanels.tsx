@@ -3,6 +3,7 @@ import React from "react";
 import { BottomSheet, Snap } from "./BottomSheet";
 import { Filters } from "./filters";
 import { Information } from "./information";
+import { FloatingSearch } from "./FloatingSearch";
 import { FleetInformation } from "./information/FleetInformation";
 import { StationInformation } from "./information/StationInformation";
 import { PANE_FLOOR_MOBILE } from "./information/useResizableSecondary";
@@ -55,21 +56,44 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
     onOpenRoute: setOpenRoute,
   };
 
-  // Let the search bar expand the sheet on mobile so its dropdown has room (the sheet clips overflow at a
-  // low snap). Only mobile's drag-up sheet needs it — the tablet/desktop panels are already full-height.
+  // Let deep panel children drive the mobile sheet: `raise` (search → full), `remeasure` (Filters toggle
+  // row → grow/shrink the sheet in sync with its own animation, keeping the search anchored). growNonce is
+  // bumped by remeasure and passed to BottomSheet, which then re-tracks its height for a moment. Both are
+  // no-ops off mobile (the tablet/desktop panels are already full-height).
+  const [growNonce, setGrowNonce] = React.useState(0);
   const sheetCtx = React.useMemo(
-    () => ({ raise: () => mode === "mobile" && setSnap("full") }),
+    () => ({
+      raise: () => mode === "mobile" && setSnap("full"),
+      remeasure: () => mode === "mobile" && setGrowNonce((n) => n + 1),
+    }),
     [mode],
   );
 
   if (mode === "desktop") {
     return (
       <SheetContext.Provider value={sheetCtx}>
-        <Filters {...filterNav} />
+        {/* One top flex row so the left panel, the search and the right panel are layout-aware: the panels
+            are fixed-width (shrink-0); the search (FloatingSearch, flex-1) fills the gap and shrinks as the
+            window narrows or a right panel appears. pointer-events-none lets map clicks through the gaps. */}
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start gap-2">
+          {/* Always reserve the left-panel slot (w-80), even before Filters has data (it returns null
+              until routes load), so the search doesn't shift left while the panel is missing — mirrors
+              the right-panel slot below. */}
+          <div className="w-80 shrink-0">
+            <Filters {...filterNav} />
+          </div>
+          <FloatingSearch />
+          {/* Always reserve the right-panel slot (w-80), even when empty, so the search's width and
+              position stay fixed whether or not something is selected. */}
+          <div className="w-80 shrink-0">
+            <Information selected={selected} />
+            {selected.station && (
+              <StationInformation station={selected.station} />
+            )}
+            {selected.fleet && <FleetInformation fleet={selected.fleet} />}
+          </div>
+        </div>
         <Navigation />
-        <Information selected={selected} />
-        {selected.station && <StationInformation station={selected.station} />}
-        {selected.fleet && <FleetInformation fleet={selected.fleet} />}
       </SheetContext.Provider>
     );
   }
@@ -101,11 +125,14 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
       : 4 * 48;
   return (
     <SheetContext.Provider value={sheetCtx}>
+      {/* Tablet (centred right of the side panel) / mobile (top bar → full-screen) — self-positioning. */}
+      <FloatingSearch />
       <BottomSheet
         variant={mode === "mobile" ? "sheet" : "panel"}
         snap={snap}
         onSnapChange={setSnap}
         halfExtra={halfExtra}
+        growNonce={growNonce}
         // Drives the sheet's height animation: switching between filters and the details view glides between
         // their mid heights. The mode page is still the filters view (same height), so it doesn't animate.
         contentKey={details ? "details" : "filters"}

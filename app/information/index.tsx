@@ -355,7 +355,9 @@ export const Information = React.memo(function Information({
   // Format the destination like the filter/search (getName strips the tram "- Stop Dn" suffix).
   const title =
     (trip_headsign && getName(route_type ?? RouteType.Bus, trip_headsign)) ||
-    formatStopName(_name ?? stop?.stop_name);
+    formatStopName(_name ?? stop?.stop_name) ||
+    // A selected vehicle/trip with no resolvable headsign (and no stop name) → "N/A", matching the search row.
+    "N/A";
   // For a rail platform, append "Platform X" to the subtitle (title stays the station name). Only
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
@@ -461,6 +463,7 @@ export const Information = React.memo(function Information({
     secondaryStyle: servicesStyle,
     dividerProps: servicesDividerProps,
     isManual: servicesManual,
+    canResize: servicesResizable,
   } = useResizableSecondary(
     bodyRef,
     stopsSectionRef,
@@ -782,7 +785,9 @@ export const Information = React.memo(function Information({
             )}
             {hasServices && (
               <>
-                {hasStops && (
+                {/* Only render the draggable divider when there's actually something to redistribute;
+                    otherwise the body's gap-2 gives a normal gap between the two sections. */}
+                {hasStops && servicesResizable && (
                   <SectionDivider
                     onPointerDown={servicesDividerProps.onPointerDown}
                   />
@@ -832,7 +837,7 @@ export const Information = React.memo(function Information({
   return bare ? (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
-    <Panel className="right-3 top-3 flex max-h-[calc(100vh-1.5rem)] w-80 flex-col overflow-hidden">
+    <Panel flow className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden">
       {body}
     </Panel>
   );

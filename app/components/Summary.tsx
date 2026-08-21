@@ -18,7 +18,7 @@ export function Summary({
         // select-text re-enables selection for this header only (the panel container is select-none so
         // rows/tabs/handle can't be highlighted): the selected stop/route name, subtitle and detail/ID
         // chips stay copyable. The IconButtons inside keep their own select-none, so they don't.
-        "flex shrink-0 select-text gap-2 border-b border-white/10 px-4 py-3",
+        "flex shrink-0 select-text gap-2 px-4 py-2",
         className,
       )}
     >

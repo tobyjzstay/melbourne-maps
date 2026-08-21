@@ -5,6 +5,7 @@ export const SOURCES = {
   railStations: "rail-stations",
   routes: "routes",
   routeLabels: "route-labels",
+  runStops: "run-stops",
   selectedRoute: "selected-route",
   stops: "stops",
   stopTicks: "stop-ticks",
@@ -27,16 +28,25 @@ export const LAYERS = {
     fill: "rail-stations-fill",
     outline: "rail-stations-outline",
     label: "rail-stations-label",
+    selectedFill: "rail-stations-selected-fill",
     selectedOutline: "rail-stations-selected-outline",
     selectedLabel: "rail-stations-selected-label",
   },
   routes: {
     line: "routes-line",
     double: "routes-double",
+    // Redraws the non-double rail lines OVER the double-line white centre, so that white shows only
+    // where a double-line route (Racecourse/Stony Point) runs alone — not bleeding onto a route it
+    // shares a (merged) corridor with. See map-setup.ts / useLayerVisibility.ts.
+    doubleCover: "routes-double-cover",
     hatch: "routes-hatch",
   },
   routeLabels: {
     code: "route-labels-code",
+  },
+  runStops: {
+    circle: "run-stops-circle",
+    label: "run-stops-label",
   },
   selectedRoute: {
     line: "selected-route-line",

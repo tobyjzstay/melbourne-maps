@@ -6,6 +6,10 @@ export type RunStop = {
   sequence: number;
   stopId: number;
   stopName: string;
+  /** PTV's own stop coordinates (null if the feed omitted them) — used to plot the run's stops on the
+   * map directly, without bridging PTV stop ids to GTFS stops. */
+  lat: number | null;
+  lon: number | null;
   /** Scheduled departure (ISO UTC), or null if unknown. */
   scheduled: string | null;
   /** Real-time predicted departure (ISO UTC), null when no prediction. */
@@ -48,6 +52,9 @@ export type PtvRunDeparture = {
 
 export type PtvPatternResponse = {
   departures: PtvRunDeparture[];
-  stops: Record<string, { stop_name: string }>;
+  stops: Record<
+    string,
+    { stop_name: string; stop_latitude?: number; stop_longitude?: number }
+  >;
   runs: Record<string, { destination_name?: string }>;
 };

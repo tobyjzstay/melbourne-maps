@@ -203,7 +203,11 @@ export const Vehicles = React.memo(function Vehicles({
   // render no markers at all. This unmounts every Marker (removing its MapLibre
   // marker) and skips the per-vehicle resolve work that otherwise runs on every 5s
   // poll even with all vehicles hidden.
-  if (!showVehicles || activeFeeds.size === 0) return null;
+  // EXCEPTION: an explicitly-selected vehicle is always shown — with the master toggle off or its
+  // mode unchecked — so selecting a vehicle (from search, a departure, etc.) still reveals where it
+  // is. The per-vehicle visibility gate below then isolates the layer to just that one marker.
+  if (selectedVehicleId == null && (!showVehicles || activeFeeds.size === 0))
+    return null;
 
   // Variant key of the selected shape (its merge group, else its pattern). null when nothing/ungroupable
   // is selected. Every shape sharing this key belongs to the same (possibly merged) variant, so all of
@@ -333,8 +337,9 @@ export const Vehicles = React.memo(function Vehicles({
           !!shapeId && mainShapeIds.has(shapeId),
         );
         const routeFeed = route.feed ?? String(route.route_type);
-        // Hide vehicles whose mode has no visible routes (mode fully unchecked).
-        if (!activeFeeds.has(routeFeed)) return null;
+        // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
+        // selected vehicle, which stays visible even with its mode (or the master toggle) off.
+        if (!isSelected && !activeFeeds.has(routeFeed)) return null;
         // A selection isolates the map to this route drawn in its OWN colour (matching the selected-route
         // line highlight, which always uses the route colour), so the service-network / Night-Network
         // single-colour override is dropped for the shown (selected) markers. Browse view keeps the overlay.

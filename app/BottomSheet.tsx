@@ -1,5 +1,5 @@
 import React from "react";
-import { setSheetHalfHeight } from "./useLayoutMode";
+import { setSheetHalfHeight, setSheetHeight } from "./useLayoutMode";
 
 export type Snap = "peek" | "half" | "full";
 
@@ -39,6 +39,7 @@ export function BottomSheet({
   onSnapChange,
   halfExtra = 180,
   contentKey,
+  growNonce = 0,
   children,
 }: {
   variant?: "sheet" | "panel";
@@ -48,6 +49,10 @@ export function BottomSheet({
   // Identifies the current view (e.g. "filters" vs "details"). When it changes, the height difference
   // between the two views animates even at the same snap — see the settle effect.
   contentKey?: string;
+  // Bumped when the header's size is CHANGING under its own animation (the Filters toggle row opening).
+  // The ResizeObserver can't see it (the body box is pinned to the sheet height), so we re-track the
+  // height frame-by-frame for a short window instead — see the effect below.
+  growNonce?: number;
   children: React.ReactNode;
 }) {
   const sheet = variant === "sheet";
@@ -133,8 +138,14 @@ export function BottomSheet({
   // panel variant is CSS-sized and doesn't drive the mobile bottom padding, and on unmount (→ desktop)
   // there's no sheet to clear for.
   React.useEffect(() => {
-    if (!sheet) setSheetHalfHeight(null);
-    return () => setSheetHalfHeight(null);
+    if (!sheet) {
+      setSheetHalfHeight(null);
+      setSheetHeight(null);
+    }
+    return () => {
+      setSheetHalfHeight(null);
+      setSheetHeight(null);
+    };
   }, [sheet]);
 
   // Block text selection inside the sheet body (sheet variant only). The header is `select-text`, and on
@@ -190,6 +201,9 @@ export function BottomSheet({
       // then jump instantly to the real one (the "mid state renders instantly" glitch).
       const fresh = snapChanged ? computeHeights() : null;
       const target = fresh ? fresh[snap] : heights[snap];
+      // Publish the current SETTLED snap height (not mid-drag — the settle never runs while dragging) so
+      // fits/follows can reserve the map actually visible above the sheet at this snap. See setSheetHeight.
+      setSheetHeight(target);
       // Skip if the height already matches what we last applied. Crucial when a snap change coincides with
       // a content swap (peek→half on select): the swap's setHeights triggers a second render whose settle
       // would otherwise re-apply the SAME height with transition:none — instantly killing the animation
@@ -205,6 +219,27 @@ export function BottomSheet({
     prevSnap.current = snap;
     animate.current = true;
   }, [snap, heights, apply, computeHeights, sheet, contentKey]);
+
+  // The header is mid-animation (Filters toggle row opening/closing). The ResizeObserver won't catch it —
+  // the body box is pinned to the sheet height, so the growing content just overflows. Instead, re-track
+  // the sheet to the header's CURRENT height every frame for a short window, so it grows/shrinks in sync
+  // with that animation and content below it (the search) stays visually anchored. Instant per-frame
+  // applies — the header's own transition supplies the smoothness. Never while dragging.
+  React.useEffect(() => {
+    if (!sheet || growNonce === 0) return;
+    let raf = 0;
+    const start = performance.now();
+    const tick = (t: number) => {
+      if (!drag.current) {
+        const h = computeHeights();
+        if (h) apply(h[snap], false);
+      }
+      if (t - start < 320) raf = requestAnimationFrame(tick);
+      else measure(); // one final measure to sync `heights` state to the settled size
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [growNonce, sheet, snap, computeHeights, apply, measure]);
 
   // Move the sheet by `delta` px (+ grows, − shrinks), clamped to [peek, full]. Returns the amount NOT
   // absorbed (i.e. the sheet was already at that clamp), so the caller can spill the leftover into a list.

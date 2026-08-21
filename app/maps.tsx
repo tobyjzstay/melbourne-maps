@@ -16,6 +16,7 @@ import { buildRoutesGeoJSON } from "./lib/route-geojson";
 import { computeMainShapeIds } from "./lib/variants";
 import { RailLayer } from "./rail-layer";
 import { RailStations } from "./rail-stations";
+import { RunStops } from "./run-stops";
 import { Stops } from "./stops";
 import { TramLayer } from "./tram-layer";
 import { useLayerVisibility } from "./useLayerVisibility";
@@ -431,6 +432,7 @@ function Maps() {
             <RailLayer />
             <TramLayer />
             <Stops />
+            <RunStops />
             <RailStations />
             <MarkersMapContext.Provider value={markersMapRef}>
               <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />

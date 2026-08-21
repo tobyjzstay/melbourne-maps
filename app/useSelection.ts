@@ -302,11 +302,16 @@ export function useSelection({
     if (!map) return;
     const handler = (e: maplibregl.MapLayerMouseEvent) => {
       // A stop under the cursor takes precedence — let the stops layer's own click
-      // handler select it instead of selecting the route line beneath it.
+      // handler select it instead of selecting the route line beneath it. Include the
+      // selected-stop layer so a selected station's platforms (the only stop circles drawn
+      // when stops are toggled off) still win over the route line.
+      const stopLayers = [
+        LAYERS.stops.circle,
+        LAYERS.stops.selectedCircle,
+      ].filter((id) => map.getLayer(id));
       if (
-        map.getLayer(LAYERS.stops.circle) &&
-        map.queryRenderedFeatures(e.point, { layers: [LAYERS.stops.circle] })
-          .length > 0
+        stopLayers.length > 0 &&
+        map.queryRenderedFeatures(e.point, { layers: stopLayers }).length > 0
       )
         return;
       const feature = e.features?.[0];
@@ -343,11 +348,15 @@ export function useSelection({
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
       // rail-stations-fill included so clicking a station hull isn't treated as an empty-map click
-      // (its own handler selects the station); otherwise this would immediately deselect it.
+      // (its own handler selects the station); otherwise this would immediately deselect it. The
+      // selected-stop/-fill layers are included too: when stops are toggled off, a selected station's
+      // platforms and hull render only through those, so clicking them must not count as empty.
       const layers = [
         LAYERS.routes.line,
         LAYERS.stops.circle,
+        LAYERS.stops.selectedCircle,
         LAYERS.railStations.fill,
+        LAYERS.railStations.selectedFill,
       ].filter((id) => map.getLayer(id));
       const features = map.queryRenderedFeatures(e.point, { layers });
       if (features.length === 0) setSelected({});

@@ -41,6 +41,7 @@ export function useLayerVisibility({
     for (const id of [
       LAYERS.routes.line,
       LAYERS.routes.double,
+      LAYERS.routes.doubleCover,
       LAYERS.routes.hatch,
       hatchEdgeLayer(LAYERS.routes.line, "a"),
       hatchEdgeLayer(LAYERS.routes.line, "b"),
@@ -110,6 +111,27 @@ export function useLayerVisibility({
         ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
       ] as unknown as FilterExpr);
     }
+    // The double-line cover: the ordinary rail lines redrawn over the white centre, so it shows only on a
+    // double-line route's own (unshared) track. Rail only — the double-line routes are metro rail, so they
+    // can only share a corridor with another rail line; excluding themselves leaves just the line(s) they'd
+    // otherwise bleed onto.
+    if (map.getLayer(LAYERS.routes.doubleCover)) {
+      map.setFilter(LAYERS.routes.doubleCover, [
+        "all",
+        ["==", ["get", "is_main"], true],
+        [
+          "in",
+          ["get", "route_type"],
+          [
+            "literal",
+            [RouteType.Rail, RouteType.LongDistanceRail, RouteType.UrbanRail],
+          ],
+        ],
+        ["!", ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]]],
+        notHidden,
+        ...nightOnly,
+      ] as unknown as FilterExpr);
+    }
     // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
     // visibility.
     for (const id of [
@@ -151,6 +173,9 @@ export function useLayerVisibility({
         ? networkMatch
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
+    // The cover redraws the same lines, so it must track the same colour (night / service-network / own).
+    if (map.getLayer(LAYERS.routes.doubleCover))
+      map.setPaintProperty(LAYERS.routes.doubleCover, "line-color", colorExpr);
     // Direction arrows follow the same colour as the lines: the single mode colour in the
     // service-network view (and the night colour in Night Network), else each route's own colour.
     if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))

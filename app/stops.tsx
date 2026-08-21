@@ -253,7 +253,7 @@ export function Stops() {
     activeFeeds,
     hiddenIds,
   } = React.useContext(MapContext);
-  const { networkModes, showTicks, nightMode } =
+  const { networkModes, showStops, showTicks, nightMode } =
     React.useContext(MapSettingsContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { trip, vehicle, stop } = selected;
@@ -302,6 +302,10 @@ export function Stops() {
   const resolvedTripId =
     trip?.trip_id ??
     vehicleMeta?.trip_id ??
+    // The live trip id itself — an added/realtime-only "vpt" or V/Line id absent from the static feed.
+    // We resolve TO it (not the route's representative trip) so a trip with no static stop_times shows
+    // NO route stops, rather than substituting an approximate representative stopping pattern.
+    vehicleTripId ??
     (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
   // The selected variant's shape — an explicit trip's shape, the vehicle's shape, else the resolved
   // trip's. Direction ticks filter to this exact shape so a selected variant shows its own ticks
@@ -331,13 +335,13 @@ export function Stops() {
     if (!token || !resolvedTripId) return;
     let cancelled = false;
     getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
-      if (cancelled || !stopTimes) return;
+      if (cancelled || !stopTimes) return; // null = fetch failed → keep current, don't hide on error
       const ids = stopTimes
         .map((st) => st.stop_id)
         .filter((id): id is string => !!id);
-      // No stop times for this trip → leave renderIds null so the browse-mode
-      // filter stays active rather than hiding all stops.
-      if (ids.length === 0) return;
+      // Store the result even when EMPTY: a selected trip with no static stop_times (an added/realtime
+      // "vpt" or V/Line trip) resolves to an empty set, so the sync effect filters the stop layers to
+      // nothing — no route stops — rather than showing a substituted or browse stop list.
       setStored({ token, ids: new Set(ids) });
     });
     return () => {
@@ -515,15 +519,22 @@ export function Stops() {
       if (!s) return;
       setSelected({ stop: s });
     };
-    map.on("mousemove", CIRCLE, onMove);
-    map.on("mouseleave", CIRCLE, onLeave);
-    map.on("click", CIRCLE, onClick);
+    // Bind the same handlers to SELECTED_CIRCLE too: when stops are toggled off, a selected station's
+    // platform circles render only through SELECTED_CIRCLE (the browse CIRCLE is filtered to HIDDEN),
+    // so without this the children wouldn't be clickable.
+    for (const layer of [CIRCLE, SELECTED_CIRCLE]) {
+      map.on("mousemove", layer, onMove);
+      map.on("mouseleave", layer, onLeave);
+      map.on("click", layer, onClick);
+    }
 
     return () => {
       try {
-        map.off("mousemove", CIRCLE, onMove);
-        map.off("mouseleave", CIRCLE, onLeave);
-        map.off("click", CIRCLE, onClick);
+        for (const layer of [CIRCLE, SELECTED_CIRCLE]) {
+          map.off("mousemove", layer, onMove);
+          map.off("mouseleave", layer, onLeave);
+          map.off("click", layer, onClick);
+        }
         if (map.getLayer(SELECTED_LABEL)) map.removeLayer(SELECTED_LABEL);
         if (map.getLayer(SELECTED_PLATFORM)) map.removeLayer(SELECTED_PLATFORM);
         if (map.getLayer(PLATFORM)) map.removeLayer(PLATFORM);
@@ -577,6 +588,13 @@ export function Stops() {
       // A selection is active but its stops haven't resolved yet — keep the
       // current filter rather than flashing every stop back on during the switch.
       return;
+    } else if (!showStops) {
+      // Stops toggled off and nothing selected → hide the browse stop markers/labels. A selected route
+      // (renderIds branch above) and a selected stop/station (SELECTED_CIRCLE effect below) still show
+      // their stops regardless of this toggle.
+      map.setFilter(CIRCLE, HIDDEN);
+      map.setFilter(LABEL, HIDDEN);
+      map.setFilter(PLATFORM, HIDDEN);
     } else {
       // No route selected: show stops whose mode still has a visible route, coloured by mode. A stop
       // shared across modes has one feature per mode, so it stays visible while any mode is active.
@@ -615,6 +633,7 @@ export function Stops() {
     token,
     stop,
     selected.station,
+    showStops,
   ]);
 
   // ─── Selected stop / station → keep its circle(s) + platform number(s) shown at any zoom ─────
@@ -810,11 +829,14 @@ export function Stops() {
   // zoom appearance, like the direction arrows. ──────────────────────────────────────────────────
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    const vis = showTicks ? "visible" : "none";
+    // Ticks are a sub-toggle of stops, so the Stops master must be on — EXCEPT when a route is
+    // selected, where the ticks (like that route's stops) render regardless of the Stops toggle.
+    const routeSelected = !!(trip ?? vehicle);
+    const vis = showTicks && (showStops || routeSelected) ? "visible" : "none";
     map.setLayoutProperty(TICK_LAYER, "visibility", vis);
     if (map.getLayer(TICK_TERMINUS_LAYER))
       map.setLayoutProperty(TICK_TERMINUS_LAYER, "visibility", vis);
-  }, [map, showTicks]);
+  }, [map, showStops, showTicks, trip, vehicle]);
 
   // ─── Direction ticks: follow what the route lines render. Selected route/variant → only that exact
   // shape's ticks (its own stops + its own terminus), drawn larger. Otherwise (browse) → the main

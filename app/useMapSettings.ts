@@ -31,7 +31,10 @@ export type MapSettings = {
   showRouteLabels: boolean;
   // One-way direction arrows along the route lines (PTV MSG p.175).
   showArrows: boolean;
-  // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps.
+  // Master toggle for stop markers (circles/labels) + their direction ticks. When off, browse stops
+  // and all ticks are hidden; a selected route's stops and a selected stop/station still render.
+  showStops: boolean;
+  // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps. Sub-toggle of showStops.
   showTicks: boolean;
   // Modes drawn as a single-colour "service network" overlay rather than per-route.
   networkModes: Set<string>;
@@ -50,6 +53,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   debugMode: false,
   showRouteLabels: true,
   showArrows: false,
+  showStops: true,
   showTicks: false,
   networkModes: new Set(),
   nightMode: false,

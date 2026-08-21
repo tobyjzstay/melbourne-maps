@@ -191,6 +191,7 @@ function DeparturesView({
     primaryStyle: departuresStyle,
     secondaryStyle: arrivalsStyle,
     dividerProps: arrivalsDividerProps,
+    canResize: arrivalsResizable,
   } = useResizableSecondary(
     bodyRef,
     departuresRef,
@@ -265,7 +266,7 @@ function DeparturesView({
           <Loader2 className="animate-spin" />
         </div>
       ) : sections.length === 0 ? (
-        <div className="flex h-20 items-center justify-center text-sm text-zinc-500 md:text-xs">
+        <div className="flex h-20 items-center justify-center text-subheading text-base md:text-sm">
           No upcoming services
         </div>
       ) : compact && active ? (
@@ -329,7 +330,8 @@ function DeparturesView({
               </ol>
             </Section>
           )}
-          {departures.length > 0 && arrivals.length > 0 && (
+          {/* Draggable divider only when there's overflow to redistribute; otherwise a plain gap. */}
+          {departures.length > 0 && arrivals.length > 0 && arrivalsResizable && (
             <SectionDivider
               onPointerDown={arrivalsDividerProps.onPointerDown}
             />

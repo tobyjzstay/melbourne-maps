@@ -131,6 +131,29 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
+  // The white centre above draws over the WHOLE double-line route's geometry — including any trunk it
+  // shares (merged onto the same nodes) with an ordinary line, where that line is what's actually shown.
+  // That made a shared line (e.g. Craigieburn under the Racecourse line) look like it had a white centre.
+  // Redraw the non-double rail lines on top of the white so it survives only where the double-line route
+  // runs alone (its own branch). Same coloured line as routes-line; filter/colour synced in the effect.
+  m.addLayer(
+    {
+      id: LAYERS.routes.doubleCover,
+      type: "line",
+      source: SOURCES.routes,
+      layout: {
+        "line-join": "round",
+        "line-cap": "square",
+        "line-sort-key": ["get", "sortKey"],
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": STROKE.route,
+      },
+      filter: ["==", ["get", "route_id"], "__none__"],
+    },
+    insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+  );
   // Coloured edge lines for the hatched non-main tram lines (PTV MSG p.168): the hatch is laid
   // down full-width first, then two route-coloured lines — each 1/3 x, offset into the top and
   // bottom thirds — are drawn over it. That leaves the hatch showing only in the centre third

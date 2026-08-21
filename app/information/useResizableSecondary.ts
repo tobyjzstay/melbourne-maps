@@ -47,6 +47,9 @@ type Result = {
   dividerProps: { onPointerDown: (e: React.PointerEvent) => void };
   // True once the user has dragged the divider — the caller uses this to stop auto-recentering.
   isManual: boolean;
+  // Whether a drag would actually redistribute space (the two panes' content overflows what fits). When
+  // false there's nothing to resize, so the caller renders a plain gap in place of the draggable handle.
+  canResize: boolean;
 };
 
 // Layout controller for a PRIMARY (top) + SECONDARY (bottom) split inside the info panel, with a
@@ -75,6 +78,9 @@ export function useResizableSecondary(
   resetKey: unknown,
 ): Result {
   const [autoMax, setAutoMax] = React.useState(PANE_FLOOR);
+  // Whether the two panes overflow the available space — i.e. dragging the divider can redistribute
+  // something. Recomputed alongside autoMax; the caller hides the handle (plain gap) when false.
+  const [resizable, setResizable] = React.useState(false);
   // The manual split is intentionally not stored anywhere: it's tagged with the selection it was made
   // for, so it reads back as null (Auto) the moment the selection changes — no reset effect needed.
   // `total`/`overhead` are captured at drag start: the two sections' combined height is LOCKED, so the
@@ -147,13 +153,26 @@ export function useResizableSecondary(
 
       // Floor the cap at the secondary's heading + h-36 of list, so at rest a full h-36 of rows shows
       // (not h-36 minus the heading). The heading isn't counted toward the h-36.
-      const secChrome = secondary ? (sectionParts(secondary)?.chrome ?? 0) : 0;
+      const secParts = secondary ? sectionParts(secondary) : null;
+      const secChrome = secParts?.chrome ?? 0;
       setAutoMax(
         Math.max(
           secChrome + PANE_FLOOR,
           Math.round(available - primaryContent - overhead),
         ),
       );
+
+      // Is there anything to resize? The two panes' natural content must overflow the space available
+      // WITH A PLAIN GAP between them (rowGap — deliberately not the divider's own footprint, so the
+      // decision doesn't flip-flop as the divider is shown/hidden), beyond each pane's floor. When it
+      // all fits, dragging is a no-op — the caller renders a plain gap instead of a draggable handle.
+      const secContent = secParts ? secParts.chrome + secParts.rows : 0;
+      const secFloor = secParts ? secChrome + Math.min(secParts.rows, PANE_FLOOR) : 0;
+      const priFloor = parts.chrome + Math.min(parts.rows, PANE_FLOOR);
+      const rowGap = parseFloat(bcs.rowGap) || 0;
+      const minSecondary = Math.max(secFloor, available - rowGap - primaryContent);
+      const maxSecondary = Math.min(secContent, available - rowGap - priFloor);
+      setResizable(maxSecondary - minSecondary >= 1);
     };
 
     compute();
@@ -245,5 +264,7 @@ export function useResizableSecondary(
     secondaryStyle,
     dividerProps: { onPointerDown },
     isManual: manual != null,
+    // Keep the handle while a manual split is in effect (the user set it), even if content later fits.
+    canResize: resizable || manual != null,
   };
 }

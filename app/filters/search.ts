@@ -9,6 +9,7 @@ import {
   Trip,
 } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
+import { Status } from "../components/StatusDot";
 import { platformStops } from "../information/Platforms";
 import { Fleet, getFleet, getFleetRoster } from "../lib/fleet";
 import { MODES } from "../lib/modes";
@@ -21,6 +22,7 @@ import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
 import { groupKey } from "./groups";
+import { melbNow } from "./status";
 import { Variant } from "./types";
 import { buildVariants } from "./variants";
 
@@ -80,6 +82,7 @@ export type SearchResult =
       label: string; // route code — the icon + the ranking sort key
       route: Route; // for the route badge
       suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
+      status: Status; // LIVE (scheduled) or UNSCHEDULED (running an off-schedule variant) — see liveStatus
       primary: string; // destination (headsign)
       secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
       vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
@@ -340,12 +343,31 @@ export function buildSearchIndex({
 // rebuilds it each poll (~hundreds of entries, cheap). Each vehicle resolves its route + destination from
 // the already-loaded maps (trip → shape via tripShapeMap → shapeMetaMap) and its physical identity from the
 // pure getFleet(), so it's searchable by route, destination, fleet class, and fleet/unit number — no fetch.
+// A live vehicle's status dot: LIVE when its variant is scheduled today, else UNSCHEDULED (an extra /
+// off-schedule run — amber). Mirrors variantStatus's live branch (a live vehicle is never RUNNING /
+// SCHEDULED / INACTIVE), so a vehicle search row matches the filter panel's dot for the same variant.
+function liveStatus(
+  meta: ShapeMeta | undefined,
+  patternSchedule: PatternSchedule | null,
+  weekday: number,
+): Status {
+  // Can't resolve the vehicle's variant (no shape/meta) → don't claim off-schedule; assume LIVE.
+  if (!meta) return Status.LIVE;
+  const week = patternSchedule?.get(meta.pattern);
+  const hasTimetable = !!week && week.some((day) => day.length > 0);
+  const scheduledToday = hasTimetable
+    ? (week[weekday]?.length ?? 0) > 0
+    : (meta.days & (1 << weekday)) !== 0;
+  return scheduledToday ? Status.LIVE : Status.UNSCHEDULED;
+}
+
 export function buildVehicleIndex({
   vehicleMap,
   routeMap,
   shapeMetaMap,
   tripShapeMap,
   mainShapeIds,
+  patternSchedule,
 }: {
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   routeMap: Map<string, Route> | null;
@@ -354,9 +376,13 @@ export function buildVehicleIndex({
   // The main shape per (route, direction) — so a vehicle on a non-main pattern gets the variant suffix
   // (tram "a"/"d") on its icon, matching the route-variant rows.
   mainShapeIds: Set<string>;
+  // Per-pattern weekly timetable — decides whether a live vehicle's variant is scheduled today (LIVE) or
+  // an off-schedule extra (UNSCHEDULED). See liveStatus.
+  patternSchedule: PatternSchedule | null;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
+  const { weekday } = melbNow(Date.now());
   for (const [mapKey, v] of vehicleMap) {
     const tripId = v.trip?.tripId ?? v.vehicle?.id ?? "";
     const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
@@ -391,11 +417,13 @@ export function buildVehicleIndex({
     if (headsign) terms.push(T(lower(headsign), "name")); // literal (stripped) destination
     if (v.vehicle?.label) terms.push(T(lower(v.vehicle.label), "vehicleClass"));
     if (fleet) for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
-    // Every id we know for this vehicle — the feed id + fleet car/unit ids — split on "-" so a metro set
+    // Every id we know for this vehicle — the feed id + fleet CAR ids — split on "-" so a metro set
     // "9027M-9927M" (or a long run-id) is matchable per car. Each fleet-number-shaped token indexes its
     // full form (exact: "213"/"v2227"/"9027m") and, when it has letters, its digits-only core (exact, one
     // rank lower — so "2000" puts id 2000 above V2000). The alpha is thus optional but the number is whole.
-    for (const raw of [vehicleId, ...carIds, ...units]) {
+    // NOTE: unit ids are deliberately NOT split here — "HILL-01" would yield the bare "01", a number that
+    // collides across every prefix (IRS-01, EIRS-01, …). Units are indexed whole as class terms below.
+    for (const raw of [vehicleId, ...carIds]) {
       if (!raw) continue;
       for (const part of raw.split("-")) {
         if (!/^[a-z]*\d+[a-z]*$/i.test(part)) continue;
@@ -405,6 +433,10 @@ export function buildVehicleIndex({
         if (core !== full) terms.push(T(core, "vehicleIdNum"));
       }
     }
+    // The whole unit id ("eirs-10", "xt2017-11") as a class-style prefix term. The "-"-split above only
+    // indexes the parts ("eirs", "10"), so a full or partial unit id ("eirs-10", "eirs-1") would never
+    // match. The alpha-boundary prefix rule (shared with class tokens) keeps "eirs" on the class token.
+    for (const unit of units) if (unit) terms.push(T(lower(unit), "vehicleClass"));
     if (terms.length === 0) continue;
 
     entries.push({
@@ -415,7 +447,10 @@ export function buildVehicleIndex({
         label: code,
         route,
         suffix,
-        primary: headsign || route.route_long_name || `Vehicle ${idDisplay}`,
+        status: liveStatus(meta, patternSchedule, weekday),
+        // Destination line = the live headsign; empty when the trip carries none, so the row renders
+        // "N/A" (like a not-live dummy) rather than substituting the route name.
+        primary: headsign,
         secondary: identity || null,
         vehicle: v,
       },
@@ -445,6 +480,11 @@ function fleetClassTokens(fleet: Fleet): string[] {
   for (const f of fleet.ids ?? []) {
     const unitPrefix = f.unit.match(/^[a-z]{2,}/i)?.[0];
     if (unitPrefix) out.add(lower(unitPrefix));
+    // The whole unit-id prefix (segment before the first "-"), generically — so a batch prefix that
+    // carries digits is searchable too: "XT2017" from "XT2017-01" (the letter-only match above yields
+    // just "XT"), alongside "HILL"/"FIRS"/"IRS" from their units.
+    const segPrefix = f.unit.split("-")[0];
+    if (segPrefix) out.add(lower(segPrefix));
     const idPrefix = f.id.match(/^[a-z]+/i)?.[0];
     if (idPrefix) out.add(lower(idPrefix));
   }
@@ -465,11 +505,10 @@ function fleetEntry(routeType: RouteType, vehicleId: string, fleet: Fleet): Entr
 
   const terms: Term[] = [];
   for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
+  // Only the feed id + car ids feed the per-car number split — NOT the unit id, whose bare number
+  // ("01" from "HILL-01") collides across every prefix. Units are indexed whole as class terms below.
   const ids = new Set<string>([vehicleId]);
-  for (const f of fleet.ids ?? []) {
-    ids.add(f.id);
-    ids.add(f.unit);
-  }
+  for (const f of fleet.ids ?? []) ids.add(f.id);
   for (const raw of ids)
     for (const part of raw.split(/[-,\s]+/)) {
       if (!/^[a-z]*\d+[a-z]*$/i.test(part)) continue;
@@ -478,6 +517,10 @@ function fleetEntry(routeType: RouteType, vehicleId: string, fleet: Fleet): Entr
       const core = part.replace(/\D/g, "");
       if (core !== full) terms.push(T(core, "vehicleIdNum"));
     }
+  // The whole unit id as a class-style prefix term, so an exact/partial unit id is searchable — the split
+  // above only yields its parts. Mirrors buildVehicleIndex (see the note there).
+  for (const f of fleet.ids ?? [])
+    if (f.unit) terms.push(T(lower(f.unit), "vehicleClass"));
 
   return {
     terms,
@@ -503,8 +546,11 @@ const fleetRosterIndex = once((): RosterItem[] =>
   getFleetRoster().map(({ routeType, id, fleet }) => {
     const entry = fleetEntry(routeType, id, fleet);
     const classes = fleetClassTokens(fleet);
+    // A dummy is "already live" only when one of its actual CARS is live — match full car ids, not the
+    // digits-only core (vehicleIdNum). The core collides across modes (a live W-class tram "867" shares
+    // the core of metro car "867M"), which was wrongly dropping non-live units of a searched class.
     const liveKeys = entry.terms
-      .filter((t) => t.k === "vehicleId" || t.k === "vehicleIdNum")
+      .filter((t) => t.k === "vehicleId")
       .map((t) => t.t);
     return { entry, classes, liveKeys };
   }),
@@ -518,8 +564,10 @@ const fleetRosterIndex = once((): RosterItem[] =>
 export function dummyFleetEntries(query: string, liveIds: Set<string>): Entry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  // A fleet-number-shaped query → the one vehicle it names, if valid and not already live.
-  if (/^[a-z]*\d+[a-z]*$/.test(q)) {
+  // A fleet-number-shaped query → the one vehicle it names, if valid and not already live. The trailing
+  // suffix is only the metro car marker M/T (a typo like "858X" isn't a fleet number and must not resolve
+  // to tram 858); an optional leading letter covers V/Line designators ("V1201", "S7001").
+  if (/^[a-z]*\d+[mt]?$/.test(q)) {
     for (const routeType of FLEET_MODES) {
       const fleet = getFleet(routeType, q);
       if (fleet) return liveIds.has(q) ? [] : [fleetEntry(routeType, q, fleet)];
@@ -572,16 +620,48 @@ const FLEET_CLASSES = once((): string[] => {
     for (const c of fleetClassTokens(fleet)) s.add(c);
   return [...s];
 });
-// Whether a query names a fleet class: a prefix of a class label/name that lands on an alpha→digit (or end)
-// boundary — so "c" → "c1"/"c2" and "e" → "e1"/"e1.5"/"e2", but NOT "ce" (Comeng) or "comeng". A named class
-// is reached by its full label ("ce", "sm", "xt1") or full name ("comeng"). Mirrors vehicleClass matching in
-// searchIndex.
-const classMatches = (c: string, q: string) =>
-  c.startsWith(q) && !/[a-z]/i.test(c.charAt(q.length));
+// Does query `q` prefix-match token `t` on a valid boundary? The prefix must land on an alpha→digit (or
+// end) boundary — so "c" → "c1"/"c2", "e" → "e1"/"e2", but NOT "ce" (Comeng) — AND it must never stop in
+// the middle of a number: "xt2" must not match "xt2016" (its number is 2016, not 2), and "e1" must not
+// match "e1.5" (its number is 1.5, not 1). A class label ends its own number ("xt2", "c1", "e1") and a
+// unit prefix carries the whole batch number ("xt2016"), so reaching either is fine; a query that splits
+// a number — a bare digit run OR a decimal — is neither, and must be typed out in full.
+const classBoundary = (t: string, q: string): boolean => {
+  if (!t.startsWith(q)) return false;
+  const next = t.charAt(q.length);
+  if (next === "") return true; // exact / full prefix
+  if (/[a-z]/i.test(next)) return false; // stopped mid-word (a letter follows)
+  // A query ending in a digit must not be followed by more of the same number — another digit
+  // ("xt2"→"xt2016") or a decimal point that extends it ("e1"→"e1.5").
+  const endsInDigit = /\d/.test(q.charAt(q.length - 1));
+  const continuesNumber =
+    /\d/.test(next) || (next === "." && /\d/.test(t.charAt(q.length + 1)));
+  if (endsInDigit && continuesNumber) return false;
+  return true;
+};
+// Whether a query names a fleet class: a prefix of a class label/name on a valid boundary — so "c" →
+// "c1"/"c2" and "e" → "e1"/"e2", but NOT "ce" (Comeng) or "comeng". A named class is reached by its full
+// label ("ce", "sm", "xt1", "xt2") or full name ("comeng"). Mirrors vehicleClass matching in searchIndex.
+const classMatches = (c: string, q: string) => classBoundary(c, q);
 // A class query — the text names a fleet class, so vehicles/dummies match by their vehicleClass term and
 // live + dummy vehicles merge into one id-sorted list (see searchIndex).
 const isClassQuery = (q: string) =>
   FLEET_CLASSES().some((c) => classMatches(c, q));
+
+// Every distinct fleet unit id (lower-cased) — "xt2017-11", "hill-28", "irs-05", … Built once. Drives the
+// unit-query detection below.
+const FLEET_UNITS = once((): string[] => {
+  const s = new Set<string>();
+  for (const { fleet } of getFleetRoster())
+    for (const f of fleet.ids ?? []) if (f.unit) s.add(lower(f.unit));
+  return [...s];
+});
+// A unit query — the text is a prefix of a real unit id landing on an alpha→digit (or end) boundary, so
+// "xt2017" → "xt2017-11" and "hill" → "hill-28". Unlike a class query this catches a partial/full unit id
+// typed past the class prefix (which isClassQuery misses, since "xt2017" isn't the class token "xt"). Both
+// class and unit queries drive the by-unit sort in searchIndex. Mirrors unitOf's per-result filter.
+const isUnitQuery = (q: string) =>
+  FLEET_UNITS().some((u) => classMatches(u, q));
 
 // A vehicle/fleet result and its sorting id — live vehicles and dummies share this so a class query can
 // interleave them into one id-ordered list.
@@ -609,8 +689,25 @@ const unitOf = (r: SearchResult, q: string): string => {
         : undefined;
   const matching = (fleet?.ids ?? [])
     .map((f) => lower(f.unit))
-    .filter((u) => u.startsWith(q) && !/[a-z]/i.test(u.charAt(q.length)));
+    .filter((u) => classBoundary(u, q));
   return matching.sort()[0] ?? "";
+};
+
+// The class label a vehicle/fleet result sorts by — so a query spanning classes (e.g. "XT" → X'Trapolis
+// 100 + X'Trapolis 2) groups every unit of one class together before the next, rather than interleaving
+// them by unit id. Empty for a classless result (it then falls through to the unit/id order below).
+const classOf = (r: SearchResult): string => {
+  const fleet =
+    r.kind === "fleet"
+      ? r.fleet
+      : r.kind === "vehicle"
+        ? getFleet(r.route.route_type, r.vehicle.vehicle?.id ?? "")
+        : undefined;
+  // Sort by the class NAME, not the label: a sub-config shares its class's name but carries a distinct
+  // label (E1.5 trams have name "E2"/"E1" + label "E1.5"), so keying off the label would split "E2"
+  // into "E1.5" then "E2" instead of one id-ordered list. The name unifies them; classes with only a
+  // label (most trams) fall back to it, and metro classes still separate by their distinct names.
+  return fleet ? lower(fleet.name ?? fleet.label ?? "") : "";
 };
 
 // Tie-break within a group (a and b are the same kind, unless it's the merged vehicle+fleet group): by name
@@ -636,18 +733,28 @@ function kindTiebreak(a: SearchResult, b: SearchResult, numeric: boolean): numbe
 // Which variants to nest under a matched route. If the match hit the route ITSELF — its code (exact) or
 // name (substring) — keep them all; only when the match was purely a variant's headsign (a destination
 // search that didn't also name the route) do we trim to the matching variants.
+// Whether the (already lower-cased, trimmed) query matches the route's OWN identity — its code (exact) or
+// long/short name (substring, 2+ chars) — rather than only a variant's headsign. Drives variant filtering
+// below and the results UI's auto-expand: a child-only match expands the route to reveal the matching
+// variant, while an identity match keeps it collapsed.
+export function routeIdentityMatch(
+  r: Extract<SearchResult, { kind: "route" }>,
+  q: string,
+): boolean {
+  const code = r.label.toLowerCase();
+  const long = (r.route.route_long_name ?? "").toLowerCase();
+  const short = (r.route.route_short_name ?? "").toLowerCase();
+  return (
+    code === q ||
+    (q.length >= 2 && (long.includes(q) || (short !== code && short.includes(q))))
+  );
+}
+
 function nestedVariants(
   r: Extract<SearchResult, { kind: "route" }>,
   q: string,
 ): RouteVariantHit[] {
-  const code = r.label.toLowerCase();
-  const long = (r.route.route_long_name ?? "").toLowerCase();
-  const short = (r.route.route_short_name ?? "").toLowerCase();
-  const parentMatch =
-    code === q || // route code (exact)
-    (q.length >= 2 && // route name (substring, 2+)
-      (long.includes(q) || (short !== code && short.includes(q))));
-  if (parentMatch || q.length < 2) return r.variants;
+  if (routeIdentityMatch(r, q) || q.length < 2) return r.variants;
   const matched = r.variants.filter((v) => v.headsign.toLowerCase().includes(q));
   return matched.length ? matched : r.variants;
 }
@@ -663,6 +770,9 @@ export function searchIndex(
   if (!q) return [];
   const numeric = /\d/.test(q);
   const classQuery = isClassQuery(q); // naming a fleet class → vehicles/fleet sort by id
+  // A class OR unit query sorts the vehicle/fleet group by unit (then id). A unit query — e.g. "xt2017"
+  // or "hill-03" — isn't a class token, so it needs its own detection or it falls back to relevance order.
+  const unitSort = classQuery || isUnitQuery(q);
   // A "stop designation" query — "#45", "#d2", "stop 45", "stop d2". When set, ONLY tram stop-number terms
   // match (exact), so the designation is reachable but a bare "45" never triggers it.
   const desig =
@@ -701,10 +811,10 @@ export function searchIndex(
           if (i === -1) continue;
           if (rule.mode === "prefix") {
             if (i !== 0) continue; // must match from the start
-            // A class prefix must land on an alpha→digit (or end) boundary: "c" matches "c1"/"c2" but not
-            // "ce"/"comeng"; a named class is reached by its full label/name. (Station codes prefix freely.)
-            if (k === "vehicleClass" && /[a-z]/i.test(t.charAt(q.length)))
-              continue;
+            // A class prefix must land on a valid boundary: "c" matches "c1"/"c2" but not "ce"/"comeng",
+            // and "xt2" (the class) must not bleed into "xt2016" (a unit prefix — its number is 2016, not
+            // 2). A named class/unit is reached by its full label/prefix. (Station codes prefix freely.)
+            if (k === "vehicleClass" && !classBoundary(t, q)) continue;
           }
           s = t === q ? 0 : i === 0 ? 1 : t[i - 1] === " " ? 2 : 3;
         }
@@ -730,19 +840,26 @@ export function searchIndex(
     // only a headsign/route substring ("hill" in "Swan Hill"), keeping the true vehicleClass matches.
     if (classQuery && kinds.includes("vehicle"))
       group = group.filter((s) => s.mk === "vehicleClass");
-    // Each vehicle/fleet's unit id, resolved once (getFleet re-derivation) so the class/unit sort below
-    // doesn't call getFleet per comparison.
+    // Each vehicle/fleet's class label + unit id, resolved once (getFleet re-derivation) so the class/unit
+    // sort below doesn't call getFleet per comparison.
     const unitBy = new Map<SearchResult, string>();
-    if (classQuery && kinds.includes("vehicle"))
-      for (const s of group) unitBy.set(s.r, unitOf(s.r, q));
+    const classBy = new Map<SearchResult, string>();
+    if (unitSort && kinds.includes("vehicle"))
+      for (const s of group) {
+        unitBy.set(s.r, unitOf(s.r, q));
+        classBy.set(s.r, classOf(s.r));
+      }
     group.sort((a, b) => {
       // A class/unit query flattens the live vehicles + dummies of that class into one list (band/score
       // ignored, so a dummy sits at its natural position among the live ones): mode first (keep the mode
-      // grouping), then the set's unit (HILL-01 < HILL-02 — a metro unit orders more sensibly than its
-      // non-monotonic car ids), then vehicle id. Trams have no unit, so they fall straight to id order.
-      if (classQuery && isVehicleish(a.r) && isVehicleish(b.r))
+      // grouping), then CLASS (so a query spanning classes — "XT" → XT1 then XT2 — groups each class's
+      // units together rather than interleaving by unit), then the set's unit (HILL-01 < HILL-02 — a metro
+      // unit orders more sensibly than its non-monotonic car ids), then vehicle id. Trams have no unit, so
+      // they fall straight to id order.
+      if (unitSort && isVehicleish(a.r) && isVehicleish(b.r))
         return (
           modeRank(a.r) - modeRank(b.r) ||
+          (classBy.get(a.r) ?? "").localeCompare(classBy.get(b.r) ?? "") ||
           (unitBy.get(a.r) ?? "").localeCompare(unitBy.get(b.r) ?? "", undefined, {
             numeric: true,
           }) ||
