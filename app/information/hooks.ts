@@ -6,6 +6,7 @@ import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import {
+  getBlockTrips,
   getShapeTrips,
   getStationDepartures,
   getStopDepartures,
@@ -35,6 +36,42 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
       if (initial) setLoading(true);
       try {
         const d = await getShapeTrips(key);
+        if (!cancelled) setData(d);
+      } catch {
+        if (!cancelled) setData([]);
+      } finally {
+        if (initial && !cancelled) setLoading(false);
+      }
+    };
+    queueMicrotask(() => load(true));
+    const id = key ? setInterval(() => load(false), 30_000) : undefined;
+    return () => {
+      cancelled = true;
+      if (id) clearInterval(id);
+    };
+  }, [key]);
+
+  return { data, loading };
+}
+
+// The selected vehicle's own run chain — the trips in the GTFS block its current trip belongs to (see
+// getBlockTrips). Only metro trains have a block, so everything else returns empty. Refreshed like
+// useShapeTrips so departed trips fall off. `tripId` undefined → no fetch (empty).
+export function useBlockTrips(tripId: string | null | undefined) {
+  const [data, setData] = React.useState<ShapeTrip[]>([]);
+  const [loading, setLoading] = React.useState(false);
+  const key = tripId ?? "";
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const load = async (initial: boolean) => {
+      if (!key) {
+        if (!cancelled) setData([]);
+        return;
+      }
+      if (initial) setLoading(true);
+      try {
+        const d = await getBlockTrips(key);
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);

@@ -49,6 +49,7 @@ import {
   routeBase,
 } from "./format";
 import {
+  useBlockTrips,
   useRunPattern,
   useShapeTrips,
   useStopInfo,
@@ -312,24 +313,36 @@ export const Information = React.memo(function Information({
       ? mergeGroupShapeIds(shapeId, shapeMetaMap ?? new Map())
       : undefined;
   const { data: shapeTrips } = useShapeTrips(serviceShapeIds);
+  // A selected live vehicle shows ITS OWN run chain instead — the trips in the GTFS block its current
+  // trip belongs to (that one train's consecutive services across the day, which can span lines). Only
+  // metro trains carry a block_id, so this is empty for trams/buses and the Services section then hides.
+  const { data: blockTrips } = useBlockTrips(vehicle ? tripId : undefined);
+  // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
+  const serviceTrips = vehicle ? blockTrips : shapeTrips;
   // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
-  // (icon + destination + time, and onSelectDeparture) is reused verbatim.
-  const serviceRows: StopDeparture[] = routeId
-    ? shapeTrips.map((t) => ({
+  // (icon + destination + time, and onSelectDeparture) is reused verbatim. A block chain's trips carry
+  // their own route/shape (per-trip line + variant); a route/variant list shares the selected one.
+  const serviceRows: StopDeparture[] = serviceTrips.flatMap((t) => {
+    const rid = t.routeId ?? routeId;
+    if (!rid) return [];
+    const r = routeMap?.get(rid) ?? route;
+    return [
+      {
         tripId: t.tripId,
-        routeId,
-        routeType: route?.route_type ?? -1,
-        routeNumber: route?.route_short_name ?? "",
+        routeId: rid,
+        routeType: r?.route_type ?? -1,
+        routeNumber: r?.route_short_name ?? "",
         destination: t.destination,
         directionId: t.directionId,
-        shapeId: shapeId ?? null,
+        shapeId: t.shapeId ?? shapeId ?? null,
         scheduled: t.scheduled,
         // A Services row's `scheduled` IS the trip's origin, so its running window is [scheduled, end].
         endScheduled: t.end,
         serviceDate: t.serviceDate,
         estimated: null,
-      }))
-    : [];
+      },
+    ];
+  });
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);
@@ -485,7 +498,9 @@ export const Information = React.memo(function Information({
   if (!Object.values(selected).some(Boolean)) return null;
 
   const hasStops = !!tripId && timelineStops.length > 0;
-  const hasServices = isRouteSelection && serviceRows.length > 0;
+  // serviceRows is only populated for a route/variant (shapeTrips) or a live vehicle with a block chain
+  // (blockTrips) — empty for a stop/departure and for non-train vehicles — so this length check covers all.
+  const hasServices = serviceRows.length > 0;
   // Merged layouts (tablet + mobile sheet, i.e. `bare`) with both a Stops timeline and a Services list
   // swap the draggable split for tabs; a single section just fills as usual.
   const compactTabs = bare && hasStops && hasServices;

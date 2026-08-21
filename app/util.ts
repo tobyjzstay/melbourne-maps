@@ -291,6 +291,11 @@ export type ShapeTrip = {
   scheduled: string;
   end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string;
+  // The trip's own shape + route — set for a block (per-vehicle) list, where consecutive trips can run
+  // different variants AND different lines (a train works one route inbound, another outbound). Omitted
+  // for a shape (per-variant) list, where every trip shares the caller's known shape/route.
+  shapeId?: string | null;
+  routeId?: string | null;
 };
 
 // A single shape, or several (a merged variant) whose trips are combined into one list.
@@ -300,6 +305,17 @@ export async function getShapeTrips(
   const param = Array.isArray(shapeId) ? shapeId.join(",") : shapeId;
   const res = await fetch(
     `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}`,
+  );
+  if (!res.ok) return [];
+  return res.json();
+}
+
+// The trips a single vehicle runs across the day — the GTFS block (block_id) the given trip belongs to.
+// Only metro trains carry a block_id; everything else returns []. Same ShapeTrip shape as getShapeTrips,
+// so the Services board renders it identically. Used to show a selected vehicle's own run chain.
+export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
+  const res = await fetch(
+    `/api/gtfs/block-trips?trip_id=${encodeURIComponent(tripId)}`,
   );
   if (!res.ok) return [];
   return res.json();

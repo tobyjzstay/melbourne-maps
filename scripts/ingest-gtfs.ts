@@ -233,6 +233,7 @@ function createSchema(db: DatabaseSync) {
       direction_id INTEGER,
       headsign     TEXT,
       service_id   TEXT,   -- → calendar.service_id (drives per-variant operating days)
+      block_id     TEXT,   -- GTFS block: the trips one vehicle runs consecutively (metro trains only)
       feed         TEXT,   -- folder number (used to exclude bus from shape_stops)
       json         TEXT    -- pure GTFS Trip object, as sent to the client
     );
@@ -325,6 +326,7 @@ function createIndexes(db: DatabaseSync) {
     CREATE INDEX idx_stop_times_stop ON stop_times(stop_id);
     CREATE INDEX idx_trips_shape ON trips(shape_id);
     CREATE INDEX idx_trips_route_dir ON trips(route_id, direction_id);
+    CREATE INDEX idx_trips_block ON trips(block_id);
     CREATE INDEX idx_calendar_service ON calendar(service_id);
     CREATE INDEX idx_calendar_dates_service ON calendar_dates(service_id);
     CREATE INDEX idx_pathways_from ON pathways(from_stop_id);
@@ -343,8 +345,8 @@ async function ingest(archivePath: string) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insTrip = db.prepare(
-    `INSERT OR REPLACE INTO trips (trip_id, route_id, shape_id, direction_id, headsign, service_id, feed, json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR REPLACE INTO trips (trip_id, route_id, shape_id, direction_id, headsign, service_id, block_id, feed, json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const insRoute = db.prepare(
     `INSERT OR REPLACE INTO routes (route_id, route_type, short_name, json) VALUES (?, ?, ?, ?)`,
@@ -474,6 +476,7 @@ async function ingest(archivePath: string) {
             NULLABLE(t.direction_id),
             NULLABLE(t.trip_headsign),
             NULLABLE(t.service_id),
+            NULLABLE(t.block_id),
             folder,
             JSON.stringify(t),
           );

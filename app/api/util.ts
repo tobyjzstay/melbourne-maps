@@ -1142,6 +1142,10 @@ export type ShapeTrip = {
   scheduled: string; // UTC ISO of the trip's first-stop departure
   end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string; // the GTFS service day this trip anchors to (YYYYMMDD)
+  // Per-trip shape + route — set for a block (per-vehicle) list, where consecutive trips can run
+  // different variants AND different lines; omitted for a shape (per-variant) list.
+  shapeId?: string | null;
+  routeId?: string | null;
 };
 
 // Today's scheduled trips that run a given shape (variant), from the static timetable — the "trip
@@ -1262,6 +1266,98 @@ export function getShapeTrips(
             ? melbServiceTimeToUtc(frame.dateStr, endSec)
             : undefined,
         serviceDate: frame.dateStr,
+      });
+      break;
+    }
+  }
+  out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  return out.slice(0, limit);
+}
+
+// The trips one vehicle runs across the day: the GTFS block (block_id) that `tripId` belongs to. block_id
+// chains a single train's consecutive services, so this is that vehicle's own run chain — NOT the whole
+// line. Only metro trains carry a block_id (it's null everywhere else), so a non-train trip returns [].
+// Same service-day handling and ShapeTrip shape as getShapeTrips: today's active services plus
+// yesterday's after-midnight tail, whole day (client greys past rows and scrolls to the next).
+export function getBlockTrips(
+  tripId: string,
+  opts: { now?: Date; limit?: number } = {},
+): ShapeTrip[] {
+  const now = opts.now ?? new Date();
+  const limit = opts.limit ?? 200;
+
+  const trip = getDb()
+    .prepare("SELECT block_id AS block_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as { block_id: string | null } | undefined;
+  const blockId = trip?.block_id;
+  if (!blockId) return []; // no block (non-train, or a live/added trip absent from the static feed)
+
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+
+  // Every trip in the block, with its first-stop departure + last-stop arrival + service context.
+  const rows = getDb()
+    .prepare(
+      `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
+              t.service_id AS service_id, t.feed AS feed, t.shape_id AS shape_id,
+              t.route_id AS route_id,
+              (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
+                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
+                 WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
+       FROM trips t WHERE t.block_id = ?`,
+    )
+    .all(blockId) as Array<{
+    trip_id: string;
+    th: string | null;
+    direction_id: number | null;
+    service_id: string | null;
+    feed: string;
+    shape_id: string | null;
+    route_id: string | null;
+    dep: string | null;
+    arr: string | null;
+  }>;
+
+  const frames: Array<{
+    dateStr: string;
+    services: Set<string>;
+    offsetSec: number;
+  }> = [
+    {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+      offsetSec: 0,
+    },
+    {
+      dateStr: yesterday.dateStr,
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+      offsetSec: DAY_SECS,
+    },
+  ];
+
+  const out: ShapeTrip[] = [];
+  for (const row of rows) {
+    if (row.service_id == null) continue;
+    const key = `${row.feed}|${row.service_id}`;
+    const sec = gtfsTimeToSec(row.dep);
+    if (sec == null) continue;
+    const endSec = gtfsTimeToSec(row.arr);
+    for (const frame of frames) {
+      if (!frame.services.has(key)) continue;
+      if (sec - frame.offsetSec < 0) continue;
+      out.push({
+        tripId: row.trip_id,
+        destination: (row.th ?? "").trim(),
+        directionId: row.direction_id ?? null,
+        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        end:
+          endSec != null
+            ? melbServiceTimeToUtc(frame.dateStr, endSec)
+            : undefined,
+        serviceDate: frame.dateStr,
+        shapeId: row.shape_id,
+        routeId: row.route_id,
       });
       break;
     }

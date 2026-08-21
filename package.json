@@ -23,7 +23,8 @@
     "migrate:skips": "tsx scripts/build-skips.ts",
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
     "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts",
-    "migrate:stop-platforms": "tsx scripts/patch-stop-platforms.ts"
+    "migrate:stop-platforms": "tsx scripts/patch-stop-platforms.ts",
+    "migrate:block-id": "tsx scripts/add-block-id.ts"
   },
   "dependencies": {
     "gtfs-realtime-bindings": "^1.1.1",
