@@ -247,7 +247,10 @@ export async function getAllShapesData(): Promise<Response> {
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
-  const key = "shapes:main:v3"; // bump when the payload changes (added per-pattern weekday timetable `p`)
+  // v5: the per-pattern timetable `p` AND the per-shape `daysNow` mask are date-accurate (current week's
+  // active services), so the key carries the Melbourne date — a new day rebuilds it; yesterday's entry
+  // expires via ONE_DAY TTL.
+  const key = `shapes:main:v5:${melbParts(new Date()).dateStr}`;
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -304,9 +307,11 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: number;
       trips: number;
       days: number;
+      daysNow: number;
       duration: number;
       isMain: boolean;
       mergeGroup: number | null;
+      parentGroup: number | null;
     }
   > = {};
   for (const row of db
@@ -335,34 +340,90 @@ export async function getMainShapesData(): Promise<Response> {
       kind: r.kind,
       pattern: r.pattern ?? -1,
       trips: r.pat_trips ?? 0,
-      days: r.pat_days ?? 0,
+      days: r.pat_days ?? 0, // all-time weekday footprint (ingest); fallback for patternless shapes
+      daysNow: 0, // date-accurate weekday mask for THIS week — filled below from departSets
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
       mergeGroup: r.merge_group ?? null,
+      parentGroup: null, // filled below
     };
+  }
+
+  // Parent-station variant grouping: patterns sharing the same (route, direction, PARENT-station
+  // sequence) collapse to one variant. Metro stops have parent stations, so a route's platform-only
+  // variants merge; trams/buses have none, so their "parent sequence" is just their stop sequence and
+  // they stay per-pattern. One representative trip per pattern, grouped by that node sequence.
+  const patternRep = db
+    .prepare(
+      "SELECT route_id, direction, pattern, MIN(trip_id) AS tid FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL GROUP BY route_id, direction, pattern",
+    )
+    .all() as Array<{
+    route_id: string;
+    direction: number;
+    pattern: number;
+    tid: string;
+  }>;
+  const nodeSeqStmt = db.prepare(
+    "SELECT COALESCE(s.parent_station, st.stop_id) AS node FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id WHERE st.trip_id = ? ORDER BY st.stop_sequence",
+  );
+  const groupByFingerprint = new Map<string, number>();
+  const groupByPattern = new Map<string, number>();
+  let nextParentGroup = 1;
+  for (const r of patternRep) {
+    const seq = (nodeSeqStmt.all(r.tid) as Array<{ node: string }>)
+      .map((x) => x.node)
+      .join(",");
+    const fp = `${r.route_id}|${r.direction}|${seq}`;
+    let gid = groupByFingerprint.get(fp);
+    if (gid == null) groupByFingerprint.set(fp, (gid = nextParentGroup++));
+    groupByPattern.set(`${r.route_id}|${r.direction}|${r.pattern}`, gid);
+  }
+  for (const meta of Object.values(m)) {
+    meta.parentGroup =
+      groupByPattern.get(
+        `${meta.route_id}|${meta.direction}|${meta.pattern}`,
+      ) ?? null;
   }
 
   // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
   // since-midnight on each calendar weekday (Mon=0 … Sun=6). Lets the filter show a time-aware status
   // dot (upcoming / running-now / none) instead of an all-day one. A GTFS time ≥ 24:00 rolls the trip
-  // onto the next calendar day. Weekday-based (calendar_dates holiday exceptions ignored — matching
-  // pat_days). PTV reissues a pattern under several service_ids, so the same clock time repeats: deduped
-  // per weekday. The "running now" window's duration reuses each shape's `duration` (already shipped).
-  const weekdayMask = new Map<string, number>();
-  for (const row of db
-    .prepare(
-      "SELECT feed, service_id, monday, tuesday, wednesday, thursday, friday, saturday, sunday FROM calendar",
-    )
-    .all() as Array<Record<string, number | string | null>>) {
-    const mask =
-      (row.monday ? 1 : 0) |
-      (row.tuesday ? 2 : 0) |
-      (row.wednesday ? 4 : 0) |
-      (row.thursday ? 8 : 0) |
-      (row.friday ? 16 : 0) |
-      (row.saturday ? 32 : 0) |
-      (row.sunday ? 64 : 0);
-    weekdayMask.set(`${row.feed}|${row.service_id}`, mask);
+  // onto the next calendar day. PTV reissues a pattern under several service_ids, so the same clock time
+  // repeats: deduped per weekday. The "running now" window's duration reuses each shape's `duration`.
+  //
+  // Date-accurate (this is the key detail): each weekday maps to the ACTUAL date of that weekday in the
+  // current Melbourne week, and its active services come from `activeServices` — the same helper the
+  // Services list uses, honouring calendar validity windows AND calendar_dates exceptions. So a pattern
+  // whose service period has expired or not yet begun (e.g. a Saturday-only service that ended last week
+  // and its replacement that starts next week) no longer lights the dot on a day it doesn't actually run.
+  // The payload therefore depends on the date, so the cache key does too (bumped v3 → v4 + dateStr below).
+  const PAYLOAD_WD_COL = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+  ] as const;
+  const todayParts = melbParts(new Date());
+  const todayIdx = PAYLOAD_WD_COL.indexOf(
+    todayParts.weekday as (typeof PAYLOAD_WD_COL)[number],
+  ); // Mon=0 … Sun=6
+  const baseUtc = Date.UTC(
+    +todayParts.dateStr.slice(0, 4),
+    +todayParts.dateStr.slice(4, 6) - 1,
+    +todayParts.dateStr.slice(6, 8),
+    12, // noon UTC anchor — day arithmetic stays clear of any DST/tz edge
+  );
+  const activeByDay: Set<string>[] = [];
+  const activeAnyDay = new Set<string>();
+  for (let d = 0; d < 7; d++) {
+    const dt = new Date(baseUtc + (d - todayIdx) * DAY_SECS * 1000);
+    const ds = `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, "0")}${String(dt.getUTCDate()).padStart(2, "0")}`;
+    const set = activeServices(ds, PAYLOAD_WD_COL[d]);
+    activeByDay[d] = set;
+    for (const k of set) activeAnyDay.add(k);
   }
   const departSets = new Map<number, Set<number>[]>();
   for (const row of db
@@ -383,8 +444,8 @@ export async function getMainShapesData(): Promise<Response> {
     };
     const sec = gtfsTimeToSec(r.dep);
     if (sec == null) continue;
-    const mask = weekdayMask.get(`${r.feed}|${r.sid}`) ?? 0;
-    if (mask === 0) continue;
+    const svcKey = `${r.feed}|${r.sid}`;
+    if (!activeAnyDay.has(svcKey)) continue; // not running any day this week — skip
     const dayOffset = Math.floor(sec / 86400); // ≥1 for after-midnight (25:xx) trips
     const minute = Math.floor((sec % 86400) / 60);
     let byDay = departSets.get(r.pattern);
@@ -394,11 +455,24 @@ export async function getMainShapesData(): Promise<Response> {
         (byDay = Array.from({ length: 7 }, () => new Set<number>())),
       );
     for (let sd = 0; sd < 7; sd++)
-      if (mask & (1 << sd)) byDay[(sd + dayOffset) % 7].add(minute);
+      if (activeByDay[sd].has(svcKey)) byDay[(sd + dayOffset) % 7].add(minute);
   }
   const p: Record<number, number[][]> = {};
   for (const [pattern, byDay] of departSets)
     p[pattern] = byDay.map((set) => [...set].sort((a, b) => a - b));
+
+  // Date-accurate weekday mask per pattern: a bit is set for each weekday that has a departure this
+  // week (from the same active-services timetable as `p`). The info panel's day badge uses this so it
+  // shows what genuinely runs now — a pattern out of its service period this week reads empty — instead
+  // of the all-time `pat_days` footprint. Patternless shapes keep `days` (see the client fallback).
+  const patternDaysNow = new Map<number, number>();
+  for (const [pattern, byDay] of departSets) {
+    let mask = 0;
+    for (let d = 0; d < 7; d++) if (byDay[d].size > 0) mask |= 1 << d;
+    patternDaysNow.set(pattern, mask);
+  }
+  for (const meta of Object.values(m))
+    meta.daysNow = patternDaysNow.get(meta.pattern) ?? 0;
 
   const buf = await gzip(JSON.stringify({ g, s, m, p }));
   cache.put(key, buf, ONE_DAY);
@@ -1209,7 +1283,7 @@ export function getShapeTrips(
   const rows = getDb()
     .prepare(
       `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
-              t.service_id AS service_id, t.feed AS feed,
+              t.service_id AS service_id, t.feed AS feed, t.shape_id AS shape_id,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
                  WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
               (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
@@ -1222,6 +1296,7 @@ export function getShapeTrips(
     direction_id: number | null;
     service_id: string | null;
     feed: string;
+    shape_id: string | null;
     dep: string | null;
     arr: string | null;
   }>;
@@ -1266,6 +1341,9 @@ export function getShapeTrips(
             ? melbServiceTimeToUtc(frame.dateStr, endSec)
             : undefined,
         serviceDate: frame.dateStr,
+        // Each trip's OWN shape, so the Services list shows the per-trip variant icon (e.g. 82 vs 82a)
+        // instead of the selected variant's icon for every row.
+        shapeId: row.shape_id,
       });
       break;
     }

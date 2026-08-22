@@ -82,16 +82,18 @@ type VariantMeta = {
   direction: number;
   pattern: number;
   mergeGroup?: number | null;
+  parentGroup?: number | null;
 };
 
-/** Stable key for the variant a shape belongs to AFTER merging: its merge group when it has one
- *  (express/all-stops + reissued shapes that share a full physical path + headsign collapse together),
- *  otherwise its stop-pattern. null when the shape has no usable pattern (then it groups by exact
- *  shape id only). This is the single key the filter list, map highlight, vehicle filter and services
- *  all group by, so a merged variant behaves as one everywhere. */
+/** Stable key for the variant a shape belongs to AFTER grouping: its PARENT-station group when it has
+ *  one (patterns sharing the same route+direction+parent-station sequence collapse — this merges trains'
+ *  platform-only variants but leaves trams/buses per-pattern, since they have no parent stations),
+ *  otherwise its stop-pattern. null when the shape has no usable pattern (then it groups by exact shape
+ *  id only). This is the single key the filter list, map highlight, vehicle filter and services all
+ *  group by, so a grouped variant behaves as one everywhere. */
 export function variantKeyOf(m: VariantMeta | undefined): string | null {
   if (!m) return null;
-  if (m.mergeGroup != null) return `mg:${m.mergeGroup}`;
+  if (m.parentGroup != null) return `pg:${m.parentGroup}`;
   return m.pattern >= 0 ? `p:${m.pattern}` : null;
 }
 

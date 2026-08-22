@@ -195,21 +195,30 @@ export const Information = React.memo(function Information({
   const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
   // A bare variant selection (not a live vehicle or a specific departure — those have their own trip).
   const isBareVariant = !!trip && !vehicle && !departure && !stop;
-  // The merge group of the selected shape, if any. merge_group is the "all-stops" member's pattern id,
-  // so it doubles as both the group key and the id of the canonical (fullest-stopping) pattern.
-  const selMergeGroup = selectedMeta?.mergeGroup ?? null;
+  // The parent-station group of the selected shape (patterns sharing its route+direction+parent-station
+  // sequence — trains' platform variants; null for trams/buses, which stay per-pattern).
+  const selGroup = selectedMeta?.parentGroup ?? null;
 
-  // For a merged variant, aggregate across its DISTINCT patterns (pat_trips/pat_days are per-pattern,
-  // shared by every reissued shape, so dedupe by pattern): total trips + OR-ed weekday mask, and note
-  // whether it's actually merged (≥2 patterns) so the timeline can be driven by the stop union.
+  // The day badge's weekday mask: date-accurate (this week's active services) for a real pattern, else
+  // the all-time footprint for a patternless shape. Mirrors the status dot's hasSchedule gate, so the
+  // badge shows what genuinely runs now (a variant out of its service period this week reads empty).
+  const dayMaskOf = (m: {
+    pattern: number;
+    days: number;
+    daysNow?: number;
+  }): number => (m.pattern >= 0 && m.daysNow != null ? m.daysNow : m.days);
+
+  // For a grouped variant, aggregate across its DISTINCT patterns (pat_trips is per-pattern, shared by
+  // every reissued shape, so dedupe by pattern): total trips + OR-ed weekday mask, and note whether it's
+  // actually grouped (≥2 patterns) so the timeline can be driven by the stop union.
   let variantTripsTotal = selectedMeta?.trips ?? 0;
-  let variantDaysMask = selectedMeta?.days ?? 0;
+  let variantDaysMask = selectedMeta ? dayMaskOf(selectedMeta) : 0;
   let mergedPatternCount = 0;
-  if (isBareVariant && selMergeGroup != null && shapeMetaMap) {
+  if (isBareVariant && selGroup != null && shapeMetaMap) {
     const byPattern = new Map<number, { trips: number; days: number }>();
     for (const m of shapeMetaMap.values()) {
-      if (m.mergeGroup !== selMergeGroup) continue;
-      byPattern.set(m.pattern, { trips: m.trips, days: m.days });
+      if (m.parentGroup !== selGroup) continue;
+      byPattern.set(m.pattern, { trips: m.trips, days: dayMaskOf(m) });
     }
     mergedPatternCount = byPattern.size;
     variantTripsTotal = 0;

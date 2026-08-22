@@ -151,9 +151,9 @@
   --color-map-water-2: #a7e3e8;
 
   --color-live: var(--color-emerald-500);
-  --color-scheduled: var(--color-ptv-network-grey);
+  --color-scheduled: var(--color-ptv-mid-grey);
   --color-unscheduled: var(--color-alert-disruption);
-  --color-inactive: var(--color-ptv-mid-grey);
+  --color-inactive: var(--color-ptv-light-warm-grey);
 
   --color-text: var(--color-ptv-network-grey);
   --color-heading: var(--color-text);

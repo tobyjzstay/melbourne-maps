@@ -7,9 +7,15 @@ export type Variant = {
   shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
   days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — fallback for the status dot
   // Weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-since-midnight,
-  // unioned across the variant's pattern(s). Drives the time-aware status dot. Empty when the pattern
-  // carries no schedule (synthetic/patternless shapes) — status then falls back to `days`.
+  // unioned across the variant's pattern(s). Drives the time-aware status dot. The timetable is
+  // date-accurate (this week's active services), so it is legitimately empty for a pattern that isn't
+  // running this week — DON'T fall back to `days` in that case (see hasSchedule).
   departures: number[][];
+  // True when this variant has a real stop-pattern AND its date-accurate timetable was loaded — the
+  // status dot then trusts `departures` (empty ⇒ not running ⇒ INACTIVE, not a false SCHEDULED). False
+  // for patternless synthetic shapes, or before the timetable loads — status falls back to the all-time
+  // `days` weekday mask. This is the flag that stops out-of-service-period variants lighting the dot.
+  hasSchedule: boolean;
   duration: number; // representative trip length (seconds) — the "running now" window for the status dot
 };
 

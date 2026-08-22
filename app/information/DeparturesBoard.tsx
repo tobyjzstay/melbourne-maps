@@ -113,7 +113,7 @@ export function DepartureRow({
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
       // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — same rule across every list row.
-      className={`group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-inactive" : ""}`}
+      className={`group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}

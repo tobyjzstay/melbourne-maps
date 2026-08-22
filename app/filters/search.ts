@@ -353,10 +353,13 @@ function liveStatus(
 ): Status {
   // Can't resolve the vehicle's variant (no shape/meta) → don't claim off-schedule; assume LIVE.
   if (!meta) return Status.LIVE;
+  // Trust the date-accurate timetable when there's a real pattern AND the schedule is loaded (an empty
+  // week then means the pattern isn't running this week ⇒ this live run is an off-schedule extra);
+  // otherwise fall back to the all-time `days` mask. Mirrors variantStatus's hasSchedule gate.
   const week = patternSchedule?.get(meta.pattern);
-  const hasTimetable = !!week && week.some((day) => day.length > 0);
-  const scheduledToday = hasTimetable
-    ? (week[weekday]?.length ?? 0) > 0
+  const hasSchedule = patternSchedule != null && meta.pattern >= 0;
+  const scheduledToday = hasSchedule
+    ? (week?.[weekday]?.length ?? 0) > 0
     : (meta.days & (1 << weekday)) !== 0;
   return scheduledToday ? Status.LIVE : Status.UNSCHEDULED;
 }

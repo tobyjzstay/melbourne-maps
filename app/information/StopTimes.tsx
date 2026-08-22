@@ -33,14 +33,14 @@ export function StopTimes({
     estimatedTt != null
       ? "text-live font-semibold"
       : passed
-        ? "text-inactive"
+        ? "text-scheduled"
         : estimated
           ? "text-live"
-          : "text-scheduled";
+          : "";
   return (
     <span className="flex shrink-0 items-center gap-1 text-right text-sm leading-none tabular-nums md:text-xs">
       {isDelayed && scheduled != null && (
-        <span className="text-inactive line-through">{hhmm(scheduled)}</span>
+        <span className="text-scheduled line-through">{hhmm(scheduled)}</span>
       )}
       {dot}
       {/* Fixed-width, right-aligned box with ~1px headroom over the widest (semibold ≈ 36px) time, so

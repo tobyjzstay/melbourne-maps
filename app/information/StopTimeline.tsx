@@ -168,7 +168,7 @@ const StopRow = React.memo(function StopRow({
         )}
       </div>
       <div
-        className={`flex min-w-0 flex-1 items-center gap-2 ${skipped || passed ? "text-inactive" : "text-scheduled"}`}
+        className={`flex min-w-0 flex-1 items-center gap-2 ${skipped ? "text-inactive" : passed ? "text-scheduled" : ""}`}
       >
         <span
           className="flex min-w-0 px-1 py-0.25 -mx-1 -my-0.25"
@@ -188,17 +188,19 @@ const StopRow = React.memo(function StopRow({
         </span>
         {/* Icon + times pinned right (ml-auto), rendered the same as a served stop — a skipped station
             still shows its accessibility, and StopTimes self-hides since it has no times. */}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
-            <Icon icon={Accessibility} label="Accessible" />
-          )}
-          <StopTimes
-            scheduled={stop.scheduled}
-            estimatedTt={stop.estimatedTt}
-            estimatedPtv={stop.estimatedPtv}
-            passed={passed}
-          />
-        </div>
+        {!skipped && (
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
+              <Icon icon={Accessibility} label="Accessible" />
+            )}
+            <StopTimes
+              scheduled={stop.scheduled}
+              estimatedTt={stop.estimatedTt}
+              estimatedPtv={stop.estimatedPtv}
+              passed={passed}
+            />
+          </div>
+        )}
       </div>
     </li>
   );

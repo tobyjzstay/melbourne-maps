@@ -53,10 +53,10 @@ export function buildVariants(
     if (!trip.shape_id) continue;
     const meta = shapeMetaMap.get(trip.shape_id);
     let key: string;
-    if (meta && meta.mergeGroup != null) {
-      // Variants sharing a full physical path + headsign (express/all-stops, reissued shapes) merge
-      // into one entry — the group id already spans every pattern involved. See build-skips.
-      key = `mg:${meta.mergeGroup}`;
+    if (meta && meta.parentGroup != null) {
+      // Patterns sharing the same route+direction+PARENT-station sequence merge into one entry — this
+      // collapses trains' platform-only variants; trams/buses (no parent stations) stay per-pattern.
+      key = `pg:${meta.parentGroup}`;
     } else if (meta && meta.pattern >= 0) {
       key = `p:${meta.pattern}`;
     } else {
@@ -112,6 +112,9 @@ export function buildVariants(
       shapeIds,
       days,
       departures: unionDepartures(patterns, patternSchedule),
+      // Trust the date-accurate timetable only when there's a real pattern AND the schedule is loaded;
+      // otherwise the status dot falls back to the all-time `days` mask.
+      hasSchedule: patternSchedule != null && patterns.size > 0,
       duration,
     });
   }

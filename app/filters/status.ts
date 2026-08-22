@@ -66,8 +66,10 @@ function isRunningNow(
 //   • live vehicle but the variant isn't scheduled   → UNSCHEDULED(amber) — e.g. an extra/added service
 //   • a trip still departs later today               → SCHEDULED  (grey)
 //   • nothing left today                             → INACTIVE   (dim)
-// Patterns with no timetable (synthetic/patternless shapes) fall back to the weekday mask (`days`): they
-// can't tell upcoming from ongoing, so a variant that runs today reads SCHEDULED, else INACTIVE.
+// Variants with no loaded timetable (patternless synthetic shapes, or before the schedule loads) fall
+// back to the weekday mask (`days`): they can't tell upcoming from ongoing, so a variant that runs today
+// reads SCHEDULED, else INACTIVE. A patterned variant with a loaded-but-empty timetable is NOT a fallback
+// case — an empty date-accurate timetable means it genuinely isn't running this week ⇒ INACTIVE.
 export function variantStatus(
   variant: Variant,
   liveShapeIds: Set<string>,
@@ -76,9 +78,8 @@ export function variantStatus(
   const live = variant.shapeIds.some((id) => liveShapeIds.has(id));
   const { weekday, minute } = melbNow(now);
   const today = variant.departures[weekday] ?? [];
-  const hasTimetable = variant.departures.some((day) => day.length > 0);
 
-  if (!hasTimetable) {
+  if (!variant.hasSchedule) {
     const runsToday = (variant.days & (1 << weekday)) !== 0;
     if (live) return runsToday ? Status.LIVE : Status.UNSCHEDULED;
     return runsToday ? Status.SCHEDULED : Status.INACTIVE;

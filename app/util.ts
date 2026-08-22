@@ -223,7 +223,13 @@ export type ShapeMeta = {
   // Per-variant rollups (shared by every shape of the pattern): total trips and a
   // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
   trips: number;
+  // All-time weekday footprint (union of every service period, from ingest's pat_days). Used as the
+  // fallback day mask for patternless shapes.
   days: number;
+  // Date-accurate weekday mask for THIS week (from the same active-services timetable as the status
+  // dot). The day badge prefers this so it reflects what genuinely runs now; 0 for a pattern out of
+  // its service period this week. Optional: absent on older payloads → badge falls back to `days`.
+  daysNow?: number;
   // Representative trip's scheduled span (first→last stop, seconds). start time + duration estimates a
   // vehicle's journey end, so a long-finished vehicle can be hidden. Optional: synthetic (future-rail)
   // shapes omit it.
@@ -234,8 +240,14 @@ export type ShapeMeta = {
   // Variant-merge group (from build-skips): the lowest pattern id of the patterns that share this
   // one's full physical path (stops with skips reinserted) AND headsign — express/all-stops and
   // reissued-per-service-period variants collapse to one. null when it merges with nothing (the
-  // client then groups by `pattern`). See [[variant-merge-feature]].
+  // client then groups by `pattern`). See [[variant-merge-feature]]. (Superseded as the grouping key
+  // by parentGroup; kept for reference.)
   mergeGroup?: number | null;
+  // Parent-station variant group: an id shared by every pattern with the same (route, direction,
+  // PARENT-station sequence). This is the grouping key the filter/selection use — it collapses trains'
+  // platform-only variants (metro stops have parent stations) while leaving trams/buses per-pattern
+  // (no parents → parent sequence == stop sequence). Computed in getShapes.
+  parentGroup?: number | null;
 };
 
 // Fetch stop-time rows for a single trip on demand.
