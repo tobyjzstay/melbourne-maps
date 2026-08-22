@@ -247,10 +247,10 @@ export async function getAllShapesData(): Promise<Response> {
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
-  // v5: the per-pattern timetable `p` AND the per-shape `daysNow` mask are date-accurate (current week's
-  // active services), so the key carries the Melbourne date — a new day rebuilds it; yesterday's entry
-  // expires via ONE_DAY TTL.
-  const key = `shapes:main:v5:${melbParts(new Date()).dateStr}`;
+  // v7: the per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
+  // service-day minutes (24:00+ kept whole), so the key carries the Melbourne date — a new day rebuilds
+  // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
+  const key = `shapes:main:v7:${melbParts(new Date()).dateStr}`;
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -307,7 +307,8 @@ export async function getMainShapesData(): Promise<Response> {
       pattern: number;
       trips: number;
       days: number;
-      daysNow: number;
+      validFrom: string | null;
+      validTo: string | null;
       duration: number;
       isMain: boolean;
       mergeGroup: number | null;
@@ -340,8 +341,9 @@ export async function getMainShapesData(): Promise<Response> {
       kind: r.kind,
       pattern: r.pattern ?? -1,
       trips: r.pat_trips ?? 0,
-      days: r.pat_days ?? 0, // all-time weekday footprint (ingest); fallback for patternless shapes
-      daysNow: 0, // date-accurate weekday mask for THIS week — filled below from departSets
+      days: r.pat_days ?? 0, // all-time weekday footprint (ingest)
+      validFrom: null, // service validity window (earliest start … latest end) — filled below
+      validTo: null,
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
       mergeGroup: r.merge_group ?? null,
@@ -386,17 +388,24 @@ export async function getMainShapesData(): Promise<Response> {
   }
 
   // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
-  // since-midnight on each calendar weekday (Mon=0 … Sun=6). Lets the filter show a time-aware status
-  // dot (upcoming / running-now / none) instead of an all-day one. A GTFS time ≥ 24:00 rolls the trip
-  // onto the next calendar day. PTV reissues a pattern under several service_ids, so the same clock time
-  // repeats: deduped per weekday. The "running now" window's duration reuses each shape's `duration`.
+  // since-SERVICE-midnight on each GTFS service weekday (Mon=0 … Sun=6). Lets the filter show a time-
+  // aware status dot (upcoming / running-now / none) instead of an all-day one. A GTFS time ≥ 24:00 is
+  // kept whole (e.g. 25:14 → 1514) and stays on its service day — NOT rolled to the next calendar day —
+  // so a late trip reads as an upcoming service that evening; the status dot maps it back to physical
+  // time via a today + yesterday-tail frame pair. PTV reissues a pattern under several service_ids, so
+  // the same clock time repeats: deduped per weekday. The "running now" window reuses each `duration`.
   //
-  // Date-accurate (this is the key detail): each weekday maps to the ACTUAL date of that weekday in the
-  // current Melbourne week, and its active services come from `activeServices` — the same helper the
-  // Services list uses, honouring calendar validity windows AND calendar_dates exceptions. So a pattern
-  // whose service period has expired or not yet begun (e.g. a Saturday-only service that ended last week
-  // and its replacement that starts next week) no longer lights the dot on a day it doesn't actually run.
-  // The payload therefore depends on the date, so the cache key does too (bumped v3 → v4 + dateStr below).
+  // Date-accurate (this is the key detail): each weekday maps to an ACTUAL date in a 7-day window around
+  // today, and its active services come from `activeServices` — the same helper the Services list uses,
+  // honouring calendar validity windows AND calendar_dates exceptions. So a pattern whose service period
+  // has expired or not yet begun (e.g. a Saturday-only service that ended last week and its replacement
+  // that starts next week) no longer lights the dot on a day it doesn't actually run. The payload
+  // therefore depends on the date, so the cache key does too (dateStr below).
+  //
+  // The window is [today-1 … today+5], NOT this calendar week (Mon–Sun): the status dot reads only
+  // today and YESTERDAY (for after-midnight tails), so yesterday must always be the real previous date —
+  // including at the Sun→Mon boundary, where a Mon–Sun mapping would send "yesterday=Sunday" to NEXT
+  // Sunday. The other five days' exact dates are never read date-sensitively, so this-vs-next week is moot.
   const PAYLOAD_WD_COL = [
     "monday",
     "tuesday",
@@ -419,7 +428,11 @@ export async function getMainShapesData(): Promise<Response> {
   const activeByDay: Set<string>[] = [];
   const activeAnyDay = new Set<string>();
   for (let d = 0; d < 7; d++) {
-    const dt = new Date(baseUtc + (d - todayIdx) * DAY_SECS * 1000);
+    // Days from today to weekday d, chosen in [-1 … +5] so yesterday (d one before today) is always the
+    // real previous date, even across the Sun→Mon week boundary.
+    let off = (((d - todayIdx) % 7) + 7) % 7;
+    if (off === 6) off = -1;
+    const dt = new Date(baseUtc + off * DAY_SECS * 1000);
     const ds = `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, "0")}${String(dt.getUTCDate()).padStart(2, "0")}`;
     const set = activeServices(ds, PAYLOAD_WD_COL[d]);
     activeByDay[d] = set;
@@ -446,8 +459,10 @@ export async function getMainShapesData(): Promise<Response> {
     if (sec == null) continue;
     const svcKey = `${r.feed}|${r.sid}`;
     if (!activeAnyDay.has(svcKey)) continue; // not running any day this week — skip
-    const dayOffset = Math.floor(sec / 86400); // ≥1 for after-midnight (25:xx) trips
-    const minute = Math.floor((sec % 86400) / 60);
+    // Whole minutes since SERVICE midnight (may exceed 1440 for 24:00+ trips), bucketed on the trip's
+    // GTFS service day — no shift to the next physical day. So a 25:14 Saturday trip stays on Saturday
+    // as 1514, and the status dot reads it as an upcoming Saturday service that evening.
+    const minute = Math.floor(sec / 60);
     let byDay = departSets.get(r.pattern);
     if (!byDay)
       departSets.set(
@@ -455,24 +470,36 @@ export async function getMainShapesData(): Promise<Response> {
         (byDay = Array.from({ length: 7 }, () => new Set<number>())),
       );
     for (let sd = 0; sd < 7; sd++)
-      if (activeByDay[sd].has(svcKey)) byDay[(sd + dayOffset) % 7].add(minute);
+      if (activeByDay[sd].has(svcKey)) byDay[sd].add(minute);
   }
   const p: Record<number, number[][]> = {};
   for (const [pattern, byDay] of departSets)
     p[pattern] = byDay.map((set) => [...set].sort((a, b) => a - b));
 
-  // Date-accurate weekday mask per pattern: a bit is set for each weekday that has a departure this
-  // week (from the same active-services timetable as `p`). The info panel's day badge uses this so it
-  // shows what genuinely runs now — a pattern out of its service period this week reads empty — instead
-  // of the all-time `pat_days` footprint. Patternless shapes keep `days` (see the client fallback).
-  const patternDaysNow = new Map<number, number>();
-  for (const [pattern, byDay] of departSets) {
-    let mask = 0;
-    for (let d = 0; d < 7; d++) if (byDay[d].size > 0) mask |= 1 << d;
-    patternDaysNow.set(pattern, mask);
+  // Per-pattern service validity window: earliest start_date … latest end_date across the calendar rows
+  // of every service_id the pattern's trips use. Shipped so the info panel can show the period the day
+  // badge applies over (e.g. "13/08 – 15/11/2026"). Dates are YYYYMMDD strings, so MIN/MAX are the
+  // correct fixed-width lexicographic order. Services defined only via calendar_dates (no calendar row)
+  // contribute no window (null) — rare, and the badge simply omits the period then.
+  const patternValidity = new Map<number, { mn: string; mx: string }>();
+  for (const row of db
+    .prepare(
+      `SELECT sh.pattern AS pattern, MIN(c.start_date) AS mn, MAX(c.end_date) AS mx
+       FROM trips t
+       JOIN shapes sh ON sh.shape_id = t.shape_id
+       JOIN calendar c ON c.feed = t.feed AND c.service_id = t.service_id
+       WHERE sh.pattern IS NOT NULL AND t.shape_id IS NOT NULL AND t.shape_id != ''
+       GROUP BY sh.pattern`,
+    )
+    .iterate()) {
+    const r = row as { pattern: number; mn: string | null; mx: string | null };
+    if (r.mn && r.mx) patternValidity.set(r.pattern, { mn: r.mn, mx: r.mx });
   }
-  for (const meta of Object.values(m))
-    meta.daysNow = patternDaysNow.get(meta.pattern) ?? 0;
+  for (const meta of Object.values(m)) {
+    const v = patternValidity.get(meta.pattern);
+    meta.validFrom = v?.mn ?? null;
+    meta.validTo = v?.mx ?? null;
+  }
 
   const buf = await gzip(JSON.stringify({ g, s, m, p }));
   cache.put(key, buf, ONE_DAY);
@@ -1220,6 +1247,9 @@ export type ShapeTrip = {
   // different variants AND different lines; omitted for a shape (per-variant) list.
   shapeId?: string | null;
   routeId?: string | null;
+  // A vehicle's current trip that isn't scheduled today (off-schedule / added) — Services shows it
+  // UNSCHEDULED, not LIVE. Only set by getBlockTrips' current-trip fallback.
+  unscheduled?: boolean;
 };
 
 // Today's scheduled trips that run a given shape (variant), from the static timetable — the "trip
@@ -1368,15 +1398,18 @@ export function getBlockTrips(
     .prepare("SELECT block_id AS block_id FROM trips WHERE trip_id = ?")
     .get(tripId) as { block_id: string | null } | undefined;
   const blockId = trip?.block_id;
-  if (!blockId) return []; // no block (non-train, or a live/added trip absent from the static feed)
 
   const today = melbParts(now);
   const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
 
-  // Every trip in the block, with its first-stop departure + last-stop arrival + service context.
-  const rows = getDb()
-    .prepare(
-      `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
+  // Every trip in the block, with its first-stop departure + last-stop arrival + service context. Empty
+  // when the trip has no block (trams/buses, or a live/added trip absent from the static feed) — the
+  // current-trip fallback below then supplies the one service the vehicle is actually running.
+  const rows = (
+    blockId
+      ? getDb()
+          .prepare(
+            `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
               t.service_id AS service_id, t.feed AS feed, t.shape_id AS shape_id,
               t.route_id AS route_id,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
@@ -1384,8 +1417,10 @@ export function getBlockTrips(
               (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
                  WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
        FROM trips t WHERE t.block_id = ?`,
-    )
-    .all(blockId) as Array<{
+          )
+          .all(blockId)
+      : []
+  ) as Array<{
     trip_id: string;
     th: string | null;
     direction_id: number | null;
@@ -1440,8 +1475,175 @@ export function getBlockTrips(
       break;
     }
   }
+
+  // The vehicle's CURRENT trip, surfaced even when the block chain doesn't cover it: an unscheduled /
+  // added run (its service isn't active today, so the frame filter above dropped it), or a mode with no
+  // block at all (trams/buses). The vehicle is running it now, so time it to today regardless of the
+  // calendar. Skipped when the block already produced it (a normal scheduled train) to avoid a dupe.
+  if (!out.some((t) => t.tripId === tripId)) {
+    const cur = getDb()
+      .prepare(
+        `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
+                t.shape_id AS shape_id, t.route_id AS route_id,
+                t.service_id AS service_id, t.feed AS feed,
+                (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
+                   WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+                (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
+                   WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
+         FROM trips t WHERE t.trip_id = ?`,
+      )
+      .get(tripId) as
+      | {
+          trip_id: string;
+          th: string | null;
+          direction_id: number | null;
+          shape_id: string | null;
+          route_id: string | null;
+          service_id: string | null;
+          feed: string;
+          dep: string | null;
+          arr: string | null;
+        }
+      | undefined;
+    const sec = cur ? gtfsTimeToSec(cur.dep) : null;
+    if (cur && sec != null) {
+      const endSec = gtfsTimeToSec(cur.arr);
+      // Off-schedule iff the trip's service isn't active in either frame (today / yesterday's tail). A
+      // scheduled run with no metro block (V/Line, trams) is still LIVE — only a genuinely unscheduled
+      // trip reads UNSCHEDULED, matching the filter's variant dot.
+      const scheduled =
+        cur.service_id != null &&
+        frames.some((f) => f.services.has(`${cur.feed}|${cur.service_id}`));
+      out.push({
+        tripId: cur.trip_id,
+        destination: (cur.th ?? "").trim(),
+        directionId: cur.direction_id ?? null,
+        scheduled: melbServiceTimeToUtc(today.dateStr, sec),
+        end:
+          endSec != null
+            ? melbServiceTimeToUtc(today.dateStr, endSec)
+            : undefined,
+        serviceDate: today.dateStr,
+        shapeId: cur.shape_id,
+        routeId: cur.route_id,
+        unscheduled: !scheduled,
+      });
+    }
+  }
+
   out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
   return out.slice(0, limit);
+}
+
+// The trailing run number of a PTV trip_id ("01-TRN--4-T2-8455" → "8455"). PTV reissues the same run
+// under different pattern segments ("-4-" expired vs "-9-" active), keeping this number — so it's a
+// strong tie-breaker between candidates that otherwise match.
+const tripRunNumber = (tripId: string): string | null =>
+  tripId.match(/(\d+)$/)?.[1] ?? null;
+
+// Re-match a mislabelled vehicle trip to the real one it's running. PTV's V/Line realtime sometimes
+// stamps a vehicle with a trip_id whose static service has EXPIRED (so its schedule/stops are stale and
+// wrong), while the vehicle actually runs the equivalent active service — identifiable by the live
+// start_time. Returns a better trip_id when, and only when, exactly one active-today trip matches; else
+// returns `tripId` unchanged (never guesses). Only meaningful for an unscheduled trip — a trip that IS
+// scheduled today is returned as-is.
+//
+// Match (all required): same route_id (+ feed) · first-stop departure == realtime start_time · service
+// active on start_date. Then, if >1 survive: prefer the reported direction_id, then the same run number.
+export function resolveTripId(
+  tripId: string,
+  opts: {
+    routeId?: string | null;
+    startTime?: string | null;
+    startDate?: string | null;
+    directionId?: number | null;
+  },
+): string {
+  const { routeId, startTime, startDate, directionId } = opts;
+  if (!routeId || !startTime || !startDate) return tripId;
+  const db = getDb();
+
+  const y = +startDate.slice(0, 4);
+  const mo = +startDate.slice(4, 6);
+  const d = +startDate.slice(6, 8);
+  if (!y || !mo || !d) return tripId;
+  const weekday = WEEKDAY_COL[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
+  const active = activeServices(startDate, weekday);
+
+  // If the given trip is genuinely scheduled today, keep it — this is the 99% path, untouched.
+  const orig = db
+    .prepare("SELECT feed, service_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as { feed: string; service_id: string | null } | undefined;
+  if (orig?.service_id && active.has(`${orig.feed}|${orig.service_id}`))
+    return tripId;
+
+  // The feed's routeId is a real route_id for trains/trams, but buses send the bare route SHORT NAME
+  // (e.g. "456"), which is no route_id — expand it to the matching route_id(s), then disambiguate by the
+  // trip_id's leading "<feed>-<number>" prefix (e.g. "36-456" picks 36-456-aus-1 over 53-456-aus-1).
+  let routeIds: string[];
+  if (db.prepare("SELECT 1 FROM routes WHERE route_id = ?").get(routeId)) {
+    routeIds = [routeId];
+  } else {
+    routeIds = (
+      db
+        .prepare("SELECT route_id FROM routes WHERE short_name = ?")
+        .all(routeId) as Array<{ route_id: string }>
+    ).map((r) => r.route_id);
+    const prefix = tripId.match(/^(\d+-[^-]+)/)?.[1];
+    if (prefix) {
+      const byPrefix = routeIds.filter((r) => r.startsWith(prefix));
+      if (byPrefix.length) routeIds = byPrefix;
+    }
+    if (routeIds.length === 0) return tripId;
+  }
+
+  // Candidate active-today trips on the resolved route(s) (+ feed, when we know it).
+  const feed = orig?.feed;
+  const placeholders = routeIds.map(() => "?").join(",");
+  const trips = (
+    feed
+      ? db
+          .prepare(
+            `SELECT trip_id, feed, service_id, direction_id FROM trips WHERE route_id IN (${placeholders}) AND feed = ?`,
+          )
+          .all(...routeIds, feed)
+      : db
+          .prepare(
+            `SELECT trip_id, feed, service_id, direction_id FROM trips WHERE route_id IN (${placeholders})`,
+          )
+          .all(...routeIds)
+  ) as Array<{
+    trip_id: string;
+    feed: string;
+    service_id: string | null;
+    direction_id: number | null;
+  }>;
+  const firstDep = db.prepare(
+    "SELECT COALESCE(departure_time, arrival_time) AS dep FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1",
+  );
+  let cands = trips.filter(
+    (t) =>
+      t.trip_id !== tripId &&
+      t.service_id != null &&
+      active.has(`${t.feed}|${t.service_id}`) &&
+      (firstDep.get(t.trip_id) as { dep: string | null } | undefined)?.dep ===
+        startTime,
+  );
+  if (cands.length === 0) return tripId;
+
+  // Tie-break: reported direction (only if it doesn't eliminate everything), then the run number.
+  if (directionId != null && cands.some((t) => t.direction_id === directionId))
+    cands = cands.filter((t) => t.direction_id === directionId);
+  if (cands.length > 1) {
+    const run = tripRunNumber(tripId);
+    const byRun = run
+      ? cands.filter((t) => tripRunNumber(t.trip_id) === run)
+      : [];
+    if (byRun.length >= 1) cands = byRun;
+  }
+
+  // Accept only a unique match; otherwise leave PTV's trip_id in place.
+  return cands.length === 1 ? cands[0].trip_id : tripId;
 }
 
 // A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).

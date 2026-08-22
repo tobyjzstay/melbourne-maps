@@ -10,12 +10,14 @@ export function Checkbox({
   onChange,
   label,
   className,
+  disabled = false,
 }: {
   checked: boolean;
   indeterminate?: boolean;
   onChange: () => void;
   label?: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const ref = React.useRef<HTMLInputElement>(null);
   React.useEffect(() => {
@@ -28,10 +30,15 @@ export function Checkbox({
       type="checkbox"
       checked={checked}
       onChange={onChange}
+      disabled={disabled}
       // The checkbox sits inside a clickable row/mode header — its own click must not toggle that too.
       onClick={(e) => e.stopPropagation()}
       aria-label={label}
-      className={cn("size-5 shrink-0 accent-accent md:size-4", className)}
+      className={cn(
+        "size-5 shrink-0 accent-accent md:size-4",
+        disabled && "cursor-not-allowed opacity-40",
+        className,
+      )}
     />
   );
 }

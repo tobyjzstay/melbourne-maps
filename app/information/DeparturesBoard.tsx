@@ -99,10 +99,14 @@ export function DepartureRow({
   const started = now != null && now >= startMs;
   const ended = endMs != null && now != null && now >= endMs;
   const ongoing = started && !ended;
+  // A live position counts as LIVE only when the trip is also scheduled; an off-schedule run (d.unscheduled)
+  // with a position is UNSCHEDULED — matching the filter's variant dot ("live" = scheduled AND tracked).
   const dotStatus = !statusDot
     ? undefined
     : hasLivePosition
-      ? Status.LIVE
+      ? d.unscheduled
+        ? Status.UNSCHEDULED
+        : Status.LIVE
       : ongoing
         ? Status.RUNNING
         : undefined;

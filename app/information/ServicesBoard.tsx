@@ -1,9 +1,10 @@
 import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
 import React from "react";
-import { SelectedContext } from "../maps";
+import { MapContext, SelectedContext, VehicleContext } from "../maps";
 import { ShapeMeta } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
+import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
 
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
@@ -21,6 +22,7 @@ export function ServicesBoard({
   mainShapeIds,
   focusKey,
   recenterOnResize = true,
+  variantShapeIds,
 }: {
   bare?: boolean;
   rows: StopDeparture[];
@@ -31,11 +33,17 @@ export function ServicesBoard({
   // Re-center the next service when the list is resized (the section height settles asynchronously).
   // Disabled once the user drags the divider, so manual resizing doesn't yank the scroll position.
   recenterOnResize?: boolean;
+  // The selected variant's shape_ids (a route/variant selection only) — enables surfacing live vehicles
+  // running an UNSCHEDULED trip on this variant (one absent from the static `rows`), so an off-schedule
+  // service still appears. Undefined for a vehicle's own block chain or a stop board (no augmenting).
+  variantShapeIds?: string[];
 }) {
   // Owns the live-vehicle-aware selection (see DeparturesView) so per-poll updates stay in this board.
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
-  const listRef = React.useRef<HTMLOListElement | null>(null);
-  const nextRef = React.useRef<HTMLLIElement | null>(null);
+  // Live vehicles + trip→shape, to append unscheduled runs on this variant. Both change per poll, but
+  // this board already re-renders each poll (useSelectDeparture reads VehicleContext), so no new cost.
+  const vehicleMap = React.useContext(VehicleContext);
+  const { tripShapeMap } = React.useContext(MapContext);
 
   // "now" in state (ticked) so past/next advances as time passes without Date.now() in render.
   const [now, setNow] = React.useState(() => Date.now());
@@ -44,13 +52,65 @@ export function ServicesBoard({
     return () => clearInterval(id);
   }, []);
 
+  // Merge the static services with any live vehicle running an unscheduled trip on this variant (its
+  // shape is in the variant's set, but its trip isn't in the scheduled rows). Timed by the vehicle's
+  // trip start when given, else its last position, else now — enough to place it among the rows.
+  const allRows = React.useMemo(() => {
+    if (!variantShapeIds?.length || !vehicleMap?.size) return rows;
+    const shapeSet = new Set(variantShapeIds);
+    const seen = new Set(rows.map((r) => r.tripId));
+    const extras: StopDeparture[] = [];
+    vehicleMap.forEach((v) => {
+      const tid = v.trip?.tripId;
+      if (!tid || seen.has(tid)) return;
+      const sid = tripShapeMap?.get(tid);
+      if (!sid || !shapeSet.has(sid)) return; // not running this variant
+      const meta = shapeMetaMap?.get(sid);
+      const rid = v.trip?.routeId ?? meta?.route_id;
+      if (!rid) return;
+      const r = routeMap?.get(rid);
+      const startMs =
+        v.trip?.startDate && v.trip?.startTime
+          ? parseDateTime(v.trip.startDate, v.trip.startTime)?.getTime()
+          : undefined;
+      const ms = startMs ?? (v.timestamp ? Number(v.timestamp) * 1000 : now);
+      extras.push({
+        tripId: tid,
+        routeId: rid,
+        routeType: r?.route_type ?? -1,
+        routeNumber: r?.route_short_name ?? "",
+        destination: (meta?.headsign ?? r?.route_long_name ?? "").trim(),
+        directionId: v.trip?.directionId ?? meta?.direction ?? null,
+        shapeId: sid,
+        scheduled: new Date(ms).toISOString(),
+        estimated: null,
+        unscheduled: true, // live position, but not in today's schedule → UNSCHEDULED dot, not LIVE
+      });
+      seen.add(tid);
+    });
+    if (!extras.length) return rows;
+    return [...rows, ...extras].sort((a, b) =>
+      a.scheduled.localeCompare(b.scheduled),
+    );
+  }, [
+    rows,
+    variantShapeIds,
+    vehicleMap,
+    tripShapeMap,
+    shapeMetaMap,
+    routeMap,
+    now,
+  ]);
+  const listRef = React.useRef<HTMLOListElement | null>(null);
+  const nextRef = React.useRef<HTMLLIElement | null>(null);
+
   // The "next" service = the first that hasn't departed; earlier rows are passed. -1 → all departed.
   const nowMin = toMinute(now);
-  const nextIndex = rows.findIndex(
+  const nextIndex = allRows.findIndex(
     (d) => toMinute(new Date(d.scheduled).getTime()) >= nowMin,
   );
   // Scroll target: the next service, or — when the day's services are all done — the last one.
-  const scrollIndex = nextIndex >= 0 ? nextIndex : rows.length - 1;
+  const scrollIndex = nextIndex >= 0 ? nextIndex : allRows.length - 1;
 
   // Follow mode (see SelectedContext): keep the next service centred while it's on. Re-centres on: the
   // next service advancing (scrollIndex), the Focus button re-arming (focusNonce), a new selection
@@ -131,7 +191,7 @@ export function ServicesBoard({
       className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
       style={bare ? { paddingBottom: "8px" } : undefined}
     >
-      {rows.map((d, i) => (
+      {allRows.map((d, i) => (
         <DepartureRow
           key={`${d.tripId}-${i}`}
           d={d}

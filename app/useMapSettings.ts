@@ -40,6 +40,10 @@ export type MapSettings = {
   networkModes: Set<string>;
   // Night Network view: show only night routes, all in the night colour.
   nightMode: boolean;
+  // Filter the route list to only routes active today — i.e. running or upcoming right now, including
+  // yesterday's after-midnight tail (see status.ts evalTimetable). Hides routes whose services aren't
+  // running at all today. A list filter (doesn't touch per-route map visibility / hiddenIds).
+  activeToday: boolean;
 };
 
 export const DEFAULT_SETTINGS: MapSettings = {
@@ -57,6 +61,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   showTicks: false,
   networkModes: new Set(),
   nightMode: false,
+  activeToday: false,
 };
 
 // The keys whose value is a plain boolean — the ones `toggle` accepts (excludes railNetwork/networkModes).

@@ -223,13 +223,12 @@ export type ShapeMeta = {
   // Per-variant rollups (shared by every shape of the pattern): total trips and a
   // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
   trips: number;
-  // All-time weekday footprint (union of every service period, from ingest's pat_days). Used as the
-  // fallback day mask for patternless shapes.
+  // All-time weekday footprint (union of every service period, from ingest's pat_days) — the day badge.
   days: number;
-  // Date-accurate weekday mask for THIS week (from the same active-services timetable as the status
-  // dot). The day badge prefers this so it reflects what genuinely runs now; 0 for a pattern out of
-  // its service period this week. Optional: absent on older payloads → badge falls back to `days`.
-  daysNow?: number;
+  // Service validity window (YYYYMMDD): earliest start … latest end across the pattern's service_ids.
+  // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
+  validFrom?: string | null;
+  validTo?: string | null;
   // Representative trip's scheduled span (first→last stop, seconds). start time + duration estimates a
   // vehicle's journey end, so a long-finished vehicle can be hidden. Optional: synthetic (future-rail)
   // shapes omit it.
@@ -308,6 +307,9 @@ export type ShapeTrip = {
   // for a shape (per-variant) list, where every trip shares the caller's known shape/route.
   shapeId?: string | null;
   routeId?: string | null;
+  // True when this is a vehicle's CURRENT trip that isn't scheduled today (an off-schedule / added run) —
+  // the Services row then reads UNSCHEDULED (amber), not LIVE. Only ever set by getBlockTrips' fallback.
+  unscheduled?: boolean;
 };
 
 // A single shape, or several (a merged variant) whose trips are combined into one list.
@@ -322,8 +324,9 @@ export async function getShapeTrips(
   return res.json();
 }
 
-// The trips a single vehicle runs across the day — the GTFS block (block_id) the given trip belongs to.
-// Only metro trains carry a block_id; everything else returns []. Same ShapeTrip shape as getShapeTrips,
+// The trips a single vehicle runs across the day — the GTFS block (block_id) the given trip belongs to,
+// plus the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a
+// blockless mode like trams/buses — then it's the lone service). Same ShapeTrip shape as getShapeTrips,
 // so the Services board renders it identically. Used to show a selected vehicle's own run chain.
 export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
   const res = await fetch(

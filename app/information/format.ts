@@ -25,13 +25,22 @@ export const directionLabels: Record<Direction, string> = {
 
 const DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-// Render a weekday bitmask (bit0=Mon … bit6=Sun) as a compact label, collapsing
-// consecutive runs: 127→"Daily", 31→"Mon–Fri", 96→"Sat, Sun", 0→"".
+// Render a weekday bitmask (bit0=Mon … bit6=Sun) as a compact label, collapsing consecutive runs and
+// naming the common ones: 127→"Daily", 31→"Weekdays", 96→"Weekends", 7→"Mon–Wed", 103→"Mon–Wed,
+// Weekends", 0→"".
 export function formatDays(mask: number): string {
   if (!mask) return "";
   if ((mask & 0b1111111) === 0b1111111) return "Daily";
   const days: number[] = [];
   for (let i = 0; i < 7; i++) if (mask & (1 << i)) days.push(i);
+  // Label one consecutive run [start…end] (Mon=0 … Sun=6): a full Mon–Fri or Sat–Sun run gets a name.
+  const runLabel = (start: number, end: number): string => {
+    if (start === 0 && end === 4) return "Weekdays";
+    if (start === 5 && end === 6) return "Weekends";
+    return start === end
+      ? DAY_ABBR[start]
+      : `${DAY_ABBR[start]}–${DAY_ABBR[end]}`;
+  };
   const parts: string[] = [];
   let start = days[0];
   let prev = days[0];
@@ -41,12 +50,42 @@ export function formatDays(mask: number): string {
       prev = d;
       continue;
     }
-    parts.push(
-      start === prev ? DAY_ABBR[start] : `${DAY_ABBR[start]}–${DAY_ABBR[prev]}`,
-    );
+    parts.push(runLabel(start, prev));
     start = prev = d;
   }
   return parts.join(", ");
+}
+
+// Today's Melbourne date as YYYYMMDD — for comparing GTFS validity windows client-side (the timetable's
+// dates are Melbourne calendar days). Locale "en-CA" formats parts as numbers; we read them by type.
+const MELB_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Australia/Melbourne",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+export function melbTodayStr(now: Date = new Date()): string {
+  const p = Object.fromEntries(
+    MELB_DATE_FMT.formatToParts(now).map((x) => [x.type, x.value]),
+  );
+  return `${p.year}${p.month}${p.day}`;
+}
+
+// Classify a service validity window (YYYYMMDD start/end) against today for the panel's period chip:
+//   • expired  (end before today)      → null (chip hidden)
+//   • upcoming (start after today)     → { starting: true,  date } — show the start date
+//   • active   (running now)           → { starting: false, date } — show the expiry (end) date
+// Dates render DD/MM (no year). null when there's no window, or nothing useful to show.
+export function servicePeriodStatus(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  today: string,
+): { starting: boolean; date: string } | null {
+  const dm = (d: string) => `${d.slice(6, 8)}/${d.slice(4, 6)}`;
+  if (to && to < today) return null; // already expired → hide
+  if (from && from > today) return { starting: true, date: dm(from) }; // upcoming
+  if (to) return { starting: false, date: dm(to) }; // active → show expiry
+  return null;
 }
 
 // GTFS date (YYYYMMDD) + time (HH:MM[:SS], hours may exceed 24 for after-midnight runs) →

@@ -15,6 +15,7 @@ export function Mode({
   checked,
   indeterminate,
   onToggleAll,
+  toggleDisabled = false,
   networkActive,
   onToggleNetwork,
   trackActive,
@@ -28,6 +29,9 @@ export function Mode({
   checked: boolean;
   indeterminate: boolean;
   onToggleAll: () => void;
+  // Disable the "show/hide all" checkbox when the mode has no toggleable routes to act on (e.g. the
+  // "Active today" filter left it with none) — there's nothing for it to check or uncheck.
+  toggleDisabled?: boolean;
   networkActive?: boolean;
   onToggleNetwork?: () => void;
   trackActive?: boolean;
@@ -53,6 +57,7 @@ export function Mode({
           checked={checked}
           indeterminate={indeterminate}
           onChange={onToggleAll}
+          disabled={toggleDisabled}
           label={`Show or hide all ${name}`}
         />
         <span className="flex flex-1 items-center gap-2 text-left">

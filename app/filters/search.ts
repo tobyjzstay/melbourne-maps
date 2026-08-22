@@ -358,10 +358,14 @@ function liveStatus(
   // otherwise fall back to the all-time `days` mask. Mirrors variantStatus's hasSchedule gate.
   const week = patternSchedule?.get(meta.pattern);
   const hasSchedule = patternSchedule != null && meta.pattern >= 0;
-  const scheduledToday = hasSchedule
-    ? (week?.[weekday]?.length ?? 0) > 0
+  // "Ran today" = a trip on today's service day, OR yesterday's after-midnight tail (a 24:00+ service that
+  // physically runs this morning — e.g. a Saturday 31:45 trip still tracking on Sunday). Mirrors
+  // variantStatus/ranToday so a late-running scheduled trip stays LIVE, not UNSCHEDULED.
+  const ranToday = hasSchedule
+    ? (week?.[weekday]?.length ?? 0) > 0 ||
+      (week?.[(weekday + 6) % 7] ?? []).some((dep) => dep >= 1440)
     : (meta.days & (1 << weekday)) !== 0;
-  return scheduledToday ? Status.LIVE : Status.UNSCHEDULED;
+  return ranToday ? Status.LIVE : Status.UNSCHEDULED;
 }
 
 export function buildVehicleIndex({

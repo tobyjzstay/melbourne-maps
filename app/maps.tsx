@@ -8,6 +8,7 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP } from "./constants";
 import { defaultHiddenRouteIds } from "./filters/groups";
+import { departuresRunToday } from "./filters/status";
 import { ResponsivePanels } from "./ResponsivePanels";
 import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
 import { LAYERS, SOURCES } from "./lib/map-layers";
@@ -130,10 +131,23 @@ function Maps() {
   // Display toggles (their own context — see useMapSettings). Pull the few this component itself
   // needs for the hooks below; the rest reach consumers via MapSettingsContext.
   const settings = useMapSettings();
-  const { debugMode, networkModes, nightMode, showArrows, showRouteLabels } =
-    settings;
+  const {
+    debugMode,
+    networkModes,
+    nightMode,
+    activeToday,
+    showArrows,
+    showRouteLabels,
+  } = settings;
   // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
+  // Wall-clock, ticked slowly, so the "active today" map filter re-evaluates across midnight (it keys off
+  // the weekday, not the minute — a minute cadence is plenty; live-vehicle churn refreshes it sooner).
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
@@ -250,6 +264,28 @@ function Maps() {
     [shapeMetaMap],
   );
 
+  // Route lines/labels hidden on the map = the user's hiddenIds, plus (when "Active today" is on) every
+  // route with NO variant that ran/runs today: none of its patterns has a departure today (via
+  // patternSchedule) AND none of its shapes is live. Patternless shapes (no timetable to judge) keep the
+  // route. Mirrors the list's ranToday at the route level. Only the line/label layers use this — vehicles
+  // gate on live shapes, which an inactive route has none of, so they're already absent.
+  const layerHiddenIds = React.useMemo(() => {
+    if (!activeToday || !shapeMetaMap || !patternSchedule) return hiddenIds;
+    const active = new Set<string>();
+    for (const [shapeId, meta] of shapeMetaMap) {
+      if (active.has(meta.route_id)) continue;
+      const isActive =
+        meta.pattern < 0 || // patternless — can't judge, keep
+        liveShapeIds.has(shapeId) ||
+        departuresRunToday(patternSchedule.get(meta.pattern) ?? [], now);
+      if (isActive) active.add(meta.route_id);
+    }
+    const next = new Set(hiddenIds);
+    for (const meta of shapeMetaMap.values())
+      if (!active.has(meta.route_id)) next.add(meta.route_id);
+    return next;
+  }, [activeToday, shapeMetaMap, patternSchedule, liveShapeIds, hiddenIds, now]);
+
   // A route/vehicle/trip selection isolates the map to just that route's shape (the selected-route highlight
   // draws it) — the base route lines, their labels and per-route arrows all hide, like the vehicle markers.
   const selectedRoute = Boolean(selected.trip || selected.vehicle);
@@ -260,7 +296,7 @@ function Maps() {
     routeMap,
     shapesMap,
     shapeMetaMap,
-    hiddenIds,
+    hiddenIds: layerHiddenIds,
     nightMode,
     networkModes,
     showRouteLabels,
@@ -280,7 +316,7 @@ function Maps() {
   // Route-line layer styling (filter + colour + arrow visibility) from the display toggles.
   useLayerVisibility({
     map,
-    hiddenIds,
+    hiddenIds: layerHiddenIds,
     networkModes,
     nightMode,
     mainShapeIds,

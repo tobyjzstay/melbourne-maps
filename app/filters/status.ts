@@ -37,27 +37,35 @@ export function melbNow(now: number): { weekday: number; minute: number } {
   return { weekday, minute: hour * 60 + minute };
 }
 
-// Does the variant have a trip mid-journey right now? Its departures are per calendar weekday, so a
-// trip that departs before midnight and is still running after it lives on yesterday's list — check
-// both today's departures and yesterday's late ones that spill past midnight. `durMin` bounds the run.
-function isRunningNow(
+// Evaluate a variant's SERVICE-day timetable against the current physical instant. Departures are
+// minutes-since-service-midnight and may exceed 1440 (a 25:14 trip is 1514 on its service day), so we
+// compare against two service-day frames: today (offset = minute) and yesterday (offset = minute+1440,
+// catching its after-midnight tail). A departure is `running` when the current offset is within its
+// [dep, dep+durMin) run, else `upcoming` when it hasn't departed yet (dep ≥ offset). `scheduledToday`
+// is whether today's service day has any departures (used only for the live LIVE/UNSCHEDULED split).
+function evalTimetable(
   departures: number[][],
   weekday: number,
   minute: number,
   durMin: number,
-): boolean {
-  if (durMin <= 0) return false;
-  const today = departures[weekday] ?? [];
-  for (const dep of today)
-    if (dep <= minute && minute < dep + durMin) return true;
-  const yesterday = departures[(weekday + 6) % 7] ?? [];
-  for (const dep of yesterday)
-    if (
-      dep + durMin > MINUTES_PER_DAY &&
-      minute < dep + durMin - MINUTES_PER_DAY
-    )
-      return true;
-  return false;
+): { running: boolean; upcoming: boolean; scheduledToday: boolean } {
+  let running = false;
+  let upcoming = false;
+  const frames = [
+    { day: weekday, offset: minute },
+    { day: (weekday + 6) % 7, offset: minute + MINUTES_PER_DAY },
+  ];
+  for (const { day, offset } of frames) {
+    for (const dep of departures[day] ?? []) {
+      if (durMin > 0 && dep <= offset && offset < dep + durMin) running = true;
+      else if (dep >= offset) upcoming = true;
+    }
+  }
+  return {
+    running,
+    upcoming,
+    scheduledToday: (departures[weekday] ?? []).length > 0,
+  };
 }
 
 // A variant's status dot, from its live vehicles + its timetable relative to `now` (priority order):
@@ -77,7 +85,6 @@ export function variantStatus(
 ): Status {
   const live = variant.shapeIds.some((id) => liveShapeIds.has(id));
   const { weekday, minute } = melbNow(now);
-  const today = variant.departures[weekday] ?? [];
 
   if (!variant.hasSchedule) {
     const runsToday = (variant.days & (1 << weekday)) !== 0;
@@ -85,14 +92,45 @@ export function variantStatus(
     return runsToday ? Status.SCHEDULED : Status.INACTIVE;
   }
 
-  const scheduledToday = today.length > 0;
-  if (live) return scheduledToday ? Status.LIVE : Status.UNSCHEDULED;
-
   const durMin = Math.ceil(variant.duration / 60);
-  if (isRunningNow(variant.departures, weekday, minute, durMin))
-    return Status.RUNNING;
-  if (today.some((dep) => dep >= minute)) return Status.SCHEDULED;
+  const { running, upcoming } = evalTimetable(
+    variant.departures,
+    weekday,
+    minute,
+    durMin,
+  );
+
+  // A live vehicle is LIVE when the variant has a service that TOUCHES today — running now, or any trip
+  // on today's service day, or yesterday's after-midnight tail (ranToday). That last case matters for a
+  // late-running trip that spilled past midnight (e.g. a Saturday 31:45 service still tracking on Sunday
+  // morning, its window just closed): it's a scheduled service, not an off-schedule extra. Only a live
+  // vehicle on a variant with NO service touching today is UNSCHEDULED. Mirrors the Services board, which
+  // surfaces that same trip via its yesterday frame.
+  if (live)
+    return running || ranToday(variant, now)
+      ? Status.LIVE
+      : Status.UNSCHEDULED;
+  if (running) return Status.RUNNING;
+  if (upcoming) return Status.SCHEDULED;
   return Status.INACTIVE;
+}
+
+// Does a weekly service-day timetable have any trip that TOUCHES today — a departure on today's GTFS
+// service day (incl. its 24:00+ late trips), or yesterday's after-midnight tail that physically ran this
+// morning? Ignores whether trips have already departed (a service earlier today still counts, "ran
+// today"). The building block for the "active today" filter on both the list and the map.
+export function departuresRunToday(departures: number[][], now: number): boolean {
+  const { weekday } = melbNow(now);
+  if ((departures[weekday] ?? []).length > 0) return true;
+  return (departures[(weekday + 6) % 7] ?? []).some(
+    (dep) => dep >= MINUTES_PER_DAY,
+  );
+}
+
+// A variant's "ran today". Patternless variants (no loaded timetable) can't be judged, so they're
+// treated as running — never hidden.
+export function ranToday(variant: Variant, now: number): boolean {
+  return variant.hasSchedule ? departuresRunToday(variant.departures, now) : true;
 }
 
 // The parent row's status = the highest-priority state among its variants. The Status enum is ordered

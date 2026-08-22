@@ -4,7 +4,9 @@ import {
   Accessibility,
   Bug,
   Calendar1,
+  CalendarCheck,
   CalendarRange,
+  CalendarX,
   Clock1,
   ExternalLink,
   Focus,
@@ -35,7 +37,7 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
-import { MapContext, Selected, SelectedContext } from "../maps";
+import { LiveShapesContext, MapContext, Selected, SelectedContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
@@ -45,8 +47,10 @@ import { DeparturesBoard } from "./DeparturesBoard";
 import {
   directionLabels,
   formatDays,
+  melbTodayStr,
   parseDateTime,
   routeBase,
+  servicePeriodStatus,
 } from "./format";
 import {
   useBlockTrips,
@@ -133,6 +137,10 @@ export const Information = React.memo(function Information({
     mainShapeIds,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
+  // Shapes with a live vehicle right now. Reference-stable across position-only polls (see
+  // useVehiclePolling), so reading it here only re-renders when a variant gains/loses a vehicle — used
+  // to decide whether an unscheduled variant (no static services) still has a live service to show.
+  const liveShapeIds = React.useContext(LiveShapesContext);
   const { setSelected, setAutoFocus, refocus } =
     React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
@@ -145,6 +153,8 @@ export const Information = React.memo(function Information({
     startDate && startTime ? parseDateTime(startDate, startTime) : null;
   const url = stop_url;
   const stopId = _stopId;
+  // The vehicle's trip_id is already corrected upstream in the merged feed (see rematchTripIds) — PTV's
+  // mislabelled V/Line trips are rewritten to the real trip there — so everything here keys off it directly.
   const tripId = _tripId || _vehicleTrip?.tripId;
   // A TramTracker departure with no live marker still carries the physical tram number,
   // which drives the fleet lookup (class/accessibility/image/id) just like a live vehicle id.
@@ -199,35 +209,44 @@ export const Information = React.memo(function Information({
   // sequence — trains' platform variants; null for trams/buses, which stay per-pattern).
   const selGroup = selectedMeta?.parentGroup ?? null;
 
-  // The day badge's weekday mask: date-accurate (this week's active services) for a real pattern, else
-  // the all-time footprint for a patternless shape. Mirrors the status dot's hasSchedule gate, so the
-  // badge shows what genuinely runs now (a variant out of its service period this week reads empty).
-  const dayMaskOf = (m: {
-    pattern: number;
-    days: number;
-    daysNow?: number;
-  }): number => (m.pattern >= 0 && m.daysNow != null ? m.daysNow : m.days);
-
-  // For a grouped variant, aggregate across its DISTINCT patterns (pat_trips is per-pattern, shared by
-  // every reissued shape, so dedupe by pattern): total trips + OR-ed weekday mask, and note whether it's
-  // actually grouped (≥2 patterns) so the timeline can be driven by the stop union.
+  // For a grouped variant, aggregate across its DISTINCT patterns (pat_trips/pat_days are per-pattern,
+  // shared by every reissued shape, so dedupe by pattern): total trips, OR-ed weekday mask, and the
+  // widest service validity window (earliest start … latest end). Also note whether it's actually
+  // grouped (≥2 patterns) so the timeline can be driven by the stop union.
   let variantTripsTotal = selectedMeta?.trips ?? 0;
-  let variantDaysMask = selectedMeta ? dayMaskOf(selectedMeta) : 0;
+  let variantDaysMask = selectedMeta?.days ?? 0;
+  let validFrom = selectedMeta?.validFrom ?? null;
+  let validTo = selectedMeta?.validTo ?? null;
   let mergedPatternCount = 0;
   if (isBareVariant && selGroup != null && shapeMetaMap) {
-    const byPattern = new Map<number, { trips: number; days: number }>();
+    const byPattern = new Map<
+      number,
+      { trips: number; days: number; from: string | null; to: string | null }
+    >();
     for (const m of shapeMetaMap.values()) {
       if (m.parentGroup !== selGroup) continue;
-      byPattern.set(m.pattern, { trips: m.trips, days: dayMaskOf(m) });
+      byPattern.set(m.pattern, {
+        trips: m.trips,
+        days: m.days,
+        from: m.validFrom ?? null,
+        to: m.validTo ?? null,
+      });
     }
     mergedPatternCount = byPattern.size;
     variantTripsTotal = 0;
     variantDaysMask = 0;
+    validFrom = null;
+    validTo = null;
     for (const v of byPattern.values()) {
       variantTripsTotal += v.trips;
       variantDaysMask |= v.days;
+      if (v.from && (!validFrom || v.from < validFrom)) validFrom = v.from;
+      if (v.to && (!validTo || v.to > validTo)) validTo = v.to;
     }
   }
+  // The period chip: hidden once expired; shows the start date (calendar-check) while upcoming, else the
+  // expiry date (calendar-X) while active. The status dot conveys whether it's actually running today.
+  const variantPeriod = servicePeriodStatus(validFrom, validTo, melbTodayStr());
   // A merged variant spans ≥2 patterns; its timeline uses the union of the group's stops (below).
   const isMergedVariant = mergedPatternCount >= 2;
 
@@ -321,11 +340,21 @@ export const Information = React.memo(function Information({
     isRouteSelection && shapeId
       ? mergeGroupShapeIds(shapeId, shapeMetaMap ?? new Map())
       : undefined;
+  // A live vehicle running this variant but with NO static service today (a fully-unscheduled variant):
+  // shapeTrips is empty, yet ServicesBoard will inject the live run, so the section must still show.
+  const hasLiveOnVariant =
+    isRouteSelection && !!serviceShapeIds?.some((id) => liveShapeIds.has(id));
   const { data: shapeTrips } = useShapeTrips(serviceShapeIds);
   // A selected live vehicle shows ITS OWN run chain instead — the trips in the GTFS block its current
-  // trip belongs to (that one train's consecutive services across the day, which can span lines). Only
-  // metro trains carry a block_id, so this is empty for trams/buses and the Services section then hides.
-  const { data: blockTrips } = useBlockTrips(vehicle ? tripId : undefined);
+  // trip belongs to (that one train's consecutive services across the day, which can span lines), plus
+  // the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a blockless
+  // tram/bus — then the Services section shows just that one service it's running).
+  // Keyed on the vehicle's OWN current trip, not a clicked upcoming departure's trip — so the active
+  // service always shows (a train's block chain covers both; a blockless tram would otherwise show only
+  // whichever single trip was passed). The clicked upcoming departure is appended to serviceRows below.
+  const { data: blockTrips } = useBlockTrips(
+    vehicle ? (_vehicleTrip?.tripId ?? tripId) : undefined,
+  );
   // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
   const serviceTrips = vehicle ? blockTrips : shapeTrips;
   // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
@@ -349,9 +378,26 @@ export const Information = React.memo(function Information({
         endScheduled: t.end,
         serviceDate: t.serviceDate,
         estimated: null,
+        // A vehicle's current trip that isn't scheduled today → UNSCHEDULED dot (amber), not LIVE.
+        unscheduled: t.unscheduled,
       },
     ];
   });
+  // A clicked departure on a live vehicle is an upcoming service the vehicle will run that its block /
+  // current-trip list doesn't include (a tram has no block chain, so only its active trip is above) —
+  // append it so the active AND the clicked upcoming service both show. Dedup against the block rows by
+  // trip id, else by route + destination + same-minute time (TramTracker rows carry no trip id).
+  if (vehicle && departure) {
+    const dep = departure;
+    const dup = serviceRows.some(
+      (r) =>
+        (!!r.tripId && !!dep.tripId && r.tripId === dep.tripId) ||
+        (r.routeNumber === dep.routeNumber &&
+          r.destination === dep.destination &&
+          r.scheduled.slice(0, 16) === dep.scheduled.slice(0, 16)),
+    );
+    if (!dup) serviceRows.push(dep);
+  }
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);
@@ -492,7 +538,7 @@ export const Information = React.memo(function Information({
     servicesSectionRef,
     // Re-measure when the stops list mounts (loading spinner → <ol>) even if the row count is
     // unchanged, and when either list's length changes.
-    `${timelineStops.length}:${serviceRows.length}:${timelineLoading}`,
+    `${timelineStops.length}:${serviceRows.length}:${hasLiveOnVariant}:${timelineLoading}`,
     // Reset a manual split when the selected variant changes.
     shapeId,
   );
@@ -507,9 +553,11 @@ export const Information = React.memo(function Information({
   if (!Object.values(selected).some(Boolean)) return null;
 
   const hasStops = !!tripId && timelineStops.length > 0;
-  // serviceRows is only populated for a route/variant (shapeTrips) or a live vehicle with a block chain
-  // (blockTrips) — empty for a stop/departure and for non-train vehicles — so this length check covers all.
-  const hasServices = serviceRows.length > 0;
+  // serviceRows is populated for a route/variant (shapeTrips) or a live vehicle (blockTrips: its block
+  // chain, or at least its current trip — incl. trams/buses and unscheduled runs); empty for a
+  // stop/departure and a vehicle with no resolvable trip. hasLiveOnVariant covers a fully-unscheduled
+  // variant whose only service is a live run ServicesBoard injects (serviceRows still empty).
+  const hasServices = serviceRows.length > 0 || hasLiveOnVariant;
   // Merged layouts (tablet + mobile sheet, i.e. `bare`) with both a Stops timeline and a Services list
   // swap the draggable split for tabs; a single section just fills as usual.
   const compactTabs = bare && hasStops && hasServices;
@@ -578,6 +626,14 @@ export const Information = React.memo(function Information({
           {variantDays && (
             <InfoChip icon={CalendarRange} title="Trip days">
               {variantDays}
+            </InfoChip>
+          )}
+          {variantPeriod && (
+            <InfoChip
+              icon={variantPeriod.starting ? CalendarCheck : CalendarX}
+              title={variantPeriod.starting ? "Starts" : "Until"}
+            >
+              {variantPeriod.date}
             </InfoChip>
           )}
           {ids && (
@@ -739,6 +795,7 @@ export const Information = React.memo(function Information({
                 shapeMetaMap={shapeMetaMap}
                 mainShapeIds={mainShapeIds}
                 focusKey={shapeId ?? ""}
+                variantShapeIds={serviceShapeIds}
                 recenterOnResize
               />
             )}
@@ -776,6 +833,7 @@ export const Information = React.memo(function Information({
                   shapeMetaMap={shapeMetaMap}
                   mainShapeIds={mainShapeIds}
                   focusKey={shapeId ?? ""}
+                  variantShapeIds={serviceShapeIds}
                   recenterOnResize
                 />
               </div>
@@ -829,6 +887,7 @@ export const Information = React.memo(function Information({
                     shapeMetaMap={shapeMetaMap}
                     mainShapeIds={mainShapeIds}
                     focusKey={shapeId ?? ""}
+                    variantShapeIds={serviceShapeIds}
                     recenterOnResize={!servicesManual}
                   />
                 </div>

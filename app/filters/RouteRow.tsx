@@ -45,40 +45,58 @@ export function RouteRow({
 
   const name = getName(route.route_type, route_long_name ?? route_short_name);
 
+  // No variants (a shapeless route, or the "Active today" filter pruned them all) → nothing to expand or
+  // select, so the row is inert: no checkbox, and the header button is disabled (no hover/pointer).
+  const hasVariants = variants.length > 0;
+
   return (
     <li>
-      {/* min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — matches every list row. */}
-      <div className="flex min-h-8 py-1 md:min-h-6 md:py-0.5 items-center gap-2 rounded px-2 hover:bg-hover">
-        {variants.length > 0 ? (
-          <Checkbox checked={checked} onChange={onToggle} />
-        ) : (
-          // Spacer aligning variant-less rows' content with the checkboxed ones (same 20/16px box).
-          <div className="size-5 shrink-0 md:size-4" aria-hidden />
-        )}
+      {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
+          matches the fill exactly — no dead strip in the padding. The checkbox is overlaid on the button's
+          leading slot rather than being a sibling that shrinks the button. relative wrapper scopes the
+          overlay to the row (not the expanded variants below). min-h-8 py-1 / md:min-h-6 md:py-0.5. */}
+      <div className="relative">
         <button
           type="button"
           onClick={onToggleExpanded}
-          className="group flex flex-1 cursor-pointer items-center gap-1 text-left"
-        >
-          <RouteIcon route={route} showNightRoute />
-          <Marquee className="w-0 flex-1 font-semibold text-sm md:text-xs">
-            {name}
-          </Marquee>
-          {variants.length > 0 && (
-            <div className="flex items-center gap-1">
-              <Icon
-                icon={ChevronRight}
-                control
-                className={cn("transition", expanded && "rotate-90")}
-              />
-              <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
-            </div>
+          disabled={!hasVariants}
+          className={cn(
+            // Disabled (no variants) dims to match disabled IconButtons.
+            "group flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left md:min-h-6 md:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
+            hasVariants && "cursor-pointer hover:bg-hover",
           )}
+        >
+          {/* Leading slot the checkbox overlays (variant-less rows keep it as a spacer so content lines up). */}
+          <span className="size-5 shrink-0 md:size-4" aria-hidden />
+          <span className="flex min-w-0 flex-1 items-center gap-1">
+            <RouteIcon route={route} showNightRoute />
+            <Marquee className="w-0 flex-1 font-semibold text-sm md:text-xs">
+              {name}
+            </Marquee>
+            {hasVariants && (
+              <span className="flex items-center gap-1">
+                <Icon
+                  icon={ChevronRight}
+                  control
+                  className={cn("transition", expanded && "rotate-90")}
+                />
+                <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
+              </span>
+            )}
+          </span>
         </button>
+        {hasVariants && (
+          // Overlaid on the button's leading slot (left-2 = px-2). It's a later sibling, so it sits on
+          // top and takes its own clicks; the checkbox stops propagation, and the button underneath is a
+          // sibling (not an ancestor), so a checkbox click never toggles the row.
+          <span className="absolute inset-y-0 left-2 flex items-center">
+            <Checkbox checked={checked} onChange={onToggle} />
+          </span>
+        )}
       </div>
       {/* Inline variants (desktop/tablet, single-open). On mobile `expanded` is forced false — tapping the
           row drills into the route-variants page instead (see Filters). */}
-      {expanded && variants.length > 0 && (
+      {expanded && hasVariants && (
         <div className="pb-1">
           <RouteVariants
             route={route}

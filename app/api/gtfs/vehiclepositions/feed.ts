@@ -1,3 +1,4 @@
+import { resolveTripId } from "@/app/api/util";
 import { bearing as computeBearing, haversine } from "@/app/lib/geo";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
@@ -270,6 +271,7 @@ function merge(
   }
 
   const entity = Array.from(byVehicleId.values());
+  rematchTripIds(entity);
   const timestamp = Math.max(
     num(feedMessage.header?.timestamp),
     num(lastMerged?.header?.timestamp),
@@ -279,6 +281,40 @@ function merge(
     header: { ...(feedMessage.header ?? EMPTY_FEED_MESSAGE.header), timestamp },
     entity,
   };
+}
+
+// PTV occasionally stamps a live vehicle with a mislabelled trip_id (notably V/Line: an EXPIRED trip
+// whose static schedule is stale). Rewrite it to the real trip the vehicle is running so the whole app —
+// liveShapeIds, tripShapeMap, filter variant dots, info panel, services — keys off the correct trip. This
+// is the single source of truth, so fixing it here fixes every consumer. resolveTripId only changes a
+// trip when it's unscheduled AND a unique active match exists; the 99% scheduled case is a no-op.
+//
+// Cached (keyed incl. start_date, so day-scoped) so the per-poll pass is O(vehicles) lookups after warmup.
+const resolvedTripCache = new Map<string, string>();
+
+function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
+  if (resolvedTripCache.size > 20_000) resolvedTripCache.clear();
+  for (const { vehicle } of entities) {
+    const trip = vehicle?.trip;
+    const tripId = trip?.tripId;
+    if (!trip || !tripId) continue;
+    const key = `${tripId}|${trip.routeId ?? ""}|${trip.startTime ?? ""}|${trip.startDate ?? ""}|${trip.directionId ?? ""}`;
+    let resolved = resolvedTripCache.get(key);
+    if (resolved === undefined) {
+      try {
+        resolved = resolveTripId(tripId, {
+          routeId: trip.routeId,
+          startTime: trip.startTime,
+          startDate: trip.startDate,
+          directionId: trip.directionId ?? null,
+        });
+      } catch {
+        resolved = tripId; // DB not ready / lookup failed — leave PTV's id untouched
+      }
+      resolvedTripCache.set(key, resolved);
+    }
+    if (resolved !== tripId) trip.tripId = resolved;
+  }
 }
 
 function getVehicleId(vehicle: transit_realtime.IVehiclePosition): string {

@@ -6,15 +6,16 @@ type StatusDotProps = {
 };
 
 // Ordered by priority (lowest wins when a row aggregates its variants — see routeStatus):
+//   UNSCHEDULED — a vehicle is running but the trip isn't scheduled (amber) — surfaced first so an
+//                 off-schedule service stands out at the route level
 //   LIVE      — a live vehicle is on a scheduled trip (green + glow)
 //   RUNNING   — a scheduled trip is mid-journey but untracked (green, no glow)
-//   UNSCHEDULED — a vehicle is running but the trip isn't scheduled (amber)
 //   SCHEDULED — a trip still departs later today (grey)
 //   INACTIVE  — nothing more today (dim)
 export enum Status {
+  UNSCHEDULED,
   LIVE,
   RUNNING,
-  UNSCHEDULED,
   SCHEDULED,
   INACTIVE,
 }

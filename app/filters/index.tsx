@@ -24,6 +24,7 @@ import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
 import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
+import { ranToday } from "./status";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
@@ -60,7 +61,7 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
-  const { networkModes, showTracks, update, toggle } =
+  const { networkModes, showTracks, activeToday, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
   const sheetCtx = React.useContext(SheetContext);
@@ -185,6 +186,18 @@ export function Filters({
     return m;
   }, [groupsByFeed, shapeMetaMap, shapesMap, patternSchedule]);
 
+  // "Active today" filter: prune each group's variants to those that ran/run today (a live vehicle also
+  // keeps a variant — it's running now). Routes stay listed either way; a group left with no variants
+  // renders as a variant-less row (no checkbox/expand — like a replacement bus). Off → the full map.
+  const displayVariantsByGroup = React.useMemo(() => {
+    if (!activeToday) return variantsByGroup;
+    const keep = (v: Variant) =>
+      ranToday(v, now) || v.shapeIds.some((id) => liveShapeIds.has(id));
+    const m = new Map<string, Variant[]>();
+    for (const [key, vs] of variantsByGroup) m.set(key, vs.filter(keep));
+    return m;
+  }, [variantsByGroup, activeToday, now, liveShapeIds]);
+
   if (!map || routes.length === 0) return null;
 
   // Toggle a whole group at once: if every member is currently shown, hide them
@@ -240,7 +253,7 @@ export function Filters({
       checked={group.memberIds.every((id) => !hiddenIds.has(id))}
       // Mobile drills into the route-variants page (never inline); desktop/tablet expand inline, single-open.
       expanded={drillIn ? false : openRoute === group.route.route_id}
-      variants={variantsByGroup.get(group.key) ?? []}
+      variants={displayVariantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
       now={now}
       shapeMetaMap={shapeMetaMap}
@@ -313,7 +326,7 @@ export function Filters({
       >
         <RouteVariants
           route={drilledGroup.route}
-          variants={variantsByGroup.get(drilledGroup.key) ?? []}
+          variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
           liveShapeIds={liveShapeIds}
           now={now}
           shapeMetaMap={shapeMetaMap}
@@ -393,6 +406,8 @@ export function Filters({
           // counting them would peg the parent at indeterminate forever. Derive all/some
           // from each group's own checked state (every member shown) — the exact value
           // its child checkbox displays — so parent and children can never disagree.
+          // Uses the UNFILTERED variants so the checkbox's checked state (and toggle-all target) reflect
+          // real map visibility — it must not flip just because "Active today" hid a mode's rows.
           const toggleableGroups = modeGroups.filter(
             (g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0,
           );
@@ -404,6 +419,11 @@ export function Filters({
             shownCount === toggleableGroups.length;
           const someShown = shownCount > 0;
           const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
+          // Disable when the current filter leaves no routes rendered to act on — but keep the checkbox's
+          // state (above) unchanged so disabling doesn't visually uncheck it.
+          const noneShownNow = modeGroups.every(
+            (g) => (displayVariantsByGroup.get(g.key)?.length ?? 0) === 0,
+          );
           return (
             <Mode
               key={mode.feed}
@@ -412,6 +432,7 @@ export function Filters({
               checked={allShown}
               indeterminate={someShown && !allShown}
               onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
+              toggleDisabled={noneShownNow}
               networkActive={networkModes.has(mode.feed)}
               onToggleNetwork={
                 NO_NETWORK_FEEDS.has(mode.feed)

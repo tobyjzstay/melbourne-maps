@@ -54,6 +54,10 @@ export type StopDeparture = {
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
    *  client falls back to deriving it from the shape otherwise. */
   suffix?: string;
+  /** This row is a live vehicle running a trip that ISN'T in today's schedule (an added/off-schedule
+   *  run surfaced from the vehicle feed). Its status dot shows UNSCHEDULED, not LIVE — a live position
+   *  alone isn't "live" unless the trip is also scheduled. */
+  unscheduled?: boolean;
 };
 
 /** Which real-time source supplied the estimates on the board. */

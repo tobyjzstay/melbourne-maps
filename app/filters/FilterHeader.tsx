@@ -1,6 +1,7 @@
 import {
   Bug,
   CalendarArrowUp,
+  CalendarDays,
   Car,
   CircleSmall,
   Funnel,
@@ -40,6 +41,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     showVehicleUpdated,
     debugMode,
     nightMode,
+    activeToday,
     showRouteLabels,
     showArrows,
     showStops,
@@ -202,6 +204,13 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
               label="Night Network"
             >
               <Icon icon={Moon} />
+            </IconButton>
+            <IconButton
+              onClick={() => toggle("activeToday")}
+              active={activeToday}
+              label="Active today"
+            >
+              <Icon icon={CalendarDays} />
             </IconButton>
             {/* OSM rail selector shares the wrapping toggle row — a 24px glyph (control-sized, footprint 32px
             with m-1) + a ~32px-tall select, reverting to the compact desktop sizing on md+. It flows in
