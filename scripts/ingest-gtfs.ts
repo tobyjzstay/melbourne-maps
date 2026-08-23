@@ -48,7 +48,7 @@ import type {
   Transfer,
   Trip,
 } from "@/types/gtfs";
-import { WheelchairBoarding } from "@/types/gtfs";
+import { RouteType, WheelchairBoarding } from "@/types/gtfs";
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
 import { once } from "node:events";
@@ -451,6 +451,16 @@ async function ingest(archivePath: string) {
       db.exec("BEGIN");
       for (const r of routes) {
         r.feed = folderMode as Feed; // folderMode is a route_type string or "skybus" — all valid Feed values
+        // The source tags rail replacement buses as UrbanRail (400, same as metro trains). Retag them to
+        // the GTFS extended "Rail Replacement Bus Service" (714) so a bus is typed as a bus — done AFTER
+        // folderMode above so mode grouping stays "400" (Metro Train). Markers: PTV's "-R:" route-id
+        // convention + the "Replacement Bus" short_name.
+        if (
+          r.route_id.endsWith("-R:") ||
+          r.route_short_name === "Replacement Bus"
+        ) {
+          r.route_type = RouteType.ReplacementBus;
+        }
         insRoute.run(
           r.route_id,
           r.route_type,

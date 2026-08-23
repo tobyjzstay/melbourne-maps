@@ -25,4 +25,8 @@ export enum RouteType {
   RegionalCoach = 204,
   UrbanRail = 400,
   RegionalBus = 701,
+  // Rail replacement buses (GTFS extended "Rail Replacement Bus Service"). The source feed tags these as
+  // UrbanRail (400, same as metro trains); ingest retags them so a bus is typed as a bus. They still group
+  // under the Metro Train mode (mode grouping is by the folder-derived `feed`, not route_type).
+  ReplacementBus = 714,
 }

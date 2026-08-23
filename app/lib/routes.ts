@@ -14,6 +14,7 @@ export function getRouteCode(route: Route): typeof route.route_short_name {
     case RouteType.LongDistanceRail:
     case RouteType.RegionalCoach:
     case RouteType.UrbanRail:
+    case RouteType.ReplacementBus: // replaces a rail line — code from the id, like the line it replaces
       routeCode = route.route_id
         .substring(ROUTE_ID_PREFIX.length)
         .replace(/:$/, "")

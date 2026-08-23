@@ -46,6 +46,13 @@ const normNum = (s: string | null | undefined) =>
     .trim()
     .toLowerCase();
 
+// Rail replacement buses are pinned to their parent rail station: their GTFS stop_url is the STATION's
+// PTV id, so a PTV departures call returns the station's actual TRAINS, which the minute-match would then
+// splice onto the bus rows (borrowing a train's estimate + 6-car consist id). PTV exposes no real-time for
+// these buses, so they're skipped. (Ingest retags them from UrbanRail to the GTFS ReplacementBus type.)
+const isReplacementBus = (d: StopDeparture) =>
+  d.routeType === RouteType.ReplacementBus;
+
 // Overlay PTV estimates onto the scheduled rows, matching on departure minute
 // (a stop rarely has two same-minute departures) with a route-number tiebreak.
 async function withEstimates(
@@ -53,13 +60,15 @@ async function withEstimates(
   scheduled: StopDeparture[],
 ): Promise<{ live: boolean; rows: StopDeparture[] }> {
   const ptvId = getStopPtvId(stopId);
-  if (!ptvConfigured() || ptvId == null || scheduled.length === 0) {
+  // Only rows we can meaningfully match to PTV — replacement buses would match the station's trains.
+  const overlayable = scheduled.filter((d) => !isReplacementBus(d));
+  if (!ptvConfigured() || ptvId == null || overlayable.length === 0) {
     return { live: false, rows: scheduled };
   }
 
-  // One PTV call per distinct mode present in the schedule (usually one).
+  // One PTV call per distinct mode present in the (overlayable) schedule (usually one).
   const ptvTypes = [
-    ...new Set(scheduled.map((d) => gtfsToPtvRouteType(d.routeType))),
+    ...new Set(overlayable.map((d) => gtfsToPtvRouteType(d.routeType))),
   ];
   // minute → list of { estimated, routeNumber, vehicleNo } from PTV.
   const byMinute = new Map<
@@ -116,6 +125,7 @@ async function withEstimates(
   if (!any) return { live: false, rows: scheduled };
 
   const rows = scheduled.map((d) => {
+    if (isReplacementBus(d)) return d; // never inherit the parent station's train estimate
     const candidates = byMinute.get(minute(d.scheduled));
     if (!candidates || candidates.length === 0) return d;
     const want = normNum(d.routeNumber);

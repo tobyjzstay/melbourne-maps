@@ -29,7 +29,6 @@ export const LAYERS = {
   },
   railTrack: {
     line: "rail-track-line",
-    service: "rail-track-service",
   },
   routes: {
     line: "routes-line",

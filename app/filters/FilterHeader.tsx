@@ -19,10 +19,8 @@ import React from "react";
 import { Divider } from "../components/Divider";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
-import { Select } from "../components/Select";
 import { Summary } from "../components/Summary";
 import { MAP } from "../constants";
-import { RAIL_CATEGORIES, RailCategory } from "../lib/rail";
 import { MapContext, SelectedContext } from "../maps";
 import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../useMapSettings";
@@ -212,30 +210,13 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             >
               <Icon icon={CalendarDays} />
             </IconButton>
-            {/* OSM rail selector shares the wrapping toggle row — a 24px glyph (control-sized, footprint 32px
-            with m-1) + a ~32px-tall select, reverting to the compact desktop sizing on md+. It flows in
-            after the toggles and wraps with them. */}
-            <label className="flex text-sm md:text-xs">
-              {/* Icon rides inside the select field (as an adornment) so the options popup spans the whole
-                  field width. It dims when no network is selected. */}
-              <Select
-                value={railTrack ?? ""}
-                onChange={(v) =>
-                  update({ railTrack: (v || null) as RailCategory | null })
-                }
-                options={[
-                  { value: "", label: "Off" },
-                  ...RAIL_CATEGORIES.map((c) => ({
-                    value: c.value,
-                    label: c.label,
-                  })),
-                ]}
-                aria-label="Rail network"
-                icon={TrainTrack}
-                iconClassName={`transition ${railTrack ? "opacity-60" : "opacity-30"}`}
-                className="md:min-h-6"
-              />
-            </label>
+            <IconButton
+              onClick={() => toggle("railTrack")}
+              active={railTrack}
+              label="Rail network"
+            >
+              <Icon icon={TrainTrack} />
+            </IconButton>
           </div>
         </div>
       </div>

@@ -42,24 +42,9 @@ export type TrackLayout = {
   }[];
 };
 
-// Drawable heavy-rail geometry as GeoJSON — one LineString per OSM way, coordinates in [lng, lat] order.
-// The payload /api/rail-track returns and RailTrack draws. Unlike tram tracks it carries per-way
-// properties the client filters on: gauge bucket, usage, service (siding/yard) and status (existing vs
-// construction/proposed future lines), plus name for identifying future corridors.
-export type RailLayout = {
-  type: "FeatureCollection";
-  features: {
-    type: "Feature";
-    properties: {
-      service: string | null;
-      gauge: string;
-      usage: string;
-      status: string;
-      name: string;
-    };
-    geometry: { type: "LineString"; coordinates: [number, number][] };
-  }[];
-};
+// Heavy-rail (/api/rail-track) shares the tram TrackLayout shape: plain drawable LineStrings, no per-way
+// properties. Operational-vs-future and tourist filtering happens at build time (see buildRailLayout), so
+// the client draws the whole network as one layer, exactly like trams.
 
 export type RouteResult = {
   found: boolean;

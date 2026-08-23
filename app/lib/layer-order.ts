@@ -9,7 +9,6 @@ import { ZIndexLayer } from "./z-index";
 // qualifying layer — keep this list in sync with the ZIndexLayer enum order.
 // z-ordering is driven by the ZIndexLayer enum, not by scattered magic strings.
 const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
-  [ZIndexLayer.TRACK, LAYERS.railTrack.service],
   [ZIndexLayer.TRACK, LAYERS.railTrack.line],
   [ZIndexLayer.TRACK, LAYERS.tramTrack.line],
   [ZIndexLayer.POLYLINE, LAYERS.routes.line],

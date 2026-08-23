@@ -6,7 +6,6 @@ export const STROKE = {
   track: {
     tram: 5,
     rail: 5,
-    service: 5,
   },
 } as const;
 
@@ -120,7 +119,6 @@ export const COLORS = {
   track: {
     tram: "#6d6e71", // --color-ptv-black-70
     rail: "#6d6e71", // --color-ptv-black-70
-    service: "#6d6e71", // --color-ptv-black-70
   },
   map: {
     pavement: "#d4d4cd", // --color-map-pavement

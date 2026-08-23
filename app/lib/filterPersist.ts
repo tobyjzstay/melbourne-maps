@@ -1,5 +1,3 @@
-import { RailCategory } from "./rail";
-
 // One localStorage object for the persisted filters: the display settings plus the hidden route ids. Two
 // independent owners write their own slice — useMapSettings owns `settings`, maps.tsx owns `hiddenRoutes` —
 // so each save is a read-modify-write of the shared key (safe: localStorage is synchronous and there's no
@@ -16,7 +14,7 @@ const VERSION = 1;
 // (missing keys fall back to defaults in useMapSettings).
 export type StoredSettings = {
   tramTrack: boolean;
-  railTrack: RailCategory | null;
+  railTrack: boolean;
   showVehicles: boolean;
   showVehicleId: boolean;
   showVehicleLabel: boolean;

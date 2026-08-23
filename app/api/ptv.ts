@@ -38,6 +38,8 @@ export function gtfsToPtvRouteType(gtfsRouteType: number): number {
       return 2; // Bus
     case 701:
       return 2; // RegionalBus
+    case 714:
+      return 2; // Rail replacement bus (no PTV real-time; the departures board skips it anyway)
     default:
       return 2;
   }

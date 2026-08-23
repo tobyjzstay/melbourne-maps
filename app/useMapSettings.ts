@@ -4,7 +4,6 @@ import {
   saveStoredSettings,
   StoredSettings,
 } from "./lib/filterPersist";
-import { RailCategory } from "./lib/rail";
 
 // The user's display/filter settings from the filter panel — one plain object so it's a single source of
 // truth and a clean unit to persist later (see useMapSettings). Split out of the map's data context (see
@@ -16,8 +15,8 @@ import { RailCategory } from "./lib/rail";
 export type MapSettings = {
   // Physical tram track overlay (on/off).
   tramTrack: boolean;
-  // Which heavy-rail track category (if any) is overlaid.
-  railTrack: RailCategory | null;
+  // Heavy-rail track overlay (on/off).
+  railTrack: boolean;
   // Master toggle for all live vehicle markers.
   showVehicles: boolean;
   showVehicleId: boolean;
@@ -48,7 +47,7 @@ export type MapSettings = {
 
 export const DEFAULT_SETTINGS: MapSettings = {
   tramTrack: false,
-  railTrack: null,
+  railTrack: false,
   showVehicles: true,
   showVehicleId: false,
   showVehicleLabel: false,
@@ -64,7 +63,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   activeToday: false,
 };
 
-// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes railTrack/networkModes).
+// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes networkModes, a Set).
 type BooleanKeys<T> = {
   [K in keyof T]: T[K] extends boolean ? K : never;
 }[keyof T];

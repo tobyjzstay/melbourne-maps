@@ -1,9 +1,8 @@
-import { OsmNode, OsmWay, RailLayout, TramTracks } from "@/types/tramtracks";
+import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
-import { gaugeBucket } from "../lib/rail";
 import { getTimestamp } from "../lib/timestamp";
 import { RAIL_TRACK_PATH } from "./gtfs-data";
 
@@ -11,35 +10,32 @@ const gzip = promisify(gzipCb);
 const BLOB_CACHE_KEY = "rail-track";
 const BLOB_CACHE_MS = 7 * 86_400_000; // the rail network barely changes
 
-// Resolve the raw OSM rail network to drawable GeoJSON — one LineString per way, carrying the fields the
-// client filters on (gauge bucket, usage, service so sidings/yards style apart, and status so future
-// construction/proposed lines can be isolated). Shared by the runtime endpoint and the offline pre-builder.
-export function buildRailLayout(tracks: TramTracks): RailLayout {
+// Resolve the raw OSM rail network to drawable GeoJSON — one LineString per operational running way, no
+// per-way properties (the client draws the whole network as one layer, like trams). Excluded here:
+// future construction/proposed corridors (the source also carries these for future-rail's SRL/MAR
+// reconstruction, but they render via the dedicated future modes) and heritage/tourist lines. Shared by
+// the runtime endpoint and the offline pre-builder.
+export function buildRailLayout(tracks: TramTracks): TrackLayout {
   const features = tracks.ways
-    .map((way): RailLayout["features"][number] | null => {
+    .filter(
+      (way) => (way.railway ?? "rail") === "rail" && way.usage !== "tourism",
+    )
+    .map((way) => {
       const coordinates: [number, number][] = [];
       for (const id of way.nodes) {
         const node = tracks.nodes.get(id);
         if (node) coordinates.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
       }
-      if (coordinates.length < 2) return null;
-      // "existing" for operational rail; otherwise the raw railway tag
-      // ("construction"/"proposed") so the client can isolate the future SRL.
-      const railway = way.railway ?? "rail";
-      const status = railway === "rail" ? "existing" : railway;
-      return {
-        type: "Feature",
-        properties: {
-          service: way.service ?? null,
-          gauge: gaugeBucket(way.gauge),
-          usage: way.usage ?? "",
-          status,
-          name: way.name ?? "",
-        },
-        geometry: { type: "LineString", coordinates },
-      };
+      return coordinates;
     })
-    .filter((f): f is RailLayout["features"][number] => f !== null);
+    .filter((coordinates) => coordinates.length >= 2)
+    .map(
+      (coordinates): TrackLayout["features"][number] => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates },
+      }),
+    );
 
   return { type: "FeatureCollection", features };
 }
