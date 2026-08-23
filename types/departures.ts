@@ -51,6 +51,12 @@ export type StopDeparture = {
   /** True when this stop is the service's terminus (its last stop): a drop-off only, so it
    *  belongs on the "Arrivals" board rather than "Departures". */
   dropOffOnly?: boolean;
+  /** Effective rail platform number (e.g. "1"), when known: the live PTV `platform_number` when present,
+   *  else the GTFS scheduled `platform_code`. Null/absent → no badge. (Metro only; V/Line has none.) */
+  platform?: string | null;
+  /** The GTFS *scheduled* platform (before any live override). When it differs from `platform`, the
+   *  service has been moved to a different platform on the day — the board shows that as a change. */
+  scheduledPlatform?: string | null;
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
    *  client falls back to deriving it from the shape otherwise. */
   suffix?: string;

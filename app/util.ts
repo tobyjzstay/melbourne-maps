@@ -155,6 +155,24 @@ export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
   }
 }
 
+// Dominant travel direction per platform stop (GTFS direction_id 0 Outbound / 1 Inbound, or null when
+// ambiguous). GTFS carries no direction on a stop, so it's derived from the trips calling there — used
+// for the station Platforms list's Inbound/Outbound chip.
+export async function getPlatformDirections(
+  stopIds: string[],
+): Promise<Record<string, 0 | 1 | null>> {
+  if (stopIds.length === 0) return {};
+  const res = await fetch(
+    `/api/gtfs/platform-directions?stop_ids=${encodeURIComponent(stopIds.join(","))}`,
+  );
+  if (!res.ok) return {};
+  try {
+    return (await res.json()) as Record<string, 0 | 1 | null>;
+  } catch {
+    return {};
+  }
+}
+
 export async function getStopMap() {
   const response = await fetch("/api/gtfs/stops");
   if (!response.ok) return null;

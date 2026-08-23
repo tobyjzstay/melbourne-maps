@@ -37,7 +37,12 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
-import { LiveShapesContext, MapContext, Selected, SelectedContext } from "../maps";
+import {
+  LiveShapesContext,
+  MapContext,
+  Selected,
+  SelectedContext,
+} from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
@@ -54,6 +59,7 @@ import {
 } from "./format";
 import {
   useBlockTrips,
+  usePlatformDirections,
   useRunPattern,
   useShapeTrips,
   useStopInfo,
@@ -278,10 +284,18 @@ export const Information = React.memo(function Information({
     (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
   const units = _ids?.map((id) => id.unit).join(", ");
 
+  const isTram = route?.route_type === RouteType.Tram;
+
   // Live run pattern (needs trip_id + service date). Resolved before the header so a
   // V/Line run's destination can supply the headsign when the live trip isn't static.
+  // Skipped when it can't pay off, so the panel doesn't stall on a PTV round-trip
+  // (which hangs to a ~10s connect timeout whenever PTV is unreachable):
+  //  - trams carry no platforms and get estimates from TramTracker, not this pattern;
+  //  - a bare route-variant selection isn't a running service — it shows GTFS platforms
+  //    (pattern null → the timeline falls back to them), per "variant → GTFS, trip → PTV".
+  const wantRunPattern = !isTram && !isBareVariant;
   const { pattern, loading: patternLoading } = useRunPattern(
-    tripId,
+    wantRunPattern ? tripId : null,
     startDate,
     vehicleId || null,
     routeId,
@@ -298,7 +312,6 @@ export const Information = React.memo(function Information({
   // TramTracker predictions key off the physical tram (fleet number = vehicleId), so fetch them for
   // any selected tram that has one — a live vehicle OR an untracked "dummy" departure — giving the
   // timeline its estimated per-stop times either way.
-  const isTram = route?.route_type === RouteType.Tram;
   const ttRun = useTramTrackerRun(
     isTram && vehicleId ? vehicleId : null,
     routeId,
@@ -464,7 +477,19 @@ export const Information = React.memo(function Information({
     _accessible ??
     easyAccess ??
     stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
-  const direction = direction_id != null ? directionLabels[direction_id] : null;
+  const tripDirection =
+    direction_id != null ? directionLabels[direction_id] : null;
+  // A bare rail-platform stop selection has no trip, so show the PLATFORM's own travel direction instead
+  // (derived from the trips that call there — GTFS carries none on the stop). Same chip as a trip's.
+  const platformDirs = usePlatformDirections(
+    isStopOnly && stop?.platform_code && !isRailReplacementStop(stop.stop_name)
+      ? [stop.stop_id]
+      : [],
+  );
+  const platformDir = stop?.stop_id != null ? platformDirs[stop.stop_id] : null;
+  const direction =
+    tripDirection ??
+    (platformDir != null ? directionLabels[platformDir] : null);
 
   // Format the destination like the filter/search (getName strips the tram "- Stop Dn" suffix).
   const title =
@@ -967,7 +992,10 @@ export const Information = React.memo(function Information({
   return bare ? (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
-    <Panel flow className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden">
+    <Panel
+      flow
+      className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden"
+    >
       {body}
     </Panel>
   );

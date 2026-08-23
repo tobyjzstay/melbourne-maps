@@ -1,5 +1,5 @@
-import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
+import { Feed } from "@/types/feed";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Marquee } from "../components/Marquee";

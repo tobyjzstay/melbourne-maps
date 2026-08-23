@@ -20,6 +20,12 @@ export type TimelineStop = {
    *  the GTFS local "HH:MM:SS" time + service date via gtfsLocalToUtcIso. */
   utcAnchor: string | null;
   position: LatLng | null;
+  /** Effective rail platform at this stop: the live PTV platform when present, else the GTFS scheduled
+   *  `platform_code` (numeric-ish only). Metro only; null for trams/buses / uncoded regional platforms. */
+  platform?: string | null;
+  /** The GTFS *scheduled* platform. When it differs from `platform`, the run was moved to a different
+   *  platform here — the row shows that as a change (disruption-coloured badge). */
+  scheduledPlatform?: string | null;
   /** True for a station the trip passes WITHOUT stopping (express run) — rendered as a muted,
    *  dashed "does not stop here" row with no times. Derived from the `skips` table (build-skips.ts). */
   skipped?: boolean;

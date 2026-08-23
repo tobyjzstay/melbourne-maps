@@ -32,6 +32,7 @@ export function DepartureRow({
   passed,
   rowRef,
   statusDot,
+  platformMode,
   now,
 }: {
   d: StopDeparture;
@@ -53,6 +54,10 @@ export function DepartureRow({
   //   none      — otherwise (not started yet, or already completed).
   // `now` (ms, ticked by the parent) drives the ongoing check.
   statusDot?: boolean;
+  // Platform badge context. "station" → always show (platform varies per row). "single" → show only when
+  // the service moved platform (else redundant with the board you're on). Undefined (e.g. the Services
+  // section) → never show; platform is a departures-board concept, not a trip-list one.
+  platformMode?: "station" | "single";
   now?: number;
 }) {
   const vehicleMap = React.useContext(VehicleContext);
@@ -134,6 +139,35 @@ export function DepartureRow({
         {(d.destination && getName(d.routeType, d.destination)) || d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
+      {(() => {
+        // Platform badge only on departures boards (platformMode set) — never in the Services trip list.
+        if (!d.platform || !platformMode) return null;
+        // Platform moved on the day when the live platform differs from the scheduled one.
+        const changed =
+          !!d.scheduledPlatform && d.platform !== d.scheduledPlatform;
+        // Station board: always show (platform varies per row). Single-platform board: only when moved —
+        // otherwise every row just repeats the board's own platform.
+        if (platformMode === "single" && !changed) return null;
+        return (
+          <span
+            className={`shrink-0 rounded px-1 text-[10px] font-medium leading-normal tabular-nums ${
+              changed ? "bg-unscheduled font-semibold text-white" : "bg-hover"
+            }`}
+            aria-label={
+              changed
+                ? `Platform changed from ${d.scheduledPlatform} to ${d.platform}`
+                : `Platform ${d.platform}`
+            }
+            title={
+              changed
+                ? `Platform changed from ${d.scheduledPlatform} to ${d.platform}`
+                : `Platform ${d.platform}`
+            }
+          >
+            {d.platform}
+          </span>
+        );
+      })()}
       <StopTimes
         scheduled={d.scheduled}
         estimatedTt={d.estimatedTt}
@@ -174,11 +208,15 @@ function DeparturesView({
   mainShapeIds,
   connections,
   platforms,
+  stationBoard,
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
   // Identity of the selected stop/station — resets a manual divider split when the selection changes.
   resetKey: string;
+  // A whole-station board (platform varies per row) → always show the platform; a single-platform board
+  // shows it only when the service has been moved to a different platform (else it's redundant).
+  stationBoard?: boolean;
 }) {
   // Live-vehicle-aware selection lives here (not the host panel) so per-poll vehicle updates re-render
   // just this board, keeping the (memoised) info panel off the poll path.
@@ -259,6 +297,7 @@ function DeparturesView({
       tripVehicleId={tripVehicleId}
       onSelect={onSelectDeparture}
       statusDot
+      platformMode={stationBoard ? "station" : "single"}
       now={now}
     />
   );
@@ -397,6 +436,7 @@ export const StationDeparturesBoard = React.memo(
         rows={data?.departures ?? []}
         loading={loading}
         resetKey={stopIds.join(",")}
+        stationBoard
         {...view}
       />
     );

@@ -63,14 +63,22 @@ function signPtvUrl(pathWithQuery: string): string {
   return `${BASE}${request}&signature=${signature}`;
 }
 
-/** GET a Timetable API endpoint and parse JSON. Throws on transport/HTTP error. */
+// Cap each request end-to-end. Undici's default connect timeout is 10s, so when the PTV API is
+// unreachable every call would otherwise stall ~10s+ before failing — enough to freeze the info
+// panel (which awaits the run pattern). Fail fast and fall back to the schedule instead.
+const REQUEST_TIMEOUT_MS = 6_000;
+
+/** GET a Timetable API endpoint and parse JSON. Throws on transport/HTTP error (incl. timeout). */
 export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
   if (!ptvConfigured()) {
     throw new Error(
       "PTV Timetable API not configured (set PTV_DEV_ID and PTV_API_KEY).",
     );
   }
-  const res = await fetch(signPtvUrl(pathWithQuery), { cache: "no-store" });
+  const res = await fetch(signPtvUrl(pathWithQuery), {
+    cache: "no-store",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   // Log the unsigned path only — never the signature or key.
   console.info(getTimestamp(), "GET", res.status, `${BASE}${pathWithQuery}`);
   if (!res.ok) {

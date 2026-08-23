@@ -41,6 +41,8 @@ function stopRowEqual(prev: StopRowProps, next: StopRowProps): boolean {
     prev.last === next.last &&
     prev.stop.name === next.stop.name &&
     prev.stop.skipped === next.stop.skipped &&
+    prev.stop.platform === next.stop.platform &&
+    prev.stop.scheduledPlatform === next.stop.scheduledPlatform &&
     prev.stop.wheelchairBoarding === next.stop.wheelchairBoarding &&
     prev.stop.position?.lat === next.stop.position?.lat &&
     prev.stop.position?.lng === next.stop.position?.lng &&
@@ -196,6 +198,33 @@ const StopRow = React.memo(function StopRow({
             {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
               <Icon icon={Accessibility} label="Accessible" />
             )}
+            {stop.platform &&
+              (() => {
+                const changed =
+                  !!stop.scheduledPlatform &&
+                  stop.platform !== stop.scheduledPlatform;
+                return (
+                  <span
+                    className={`shrink-0 rounded px-1 text-[10px] font-medium leading-normal tabular-nums ${
+                      changed
+                        ? "bg-unscheduled font-semibold text-white"
+                        : "bg-hover"
+                    }`}
+                    aria-label={
+                      changed
+                        ? `Platform changed from ${stop.scheduledPlatform} to ${stop.platform}`
+                        : `Platform ${stop.platform}`
+                    }
+                    title={
+                      changed
+                        ? `Platform changed from ${stop.scheduledPlatform} to ${stop.platform}`
+                        : `Platform ${stop.platform}`
+                    }
+                  >
+                    {stop.platform}
+                  </span>
+                );
+              })()}
             <StopTimes
               scheduled={stop.scheduled}
               estimatedTt={stop.estimatedTt}

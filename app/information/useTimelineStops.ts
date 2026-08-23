@@ -14,6 +14,19 @@ import { TimelineStop } from "./types";
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];
 
+// GTFS platform_code as a badge value — numeric-ish only, so placeholders ("Replacement bus") drop out.
+const platformOf = (code: string | undefined | null): string | null => {
+  const v = String(code ?? "").trim();
+  return /^\d+[A-Za-z]?$/.test(v) ? v : null;
+};
+
+// A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…) — the same id RunStop
+// carries. Lets the timeline match run-pattern stops to GTFS stops by IDENTITY, not list index.
+const ptvIdOfStop = (s: Stop | undefined): number | null => {
+  const m = /\/stop\/(\d+)\//.exec(s?.stop_url ?? "");
+  return m ? Number(m[1]) : null;
+};
+
 // Build the merged stop timeline for the selected trip/route: GTFS stops as the base (map
 // positions + local scheduled times), overlaid with the live estimates — PTV run pattern,
 // GTFS-R TripUpdate delays, and TramTracker predictions. Handles fetching the GTFS stop_times
@@ -145,9 +158,16 @@ export function useTimelineStops({
         return applicable?.delay ?? null;
       };
 
-      rows = gtfsSorted.map((st, i): TimelineStop => {
+      // Match run-pattern stops to GTFS stops by PTV stop id, not by list index: a City Loop metro run
+      // includes loop stops the direct GTFS trip lacks (19 vs 16 here), so index-zipping mis-assigned
+      // platforms AND estimates (Flemington Bridge inheriting Southern Cross's platform 11).
+      const ptvById = new Map<number, (typeof ptvSorted)[number]>();
+      for (const ps of ptvSorted) ptvById.set(ps.stopId, ps);
+
+      rows = gtfsSorted.map((st): TimelineStop => {
         const s = stopMap?.get(st.stop_id ?? "");
-        const ptv = ptvSorted[i];
+        const pid = ptvIdOfStop(s);
+        const ptv = pid != null ? ptvById.get(pid) : undefined;
         const gtfsTime = st.departure_time ?? st.arrival_time ?? null;
         // Normalise scheduled to a UTC ISO string (prefer PTV's, else derive from the GTFS local
         // time + service date) so it matches `estimated`'s format. Only meaningful for live runs
@@ -182,6 +202,10 @@ export function useTimelineStops({
           // tracks progress.
           utcAnchor: scheduledUtc ?? estimated,
           position: stopPosition(s),
+          // GTFS scheduled platform; effective = the live run-pattern platform when present, else the
+          // GTFS scheduled. A difference flags a platform change on the row.
+          scheduledPlatform: platformOf(s?.platform_code),
+          platform: platformOf(ptv?.platform) ?? platformOf(s?.platform_code),
           wheelchairBoarding: s?.wheelchair_boarding ?? null,
         };
       });

@@ -134,6 +134,10 @@ export async function resolveRunPattern(params: {
   startDate: string;
   startTime: string;
   ptvRouteType?: number;
+  // The GTFS trip's own origin as a PTV stop id. Preferred over PTV's canonical direction origin for the
+  // start-time match: a City Loop metro run's PTV origin (e.g. Southern Cross) isn't where the GTFS trip
+  // starts (Flinders St), so matching at the canonical origin missed ~half of metro runs.
+  originPtvId?: number | null;
 }): Promise<RunPattern | null> {
   const {
     routeNumber,
@@ -141,6 +145,7 @@ export async function resolveRunPattern(params: {
     startDate,
     startTime,
     ptvRouteType = PTV_TRAM_ROUTE_TYPE,
+    originPtvId = null,
   } = params;
 
   // Trams/buses match on route_number ("19", "109"); V/Line lines have no number in
@@ -177,14 +182,15 @@ export async function resolveRunPattern(params: {
   let runRef: string | null = null;
   let originScheduledUtc: string | null = null;
   for (const dir of candidates) {
-    const origin = await getOriginStop(
-      route.route_id,
-      dir.direction_id,
-      ptvRouteType,
-    );
-    if (!origin) continue;
+    // Match the origin departure at the GTFS trip's own first stop (aligns with startTime); fall back to
+    // PTV's canonical direction origin when we don't have the GTFS stop (V/Line live-only trips).
+    const originStopId =
+      originPtvId ??
+      (await getOriginStop(route.route_id, dir.direction_id, ptvRouteType))
+        ?.stop_id;
+    if (originStopId == null) continue;
     const deps = await ptvGet<{ departures: PtvPatternResponse["departures"] }>(
-      `/v3/departures/route_type/${ptvRouteType}/stop/${origin.stop_id}` +
+      `/v3/departures/route_type/${ptvRouteType}/stop/${originStopId}` +
         `/route/${route.route_id}?direction_id=${dir.direction_id}` +
         `&date_utc=${encodeURIComponent(dateUtc)}&max_results=10&expand=Run`,
     );
@@ -242,6 +248,10 @@ export async function resolveRunPattern(params: {
       lon: s?.stop_longitude ?? null,
       scheduled: realign(d.scheduled_departure_utc),
       estimated: realign(d.estimated_departure_utc),
+      platform:
+        d.platform_number != null && String(d.platform_number).trim() !== ""
+          ? String(d.platform_number).trim()
+          : null,
     };
   });
 

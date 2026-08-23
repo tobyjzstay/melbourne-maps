@@ -14,6 +14,9 @@ export type RunStop = {
   scheduled: string | null;
   /** Real-time predicted departure (ISO UTC), null when no prediction. */
   estimated: string | null;
+  /** Live platform at this stop from PTV (metro only), null when none — compared against the GTFS
+   *  scheduled platform to flag a platform change on the timeline. */
+  platform: string | null;
 };
 
 export type RunPattern = {
@@ -48,6 +51,7 @@ export type PtvRunDeparture = {
   scheduled_departure_utc: string | null;
   estimated_departure_utc: string | null;
   departure_sequence: number;
+  platform_number?: string | null; // live platform at this stop (metro; null for V/Line)
 };
 
 export type PtvPatternResponse = {

@@ -7,6 +7,7 @@ import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import {
   getBlockTrips,
+  getPlatformDirections,
   getShapeTrips,
   getStationDepartures,
   getStopDepartures,
@@ -371,4 +372,30 @@ export function useStopInfo(
     };
   }, [stopId]);
   return state.key === stopId ? state.info : null;
+}
+
+// Dominant travel direction (GTFS direction_id 0 Outbound / 1 Inbound, or null when ambiguous) per
+// platform stop — for the station Platforms list's Inbound/Outbound chip. Keyed by the joined ids (see
+// useTramTrackerRun): a changed/empty key renders the stable empty map until the fetch lands.
+const EMPTY_DIRECTIONS: Record<string, 0 | 1 | null> = {};
+
+export function usePlatformDirections(
+  stopIds: string[],
+): Record<string, 0 | 1 | null> {
+  const key = stopIds.join(",");
+  const [state, setState] = React.useState<{
+    key: string;
+    dirs: Record<string, 0 | 1 | null>;
+  }>({ key: "", dirs: EMPTY_DIRECTIONS });
+  React.useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    getPlatformDirections(key.split(","))
+      .then((d) => !cancelled && setState({ key, dirs: d }))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return state.key === key ? state.dirs : EMPTY_DIRECTIONS;
 }

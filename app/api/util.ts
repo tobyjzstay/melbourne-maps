@@ -1149,6 +1149,10 @@ export function getStopDepartures(
   const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
   const nowSec = today.sec;
 
+  // The stop's platform (rail platforms are per-stop) — the scheduled platform for every row here; PTV's
+  // live platform_number overrides it later. Null for non-platform stops (tram/bus).
+  const platform = getStopPlatform(stopId);
+
   // Every trip that ever calls at this stop (indexed by stop_id) with the trip +
   // route context needed to render and to match against PTV later.
   const rows = getDb()
@@ -1222,6 +1226,8 @@ export function getStopDepartures(
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
         serviceDate: frame.dateStr, // the GTFS day this trip's stop_times anchor to
         estimated: null,
+        platform,
+        scheduledPlatform: platform, // GTFS scheduled; PTV may override `platform` with a live change
         originScheduled,
         endScheduled,
         // Terminus (last stop of the trip) ⇒ drop-off only → the "Arrivals" board.
@@ -1600,7 +1606,10 @@ export function getTripOrigins(
       destination: (row.th ?? "").trim(),
       directionId: row.direction_id ?? null,
       scheduled: melbServiceTimeToUtc(today.dateStr, sec),
-      end: endSec != null ? melbServiceTimeToUtc(today.dateStr, endSec) : undefined,
+      end:
+        endSec != null
+          ? melbServiceTimeToUtc(today.dateStr, endSec)
+          : undefined,
       serviceDate: today.dateStr,
       shapeId: row.shape_id,
       routeId: row.route_id,
@@ -1744,7 +1753,8 @@ function activeTodaySet(): Set<string> {
   if (hit) return hit;
   const yesterday = melbParts(new Date(Date.now() - DAY_SECS * 1000));
   const s = activeServices(today.dateStr, today.weekday);
-  for (const k of activeServices(yesterday.dateStr, yesterday.weekday)) s.add(k);
+  for (const k of activeServices(yesterday.dateStr, yesterday.weekday))
+    s.add(k);
   cache.put(key, s, ONE_DAY);
   return s;
 }
@@ -1973,12 +1983,95 @@ export function getStopPtvId(stopId: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
+// A GTFS stop's platform_code (rail platform number, e.g. "1"), or null. Each metro platform is its own
+// stop, so this is the SCHEDULED platform for every service departing that stop — the base the departures
+// board shows (PTV's live platform_number overrides it when present). Only numeric-ish codes qualify, so
+// placeholders like "Replacement bus" are ignored.
+export function getStopPlatform(stopId: string): string | null {
+  const row = getDb()
+    .prepare("SELECT json FROM stops WHERE stop_id = ?")
+    .get(stopId) as { json: string } | undefined;
+  if (!row) return null;
+  const code = String(
+    (JSON.parse(row.json) as { platform_code?: string }).platform_code ?? "",
+  ).trim();
+  return /^\d+[A-Za-z]?$/.test(code) ? code : null;
+}
+
+// The numeric-platform sibling stops of a rail platform stop — every child of the same parent station that
+// carries a real (numeric-ish) platform_code, including the stop itself. Empty when the stop isn't a coded
+// platform or has no parent. A whole station's platforms share ONE PTV id, so the live platform_number is
+// what actually distinguishes them; the per-platform departures board unions these siblings and then
+// re-buckets by that live platform (a train scheduled at P1 but live-reassigned to P2 belongs on P2).
+export function getPlatformSiblings(stopId: string): string[] {
+  if (getStopPlatform(stopId) == null) return [];
+  const parent = (
+    getDb()
+      .prepare("SELECT parent_station FROM stops WHERE stop_id = ?")
+      .get(stopId) as { parent_station: string | null } | undefined
+  )?.parent_station;
+  if (!parent) return [stopId];
+  const rows = getDb()
+    .prepare("SELECT stop_id, json FROM stops WHERE parent_station = ?")
+    .all(parent) as { stop_id: string; json: string }[];
+  const siblings = rows
+    .filter((r) => {
+      const code = String(
+        (JSON.parse(r.json) as { platform_code?: string }).platform_code ?? "",
+      ).trim();
+      return /^\d+[A-Za-z]?$/.test(code);
+    })
+    .map((r) => r.stop_id);
+  return siblings.length > 0 ? siblings : [stopId];
+}
+
+// Dominant travel direction per platform stop, from the direction_id of the trips that call there. GTFS
+// puts no direction on a stop, but a rail platform is served by essentially one direction — so this maps
+// a platform to its GTFS direction_id (0 Outbound / 1 Inbound) when it's a clear majority, else null
+// (ambiguous: a terminus turnaround or single-track platform used both ways). Runtime lookup for the
+// station Platforms list.
+export function getPlatformDirections(
+  stopIds: string[],
+): Record<string, 0 | 1 | null> {
+  const out: Record<string, 0 | 1 | null> = {};
+  if (stopIds.length === 0) return out;
+  const placeholders = stopIds.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(
+      `SELECT st.stop_id AS stop_id, t.direction_id AS dir, COUNT(*) AS n
+       FROM stop_times st JOIN trips t ON t.trip_id = st.trip_id
+       WHERE st.stop_id IN (${placeholders}) AND t.direction_id IN (0, 1)
+       GROUP BY st.stop_id, t.direction_id`,
+    )
+    .all(...stopIds) as Array<{ stop_id: string; dir: number; n: number }>;
+  const counts = new Map<string, [number, number]>(); // stop → [outbound(0), inbound(1)]
+  for (const r of rows) {
+    const c = counts.get(r.stop_id) ?? [0, 0];
+    c[r.dir as 0 | 1] = r.n;
+    counts.set(r.stop_id, c);
+  }
+  for (const id of stopIds) {
+    const c = counts.get(id);
+    const total = c ? c[0] + c[1] : 0;
+    if (!c || total === 0) {
+      out[id] = null;
+      continue;
+    }
+    const top: 0 | 1 = c[1] >= c[0] ? 1 : 0;
+    // Only label when one direction clearly dominates; a near-even split is a terminus/single-track
+    // platform used both ways, where a direction label would mislead.
+    out[id] = c[top] / total >= 0.6 ? top : null;
+  }
+  return out;
+}
+
 // Resolves a GTFS trip_id to the params resolveRunPattern needs (PTV bridge).
 export async function getGtfsTripContext(tripId: string): Promise<{
   routeNumber: string;
   headsign: string;
   startTime: string;
   routeType: number;
+  originPtvId: number | null;
 } | null> {
   const trip = getDb()
     .prepare("SELECT route_id, headsign FROM trips WHERE trip_id = ?")
@@ -1993,10 +2086,15 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   if (!routeNumber) return null;
   const firstStop = getDb()
     .prepare(
-      "SELECT departure_time, arrival_time FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1",
+      "SELECT stop_id, departure_time, arrival_time FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1",
     )
     .get(tripId) as
-    { departure_time: string | null; arrival_time: string | null } | undefined;
+    | {
+        stop_id: string | null;
+        departure_time: string | null;
+        arrival_time: string | null;
+      }
+    | undefined;
   const startTime = firstStop?.departure_time ?? firstStop?.arrival_time ?? "";
   if (!startTime) return null;
   return {
@@ -2004,6 +2102,10 @@ export async function getGtfsTripContext(tripId: string): Promise<{
     headsign: trip.headsign ?? "",
     startTime,
     routeType: route?.route_type ?? 3,
+    // The trip's own origin, as a PTV stop id — the run departs it at `startTime`. Used to bridge to the
+    // PTV run: a City Loop metro run's PTV "direction origin" (e.g. Southern Cross) differs from where the
+    // GTFS trip starts (Flinders St), so matching there by start time missed ~half of metro runs.
+    originPtvId: firstStop?.stop_id ? getStopPtvId(firstStop.stop_id) : null,
   };
 }
 
@@ -2020,6 +2122,7 @@ export function getRouteRunContext(
   headsign: string;
   startTime: string;
   routeType: number;
+  originPtvId: number | null;
 } | null {
   const route = getDb()
     .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
@@ -2032,5 +2135,8 @@ export function getRouteRunContext(
     headsign,
     startTime,
     routeType: route?.route_type ?? 3,
+    // No static trip (V/Line live-only), so no GTFS origin stop — resolveRunPattern falls back to PTV's
+    // canonical direction origin.
+    originPtvId: null,
   };
 }
