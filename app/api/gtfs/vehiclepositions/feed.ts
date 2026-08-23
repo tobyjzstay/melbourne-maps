@@ -1,4 +1,5 @@
-import { resolveTripId } from "@/app/api/util";
+import { getTramTrackerRun } from "@/app/api/tramtracker";
+import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
 import { bearing as computeBearing, haversine } from "@/app/lib/geo";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
@@ -272,6 +273,12 @@ function merge(
 
   const entity = Array.from(byVehicleId.values());
   rematchTripIds(entity);
+  // Trams need an async TramTracker lookup, so we can't match them in this sync pass: a background
+  // refresh (kicked off here, never awaited) fills tramMatchCache, and applyTramMatches rewrites from
+  // it. Order matters — refresh reads the still-original (absent) trip_ids to key the cache, then apply
+  // overwrites them from a previous poll's result (so a newly-seen absent tram lights up a poll later).
+  void refreshTramMatches(entity);
+  applyTramMatches(entity);
   const timestamp = Math.max(
     num(feedMessage.header?.timestamp),
     num(lastMerged?.header?.timestamp),
@@ -314,6 +321,79 @@ function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
       resolvedTripCache.set(key, resolved);
     }
     if (resolved !== tripId) trip.tripId = resolved;
+  }
+}
+
+// PTV stamps some trams with a trip_id absent from the static feed AND mangles their start_time, so
+// resolveTripId can't fix them (it keys off start_time). Instead we recover the scheduled trip from the
+// tram's live TramTracker stops (getTramTrackerRun → matchVariantByTramRun). That's an async call, so it
+// can't run in the sync merge; refreshTramMatches (fired each poll, never awaited so it can't stall the
+// feed) fills this cache, and applyTramMatches rewrites trip_ids from it. Once rewritten, every consumer
+// — liveShapeIds/filter dots, the variant + vehicle Services boards, the info panel, the map shape —
+// keys off the real trip automatically, exactly like the V/Line/bus rematch above.
+//
+// Keyed by `${tramNo}|${absentTripId}` so a new run (new absent trip) re-matches; the TTL bounds
+// staleness and retries a failed/absent match. A cached `null` means "checked, no match" (skip re-work).
+const TRAM_MATCH_TTL_MS = 2 * 60_000;
+const tramMatchCache = new Map<string, { trip: string | null; at: number }>();
+let tramMatchPending = false;
+
+// Rewrite absent-trip trams to their matched scheduled trip using only the cache (synchronous).
+function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
+  const now = Date.now();
+  for (const { vehicle } of entities) {
+    const trip = vehicle?.trip;
+    const tripId = trip?.tripId;
+    const tramNo = vehicle?.vehicle?.id;
+    if (!trip || !tripId || !tramNo) continue;
+    const hit = tramMatchCache.get(`${tramNo}|${tripId}`);
+    if (hit?.trip && now - hit.at < TRAM_MATCH_TTL_MS) trip.tripId = hit.trip;
+  }
+}
+
+// Fill tramMatchCache for absent-trip trams whose entry is missing/stale. Runs the TramTracker calls
+// concurrently and is never awaited by the merge, so a slow/down TramTracker can't delay the feed body.
+async function refreshTramMatches(
+  entities: transit_realtime.IFeedEntity[],
+): Promise<void> {
+  if (tramMatchPending) return; // one refresh in flight at a time
+  const now = Date.now();
+  const todo: { key: string; tramNo: string; routeId: string }[] = [];
+  try {
+    for (const { vehicle } of entities) {
+      const trip = vehicle?.trip;
+      const tripId = trip?.tripId;
+      const tramNo = vehicle?.vehicle?.id;
+      const routeId = trip?.routeId;
+      if (!trip || !tripId || !tramNo || !routeId) continue;
+      const key = `${tramNo}|${tripId}`;
+      const hit = tramMatchCache.get(key);
+      if (hit && now - hit.at < TRAM_MATCH_TTL_MS) continue; // fresh (match or known-none)
+      // Only trams with a trip absent from GTFS; record a "none" for everything else so it isn't retried.
+      if (tripExists(tripId) || !isTramRoute(routeId)) {
+        tramMatchCache.set(key, { trip: null, at: now });
+        continue;
+      }
+      todo.push({ key, tramNo, routeId });
+    }
+  } catch {
+    return; // DB not ready — try again next poll
+  }
+  if (todo.length === 0) return;
+  tramMatchPending = true;
+  try {
+    await Promise.allSettled(
+      todo.map(async ({ key, tramNo, routeId }) => {
+        const run = await getTramTrackerRun(tramNo, routeId);
+        tramMatchCache.set(key, {
+          trip: run?.matchedTripId ?? null,
+          at: Date.now(),
+        });
+      }),
+    );
+  } finally {
+    tramMatchPending = false;
+    if (tramMatchCache.size > 5000) tramMatchCache.clear();
   }
 }
 

@@ -5,7 +5,6 @@ export const SOURCES = {
   railStations: "rail-stations",
   routes: "routes",
   routeLabels: "route-labels",
-  runStops: "run-stops",
   selectedRoute: "selected-route",
   stops: "stops",
   stopTicks: "stop-ticks",
@@ -43,10 +42,6 @@ export const LAYERS = {
   },
   routeLabels: {
     code: "route-labels-code",
-  },
-  runStops: {
-    circle: "run-stops-circle",
-    label: "run-stops-label",
   },
   selectedRoute: {
     line: "selected-route-line",

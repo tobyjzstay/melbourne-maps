@@ -7,7 +7,7 @@ import { StopInfo } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
-import { getRouteIdByNumber } from "./util";
+import { getRouteIdByNumber, matchVariantByTramRun } from "./util";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -216,12 +216,20 @@ export type TramTrackerRun = {
   // direction_id (Up=false ↔ 0, Up=true ↔ 1); routeNo is the bare route (no variant suffix).
   routeNo: string;
   up: boolean;
+  // The tram's scheduled variant, matched from its live stop sequence when its GTFS trip is absent (see
+  // matchVariantByTramRun): a representative trip + shape of that variant, so the panel/map can recover
+  // the route shape, stop timeline and variant. Null when there's no confident match.
+  matchedTripId?: string | null;
+  matchedShapeId?: string | null;
 };
 
 // The selected tram's run from TramTracker (its fleet number = GTFS-RT vehicle.id).
 // Null when unavailable.
 export async function getTramTrackerRun(
   tramNo: string,
+  // The vehicle's GTFS route_id (authoritative), used to match the tram's live stops to its scheduled
+  // variant. Optional — matching is skipped when absent.
+  routeId?: string | null,
 ): Promise<TramTrackerRun | null> {
   const bridge = await loadBridge();
   if (!bridge) return null;
@@ -249,7 +257,18 @@ export async function getTramTrackerRun(
       /\D.*$/,
       "",
     );
-    return { stops, suffix, routeNo, up: Boolean(obj?.Up) };
+    const up = Boolean(obj?.Up);
+    // Recover the scheduled variant + the specific trip from the tram's live stops (with predicted times,
+    // so the right run of the day is chosen) — for a trip absent from the static feed.
+    const match = matchVariantByTramRun(routeId, up, stops);
+    return {
+      stops,
+      suffix,
+      routeNo,
+      up,
+      matchedTripId: match?.tripId ?? null,
+      matchedShapeId: match?.shapeId ?? null,
+    };
   } catch (error) {
     console.error(
       getTimestamp(),

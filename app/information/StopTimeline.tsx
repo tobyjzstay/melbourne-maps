@@ -81,6 +81,9 @@ const StopRow = React.memo(function StopRow({
   // A station the trip passes without stopping (express run): rendered exactly like a served stop
   // (tick, name, accessibility) but in the inactive colour and with no times — see useTimelineStops.
   const skipped = !!stop.skipped;
+  // A row is only interactive if tapping it does something — i.e. it has a position to focus the map on.
+  // Skipped stops and PTV-fallback stops (no GTFS coords, so no stop to go to) are inert.
+  const interactive = !skipped && !!stop.position;
 
   return (
     <li
@@ -92,24 +95,24 @@ const StopRow = React.memo(function StopRow({
       // min-h-8 (mobile) / md:min-h-6 (desktop), matching every list row — but NO py here: the centre
       // line is two flex-1 segments that must run edge-to-edge, so vertical padding would break it.
       className={`group flex min-h-8 md:min-h-6 items-stretch gap-2 rounded px-2 ${
-        skipped
-          ? "cursor-default"
-          : "cursor-pointer hover:bg-hover focus:bg-focus"
+        interactive
+          ? "cursor-pointer hover:bg-hover focus:bg-focus"
+          : "cursor-default"
       }`}
       onKeyDown={
-        skipped
-          ? undefined
-          : (e) => {
+        interactive
+          ? (e) => {
               if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
                 handleClick();
               }
             }
+          : undefined
       }
-      onClick={skipped ? undefined : handleClick}
+      onClick={interactive ? handleClick : undefined}
       ref={rowRef}
-      role={skipped ? undefined : "button"}
-      tabIndex={skipped ? undefined : 0}
+      role={interactive ? "button" : undefined}
+      tabIndex={interactive ? 0 : undefined}
     >
       {/* Vertical centre line (PTV MSG p.165): two flex-1 rail segments meet at the stop, each in the
           stop's line colour, so the line runs continuously and stays centred at any row height. Middle

@@ -1646,6 +1646,243 @@ export function resolveTripId(
   return cands.length === 1 ? cands[0].trip_id : tripId;
 }
 
+// ─── Match a tram to its scheduled variant from its TramTracker run ──────────────
+// PTV can stamp a tram with a trip_id absent from the static feed (see resolveTripId), and for trams
+// its realtime start_time is often off, so time-matching fails. But TramTracker gives the tram's ACTUAL
+// remaining stops (as GTFS stop_ids). The unique active-today variant on the same route+direction whose
+// stop sequence contains those stops (ending at the same terminus) IS the tram's scheduled variant.
+type TramVariant = {
+  tripId: string; // a representative active trip of the variant (drives the timeline)
+  shapeId: string;
+  pattern: number;
+  isMain: boolean;
+  direction: number;
+  stops: string[]; // ordered GTFS stop_ids
+  trips: number; // active-today trip count — the tie-break when no hit is is_main (weekends)
+};
+
+// Services running "today" — today's service day plus yesterday's after-midnight tail. Cached per date.
+function activeTodaySet(): Set<string> {
+  const today = melbParts(new Date());
+  const key = `active-set:${today.dateStr}`;
+  const hit = cache.get(key) as Set<string> | null;
+  if (hit) return hit;
+  const yesterday = melbParts(new Date(Date.now() - DAY_SECS * 1000));
+  const s = activeServices(today.dateStr, today.weekday);
+  for (const k of activeServices(yesterday.dateStr, yesterday.weekday)) s.add(k);
+  cache.put(key, s, ONE_DAY);
+  return s;
+}
+
+// route_id → its active-today tram variants (one per stop-pattern, so PTV's shape reissues collapse).
+// Cached per Melbourne date (rebuilt daily; a mid-day run reuses it).
+function tramVariantIndex(): Map<string, TramVariant[]> {
+  const key = `tram-variant-index:v3:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<string, TramVariant[]> | null;
+  if (hit) return hit;
+  const db = getDb();
+  const active = activeTodaySet();
+  const idx = new Map<string, TramVariant[]>();
+  const byKey = new Map<string, TramVariant>();
+  const seqStmt = db.prepare(
+    "SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
+  );
+  // is_main is a per-SHAPE flag, but PTV reissues one stop-pattern under many shape_ids and flags only the
+  // canonical one — so a pattern is "main" when ANY of its shapes is. Aggregate that up front (keyed like
+  // vkey) so the lone-is_main tie-break in matchVariantByTramRun sees the pattern's true status, not
+  // whichever reissue happened to be iterated first (which left the main route 58 flagged non-main).
+  const mainKeys = new Set<string>();
+  for (const row of db
+    .prepare(
+      `SELECT sh.route_id AS rid, sh.direction AS dir, sh.pattern AS pat
+       FROM shapes sh JOIN routes r ON r.route_id = sh.route_id
+       WHERE r.route_type = 0 AND sh.is_main = 1`,
+    )
+    .all() as Array<{ rid: string; dir: number; pat: number }>) {
+    mainKeys.add(`${row.rid}|${row.dir}|${row.pat}`);
+  }
+  // ORDER BY is_main DESC so the representative trip/shape for a pattern is its canonical (main) shape when
+  // one has an active trip — the geometry the map should draw — rather than an arbitrary reissue.
+  for (const row of db
+    .prepare(
+      `SELECT t.trip_id AS tid, t.shape_id AS sid, t.feed AS feed, t.service_id AS svc,
+              sh.direction AS dir, sh.route_id AS rid, sh.pattern AS pat
+       FROM trips t JOIN shapes sh ON sh.shape_id = t.shape_id
+       JOIN routes r ON r.route_id = sh.route_id
+       WHERE r.route_type = 0 AND sh.kind IS NOT NULL
+         AND t.shape_id IS NOT NULL AND t.shape_id != ''
+       ORDER BY sh.is_main DESC`,
+    )
+    .iterate()) {
+    const r = row as {
+      tid: string;
+      sid: string;
+      feed: string;
+      svc: string | null;
+      dir: number;
+      rid: string;
+      pat: number;
+    };
+    if (r.svc == null || !active.has(`${r.feed}|${r.svc}`)) continue;
+    const vkey = `${r.rid}|${r.dir}|${r.pat}`;
+    // One entry per (route,direction,pattern) — collapses reissues; the first row (is_main-ordered) is the
+    // representative, and every active trip of the pattern bumps `trips` for the dominant-service tie-break.
+    let v = byKey.get(vkey);
+    if (!v) {
+      const stops = (seqStmt.all(r.tid) as Array<{ stop_id: string }>).map(
+        (x) => x.stop_id,
+      );
+      v = {
+        tripId: r.tid,
+        shapeId: r.sid,
+        pattern: r.pat,
+        isMain: mainKeys.has(vkey),
+        direction: r.dir,
+        stops,
+        trips: 0,
+      };
+      byKey.set(vkey, v);
+      if (!idx.has(r.rid)) idx.set(r.rid, []);
+      idx.get(r.rid)!.push(v);
+    }
+    v.trips++;
+  }
+  cache.put(key, idx, ONE_DAY);
+  return idx;
+}
+
+// Whether a trip_id exists in the static feed. PTV can stamp a tram with a trip absent from GTFS (see
+// matchVariantByTramRun) — the feed rematch uses this to decide when a tram needs the TramTracker match.
+export function tripExists(tripId: string): boolean {
+  return !!getDb()
+    .prepare("SELECT 1 FROM trips WHERE trip_id = ? LIMIT 1")
+    .get(tripId);
+}
+
+// Whether a route_id is a tram route (route_type 0). Cached — the route set is static per ingest.
+let tramRouteSet: Set<string> | null = null;
+export function isTramRoute(routeId: string): boolean {
+  tramRouteSet ??= new Set(
+    (
+      getDb()
+        .prepare("SELECT route_id FROM routes WHERE route_type = 0")
+        .all() as { route_id: string }[]
+    ).map((r) => r.route_id),
+  );
+  return tramRouteSet.has(routeId);
+}
+
+// Start index of `needle` as a contiguous run within `hay`, else -1.
+function contiguousIndexOf(hay: string[], needle: string[]): number {
+  if (needle.length === 0) return -1;
+  for (let i = 0; i + needle.length <= hay.length; i++) {
+    let ok = true;
+    for (let j = 0; j < needle.length; j++)
+      if (hay[i + j] !== needle[j]) {
+        ok = false;
+        break;
+      }
+    if (ok) return i;
+  }
+  return -1;
+}
+
+// Resolve a tram's scheduled variant AND the specific trip of that variant it's running, from its live
+// TramTracker stops (each with a predicted arrival). Returns null when there's no confident match (too
+// few stops, none, or several short-workings share the tail near the terminus). Guards: ≥ minStops, the
+// tram's last stop must be the variant's terminus, and on multiple matches only a lone `is_main` variant
+// is accepted. The trip is chosen by TIME — the variant's active trip whose scheduled arrival at the
+// tram's next stop is closest to the tram's prediction there — because a variant has hundreds of trips
+// across the day and any other pick would give a schedule for the wrong run (wrong times entirely).
+export function matchVariantByTramRun(
+  routeId: string | null | undefined,
+  up: boolean,
+  ttStops: { stopId: string; estimated: string }[],
+  minStops = 3,
+): { tripId: string; shapeId: string } | null {
+  const stopIds = ttStops.map((s) => s.stopId);
+  if (!routeId || stopIds.length < minStops) return null;
+  const dir = up ? 1 : 0;
+  const cands = (tramVariantIndex().get(routeId) ?? []).filter(
+    (v) => v.direction === dir,
+  );
+  if (cands.length === 0) return null;
+  const last = stopIds[stopIds.length - 1];
+  const hits = cands.filter(
+    (v) =>
+      contiguousIndexOf(v.stops, stopIds) >= 0 &&
+      v.stops[v.stops.length - 1] === last,
+  );
+  if (hits.length === 0) return null;
+  const mains = hits.filter((h) => h.isMain);
+  let pick: TramVariant | null;
+  if (hits.length === 1) pick = hits[0];
+  else if (mains.length === 1) pick = mains[0];
+  else {
+    // No single canonical variant among the hits — is_main marks only the WEEKDAY pattern, so on weekends
+    // the running main isn't flagged. Fall back to the dominant service: the hit with by far the most
+    // active trips today (≥2× the runner-up), so genuinely comparable variants still decline.
+    const sorted = [...hits].sort((a, b) => b.trips - a.trips);
+    pick = sorted[0].trips >= 2 * (sorted[1]?.trips ?? 0) ? sorted[0] : null;
+  }
+  if (!pick) return null;
+
+  // Pick the variant's active trip whose scheduled arrival at the tram's NEXT stop is closest — in
+  // ABSOLUTE time — to the tram's prediction there. Absolute (not minute-of-day) is essential: the
+  // service day includes yesterday's after-midnight tail, so a Saturday 13:08 trip shares the exact
+  // minute-of-day with the correct Sunday 13:08 trip. Each candidate's scheduled seconds are mapped to a
+  // real instant via the frame its service belongs to (today, or yesterday for the ≥24:00 tail), so the
+  // Saturday run resolves to ~24h ago and loses cleanly to today's. Falls back to the index rep.
+  const db = getDb();
+  const now = new Date();
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+  const frames = [
+    {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+    },
+    {
+      dateStr: yesterday.dateStr,
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+    },
+  ];
+  const refStop = stopIds[0];
+  const refInstant = new Date(ttStops[0].estimated).getTime();
+  const trips = db
+    .prepare(
+      `SELECT t.trip_id AS tid, t.feed AS feed, t.service_id AS svc,
+              (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
+                 WHERE s.trip_id = t.trip_id AND s.stop_id = ?) AS sched
+       FROM trips t JOIN shapes sh ON sh.shape_id = t.shape_id
+       WHERE sh.route_id = ? AND sh.direction = ? AND sh.pattern = ?`,
+    )
+    .all(refStop, routeId, dir, pick.pattern) as Array<{
+    tid: string;
+    feed: string;
+    svc: string | null;
+    sched: string | null;
+  }>;
+  let bestTrip = pick.tripId;
+  let bestDelta = Infinity;
+  for (const t of trips) {
+    if (t.svc == null) continue;
+    const sec = gtfsTimeToSec(t.sched);
+    if (sec == null) continue;
+    const key = `${t.feed}|${t.svc}`;
+    for (const frame of frames) {
+      if (!frame.services.has(key)) continue;
+      const inst = new Date(melbServiceTimeToUtc(frame.dateStr, sec)).getTime();
+      const d = Math.abs(inst - refInstant);
+      if (d < bestDelta) {
+        bestDelta = d;
+        bestTrip = t.tid;
+      }
+    }
+  }
+  return { tripId: bestTrip, shapeId: pick.shapeId };
+}
+
 // A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).
 // This is the static id bridge the departures board uses to fetch live estimates;
 // null when the stop carries no PTV url (→ schedule-only for that stop).

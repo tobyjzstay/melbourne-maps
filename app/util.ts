@@ -354,28 +354,44 @@ export async function getTripStopDelays(
 // TramTracker predicted arrivals (ISO UTC) at each upcoming GTFS stop for a physical
 // tram (fleet number = GTFS-RT vehicle.id), plus the running route-variant suffix.
 // See /api/tramtracker/run.
-export async function getTramTrackerRun(tramNo: string): Promise<{
+export async function getTramTrackerRun(
+  tramNo: string,
+  routeId?: string | null,
+): Promise<{
   stops: { stopId: string; estimated: string }[];
   suffix: string;
   routeNo: string;
   up: boolean;
+  matchedTripId: string | null;
+  matchedShapeId: string | null;
 }> {
-  const empty = { stops: [], suffix: "", routeNo: "", up: false };
-  const res = await fetch(
-    `/api/tramtracker/run?tram_no=${encodeURIComponent(tramNo)}`,
-  );
+  const empty = {
+    stops: [],
+    suffix: "",
+    routeNo: "",
+    up: false,
+    matchedTripId: null,
+    matchedShapeId: null,
+  };
+  const q = new URLSearchParams({ tram_no: tramNo });
+  if (routeId) q.set("route_id", routeId);
+  const res = await fetch(`/api/tramtracker/run?${q}`);
   if (!res.ok) return empty;
   const data = (await res.json()) as {
     stops?: { stopId: string; estimated: string }[];
     suffix?: string;
     routeNo?: string;
     up?: boolean;
+    matchedTripId?: string | null;
+    matchedShapeId?: string | null;
   };
   return {
     stops: data.stops ?? [],
     suffix: data.suffix ?? "",
     routeNo: data.routeNo ?? "",
     up: Boolean(data.up),
+    matchedTripId: data.matchedTripId ?? null,
+    matchedShapeId: data.matchedShapeId ?? null,
   };
 }
 

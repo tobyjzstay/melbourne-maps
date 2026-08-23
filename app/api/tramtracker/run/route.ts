@@ -9,20 +9,25 @@ import cache from "memory-cache";
 const CACHE_MS = 20_000;
 
 export async function GET(request: Request) {
-  const tramNo = new URL(request.url).searchParams.get("tram_no");
+  const p = new URL(request.url).searchParams;
+  const tramNo = p.get("tram_no");
+  const routeId = p.get("route_id");
   if (!tramNo)
     return Response.json({ stops: [], suffix: "", routeNo: "", up: false });
 
-  const key = `tramtracker:run:${tramNo}`;
+  // Keyed by tram + route so the variant match (route-dependent) isn't served for the wrong route.
+  const key = `tramtracker:run:${tramNo}:${routeId ?? ""}`;
   const cached = cache.get(key) as { stops: unknown; suffix: string } | null;
   if (cached) return Response.json(cached);
 
-  const run = await getTramTrackerRun(tramNo);
+  const run = await getTramTrackerRun(tramNo, routeId);
   const body = {
     stops: run?.stops ?? [],
     suffix: run?.suffix ?? "",
     routeNo: run?.routeNo ?? "",
     up: run?.up ?? false,
+    matchedTripId: run?.matchedTripId ?? null,
+    matchedShapeId: run?.matchedShapeId ?? null,
   };
   cache.put(key, body, CACHE_MS);
   return Response.json(body);

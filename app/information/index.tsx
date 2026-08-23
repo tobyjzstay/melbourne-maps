@@ -1,5 +1,5 @@
 import { StopDeparture } from "@/types/departures";
-import { Direction, RouteType, WheelchairBoarding } from "@/types/gtfs";
+import { Direction, RouteType, Trip, WheelchairBoarding } from "@/types/gtfs";
 import {
   Accessibility,
   Bug,
@@ -299,7 +299,10 @@ export const Information = React.memo(function Information({
   // any selected tram that has one — a live vehicle OR an untracked "dummy" departure — giving the
   // timeline its estimated per-stop times either way.
   const isTram = route?.route_type === RouteType.Tram;
-  const ttRun = useTramTrackerRun(isTram && vehicleId ? vehicleId : null);
+  const ttRun = useTramTrackerRun(
+    isTram && vehicleId ? vehicleId : null,
+    routeId,
+  );
   // GetNextPredictedArrivalTimeAtStopsForTramNo follows the physical tram, so once it finishes
   // this run and moves to its next (e.g. the return service), its predictions belong to a
   // different trip and would leak a future arrival onto this trip's shared stops. TramTracker
@@ -319,6 +322,40 @@ export const Information = React.memo(function Information({
   const tramTrackerByStop = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
 
+  // A bare-vehicle selection whose trip is absent from the static feed (a mislabelled tram): inject the
+  // scheduled variant matched from its live TramTracker stops (see matchVariantByTramRun) as the
+  // selection's trip, so the map highlight, stop timeline, variant icon and services all recover from it.
+  // Idempotent (skips once `trip` is set); an explicit departure/trip selection is left untouched.
+  const vehicleTripAbsent =
+    !!_vehicleTrip?.tripId && !tripShapeMap?.has(_vehicleTrip.tripId);
+  React.useEffect(() => {
+    if (!vehicle || trip || !vehicleTripAbsent || !routeId) return;
+    const mt = ttRun.matchedTripId;
+    const ms = ttRun.matchedShapeId;
+    if (!mt || !ms) return;
+    setSelected((s) => ({
+      ...s,
+      trip: {
+        trip_id: mt,
+        route_id: routeId as Trip["route_id"],
+        shape_id: ms,
+        trip_headsign: shapeMetaMap?.get(ms)?.headsign ?? "",
+        direction_id: (ttRun.up ? 1 : 0) as Direction,
+        service_id: "",
+      },
+    }));
+    // `trip` is read as an "already injected?" guard, deliberately excluded from deps to avoid re-firing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    vehicle,
+    vehicleTripAbsent,
+    routeId,
+    ttRun.matchedTripId,
+    ttRun.matchedShapeId,
+    ttRun.up,
+    setSelected,
+  ]);
+
   // TramTracker StopNo for the selected stop — debug-only.
   const tramTrackerStopNos = useTramTrackerStopNos(stopId);
 
@@ -327,7 +364,10 @@ export const Information = React.memo(function Information({
   const trip_headsign =
     trip?.trip_headsign ??
     vehicleMeta?.headsign ??
-    pattern?.destination?.replace(/\s+Railway Station$/i, "") ??
+    // PTV's run destination is a terminus STOP name (e.g. "Malvern Rd/High St #53") — clean it like
+    // any stop name (strips the "#53" tram stop number and "Railway Station"), else getName below leaves
+    // the number in place. Keep undefined (not "") so the ?? chain can still fall back to the departure.
+    (pattern?.destination ? formatStopName(pattern.destination) : undefined) ??
     departure?.destination;
   const isStopOnly = !!stop && !trip && !vehicle;
 
@@ -352,8 +392,14 @@ export const Information = React.memo(function Information({
   // Keyed on the vehicle's OWN current trip, not a clicked upcoming departure's trip — so the active
   // service always shows (a train's block chain covers both; a blockless tram would otherwise show only
   // whichever single trip was passed). The clicked upcoming departure is appended to serviceRows below.
+  // When the vehicle's own trip is absent from the static feed, fall back to `tripId` — which the matched
+  // tram variant fills in (see the injection effect above) — so its services still resolve.
+  const vehicleBlockTripId =
+    _vehicleTrip?.tripId && tripShapeMap?.has(_vehicleTrip.tripId)
+      ? _vehicleTrip.tripId
+      : tripId;
   const { data: blockTrips } = useBlockTrips(
-    vehicle ? (_vehicleTrip?.tripId ?? tripId) : undefined,
+    vehicle ? vehicleBlockTripId : undefined,
   );
   // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
   const serviceTrips = vehicle ? blockTrips : shapeTrips;
@@ -442,13 +488,14 @@ export const Information = React.memo(function Information({
   const iconSuffix =
     tramTrackerSuffix ||
     departure?.suffix ||
-    (shapeId
-      ? variantSuffix(
-          selectedKind,
-          route ? route.route_type : RouteType.Bus,
-          mainShapeIds.has(shapeId),
-        )
-      : "");
+    // No shape (an absent-trip tram) → default to the variant suffix ("a" for trams), not main: the main
+    // route's shape almost always resolves, so an unresolvable run is more likely an off-schedule
+    // variant. isMain is false without a shapeId, so variantSuffix yields "a" for trams. Matches the map.
+    variantSuffix(
+      selectedKind,
+      route ? route.route_type : RouteType.Bus,
+      !!shapeId && mainShapeIds.has(shapeId),
+    );
 
   // Stop-selection focus target. A live vehicle's target is handled by VehicleFocusButton, which reads
   // the moving position from context so the panel needn't re-render each poll to keep it current.

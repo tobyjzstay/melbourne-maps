@@ -265,17 +265,27 @@ type TramRun = {
   suffix: string;
   routeNo: string;
   up: boolean;
+  // The tram's scheduled variant matched from its live stops (for a trip absent from the static feed):
+  // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
+  matchedTripId: string | null;
+  matchedShapeId: string | null;
 };
 const EMPTY_RUN: TramRun = {
   byStop: new Map<string, string>(),
   suffix: "",
   routeNo: "",
   up: false,
+  matchedTripId: null,
+  matchedShapeId: null,
 };
 
-export function useTramTrackerRun(tramNo: string | null | undefined) {
-  // Keyed by tram number (see useTripStopDelays) — no synchronous reset in the effect; a missing/changed
-  // tramNo renders the stable empty run until the fetch lands.
+export function useTramTrackerRun(
+  tramNo: string | null | undefined,
+  routeId?: string | null,
+) {
+  // Keyed by tram number + route (the variant match is route-dependent) — no synchronous reset in the
+  // effect; a missing/changed key renders the stable empty run until the fetch lands.
+  const key = tramNo ? `${tramNo}:${routeId ?? ""}` : "";
   const [state, setState] = React.useState<{ key: string; run: TramRun }>({
     key: "",
     run: EMPTY_RUN,
@@ -285,19 +295,22 @@ export function useTramTrackerRun(tramNo: string | null | undefined) {
     let cancelled = false;
     const load = async () => {
       try {
-        const { stops, suffix, routeNo, up } = await getTramTrackerRun(tramNo);
+        const { stops, suffix, routeNo, up, matchedTripId, matchedShapeId } =
+          await getTramTrackerRun(tramNo, routeId);
         if (!cancelled)
           setState({
-            key: tramNo,
+            key,
             run: {
               byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
               suffix,
               routeNo,
               up,
+              matchedTripId,
+              matchedShapeId,
             },
           });
       } catch {
-        if (!cancelled) setState({ key: tramNo, run: EMPTY_RUN });
+        if (!cancelled) setState({ key, run: EMPTY_RUN });
       }
     };
     load();
@@ -306,8 +319,10 @@ export function useTramTrackerRun(tramNo: string | null | undefined) {
       cancelled = true;
       clearInterval(id);
     };
-  }, [tramNo]);
-  return state.key === tramNo ? state.run : EMPTY_RUN;
+    // `key` encodes tramNo + routeId.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return state.key === key ? state.run : EMPTY_RUN;
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.

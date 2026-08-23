@@ -331,6 +331,10 @@ export const Vehicles = React.memo(function Vehicles({
         const vehicleKind = shapeId
           ? shapeMetaMap.get(shapeId)?.kind
           : undefined;
+        // An unresolved shape (e.g. an absent-trip tram) has no known variant. Default to the variant
+        // suffix ("a" for trams) rather than main: the main route's shape almost always resolves, so an
+        // unresolvable run is more likely an off-schedule variant/detour. isMain is false when shapeId is
+        // absent, so variantSuffix yields "a" for trams (and "" for other modes). Matches the info panel.
         const suffix = variantSuffix(
           vehicleKind,
           route.route_type,
