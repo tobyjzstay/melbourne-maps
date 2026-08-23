@@ -1535,6 +1535,81 @@ export function getBlockTrips(
   return out.slice(0, limit);
 }
 
+// The real GTFS origin (first-stop time on today's service day) for a batch of trip_ids, plus route/shape
+// context and whether the trip is actually scheduled today. Used to place a live vehicle running an
+// off-schedule trip into the Services list at its true origin — the realtime feed's start_time is
+// unreliable (PTV mangles it for trams), whereas the static first-stop time is authoritative. Timed to
+// today regardless of the calendar (the vehicle is running it now); unscheduled iff its service isn't
+// active in either frame — matching getBlockTrips' current-trip fallback.
+export function getTripOrigins(
+  tripIds: string[],
+  opts: { now?: Date } = {},
+): ShapeTrip[] {
+  if (tripIds.length === 0) return [];
+  const now = opts.now ?? new Date();
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+  // Two service-day frames: today (any time), and yesterday's after-midnight tail only (first-stop sec ≥
+  // 24:00). Gating the yesterday frame by time is what stops a Saturday daytime service being counted as
+  // "scheduled today" just because Saturday is the previous service day (see matchVariantByTramRun).
+  const frames = [
+    { services: activeServices(today.dateStr, today.weekday), offsetSec: 0 },
+    {
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+      offsetSec: DAY_SECS,
+    },
+  ];
+  const placeholders = tripIds.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(
+      `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
+              t.shape_id AS shape_id, t.route_id AS route_id,
+              t.service_id AS service_id, t.feed AS feed,
+              (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
+                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
+                 WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
+       FROM trips t WHERE t.trip_id IN (${placeholders})`,
+    )
+    .all(...tripIds) as Array<{
+    trip_id: string;
+    th: string | null;
+    direction_id: number | null;
+    shape_id: string | null;
+    route_id: string | null;
+    service_id: string | null;
+    feed: string;
+    dep: string | null;
+    arr: string | null;
+  }>;
+
+  const out: ShapeTrip[] = [];
+  for (const row of rows) {
+    const sec = gtfsTimeToSec(row.dep);
+    if (sec == null) continue;
+    const endSec = gtfsTimeToSec(row.arr);
+    const scheduled =
+      row.service_id != null &&
+      frames.some(
+        (f) =>
+          f.services.has(`${row.feed}|${row.service_id}`) &&
+          sec - f.offsetSec >= 0,
+      );
+    out.push({
+      tripId: row.trip_id,
+      destination: (row.th ?? "").trim(),
+      directionId: row.direction_id ?? null,
+      scheduled: melbServiceTimeToUtc(today.dateStr, sec),
+      end: endSec != null ? melbServiceTimeToUtc(today.dateStr, endSec) : undefined,
+      serviceDate: today.dateStr,
+      shapeId: row.shape_id,
+      routeId: row.route_id,
+      unscheduled: !scheduled,
+    });
+  }
+  return out;
+}
+
 // The trailing run number of a PTV trip_id ("01-TRN--4-T2-8455" → "8455"). PTV reissues the same run
 // under different pattern segments ("-4-" expired vs "-9-" active), keeping this number — so it's a
 // strong tie-breaker between candidates that otherwise match.

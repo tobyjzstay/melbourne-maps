@@ -2,7 +2,7 @@ import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
 import React from "react";
 import { MapContext, SelectedContext, VehicleContext } from "../maps";
-import { ShapeMeta } from "../util";
+import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
@@ -10,6 +10,9 @@ import { useSelectDeparture } from "./useSelectDeparture";
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
 // still the "next", not yet passed.
 const toMinute = (ms: number) => Math.floor(ms / 60000);
+
+// Stable empty map so a board with no injected runs (or before their origins resolve) doesn't churn.
+const EMPTY_ORIGINS = new Map<string, ShapeTrip>();
 
 // The selected variant's trips for today (past + upcoming) as a scrollable list — reuses DepartureRow
 // for each (route icon + destination + time). Past rows are greyed; on selection it scrolls to the
@@ -52,55 +55,121 @@ export function ServicesBoard({
     return () => clearInterval(id);
   }, []);
 
-  // Merge the static services with any live vehicle running an unscheduled trip on this variant (its
-  // shape is in the variant's set, but its trip isn't in the scheduled rows). Timed by the vehicle's
-  // trip start when given, else its last position, else now — enough to place it among the rows.
-  const allRows = React.useMemo(() => {
-    if (!variantShapeIds?.length || !vehicleMap?.size) return rows;
+  // Live vehicles running a trip on this variant that ISN'T in the scheduled rows (an off-schedule /
+  // added run, or one whose static reissue the rows missed). Their realtime start_time is unreliable
+  // (mangled for trams), so we collect them here and resolve each trip's real GTFS origin below.
+  const injectCandidates = React.useMemo(() => {
+    if (!variantShapeIds?.length || !vehicleMap?.size)
+      return [] as {
+        tid: string;
+        sid: string;
+        routeId: string | null | undefined;
+        directionId: number | null | undefined;
+        fallbackMs: number;
+      }[];
     const shapeSet = new Set(variantShapeIds);
     const seen = new Set(rows.map((r) => r.tripId));
-    const extras: StopDeparture[] = [];
+    const out: {
+      tid: string;
+      sid: string;
+      routeId: string | null | undefined;
+      directionId: number | null | undefined;
+      fallbackMs: number;
+    }[] = [];
     vehicleMap.forEach((v) => {
       const tid = v.trip?.tripId;
       if (!tid || seen.has(tid)) return;
       const sid = tripShapeMap?.get(tid);
       if (!sid || !shapeSet.has(sid)) return; // not running this variant
-      const meta = shapeMetaMap?.get(sid);
-      const rid = v.trip?.routeId ?? meta?.route_id;
-      if (!rid) return;
-      const r = routeMap?.get(rid);
       const startMs =
         v.trip?.startDate && v.trip?.startTime
           ? parseDateTime(v.trip.startDate, v.trip.startTime)?.getTime()
           : undefined;
-      const ms = startMs ?? (v.timestamp ? Number(v.timestamp) * 1000 : now);
-      extras.push({
-        tripId: tid,
-        routeId: rid,
-        routeType: r?.route_type ?? -1,
-        routeNumber: r?.route_short_name ?? "",
-        destination: (meta?.headsign ?? r?.route_long_name ?? "").trim(),
-        directionId: v.trip?.directionId ?? meta?.direction ?? null,
-        shapeId: sid,
-        scheduled: new Date(ms).toISOString(),
-        estimated: null,
-        unscheduled: true, // live position, but not in today's schedule → UNSCHEDULED dot, not LIVE
+      out.push({
+        tid,
+        sid,
+        routeId: v.trip?.routeId,
+        directionId: v.trip?.directionId,
+        // Only used until the real origin resolves (or for a trip absent from the static feed).
+        fallbackMs: startMs ?? (v.timestamp ? Number(v.timestamp) * 1000 : now),
       });
       seen.add(tid);
     });
+    return out;
+  }, [rows, variantShapeIds, vehicleMap, tripShapeMap, now]);
+
+  // Resolve the injected trips' real GTFS origins, keyed by the id set so it refetches only when the set
+  // changes — not every poll. The map also carries the true scheduled/unscheduled status per trip.
+  const injectKey = React.useMemo(
+    () =>
+      injectCandidates
+        .map((c) => c.tid)
+        .sort()
+        .join(","),
+    [injectCandidates],
+  );
+  // Keyed by the id set (see useTramTrackerRun): a changed/empty key renders the stable empty map until
+  // the fetch lands, so there's no synchronous reset setState in the effect.
+  const [originState, setOriginState] = React.useState<{
+    key: string;
+    map: Map<string, ShapeTrip>;
+  }>({ key: "", map: EMPTY_ORIGINS });
+  React.useEffect(() => {
+    if (!injectKey) return;
+    let cancelled = false;
+    getTripOrigins(injectKey.split(","))
+      .then((trips) => {
+        if (!cancelled)
+          setOriginState({
+            key: injectKey,
+            map: new Map(trips.map((t) => [t.tripId, t])),
+          });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [injectKey]);
+  const originMap =
+    originState.key === injectKey ? originState.map : EMPTY_ORIGINS;
+
+  // Merge the static services with the injected live runs, each placed at its real GTFS origin (falling
+  // back to the realtime start only until the origin resolves). A run scheduled today reads LIVE; a
+  // genuinely off-schedule one stays UNSCHEDULED — matching the filter's variant dot.
+  const allRows = React.useMemo(() => {
+    if (injectCandidates.length === 0) return rows;
+    const extras: StopDeparture[] = [];
+    for (const c of injectCandidates) {
+      const meta = shapeMetaMap?.get(c.sid);
+      const rid = c.routeId ?? meta?.route_id;
+      if (!rid) continue;
+      const r = routeMap?.get(rid);
+      const origin = originMap.get(c.tid);
+      extras.push({
+        tripId: c.tid,
+        routeId: rid,
+        routeType: r?.route_type ?? -1,
+        routeNumber: r?.route_short_name ?? "",
+        destination: (
+          origin?.destination ||
+          meta?.headsign ||
+          r?.route_long_name ||
+          ""
+        ).trim(),
+        directionId: c.directionId ?? origin?.directionId ?? meta?.direction ?? null,
+        shapeId: c.sid,
+        scheduled: origin?.scheduled ?? new Date(c.fallbackMs).toISOString(),
+        endScheduled: origin?.end,
+        estimated: null,
+        // Real origin known → its true status; before it resolves (or trip absent) → UNSCHEDULED.
+        unscheduled: origin ? origin.unscheduled : true,
+      });
+    }
     if (!extras.length) return rows;
     return [...rows, ...extras].sort((a, b) =>
       a.scheduled.localeCompare(b.scheduled),
     );
-  }, [
-    rows,
-    variantShapeIds,
-    vehicleMap,
-    tripShapeMap,
-    shapeMetaMap,
-    routeMap,
-    now,
-  ]);
+  }, [rows, injectCandidates, originMap, shapeMetaMap, routeMap]);
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
 

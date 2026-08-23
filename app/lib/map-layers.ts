@@ -1,14 +1,14 @@
 export const SOURCES = {
   debug: "debug",
   navigation: "navigation",
-  rail: "rail",
   railStations: "rail-stations",
+  railTrack: "rail-track",
   routes: "routes",
   routeLabels: "route-labels",
   selectedRoute: "selected-route",
   stops: "stops",
   stopTicks: "stop-ticks",
-  tram: "tram",
+  tramTrack: "tram-track",
 } as const;
 
 export const LAYERS = {
@@ -19,10 +19,6 @@ export const LAYERS = {
   navigation: {
     line: "navigation-line",
   },
-  rail: {
-    line: "rail-line",
-    service: "rail-service",
-  },
   railStations: {
     fill: "rail-stations-fill",
     outline: "rail-stations-outline",
@@ -30,6 +26,10 @@ export const LAYERS = {
     selectedFill: "rail-stations-selected-fill",
     selectedOutline: "rail-stations-selected-outline",
     selectedLabel: "rail-stations-selected-label",
+  },
+  railTrack: {
+    line: "rail-track-line",
+    service: "rail-track-service",
   },
   routes: {
     line: "routes-line",
@@ -62,8 +62,8 @@ export const LAYERS = {
     // layer sits under the lines). See app/stops.tsx.
     terminusSelected: "stop-ticks-terminus-selected",
   },
-  tram: {
-    line: "tram-line",
+  tramTrack: {
+    line: "tram-track-line",
   },
 } as const;
 

@@ -61,7 +61,7 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
-  const { networkModes, showTracks, activeToday, update, toggle } =
+  const { networkModes, tramTrack, activeToday, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
   const sheetCtx = React.useContext(SheetContext);
@@ -440,11 +440,11 @@ export function Filters({
                   : () => toggleNetwork(mode.feed)
               }
               trackActive={
-                mode.feed === String(RouteType.Tram) ? showTracks : undefined
+                mode.feed === String(RouteType.Tram) ? tramTrack : undefined
               }
               onToggleTrack={
                 mode.feed === String(RouteType.Tram)
-                  ? () => toggle("showTracks")
+                  ? () => toggle("tramTrack")
                   : undefined
               }
               // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open

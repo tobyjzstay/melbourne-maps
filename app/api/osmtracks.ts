@@ -1,45 +1,56 @@
-import { OsmNode, OsmWay, TramTracks } from "@/types/tramtracks";
+import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { gzip as gzipCb } from "node:zlib";
+import { TRAM_TRACK_PATH } from "./gtfs-data";
 import { getTimestamp } from "../lib/timestamp";
 
-// The drawable tram track layout: one coordinate list per OSM way (flagged one-way
-// vs bidirectional), plus switch (point) locations. This is the exact payload the
-// /api/tracklayout endpoint returns; the offline builder writes the same shape so
-// the two never drift. Coords are [lat, lon].
-export type TrackLayout = {
-  ways: {
-    oneway: boolean;
-    service: string | null;
-    coords: [number, number][];
-  }[];
-  switches: [number, number][];
-};
+export type { TrackLayout };
 
-// Resolve node ids to coordinates and split switches out — shared by the runtime
-// endpoint and the offline pre-builder.
+const gzip = promisify(gzipCb);
+const BLOB_CACHE_KEY = "tram-track";
+const BLOB_CACHE_MS = 7 * 86_400_000; // the tram track network barely changes
+
+// The gzipped GeoJSON blob served by /api/tram-track. Served from the pre-built blob (offline
+// `pnpm run generate:tracks`) for an instant first response; falls back to a live Overpass build when the
+// blob is missing. Cached in memory so the buffer is gzipped once. Shared by the route and the startup
+// warmer (instrumentation.ts) so any client's first query is already ready.
+export async function getTramTrackBlob(): Promise<Buffer> {
+  const cached = cache.get(BLOB_CACHE_KEY) as Buffer | null;
+  if (cached) return cached;
+  let body: Buffer;
+  try {
+    body = await readFile(TRAM_TRACK_PATH);
+  } catch {
+    body = await gzip(JSON.stringify(buildTrackLayout(await getTramTracks())));
+  }
+  cache.put(BLOB_CACHE_KEY, body, BLOB_CACHE_MS);
+  return body;
+}
+
+// Resolve node ids to GeoJSON coordinates — shared by the runtime endpoint and the offline pre-builder.
 export function buildTrackLayout(tracks: TramTracks): TrackLayout {
-  const ways = tracks.ways
+  const features = tracks.ways
     .map((way) => {
-      const coords: [number, number][] = [];
+      const coordinates: [number, number][] = [];
       for (const id of way.nodes) {
         const node = tracks.nodes.get(id);
-        if (node) coords.push([node.point.latitude, node.point.longitude]);
+        if (node)
+          coordinates.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
       }
-      return {
-        oneway: !(way.forward && way.backward),
-        service: way.service ?? null,
-        coords,
-      };
+      return coordinates;
     })
-    .filter((way) => way.coords.length >= 2);
+    .filter((coordinates) => coordinates.length >= 2)
+    .map(
+      (coordinates): TrackLayout["features"][number] => ({
+        type: "Feature",
+        properties: {},
+        geometry: { type: "LineString", coordinates },
+      }),
+    );
 
-  const switches: [number, number][] = [];
-  tracks.nodes.forEach((node) => {
-    if (node.isSwitch)
-      switches.push([node.point.latitude, node.point.longitude]);
-  });
-
-  return { ways, switches };
+  return { type: "FeatureCollection", features };
 }
 
 // Physical tram track network from OpenStreetMap (geometry + topology: switches,

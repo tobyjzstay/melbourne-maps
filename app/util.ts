@@ -324,6 +324,25 @@ export async function getShapeTrips(
   return res.json();
 }
 
+// Real GTFS origin (first-stop time, today's service day) + scheduled/unscheduled status for a batch of
+// trip_ids. Used to place a live vehicle running an off-schedule trip into the Services list at its true
+// origin — the realtime start_time is unreliable (mangled for trams). Returns one ShapeTrip per trip
+// that exists in the static feed.
+export async function getTripOrigins(tripIds: string[]): Promise<ShapeTrip[]> {
+  if (tripIds.length === 0) return [];
+  const res = await fetch("/api/gtfs/trip-origins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ trip_ids: tripIds }),
+  });
+  if (!res.ok) return [];
+  try {
+    return (await res.json()) as ShapeTrip[];
+  } catch {
+    return [];
+  }
+}
+
 // The trips a single vehicle runs across the day — the GTFS block (block_id) the given trip belongs to,
 // plus the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a
 // blockless mode like trams/buses — then it's the lone service). Same ShapeTrip shape as getShapeTrips,

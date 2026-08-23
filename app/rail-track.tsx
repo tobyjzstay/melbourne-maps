@@ -8,9 +8,9 @@ import { ZIndexLayer } from "./lib/z-index";
 import { MapContext } from "./maps";
 import { MapSettingsContext } from "./useMapSettings";
 
-const SOURCE = SOURCES.rail;
-const LAYER = LAYERS.rail.line;
-const LAYER_SERVICE = LAYERS.rail.service;
+const SOURCE = SOURCES.railTrack;
+const LAYER = LAYERS.railTrack.line;
+const LAYER_SERVICE = LAYERS.railTrack.service;
 
 // Filters splitting the source into main running lines vs service tracks (sidings,
 // yards), each ANDed with the selected category so only that category is drawn.
@@ -27,31 +27,31 @@ const serviceFilter = (cat: RailCategory) =>
     ["!=", ["get", "service"], null],
   ] as unknown as maplibregl.FilterSpecification;
 
-export function RailLayer() {
+export function RailTrack() {
   const { map } = React.useContext(MapContext);
-  const { railNetwork } = React.useContext(MapSettingsContext);
+  const { railTrack } = React.useContext(MapSettingsContext);
   const builtRef = React.useRef(false);
 
   React.useEffect(() => {
     if (!map) return;
 
     if (builtRef.current) {
-      if (railNetwork) {
-        map.setFilter(LAYER, mainFilter(railNetwork));
-        map.setFilter(LAYER_SERVICE, serviceFilter(railNetwork));
+      if (railTrack) {
+        map.setFilter(LAYER, mainFilter(railTrack));
+        map.setFilter(LAYER_SERVICE, serviceFilter(railTrack));
       }
-      const vis = railNetwork ? "visible" : "none";
+      const vis = railTrack ? "visible" : "none";
       map.setLayoutProperty(LAYER, "visibility", vis);
       map.setLayoutProperty(LAYER_SERVICE, "visibility", vis);
       return;
     }
 
-    if (!railNetwork) return; // nothing selected yet — don't fetch until first use
+    if (!railTrack) return; // nothing selected yet — don't fetch until first use
 
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch("/api/railnetwork");
+        const res = await fetch("/api/rail-track");
         if (cancelled || builtRef.current) return;
         const geojson = await res.json();
         if (cancelled || builtRef.current) return;
@@ -66,7 +66,7 @@ export function RailLayer() {
             id: LAYER_SERVICE,
             type: "line",
             source: SOURCE,
-            filter: serviceFilter(railNetwork),
+            filter: serviceFilter(railTrack),
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.track.service,
@@ -82,7 +82,7 @@ export function RailLayer() {
             id: LAYER,
             type: "line",
             source: SOURCE,
-            filter: mainFilter(railNetwork),
+            filter: mainFilter(railTrack),
             layout: { "line-join": "round", "line-cap": "round" },
             paint: {
               "line-color": COLORS.track.rail,
@@ -101,7 +101,7 @@ export function RailLayer() {
     return () => {
       cancelled = true;
     };
-  }, [map, railNetwork]);
+  }, [map, railTrack]);
 
   return null;
 }

@@ -1,6 +1,65 @@
-import { OsmNode, OsmWay, TramTracks } from "@/types/tramtracks";
+import { OsmNode, OsmWay, RailLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
+import { readFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { gzip as gzipCb } from "node:zlib";
+import { gaugeBucket } from "../lib/rail";
 import { getTimestamp } from "../lib/timestamp";
+import { RAIL_TRACK_PATH } from "./gtfs-data";
+
+const gzip = promisify(gzipCb);
+const BLOB_CACHE_KEY = "rail-track";
+const BLOB_CACHE_MS = 7 * 86_400_000; // the rail network barely changes
+
+// Resolve the raw OSM rail network to drawable GeoJSON — one LineString per way, carrying the fields the
+// client filters on (gauge bucket, usage, service so sidings/yards style apart, and status so future
+// construction/proposed lines can be isolated). Shared by the runtime endpoint and the offline pre-builder.
+export function buildRailLayout(tracks: TramTracks): RailLayout {
+  const features = tracks.ways
+    .map((way): RailLayout["features"][number] | null => {
+      const coordinates: [number, number][] = [];
+      for (const id of way.nodes) {
+        const node = tracks.nodes.get(id);
+        if (node) coordinates.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
+      }
+      if (coordinates.length < 2) return null;
+      // "existing" for operational rail; otherwise the raw railway tag
+      // ("construction"/"proposed") so the client can isolate the future SRL.
+      const railway = way.railway ?? "rail";
+      const status = railway === "rail" ? "existing" : railway;
+      return {
+        type: "Feature",
+        properties: {
+          service: way.service ?? null,
+          gauge: gaugeBucket(way.gauge),
+          usage: way.usage ?? "",
+          status,
+          name: way.name ?? "",
+        },
+        geometry: { type: "LineString", coordinates },
+      };
+    })
+    .filter((f): f is RailLayout["features"][number] => f !== null);
+
+  return { type: "FeatureCollection", features };
+}
+
+// The gzipped GeoJSON blob served by /api/rail-track. Served from the pre-built blob (offline
+// `pnpm run generate:rail-tracks`) for an instant first response; falls back to a live Overpass build
+// when the blob is missing. Cached in memory so the buffer is gzipped once. Shared by the route and the
+// startup warmer (instrumentation.ts) so any client's first query is already ready.
+export async function getRailTrackBlob(): Promise<Buffer> {
+  const cached = cache.get(BLOB_CACHE_KEY) as Buffer | null;
+  if (cached) return cached;
+  let body: Buffer;
+  try {
+    body = await readFile(RAIL_TRACK_PATH);
+  } catch {
+    body = await gzip(JSON.stringify(buildRailLayout(await getRailNetwork())));
+  }
+  cache.put(BLOB_CACHE_KEY, body, BLOB_CACHE_MS);
+  return body;
+}
 
 // Physical rail network (heavy rail) in Victoria from OpenStreetMap.
 // Uses the same node/way structure as tram tracks — reuses TramTracks type.

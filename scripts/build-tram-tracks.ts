@@ -1,10 +1,10 @@
 // Offline pre-builder for the tram track layout. Fetches the physical tram network
 // from OSM (Overpass) once and writes it as a gzipped blob under ./data, so the
-// /api/tracklayout endpoint serves it instantly at runtime instead of hitting
+// /api/tram-track endpoint serves it instantly at runtime instead of hitting
 // Overpass on the first request. Re-run when the OSM tram network changes.
 //
 //   pnpm run generate:tracks
-import { DATA_DIR, TRACKLAYOUT_PATH } from "@/app/api/gtfs-data";
+import { DATA_DIR, TRAM_TRACK_PATH } from "@/app/api/gtfs-data";
 import { buildTrackLayout, getTramTracks } from "@/app/api/osmtracks";
 import { mkdir, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -39,9 +39,9 @@ async function main() {
   const tracks = await fetchWithRetry();
   const layout = buildTrackLayout(tracks);
   const body = await gzip(JSON.stringify(layout));
-  await writeFile(TRACKLAYOUT_PATH, body);
+  await writeFile(TRAM_TRACK_PATH, body);
   console.log(
-    `Wrote ${TRACKLAYOUT_PATH} — ${layout.ways.length} ways, ${layout.switches.length} switches, ${body.length} bytes gz`,
+    `Wrote ${TRAM_TRACK_PATH} — ${layout.features.length} ways, ${body.length} bytes gz`,
   );
 }
 

@@ -14,10 +14,10 @@ import { RailCategory } from "./lib/rail";
 // networkModes stays a Set for cheap membership checks at draw time; a future localStorage boundary will
 // map it to/from an array (JSON can't serialise a Set). `debugMode` is dev-only and shouldn't be persisted.
 export type MapSettings = {
-  // Physical tram track layout overlay.
-  showTracks: boolean;
-  // Which heavy-rail category (if any) is overlaid.
-  railNetwork: RailCategory | null;
+  // Physical tram track overlay (on/off).
+  tramTrack: boolean;
+  // Which heavy-rail track category (if any) is overlaid.
+  railTrack: RailCategory | null;
   // Master toggle for all live vehicle markers.
   showVehicles: boolean;
   showVehicleId: boolean;
@@ -47,8 +47,8 @@ export type MapSettings = {
 };
 
 export const DEFAULT_SETTINGS: MapSettings = {
-  showTracks: false,
-  railNetwork: null,
+  tramTrack: false,
+  railTrack: null,
   showVehicles: true,
   showVehicleId: false,
   showVehicleLabel: false,
@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   activeToday: false,
 };
 
-// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes railNetwork/networkModes).
+// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes railTrack/networkModes).
 type BooleanKeys<T> = {
   [K in keyof T]: T[K] extends boolean ? K : never;
 }[keyof T];

@@ -33,7 +33,7 @@ import { MapSettingsContext } from "../useMapSettings";
 // expansion state, not just context).
 export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   const {
-    railNetwork,
+    railTrack,
     showVehicles,
     showVehicleId,
     showVehicleLabel,
@@ -219,9 +219,9 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
               {/* Icon rides inside the select field (as an adornment) so the options popup spans the whole
                   field width. It dims when no network is selected. */}
               <Select
-                value={railNetwork ?? ""}
+                value={railTrack ?? ""}
                 onChange={(v) =>
-                  update({ railNetwork: (v || null) as RailCategory | null })
+                  update({ railTrack: (v || null) as RailCategory | null })
                 }
                 options={[
                   { value: "", label: "Off" },
@@ -232,7 +232,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
                 ]}
                 aria-label="Rail network"
                 icon={TrainTrack}
-                iconClassName={`transition ${railNetwork ? "opacity-60" : "opacity-30"}`}
+                iconClassName={`transition ${railTrack ? "opacity-60" : "opacity-30"}`}
                 className="md:min-h-6"
               />
             </label>

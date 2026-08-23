@@ -15,10 +15,10 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { setupMapLayers } from "./lib/map-setup";
 import { buildRoutesGeoJSON } from "./lib/route-geojson";
 import { computeMainShapeIds } from "./lib/variants";
-import { RailLayer } from "./rail-layer";
+import { RailTrack } from "./rail-track";
 import { RailStations } from "./rail-stations";
 import { Stops } from "./stops";
-import { TramLayer } from "./tram-layer";
+import { TramTrack } from "./tram-track";
 import { useLayerVisibility } from "./useLayerVisibility";
 import { useMapData } from "./useMapData";
 import { useVehicleFollow } from "./useVehicleFollow";
@@ -464,8 +464,8 @@ function Maps() {
                 <ResponsivePanels selected={selected} />
               </VehicleContext.Provider>
             </LiveShapesContext.Provider>
-            <RailLayer />
-            <TramLayer />
+            <RailTrack />
+            <TramTrack />
             <Stops />
             <RailStations />
             <MarkersMapContext.Provider value={markersMapRef}>

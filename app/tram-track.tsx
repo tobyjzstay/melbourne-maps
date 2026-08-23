@@ -1,3 +1,4 @@
+import type { TrackLayout } from "@/types/tramtracks";
 import React from "react";
 import { COLORS, STROKE } from "./constants";
 import { insertMapLayerBefore } from "./lib/layer-order";
@@ -6,21 +7,12 @@ import { ZIndexLayer } from "./lib/z-index";
 import { MapContext } from "./maps";
 import { MapSettingsContext } from "./useMapSettings";
 
-type Layout = {
-  ways: {
-    oneway: boolean;
-    service: string | null;
-    coords: [number, number][];
-  }[];
-  switches: [number, number][];
-};
+const SOURCE = SOURCES.tramTrack;
+const LAYER = LAYERS.tramTrack.line;
 
-const SOURCE = SOURCES.tram;
-const LAYER = LAYERS.tram.line;
-
-export function TramLayer() {
+export function TramTrack() {
   const { map } = React.useContext(MapContext);
-  const { showTracks } = React.useContext(MapSettingsContext);
+  const { tramTrack } = React.useContext(MapSettingsContext);
   const builtRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -30,33 +22,24 @@ export function TramLayer() {
       map.setLayoutProperty(
         LAYER,
         "visibility",
-        showTracks ? "visible" : "none",
+        tramTrack ? "visible" : "none",
       );
       return;
     }
 
-    if (!showTracks) return;
+    if (!tramTrack) return;
 
     let cancelled = false;
     (async () => {
       try {
-        const data: Layout = await (await fetch("/api/tracklayout")).json();
+        // The endpoint already returns drawable GeoJSON ([lng, lat] LineStrings) — hand it straight to
+        // the source.
+        const data: TrackLayout = await (
+          await fetch("/api/tram-track")
+        ).json();
         if (cancelled || builtRef.current) return;
 
-        const features = data.ways.map((way) => ({
-          type: "Feature" as const,
-          properties: {},
-          geometry: {
-            type: "LineString" as const,
-            // API sends [lat, lng] pairs; GeoJSON needs [lng, lat].
-            coordinates: way.coords.map(([lat, lng]) => [lng, lat]),
-          },
-        }));
-
-        map.addSource(SOURCE, {
-          type: "geojson",
-          data: { type: "FeatureCollection", features },
-        });
+        map.addSource(SOURCE, { type: "geojson", data });
         // Insert below tram-network and routes layers.
         map.addLayer(
           {
@@ -73,13 +56,13 @@ export function TramLayer() {
         );
         builtRef.current = true;
       } catch {
-        // Track layout fetch failed — leave the layer unbuilt; a later showTracks toggle retries.
+        // Track layout fetch failed — leave the layer unbuilt; a later tramTrack toggle retries.
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [map, showTracks]);
+  }, [map, tramTrack]);
 
   if (!map) return null;
   return null;

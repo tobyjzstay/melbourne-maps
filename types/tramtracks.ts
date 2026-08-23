@@ -30,6 +30,37 @@ export type TramTracks = {
   ways: OsmWay[];
 };
 
+// Drawable tram track geometry as GeoJSON — one LineString per OSM way, coordinates in [lng, lat] order.
+// The exact payload /api/tram-track returns and TramTrack draws (no per-way properties: the map only
+// renders the lines; direction/service live in the raw TramTracks used by the routing graph).
+export type TrackLayout = {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: Record<string, never>;
+    geometry: { type: "LineString"; coordinates: [number, number][] };
+  }[];
+};
+
+// Drawable heavy-rail geometry as GeoJSON — one LineString per OSM way, coordinates in [lng, lat] order.
+// The payload /api/rail-track returns and RailTrack draws. Unlike tram tracks it carries per-way
+// properties the client filters on: gauge bucket, usage, service (siding/yard) and status (existing vs
+// construction/proposed future lines), plus name for identifying future corridors.
+export type RailLayout = {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    properties: {
+      service: string | null;
+      gauge: string;
+      usage: string;
+      status: string;
+      name: string;
+    };
+    geometry: { type: "LineString"; coordinates: [number, number][] };
+  }[];
+};
+
 export type RouteResult = {
   found: boolean;
   path: Point[];

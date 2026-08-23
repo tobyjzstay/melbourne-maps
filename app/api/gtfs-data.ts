@@ -15,9 +15,14 @@ export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
 export const FUTURE_ZIP = join(DATA_DIR, "source", "future.zip");
 
 // Pre-built OSM tram track layout, gzipped. Generated offline by
-// scripts/build-tram-tracks.ts so /api/tracklayout serves it instantly instead of
+// scripts/build-tram-tracks.ts so /api/tram-track serves it instantly instead of
 // hitting Overpass at runtime (which is slow and often busy). Missing → live fetch.
-export const TRACKLAYOUT_PATH = join(DATA_DIR, "tracklayout.json.gz");
+export const TRAM_TRACK_PATH = join(DATA_DIR, "tram-track.json.gz");
+
+// Pre-built OSM heavy-rail track network, gzipped. Generated offline by
+// scripts/build-rail-tracks.ts so /api/rail-track serves it instantly instead of
+// hitting Overpass at runtime (a slow whole-of-Victoria query). Missing → live fetch.
+export const RAIL_TRACK_PATH = join(DATA_DIR, "rail-track.json.gz");
 
 // Pre-built GTFS-stop ↔ TramTracker-stop bridge, gzipped. Generated offline by
 // scripts/build-tram-stops.ts (matches TramTracker's stop directory to GTFS tram

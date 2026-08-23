@@ -15,8 +15,8 @@ const VERSION = 1;
 // Set flattened to an array (JSON has no Set). All fields optional so a partial/older blob still hydrates
 // (missing keys fall back to defaults in useMapSettings).
 export type StoredSettings = {
-  showTracks: boolean;
-  railNetwork: RailCategory | null;
+  tramTrack: boolean;
+  railTrack: RailCategory | null;
   showVehicles: boolean;
   showVehicleId: boolean;
   showVehicleLabel: boolean;
