@@ -12,6 +12,7 @@ import {
   Focus,
   Hash,
   IdCard,
+  Loader2,
   Milestone,
   Repeat,
   Shapes,
@@ -397,7 +398,8 @@ export const Information = React.memo(function Information({
   // shapeTrips is empty, yet ServicesBoard will inject the live run, so the section must still show.
   const hasLiveOnVariant =
     isRouteSelection && !!serviceShapeIds?.some((id) => liveShapeIds.has(id));
-  const { data: shapeTrips } = useShapeTrips(serviceShapeIds);
+  const { data: shapeTrips, loading: shapeTripsLoading } =
+    useShapeTrips(serviceShapeIds);
   // A selected live vehicle shows ITS OWN run chain instead — the trips in the GTFS block its current
   // trip belongs to (that one train's consecutive services across the day, which can span lines), plus
   // the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a blockless
@@ -411,11 +413,13 @@ export const Information = React.memo(function Information({
     _vehicleTrip?.tripId && tripShapeMap?.has(_vehicleTrip.tripId)
       ? _vehicleTrip.tripId
       : tripId;
-  const { data: blockTrips } = useBlockTrips(
+  const { data: blockTrips, loading: blockTripsLoading } = useBlockTrips(
     vehicle ? vehicleBlockTripId : undefined,
   );
   // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
   const serviceTrips = vehicle ? blockTrips : shapeTrips;
+  // Whichever source is feeding this selection's Services is still fetching — drives the section spinner.
+  const servicesLoading = vehicle ? blockTripsLoading : shapeTripsLoading;
   // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
   // (icon + destination + time, and onSelectDeparture) is reused verbatim. A block chain's trips carry
   // their own route/shape (per-trip line + variant); a route/variant list shares the selected one.
@@ -591,6 +595,10 @@ export const Information = React.memo(function Information({
     serviceDate: departure?.serviceDate ?? startDate ?? null,
   });
   const timelineLoading = patternLoading || gtfsLoading;
+  // The Stops source badge also spins while TramTracker is still responding for a selected tram — its live
+  // source, which timelineLoading doesn't cover (we skip the run pattern for trams). Kept out of
+  // timelineLoading itself so the timeline shows the schedule rather than blanking to a full spinner.
+  const stopsBadgeLoading = timelineLoading || ttRun.loading;
 
   // Stops (primary) and Services (secondary) share the panel body with a draggable divider. Stops
   // fills; Services is capped but grows past the cap into space Stops doesn't need, until the user
@@ -624,12 +632,25 @@ export const Information = React.memo(function Information({
   if (selected.fleet) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 
-  const hasStops = !!tripId && timelineStops.length > 0;
+  // Render the Stops section while its data is still loading too (not only once populated), so the gap
+  // between selecting a trip and its stops arriving shows a spinner instead of nothing — StopTimeline
+  // spins while empty, then swaps in the stops.
+  const hasStops = !!tripId && (timelineStops.length > 0 || stopsBadgeLoading);
   // serviceRows is populated for a route/variant (shapeTrips) or a live vehicle (blockTrips: its block
   // chain, or at least its current trip — incl. trams/buses and unscheduled runs); empty for a
   // stop/departure and a vehicle with no resolvable trip. hasLiveOnVariant covers a fully-unscheduled
-  // variant whose only service is a live run ServicesBoard injects (serviceRows still empty).
-  const hasServices = serviceRows.length > 0 || hasLiveOnVariant;
+  // variant whose only service is a live run ServicesBoard injects (serviceRows still empty). Show it
+  // while the trip list is loading too, so the section spins rather than popping in a couple seconds later.
+  const hasServices =
+    serviceRows.length > 0 || hasLiveOnVariant || servicesLoading;
+  // While BOTH stops and services are still empty (nothing to show yet), render a single overall spinner
+  // rather than one per section. They're separate requests though, so once either resolves we drop to the
+  // per-section layout — the section that's ready shows its content while the other keeps its own spinner.
+  const bodyLoading =
+    (hasStops || hasServices) &&
+    timelineStops.length === 0 &&
+    serviceRows.length === 0 &&
+    !hasLiveOnVariant;
   // Merged layouts (tablet + mobile sheet, i.e. `bare`) with both a Stops timeline and a Services list
   // swap the draggable split for tabs; a single section just fills as usual.
   const compactTabs = bare && hasStops && hasServices;
@@ -831,7 +852,12 @@ export const Information = React.memo(function Information({
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
-        {compactTabs ? (
+        {bodyLoading ? (
+          // Nothing ready yet — one overall spinner for the whole stops/services area (see bodyLoading).
+          <div className="flex h-20 items-center justify-center">
+            <Loader2 className="animate-spin" />
+          </div>
+        ) : compactTabs ? (
           // Same gap-1 wrapper as the single-section case, so the tab bar + list occupy exactly the same
           // height as a heading + list — switching between them doesn't shift the layout.
           <div className="flex min-h-0 flex-1 flex-col gap-1">
@@ -844,7 +870,10 @@ export const Information = React.memo(function Information({
               onChange={setStopsTab}
               right={
                 stopsTab === "stops" && hasTimes ? (
-                  <SourceBadge rows={timelineStops} />
+                  <SourceBadge
+                    rows={timelineStops}
+                    loading={stopsBadgeLoading}
+                  />
                 ) : null
               }
             />
@@ -853,7 +882,7 @@ export const Information = React.memo(function Information({
                 bare={bare}
                 stops={timelineStops}
                 hasTimes={hasTimes}
-                loading={timelineLoading}
+                loading={stopsBadgeLoading}
                 focusKey={tripId ?? ""}
                 color={routeColor}
                 textColor={routeTextColor}
@@ -862,6 +891,7 @@ export const Information = React.memo(function Information({
             ) : (
               <ServicesBoard
                 bare={bare}
+                loading={servicesLoading}
                 rows={serviceRows}
                 routeMap={routeMap}
                 shapeMetaMap={shapeMetaMap}
@@ -880,14 +910,19 @@ export const Information = React.memo(function Information({
                 <Heading>
                   <div className="flex w-full items-center justify-between gap-1">
                     <span>Stops</span>
-                    {hasTimes && <SourceBadge rows={timelineStops} />}
+                    {hasTimes && (
+                      <SourceBadge
+                        rows={timelineStops}
+                        loading={stopsBadgeLoading}
+                      />
+                    )}
                   </div>
                 </Heading>
                 <StopTimeline
                   bare={bare}
                   stops={timelineStops}
                   hasTimes={hasTimes}
-                  loading={timelineLoading}
+                  loading={stopsBadgeLoading}
                   focusKey={tripId ?? ""}
                   color={routeColor}
                   textColor={routeTextColor}
@@ -900,6 +935,7 @@ export const Information = React.memo(function Information({
                 <Heading>Services</Heading>
                 <ServicesBoard
                   bare={bare}
+                  loading={servicesLoading}
                   rows={serviceRows}
                   routeMap={routeMap}
                   shapeMetaMap={shapeMetaMap}
@@ -922,14 +958,19 @@ export const Information = React.memo(function Information({
                 <Heading>
                   <div className="flex w-full items-center justify-between gap-1">
                     <span>Stops</span>
-                    {hasTimes && <SourceBadge rows={timelineStops} />}
+                    {hasTimes && (
+                      <SourceBadge
+                        rows={timelineStops}
+                        loading={stopsBadgeLoading}
+                      />
+                    )}
                   </div>
                 </Heading>
                 <StopTimeline
                   bare={bare}
                   stops={timelineStops}
                   hasTimes={hasTimes}
-                  loading={timelineLoading}
+                  loading={stopsBadgeLoading}
                   focusKey={tripId ?? ""}
                   color={routeColor}
                   textColor={routeTextColor}
@@ -954,6 +995,7 @@ export const Information = React.memo(function Information({
                   <Heading>Services</Heading>
                   <ServicesBoard
                     bare={bare}
+                    loading={servicesLoading}
                     rows={serviceRows}
                     routeMap={routeMap}
                     shapeMetaMap={shapeMetaMap}

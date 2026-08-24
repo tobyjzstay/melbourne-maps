@@ -9,6 +9,7 @@ import {
   bearing,
   closestPointOnShape,
   haversine,
+  roundCoord,
   toCardinal,
 } from "../lib/geo";
 import { MODES } from "../lib/modes";
@@ -667,8 +668,8 @@ export async function getRouteTicks(): Promise<Response> {
         geometry: {
           type: "Point",
           coordinates: [
-            Math.round(markPt.longitude * 1e6) / 1e6,
-            Math.round(markPt.latitude * 1e6) / 1e6,
+            roundCoord(markPt.longitude),
+            roundCoord(markPt.latitude),
           ],
         },
       });

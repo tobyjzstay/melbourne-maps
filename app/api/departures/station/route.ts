@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
-import { StationDeparturesResponse, StopDeparture } from "@/types/departures";
-import { buildStopDepartures } from "../route";
+import { StationDeparturesResponse } from "@/types/departures";
+import { buildStationUnion, getBoard, stationScheduleRows } from "../route";
 
 const json = (body: string, status = 200) =>
   new Response(body, {
@@ -9,9 +9,9 @@ const json = (body: string, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-// Merged next-departures board for a whole rail station: aggregates every platform stop's board
-// (each built + cached per stop by buildStopDepartures) into one time-sorted list. Called by the
-// station selection in the info panel. `stop_ids` is a comma-separated list of platform ids.
+// Merged next-departures board for a whole rail station: one time-sorted list built from every platform's
+// schedule with a single PTV overlay (buildStationUnion). Called by the station selection in the info
+// panel. `stop_ids` is a comma-separated list of platform ids.
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stopIds = (url.searchParams.get("stop_ids") ?? "")
@@ -24,64 +24,40 @@ export async function GET(request: Request) {
   const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
   const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
 
-  // rebucket:false — this route already unions every platform and dedupes vehicles below, so per-platform
-  // live re-bucketing (which the direct single-platform board does) would be redundant work here.
-  const results = await Promise.all(
-    stopIds.map((id) =>
-      buildStopDepartures(id, { windowMin, limit, rebucket: false }),
-    ),
-  );
+  const cacheKey = `station:${[...stopIds].sort().join(",")}:${windowMin}:${limit}`;
+  const byTime = (
+    a: { estimated: string | null; scheduled: string },
+    b: typeof a,
+  ) => (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled);
 
-  const departures: StopDeparture[] = results
-    .flatMap((r) => r.departures)
-    .sort((a, b) =>
-      (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled),
-    );
-
-  // A station's platforms share ONE PTV stop id, and PTV live matching runs per-platform-stop, so the same
-  // live run can get tagged onto rows at different platforms (a P13 arrival borrowing the P14 Werribee
-  // train). A physical vehicle is only ever one place: keep its vehicle/estimate on the row whose SCHEDULED
-  // platform equals the departure's live platform (that's the one actually at it); the rest revert to
-  // schedule-only. Rare tie (a genuine platform change with a competing phantom) → keep the earliest.
-  const byVehicle = new Map<string, StopDeparture[]>();
-  for (const d of departures) {
-    if (!d.vehicleRef) continue;
-    const g = byVehicle.get(d.vehicleRef);
-    if (g) g.push(d);
-    else byVehicle.set(d.vehicleRef, [d]);
-  }
-  for (const group of byVehicle.values()) {
-    if (group.length < 2) continue;
-    const atOwnPlatform = (d: StopDeparture) =>
-      d.platform != null && d.platform === d.scheduledPlatform;
-    const keep =
-      group.find(atOwnPlatform) ??
-      group.reduce((a, b) => (a.scheduled <= b.scheduled ? a : b));
-    for (const d of group) {
-      if (d === keep) continue;
-      d.vehicleRef = null;
-      d.vehicleNo = null;
-      d.estimated = null;
-      d.estimatedPtv = null;
-      d.estimatedTt = null;
-      d.platform = d.scheduledPlatform ?? null; // drop the borrowed live platform
-    }
-  }
-
-  departures.length = Math.min(departures.length, limit);
-
-  const source = results.some((r) => r.source === "tramtracker")
-    ? "tramtracker"
-    : results.some((r) => r.live)
-      ? "ptv"
-      : "schedule";
-
-  return json(
-    JSON.stringify({
+  // getBoard gives stale-while-revalidate + schedule-first: a cold station returns the pure GTFS schedule
+  // instantly (pending) while the single-PTV-pass overlay builds in the background, so the click never
+  // blocks on the ~1–2s (up to 6s flaky) PTV call. One station-wide overlay keeps each departure — matched
+  // by destination — on exactly one platform.
+  const result = await getBoard<StationDeparturesResponse>(
+    cacheKey,
+    async () => {
+      const { rows, live, source } = await buildStationUnion(stopIds, {
+        windowMin,
+        limit,
+      });
+      return {
+        stopIds,
+        live,
+        source,
+        departures: [...rows].sort(byTime).slice(0, limit),
+      };
+    },
+    () => ({
       stopIds,
-      live: source !== "schedule",
-      source,
-      departures,
-    } satisfies StationDeparturesResponse),
+      live: false,
+      source: "schedule",
+      departures: stationScheduleRows(stopIds, windowMin, limit)
+        .sort(byTime)
+        .slice(0, limit),
+      pending: true,
+    }),
   );
+
+  return json(JSON.stringify(result));
 }

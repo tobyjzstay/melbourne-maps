@@ -1,8 +1,14 @@
 import { getTramTrackerRun } from "@/app/api/tramtracker";
 import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
-import { bearing as computeBearing, haversine } from "@/app/lib/geo";
+import {
+  bearing as computeBearing,
+  haversine,
+  roundCoord,
+} from "@/app/lib/geo";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
+import { createHash } from "node:crypto";
+import zlib from "node:zlib";
 
 // Shared server-side state for the GTFS-R vehicle position feed. Both the route
 // handler and the background poller (started from instrumentation.ts) drive this
@@ -26,6 +32,15 @@ let lastMerged: transit_realtime.IFeedMessage | null = null;
 let lastBody: string | null = null;
 let lastFetchedAt = 0;
 let pending: Promise<string> | null = null;
+// The gzip of lastBody, memoised per snapshot (keyed by lastFetchedAt) so we compress the shared body
+// ONCE per 5s refresh rather than once per client request — the win over Next's per-response compression.
+let lastGzip: Uint8Array<ArrayBuffer> | null = null;
+let lastGzipAt = -1;
+// ETag of lastBody, memoised per snapshot. Content-derived (not lastFetchedAt, which advances every 5s
+// refresh even when the data is unchanged) so it stays stable while the body does — letting the client's
+// conditional poll get a 304 whenever upstream hasn't moved.
+let lastEtag: string | null = null;
+let lastEtagAt = -1;
 
 interface FeedConfig {
   url: string;
@@ -86,6 +101,44 @@ async function fetchFeed(
   }
 }
 
+// Serialise the merged feed for the client, dropping each entity's top-level `id`. That id is the
+// ORIGINAL upstream trip id (PTV sets FeedEntity.id = trip id); we rewrite mislabelled V/Line and
+// absent-trip tram trips onto `vehicle.trip.tripId` in merge(), so `id` is either a duplicate of
+// tripId (~82%) or the stale pre-rematch id the client must ignore. Stripping it here — not from
+// `lastMerged` — keeps the in-memory snapshot intact for server consumers (getLatestFeed, raw-PTV
+// traceability) while shaving ~14% off the transferred payload. A key-name replacer can't be used:
+// it would also strip the nested `vehicle.vehicle.id`, which the client keys off.
+function serializeForClient(feed: transit_realtime.IFeedMessage): string {
+  return JSON.stringify({
+    header: feed.header,
+    // Keep only `vehicle` — the sole field a vehicle-positions FeedEntity carries. This drops the
+    // top-level `id` without mutating lastMerged. (FeedEntity.id is required in the bindings' type, so
+    // it can't be `delete`d; if we ever emit DIFFERENTIAL, is_deleted would need adding back here.)
+    entity: (feed.entity ?? []).map((e) => {
+      const v = e.vehicle;
+      const pos = v?.position;
+      if (!v || !pos) return { vehicle: v };
+      // Trim incompressible precision on the wire (coords → 6 dp, heading → whole degrees) by
+      // serialising a rounded COPY of the position — lastMerged keeps the full-precision values that
+      // deriveBearings needs to compute headings next poll. Spreading a protobuf message copies only
+      // set fields, so an absent `bearing` stays absent rather than defaulting to 0.
+      const position = { ...pos };
+      if (position.latitude != null)
+        position.latitude = roundCoord(position.latitude);
+      if (position.longitude != null)
+        position.longitude = roundCoord(position.longitude);
+      if (position.bearing != null)
+        position.bearing = Math.round(position.bearing);
+      const vehicle = { ...v, position };
+      // `timestamp` is a protobuf Long on the message. Spreading copies the raw Long, which JSON-serialises
+      // to {low,high,unsigned} and breaks the client's num()/Number() parse (its toNumber is gone after the
+      // round-trip). Unwrap to a plain number — the message's own toJSON did this before we bypassed it.
+      if (vehicle.timestamp != null) vehicle.timestamp = num(vehicle.timestamp);
+      return { vehicle };
+    }),
+  });
+}
+
 async function fetchAndMerge(method: string): Promise<string> {
   const feeds = getFeedConfigs();
 
@@ -94,7 +147,7 @@ async function fetchAndMerge(method: string): Promise<string> {
       getTimestamp(),
       "No GTFS-R vehicle position URLs configured.",
     );
-    return JSON.stringify(merge(EMPTY_FEED_MESSAGE));
+    return serializeForClient(merge(EMPTY_FEED_MESSAGE));
   }
 
   try {
@@ -109,13 +162,13 @@ async function fetchAndMerge(method: string): Promise<string> {
     };
 
     lastMerged = merge(combined);
-    const body = JSON.stringify(lastMerged);
+    const body = serializeForClient(lastMerged);
     lastBody = body;
     lastFetchedAt = Date.now();
     return body;
   } catch (error) {
     console.error(getTimestamp(), "Failed to read GTFS-R feeds.", error);
-    return JSON.stringify(merge(EMPTY_FEED_MESSAGE));
+    return serializeForClient(merge(EMPTY_FEED_MESSAGE));
   }
 }
 
@@ -135,6 +188,37 @@ export function getBody(method = "GET"): Promise<string> {
   if (lastBody && Date.now() - lastFetchedAt < CACHE_MS)
     return Promise.resolve(lastBody);
   return refresh(method);
+}
+
+/**
+ * gzip of the current snapshot, for clients that accept it. Memoised per snapshot, so we compress once
+ * per 5s refresh regardless of how many clients poll. Sync gzip: it briefly blocks the event loop, but
+ * only on the first gzip request after each refresh (~tens of ms for this body), which is a fair trade
+ * for not re-compressing per request. The route falls back to the identity body for non-gzip clients.
+ */
+export async function getGzipBody(
+  method = "GET",
+): Promise<Uint8Array<ArrayBuffer>> {
+  const body = await getBody(method);
+  if (lastGzip && lastGzipAt === lastFetchedAt) return lastGzip;
+  // Copy into a fresh ArrayBuffer-backed Uint8Array — a valid Response BodyInit (Buffer, and views over
+  // node's pooled ArrayBufferLike, aren't). One ~50KB copy per snapshot, not per request.
+  lastGzip = new Uint8Array(zlib.gzipSync(body));
+  lastGzipAt = lastFetchedAt;
+  return lastGzip;
+}
+
+/**
+ * A strong ETag for the current snapshot (quoted sha1 of the body), memoised per snapshot. Encoding-
+ * agnostic: it hashes the identity body, and `Vary: Accept-Encoding` keeps gzip/identity cache entries
+ * apart. Lets the route answer a matching If-None-Match with 304 instead of resending the body.
+ */
+export async function getEtag(method = "GET"): Promise<string> {
+  const body = await getBody(method);
+  if (lastEtag && lastEtagAt === lastFetchedAt) return lastEtag;
+  lastEtag = `"${createHash("sha1").update(body).digest("base64")}"`;
+  lastEtagAt = lastFetchedAt;
+  return lastEtag;
 }
 
 /** The latest merged feed message, for in-process consumers (e.g. transforms). */

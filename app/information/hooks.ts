@@ -152,6 +152,10 @@ export function useRunPattern(
   return { pattern, loading };
 }
 
+// How soon to re-poll after a schedule-first (`pending`) response, to pick up the live board the server is
+// building in the background — much sooner than the routine 20s refresh.
+const PENDING_RETRY_MS = 2_000;
+
 // Poll the next-departures board for a selected stop, refreshing estimates every
 // 20s while the panel is open (matches the server-side PTV cache TTL).
 export function useStopDepartures(stopId: string) {
@@ -160,6 +164,7 @@ export function useStopDepartures(stopId: string) {
 
   React.useEffect(() => {
     let cancelled = false;
+    let pendingRetry: ReturnType<typeof setTimeout> | undefined;
     const load = async (initial: boolean) => {
       if (initial) {
         setData(null);
@@ -167,7 +172,12 @@ export function useStopDepartures(stopId: string) {
       }
       try {
         const d = await getStopDepartures(stopId);
-        if (!cancelled) setData(d);
+        if (cancelled) return;
+        setData(d);
+        // Schedule-first: the server returned the schedule while it builds the live board. Re-poll soon.
+        clearTimeout(pendingRetry);
+        if (d?.pending)
+          pendingRetry = setTimeout(() => load(false), PENDING_RETRY_MS);
       } catch {
         if (!cancelled) setData(null);
       } finally {
@@ -179,6 +189,7 @@ export function useStopDepartures(stopId: string) {
     return () => {
       cancelled = true;
       clearInterval(id);
+      clearTimeout(pendingRetry);
     };
   }, [stopId]);
 
@@ -198,6 +209,7 @@ export function useStationDepartures(stopIds: string[]) {
   React.useEffect(() => {
     if (!key) return;
     let cancelled = false;
+    let pendingRetry: ReturnType<typeof setTimeout> | undefined;
     const load = async (initial: boolean) => {
       if (initial) {
         setData(null);
@@ -205,7 +217,11 @@ export function useStationDepartures(stopIds: string[]) {
       }
       try {
         const d = await getStationDepartures(key.split(","));
-        if (!cancelled) setData(d);
+        if (cancelled) return;
+        setData(d);
+        clearTimeout(pendingRetry);
+        if (d?.pending)
+          pendingRetry = setTimeout(() => load(false), PENDING_RETRY_MS);
       } catch {
         if (!cancelled) setData(null);
       } finally {
@@ -217,6 +233,7 @@ export function useStationDepartures(stopIds: string[]) {
     return () => {
       cancelled = true;
       clearInterval(id);
+      clearTimeout(pendingRetry);
     };
   }, [key]);
 
@@ -323,7 +340,12 @@ export function useTramTrackerRun(
     // `key` encodes tramNo + routeId.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return state.key === key ? state.run : EMPTY_RUN;
+  const run = state.key === key ? state.run : EMPTY_RUN;
+  // Loading = a tram is selected but its TramTracker run hasn't landed for the current key yet (an empty
+  // run once state.key === key means the fetch finished with no data, which is NOT loading). Merged onto
+  // the run — memoised so byStop and the object identity stay stable across renders while it's unchanged.
+  const loading = key !== "" && state.key !== key;
+  return React.useMemo(() => ({ ...run, loading }), [run, loading]);
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.

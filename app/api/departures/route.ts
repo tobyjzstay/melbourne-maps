@@ -16,8 +16,47 @@ import { gtfsToPtvRouteType, ptvConfigured, ptvGet } from "../ptv";
 
 // Next arriving services at a stop: the GTFS static schedule, overlaid with PTV
 // Timetable real-time estimates when the stop carries a PTV id (stop_url) and the
-// API is configured. Estimates refresh often, so cache each stop for 20s.
+// API is configured. Estimates refresh often, so a cached board is fresh for 20s.
 const CACHE_MS = 20_000;
+// Keep a board in the cache well past freshness so stale-while-revalidate can serve it instantly while a
+// refresh runs. Evicted after this, after which a cold request falls back to schedule-first again.
+const STALE_TTL_MS = 10 * 60_000;
+
+// In-flight live builds, keyed by cache key, so concurrent requests trigger only one background refresh.
+const inflightBoards = new Map<string, Promise<unknown>>();
+
+// Serve a board with stale-while-revalidate + schedule-first, so a request never blocks on the ~1–2s (up
+// to 6s when flaky) PTV call:
+//   • fresh cache (<20s)  → return it;
+//   • stale cache         → return it immediately AND refresh live in the background (SWR);
+//   • cold (no cache)     → kick the live build and return the GTFS schedule right now (schedule-first).
+// `buildLive` produces the full overlaid board and its result is cached on success (a failure keeps the
+// last good value). `scheduleFirst` is the sync GTFS-only fallback for a cold hit — mark it `pending` so
+// the client re-polls promptly to pick up the live data.
+export async function getBoard<T>(
+  key: string,
+  buildLive: () => Promise<T>,
+  scheduleFirst: () => T,
+): Promise<T> {
+  const entry = cache.get(key) as { body: T; at: number } | null;
+  const now = Date.now();
+  const refresh = () => {
+    if (inflightBoards.has(key)) return;
+    const p = buildLive()
+      .then((body) => cache.put(key, { body, at: Date.now() }, STALE_TTL_MS))
+      .catch((error) =>
+        console.error(getTimestamp(), "departures refresh failed", key, error),
+      )
+      .finally(() => inflightBoards.delete(key));
+    inflightBoards.set(key, p);
+  };
+  if (entry) {
+    if (now - entry.at >= CACHE_MS) refresh(); // stale → revalidate in background
+    return entry.body;
+  }
+  refresh(); // cold → build live in the background
+  return scheduleFirst();
+}
 
 const json = (body: string, status = 200) =>
   new Response(body, {
@@ -35,7 +74,13 @@ type PtvDeparture = {
 };
 // A run's vehicle_descriptor.id is the Yarra Trams fleet number (supplier "tramTRACKER®")
 // — the same value as TramTracker's VehicleNo, so it joins the two boards per physical tram.
-type PtvRun = { vehicle_descriptor?: { id?: string | null } | null };
+// destination_name is the run's terminus (e.g. "Sandringham", "Flinders Street") — the key we match
+// against the GTFS headsign, since it's the real destination even for city-bound runs (whose `direction`
+// unhelpfully reads "City").
+type PtvRun = {
+  vehicle_descriptor?: { id?: string | null } | null;
+  destination_name?: string | null;
+};
 type PtvDeparturesResponse = {
   departures?: PtvDeparture[];
   routes?: Record<string, { route_number?: string; route_name?: string }>;
@@ -48,6 +93,19 @@ const normNum = (s: string | null | undefined) =>
   String(s ?? "")
     .trim()
     .toLowerCase();
+// Normalise a destination for matching a GTFS headsign against a PTV run's destination_name. Drops the
+// "via …" qualifier ("Sandringham via Flinders" → "sandringham") and the "station"/"railway" noise, so the
+// two systems' spellings line up. This is the key that disambiguates a through-service: one GTFS route
+// (e.g. Williamstown line) carries departures PTV labels by their actual terminus (Sandringham vs
+// Williamstown), which line + minute alone can't tell apart.
+const normDest = (s: string | null | undefined) =>
+  String(s ?? "")
+    .toLowerCase()
+    .replace(/\s+via\s+.*$/, "")
+    .replace(/\brailway\b/g, "")
+    .replace(/\bstation\b/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 
 // Rail replacement buses are pinned to their parent rail station: their GTFS stop_url is the STATION's
 // PTV id, so a PTV departures call returns the station's actual TRAINS, which the minute-match would then
@@ -78,6 +136,7 @@ async function withEstimates(
   type PtvCandidate = {
     estimated: string | null;
     route: string; // line key (route_number, or route_name — metro leaves route_number blank)
+    dest: string; // normalised run destination — the primary match key (see normDest)
     vehicleNo: number | null;
     vehicleRef: string | null;
     platform: string | null;
@@ -98,10 +157,9 @@ async function withEstimates(
         // without a line key, a shared-station id (all Flinders St platforms are PTV stop 1071) can't
         // tell Mernda from Werribee at the same minute.
         const route = normNum(r?.route_number || r?.route_name);
+        const run = d.run_ref ? res.runs?.[d.run_ref] : null;
         // Fleet number off the departure's run (matches TramTracker's VehicleNo).
-        const fleet = d.run_ref
-          ? res.runs?.[d.run_ref]?.vehicle_descriptor?.id
-          : null;
+        const fleet = run?.vehicle_descriptor?.id;
         const vehicleRef = fleet != null && fleet !== "" ? fleet : null;
         const vehicleNo =
           vehicleRef != null && !Number.isNaN(Number(vehicleRef))
@@ -115,6 +173,7 @@ async function withEstimates(
         list.push({
           estimated: d.estimated_departure_utc ?? null,
           route,
+          dest: normDest(run?.destination_name),
           vehicleNo,
           vehicleRef,
           platform,
@@ -134,19 +193,28 @@ async function withEstimates(
   }
   if (!any) return { live: false, rows: scheduled };
 
-  // Match each scheduled row to a PTV departure at the SAME minute AND SAME line, one-to-one. The line
-  // key is required (no blind "first with an estimate" fallback) and each PTV departure is consumed once
-  // (`used`) — otherwise, because a whole station shares one PTV stop id, several rows at the same minute
-  // would all grab the same train and inherit its vehicle + platform (Mernda showing Werribee's tram set).
-  // A row with no confident match stays schedule-only rather than borrowing a neighbouring line's data.
+  // Match each scheduled row to a PTV departure at the SAME minute, one-to-one, consuming each departure
+  // once (`used`) — a whole station shares one PTV stop id, so several rows at the same minute could
+  // otherwise grab the same train's vehicle + platform. The match key is the DESTINATION (normalised run
+  // destination ↔ GTFS headsign), because a through-service is one GTFS route but PTV splits its departures
+  // by terminus: line + minute alone can't tell a Sandringham working from a Williamstown one and hands the
+  // wrong platform out. Preference order: destination + line, then destination, then line (the old
+  // behaviour, for rows whose headsigns don't normalise equal). No confident match ⇒ stays schedule-only.
   const used = new Set<PtvCandidate>();
   let matched = false;
   const rows = scheduled.map((d) => {
     if (isReplacementBus(d)) return d; // never inherit the parent station's train estimate
     const candidates = byMinute.get(minute(d.scheduled));
+    if (!candidates) return d;
     const want = normNum(d.routeNumber);
-    if (!candidates || !want) return d;
-    const match = candidates.find((c) => !used.has(c) && c.route === want);
+    const wantDest = normDest(d.destination);
+    const free = candidates.filter((c) => !used.has(c));
+    const match =
+      (wantDest && want
+        ? free.find((c) => c.dest === wantDest && c.route === want)
+        : null) ??
+      (wantDest ? free.find((c) => c.dest === wantDest) : null) ??
+      (want ? free.find((c) => c.route === want) : null);
     if (!match) return d;
     used.add(match);
     matched = true;
@@ -348,47 +416,122 @@ function mergeTramBoard(
   return rows;
 }
 
-// Build the next-departures board for a single stop (GTFS schedule + PTV estimates + TramTracker
-// merge), cached per stop for CACHE_MS. Exported so the station route can aggregate several stops
-// while reusing the per-stop cache and all the overlay logic.
+// The GTFS-only union of a station's platforms — every platform's schedule, time-sorted, no PTV. The fast
+// schedule-first payload (and the base buildStationUnion overlays).
+export function stationScheduleRows(
+  ids: string[],
+  windowMin: number,
+  limit: number,
+): StopDeparture[] {
+  return ids
+    .flatMap((id) => getStopDepartures(id, { windowMin, limit }))
+    .sort((a, b) => a.scheduled.localeCompare(b.scheduled))
+    .map((d) => ({ ...d, estimatedPtv: null, estimatedTt: null }));
+}
+
+// One overlay for a whole rail station. A station's platforms share ONE PTV stop id, so PTV's live
+// platform_number is the only thing distinguishing them in real time. This unions every platform's
+// schedule and runs a SINGLE withEstimates pass, so each physical PTV departure (and its live platform)
+// is claimed by exactly one row across the station. Overlaying per-platform instead — each with its own
+// `used` set — lets the same departure match rows on several platforms and double-book one (Southern
+// Cross P13/P14 showed the same slot on both). Rail only (no TramTracker). Caching/SWR is the caller's job
+// (see getBoard) — this always does the live build.
+export async function buildStationUnion(
+  platformStopIds: string[],
+  opts?: { windowMin?: number; limit?: number },
+): Promise<{
+  live: boolean;
+  source: StopDeparturesResponse["source"];
+  rows: StopDeparture[];
+}> {
+  const windowMin = opts?.windowMin ?? 120;
+  const limit = opts?.limit ?? 100;
+  const ids = [...platformStopIds].sort();
+
+  const scheduled = ids
+    .flatMap((id) => getStopDepartures(id, { windowMin, limit }))
+    .sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  // Every platform shares one PTV id, so any of them drives the overlay for the whole station.
+  const ptv = await withEstimates(ids[0] ?? "", scheduled);
+  const rows = ptv.rows.map((d) => ({
+    ...d,
+    estimatedPtv: d.estimated ?? null,
+    estimatedTt: null,
+  }));
+  return {
+    live: ptv.live,
+    source: (ptv.live ? "ptv" : "schedule") as StopDeparturesResponse["source"],
+    rows,
+  };
+}
+
+// Build the next-departures board for a single stop (GTFS schedule + PTV estimates + TramTracker merge).
+// Served via getBoard: fresh cache is returned as-is, a stale one is served while it revalidates, and a
+// cold stop returns the GTFS schedule immediately (pending) while the live board builds in the background —
+// so a click never blocks on the slow PTV call. Exported so the station route reuses the overlay logic.
 export async function buildStopDepartures(
   stopId: string,
-  opts?: { windowMin?: number; limit?: number; rebucket?: boolean },
+  opts?: { windowMin?: number; limit?: number },
 ): Promise<StopDeparturesResponse> {
   const windowMin = opts?.windowMin ?? 120;
   const limit = opts?.limit ?? 100;
-  // A whole rail station's platforms share ONE PTV id, so PTV's live platform_number is the only thing that
-  // tells them apart in real time. When this stop is a coded platform with siblings, build the board from
-  // the WHOLE station's schedule, overlay PTV, then keep only rows whose LIVE platform is this one — so a
-  // train scheduled at P1 but reassigned to P2 shows on the P2 board (and drops off P1). The station
-  // aggregate opts out (rebucket:false): it unions every platform anyway and dedupes vehicles itself, so
-  // per-platform re-bucketing there would just be redundant work.
-  const rebucket = opts?.rebucket ?? true;
-  const siblings = rebucket ? getPlatformSiblings(stopId) : [];
+  // A coded rail platform with siblings is served from the station-wide union (one shared PTV overlay), so
+  // its live platform is authoritative and consistent across the station. Anything else (tram/bus stop, a
+  // lone platform) is a plain single-stop board.
+  const siblings = getPlatformSiblings(stopId);
   const platformCode = siblings.length > 1 ? getStopPlatform(stopId) : null;
+  const cacheKey = `departures:${stopId}:${windowMin}:${limit}`;
 
-  const cacheKey = `departures:${stopId}:${windowMin}:${limit}:${platformCode ? "rebucket" : "raw"}`;
-  const cached = cache.get(cacheKey) as string | null;
-  if (cached) return JSON.parse(cached) as StopDeparturesResponse;
-
-  try {
-    // Re-bucketing path: union the sibling platforms' schedules (each row already tagged with its own
-    // scheduled platform), overlaid + filtered by live platform below. Otherwise just this stop.
-    const scheduled = platformCode
-      ? siblings
-          .flatMap((sib) => getStopDepartures(sib, { windowMin, limit }))
-          .sort((a, b) => a.scheduled.localeCompare(b.scheduled))
-      : getStopDepartures(stopId, { windowMin, limit });
-    // PTV covers every mode from the GTFS schedule. Tag each row's estimate as PTV.
-    const ptv = await withEstimates(stopId, scheduled);
-    // Keep only the services whose LIVE platform (PTV's, else the scheduled one) is this platform. This is
-    // what re-buckets a reassigned train onto the platform it actually uses. No-op unless re-bucketing.
-    const bucketed = platformCode
-      ? ptv.rows.filter(
-          (d) => (d.platform ?? d.scheduledPlatform) === platformCode,
+  // Filter the platform view to services scheduled here OR live-here (a reassigned train shows on both its
+  // old and new platform). No-op for a plain single stop, where every row is already this stop's.
+  const forPlatform = (rows: StopDeparture[]) =>
+    platformCode
+      ? rows.filter(
+          (d) =>
+            d.scheduledPlatform === platformCode ||
+            (d.platform ?? d.scheduledPlatform) === platformCode,
         )
-      : ptv.rows;
-    const ptvRows = bucketed.map((d) => ({
+      : rows;
+
+  const scheduleFirst = (): StopDeparturesResponse => {
+    const rows = platformCode
+      ? stationScheduleRows(siblings, windowMin, limit)
+      : getStopDepartures(stopId, { windowMin, limit }).map((d) => ({
+          ...d,
+          estimatedPtv: null,
+          estimatedTt: null,
+        }));
+    return {
+      stopId,
+      live: false,
+      source: "schedule",
+      departures: forPlatform(rows).slice(0, limit),
+      pending: true,
+    };
+  };
+
+  const buildLive = async (): Promise<StopDeparturesResponse> => {
+    if (platformCode) {
+      // The parent board (buildStationUnion) still lists each service once; this view repeats a reassigned
+      // train onto both platforms so the change is visible from either.
+      const union = await buildStationUnion(siblings, { windowMin, limit });
+      return {
+        stopId,
+        live: union.live,
+        source: union.source,
+        departures: forPlatform(union.rows).slice(0, limit),
+      };
+    }
+
+    const scheduled = getStopDepartures(stopId, { windowMin, limit });
+    // PTV covers every mode from the GTFS schedule (estimates + live platform); TramTracker adds the tram
+    // board. Both are independent external calls, so fire them together — for a tram stop this halves the
+    // wait versus awaiting them one after the other.
+    const [ptv, ttTram] = await Promise.all([
+      withEstimates(stopId, scheduled),
+      tramTrackerBoard(stopId),
+    ]);
+    const ptvRows = ptv.rows.map((d) => ({
       ...d,
       estimatedPtv: d.estimated ?? null,
       estimatedTt: null,
@@ -396,12 +539,7 @@ export async function buildStopDepartures(
     // For trams, PTV's estimates already come from TramTracker — dedupe the two (by route
     // + estimate time) so a tram isn't listed twice, adding only TramTracker's rows PTV
     // lacks (terminating services). Other modes stay PTV. Sort by time.
-    const ttTram = await tramTrackerBoard(stopId);
-    // The union of several platforms' schedules can exceed the window even after the platform filter, so
-    // trim back to the requested count (rows are already time-sorted). Single-stop boards are already capped.
-    let rows: StopDeparture[] = platformCode
-      ? ptvRows.slice(0, limit)
-      : ptvRows;
+    let rows: StopDeparture[] = ptvRows;
     let source: StopDeparturesResponse["source"] = ptv.live
       ? "ptv"
       : "schedule";
@@ -417,29 +555,10 @@ export async function buildStopDepartures(
         .slice(0, limit);
       source = "tramtracker";
     }
-    const live = source !== "schedule";
-    const result = {
-      stopId,
-      live,
-      source,
-      departures: rows,
-    } satisfies StopDeparturesResponse;
-    cache.put(cacheKey, JSON.stringify(result), CACHE_MS);
-    return result;
-  } catch (error) {
-    console.error(
-      getTimestamp(),
-      "Failed to build departures for stop",
-      stopId,
-      error,
-    );
-    return {
-      stopId,
-      live: false,
-      source: "schedule",
-      departures: [],
-    } satisfies StopDeparturesResponse;
-  }
+    return { stopId, live: source !== "schedule", source, departures: rows };
+  };
+
+  return getBoard(cacheKey, buildLive, scheduleFirst);
 }
 
 export async function GET(request: Request) {

@@ -76,6 +76,9 @@ export type StopDeparturesResponse = {
   /** The real-time source used ("schedule" when none was available). */
   source: DepartureSource;
   departures: StopDeparture[];
+  /** Schedule-first response: the GTFS schedule returned immediately while the live overlay builds in the
+   *  background (first hit on a cold stop). The client should re-poll shortly to pick up the live data. */
+  pending?: boolean;
 };
 
 /** Merged next-departures board across all platforms of a rail station (see /api/departures/station). */
@@ -84,4 +87,6 @@ export type StationDeparturesResponse = {
   live: boolean;
   source: DepartureSource;
   departures: StopDeparture[];
+  /** See StopDeparturesResponse.pending. */
+  pending?: boolean;
 };

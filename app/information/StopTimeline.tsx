@@ -408,7 +408,9 @@ export const StopTimeline = React.memo(function StopTimeline({
   return (
     // Fill the section so the <ol> is the scroll region — the Stops heading above stays fixed.
     <div className="flex min-h-0 flex-1 flex-col">
-      {loading ? (
+      {/* Spinner only while we have nothing to show yet. Once stops are present we render them even if a
+          live overlay (run pattern / TramTracker) is still landing — the source badge carries that. */}
+      {loading && stops.length === 0 ? (
         <div className="flex h-20 items-center justify-center">
           <Loader2 className="animate-spin" />
         </div>

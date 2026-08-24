@@ -15,6 +15,14 @@ export type Cardinal = (typeof CARDINAL)[number];
 export type Intercardinal = (typeof INTERCARDINAL)[number];
 export type Point = { latitude: number; longitude: number };
 
+// Decimal places we serialise coordinates at everywhere on the wire — polyline ticks and live vehicle
+// positions alike. 6 dp is ~0.11 m, finer than GPS, so it's lossless in practice while trimming the
+// incompressible trailing digits of full float64s off the payload.
+export const COORD_DP = 6;
+const COORD_FACTOR = 10 ** COORD_DP;
+export const roundCoord = (n: number): number =>
+  Math.round(n * COORD_FACTOR) / COORD_FACTOR;
+
 const CARDINAL = [
   Bearing.North,
   Bearing.East,

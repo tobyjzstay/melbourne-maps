@@ -136,7 +136,8 @@ export function DepartureRow({
       {route && <RouteIcon route={route} suffix={suffix} />}
       <Marquee className="min-w-0 flex-1 font-semibold text-sm md:text-xs">
         {/* Parse the headsign like everywhere else — strips the tram " - Stop N" suffix (see getName). */}
-        {(d.destination && getName(d.routeType, d.destination)) || d.routeNumber}
+        {(d.destination && getName(d.routeType, d.destination)) ||
+          d.routeNumber}
       </Marquee>
       {accessible && <Icon icon={Accessibility} label="Accessible" />}
       {(() => {
@@ -202,6 +203,7 @@ type ViewProps = {
 function DeparturesView({
   rows,
   loading,
+  pending,
   resetKey,
   routeMap,
   shapeMetaMap,
@@ -212,6 +214,9 @@ function DeparturesView({
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
+  // Schedule-first response showing while the live board builds in the background — drives the SourceBadge
+  // spinner so the board tells the user live data is still on its way.
+  pending?: boolean;
   // Identity of the selected stop/station — resets a manual divider split when the selection changes.
   resetKey: string;
   // A whole-station board (platform varies per row) → always show the platform; a single-platform board
@@ -319,14 +324,18 @@ function DeparturesView({
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
               value={active.key}
               onChange={setTab}
-              right={active.rows ? <SourceBadge rows={active.rows} /> : null}
+              right={
+                active.rows ? (
+                  <SourceBadge rows={active.rows} loading={pending} />
+                ) : null
+              }
             />
           ) : (
             <Heading>
               {active.rows ? (
                 <div className="flex w-full items-center justify-between gap-1">
                   {active.label}
-                  <SourceBadge rows={active.rows} />
+                  <SourceBadge rows={active.rows} loading={pending} />
                 </div>
               ) : (
                 active.label
@@ -361,7 +370,7 @@ function DeparturesView({
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Departures
-                  <SourceBadge rows={departures} />
+                  <SourceBadge rows={departures} loading={pending} />
                 </div>
               </Heading>
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
@@ -374,11 +383,13 @@ function DeparturesView({
             </Section>
           )}
           {/* Draggable divider only when there's overflow to redistribute; otherwise a plain gap. */}
-          {departures.length > 0 && arrivals.length > 0 && arrivalsResizable && (
-            <SectionDivider
-              onPointerDown={arrivalsDividerProps.onPointerDown}
-            />
-          )}
+          {departures.length > 0 &&
+            arrivals.length > 0 &&
+            arrivalsResizable && (
+              <SectionDivider
+                onPointerDown={arrivalsDividerProps.onPointerDown}
+              />
+            )}
           {arrivals.length > 0 && (
             // With no Departures above, Arrivals is the only content and fills the panel itself.
             <Section
@@ -391,7 +402,7 @@ function DeparturesView({
               <Heading>
                 <div className="flex w-full items-center justify-between gap-1">
                   Arrivals
-                  <SourceBadge rows={arrivals} />
+                  <SourceBadge rows={arrivals} loading={pending} />
                 </div>
               </Heading>
               <ol
@@ -418,6 +429,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
     <DeparturesView
       rows={data?.departures ?? []}
       loading={loading}
+      pending={data?.pending}
       resetKey={stopId}
       {...view}
     />
@@ -435,6 +447,7 @@ export const StationDeparturesBoard = React.memo(
       <DeparturesView
         rows={data?.departures ?? []}
         loading={loading}
+        pending={data?.pending}
         resetKey={stopIds.join(",")}
         stationBoard
         {...view}

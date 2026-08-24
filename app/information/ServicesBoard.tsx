@@ -1,5 +1,6 @@
 import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
+import { Loader2 } from "lucide-react";
 import React from "react";
 import { MapContext, SelectedContext, VehicleContext } from "../maps";
 import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
@@ -20,6 +21,7 @@ const EMPTY_ORIGINS = new Map<string, ShapeTrip>();
 export function ServicesBoard({
   bare,
   rows,
+  loading = false,
   routeMap,
   shapeMetaMap,
   mainShapeIds,
@@ -29,6 +31,9 @@ export function ServicesBoard({
 }: {
   bare?: boolean;
   rows: StopDeparture[];
+  // The trip list is still being fetched — show a spinner while there's nothing to render yet, so the
+  // section doesn't sit blank between selecting a service and its trips arriving.
+  loading?: boolean;
   routeMap: Map<string, Route> | null | undefined;
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
@@ -156,7 +161,8 @@ export function ServicesBoard({
           r?.route_long_name ||
           ""
         ).trim(),
-        directionId: c.directionId ?? origin?.directionId ?? meta?.direction ?? null,
+        directionId:
+          c.directionId ?? origin?.directionId ?? meta?.direction ?? null,
         shapeId: c.sid,
         scheduled: origin?.scheduled ?? new Date(c.fallbackMs).toISOString(),
         endScheduled: origin?.end,
@@ -249,6 +255,16 @@ export function ServicesBoard({
     ro.observe(list);
     return () => ro.disconnect();
   }, [autoFocus, recenterOnResize, scrollToNext]);
+
+  // Spinner only while we have nothing to show yet — once trips are present they render even if more are
+  // still landing (mirrors StopTimeline).
+  if (loading && allRows.length === 0) {
+    return (
+      <div className="flex h-20 items-center justify-center">
+        <Loader2 className="animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <ol
