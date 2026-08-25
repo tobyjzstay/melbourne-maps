@@ -89,11 +89,12 @@ export function useLayerVisibility({
       isTram,
       ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]],
     ];
-    // routes-line draws each route's main shape plus every tram shape (a non-main tram's coloured
-    // base; the white hatch marks are overlaid by routes-line-hatch).
+    // routes-line draws the "main line" shapes (property main_line): each route's is_main geometry plus,
+    // for metro trains, its canonical line shapes (full branch + City Loop, computed by the maximal-pattern
+    // rule in getMainShapesData). Only these are downloaded by default, so the source holds nothing else.
     const filter = [
       "all",
-      ["any", ["==", ["get", "is_main"], true], isTram],
+      ["==", ["get", "main_line"], true],
       notHidden,
       ...nightOnly,
     ] as unknown as FilterExpr;

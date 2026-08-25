@@ -2,7 +2,6 @@ import { Direction, Route, RouteType, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "./constants";
-import { getFitPadding } from "./useLayoutMode";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
@@ -10,6 +9,7 @@ import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
 import { mergeGroupShapeIds } from "./lib/variants";
 import type { Selected } from "./maps";
+import { getFitPadding } from "./useLayoutMode";
 import { getShapeById, getShapesByIds, getTripsByIds, ShapeMeta } from "./util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
@@ -103,6 +103,38 @@ export function useSelection({
     };
   }, [liveShapeIds]);
 
+  // A VARIANT selection (route/variant from the list — not an individual trip/vehicle) highlights its
+  // WHOLE parent-group's geometry. Fetch any of those shapes not already held (main shapes are in
+  // shapesMap) so each polyline draws — with its own ticks (route-ticks emits for the same drawable set).
+  // Individual trips (vehicle/departure) draw only their own shape, loaded by the fit effect below.
+  React.useEffect(() => {
+    if (selected.vehicle || selected.departure) return;
+    const shapeId = selected.trip?.shape_id;
+    if (!shapeId || !shapeMetaMap) return;
+    const group = mergeGroupShapeIds(shapeId, shapeMetaMap);
+    const missing = group.filter(
+      (id) =>
+        !shapesMapRef.current?.has(id) &&
+        !liveShapeGeomRef.current.has(id) &&
+        !loadingShapeIdsRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    missing.forEach((id) => loadingShapeIdsRef.current.add(id));
+    let cancelled = false;
+    getShapesByIds(missing).then((loaded) => {
+      missing.forEach((id) => loadingShapeIdsRef.current.delete(id));
+      if (cancelled || loaded.size === 0) return;
+      setLiveShapeGeom((prev) => {
+        const next = new Map(prev);
+        for (const [id, shapes] of loaded) if (!next.has(id)) next.set(id, shapes);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected.trip, selected.vehicle, selected.departure, shapeMetaMap]);
+
   // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
   // live variants loaded above. Rendering keeps using main-only shapesMap.
   const vehicleShapesMap = React.useMemo(() => {
@@ -137,26 +169,32 @@ export function useSelection({
       return;
     }
 
-    // A merged variant highlights ALL of its shapes (express + all-stops + reissues). Selecting a live
-    // vehicle stays on its own shape only. Fall back to the single shape when nothing merges.
+    // A VARIANT selection (a route/variant from the list — trip set, no vehicle/departure) highlights the
+    // whole parent-group (express + all-stops + reissues + platform variants). An INDIVIDUAL TRIP (a live
+    // vehicle, or a service/departure row) highlights ONLY its own shape. Ticks follow the same split.
+    const isVariant =
+      !!selected.trip && !selected.vehicle && !selected.departure;
     const groupShapeIds =
-      selected.trip && !selected.vehicle && shapeMetaMap
+      isVariant && shapeMetaMap
         ? mergeGroupShapeIds(shapeId, shapeMetaMap)
         : [shapeId];
 
     const routeId =
       selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
     const route = routeId ? routeMap?.get(routeId) : undefined;
-    const color = route ? getRouteColors(route).color : COLORS.unknownRoute;
+    const color = route ? getRouteColors(route).color : COLORS.unknown.color;
     // A "double line" service (p.166): Stony Point / Flemington Racecourse. Drawn with a white centre
     // stripe (via selected-route-double), matching how it renders on the base map. Per route_id, so it
     // applies to every shape of the route.
     const double = !!routeId && DOUBLE_LINE_ROUTE_IDS.has(routeId);
 
     const features = [];
+    const seenGeom = new Set<Shape[]>(); // dedup reissues sharing a geometry (same array instance)
     for (const sid of groupShapeIds) {
       const shapes = vehicleShapesMap?.get(sid);
-      const coordinates = shapes ? lineCoords(shapes) : [];
+      if (!shapes || seenGeom.has(shapes)) continue;
+      seenGeom.add(shapes);
+      const coordinates = lineCoords(shapes);
       if (coordinates.length < 2) continue;
       // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
       // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.

@@ -1,5 +1,5 @@
 import { Feed } from "@/types/feed";
-import { Route } from "@/types/gtfs";
+import { Route, RouteType } from "@/types/gtfs";
 
 export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
   Feed.Bus,
@@ -11,12 +11,12 @@ export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
   Feed.MAR,
 ]);
 
-// PTV lists rail-replacement buses as their own routes within the train feed,
-// tagged with this short name (route_ids end in "-R"). Most carry no shapes (so no
-// variants), but they're still real routes — surface them in a separate section
-// rather than mixed among the real lines.
+// PTV lists rail-replacement buses as their own routes within the train feed. The ingest retags them to
+// RouteType.ReplacementBus (from their "Replacement Bus" short_name / "-R" route_id), so detect by the
+// typed route_type. Most carry no shapes (so no variants), but they're still real routes — surface them
+// in a separate section rather than mixed among the real lines.
 export const isReplacementBus = (route: Route): boolean =>
-  route.route_short_name === "Replacement Bus";
+  route.route_type === RouteType.ReplacementBus;
 
 export function groupKey(route: Route): string {
   const feed = route.feed ?? String(route.route_type);

@@ -7,7 +7,6 @@ import { routeZOrder } from "../lib/z-index";
 import { BOX, RouteIcon, SIZES } from "../route-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
-// gap-1 between grid rows/cols, in px.
 const GRID_GAP = 4;
 
 // The connecting routes served at this stop (trams, then trains, then buses), resolved to Route objects

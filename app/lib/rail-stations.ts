@@ -1,6 +1,6 @@
+import { isRailReplacementStop } from "./stop-name";
 import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
-import { isRailReplacementStop } from "./stop-name";
 
 // Rail / regional-rail modes — the modes whose stops are grouped into a station (Metro + Regional).
 export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
@@ -9,7 +9,8 @@ export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
 export type RailStation = { id: string; name: string; stops: Stop[] };
 
 // The short station code from a parent-station id ("vic:rail:MCE" → "MCE"), for the station route-badge.
-export const stationCode = (id: string) => id.split(":").pop()?.toUpperCase() ?? "";
+export const stationCode = (id: string) =>
+  id.split(":").pop()?.toUpperCase() ?? "";
 
 // Trim a platform stop name to the station name as a fallback when the parent station record isn't
 // in stopMap (e.g. "Southern Cross Station/Platform 1" → "Southern Cross Station").
@@ -31,7 +32,7 @@ export function buildRailStations(
   stopMap.forEach((s) => {
     if (Number(s.location_type ?? 0) !== 0) return; // boardable stops only
     if (!s.parent_station || s.stop_lat == null || s.stop_lon == null) return;
-    if (isRailReplacementStop(s.stop_name)) return;
+    if (isRailReplacementStop(s)) return;
     if (!(s.modes ?? []).some((m) => RAIL_MODES.has(m))) return;
     const list = groups.get(s.parent_station);
     if (list) list.push(s);

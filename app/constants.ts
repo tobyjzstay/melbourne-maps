@@ -13,6 +13,11 @@ export const MAP = {
   center: { lat: -37.8136, lng: 144.9631 },
   font: "NetworkSans",
   glyphsUrl: "/fonts/glyphs/{fontstack}/{range}.pbf",
+  station: {
+    bufferMeters: 40,
+    fillOpacity: 0.15,
+    lineWidth: 1.5,
+  },
   stroke: {
     selected: 2.5 * STROKE.route,
     stop: {
@@ -74,11 +79,6 @@ export const MAP = {
     tick: 16,
     label: 11,
   },
-  station: {
-    bufferMeters: 40,
-    fillOpacity: 0.15,
-    lineWidth: 1.5,
-  },
 } as const;
 
 export const VEHICLES = {
@@ -136,10 +136,12 @@ export const COLORS = {
     water1: "#b9e8ed", // --color-map-water-1
     water2: "#a7e3e8", // --color-map-water-2
   },
+  unknown: {
+    color: "#d92b26", // --color-ptv-red
+    text: "#ffffff", // --color-ptv-white
+  },
   white: "#ffffff", // --color-ptv-white
   black: "#000000", // --color-ptv-black
-  unknownRoute: "#d92b26", // --color-ptv-red
-  unknownRouteText: "#ffffff", // --color-ptv-white
   night: "#041c2c", // --color-night-network
   navRoute: "#22d3ee",
   pinStart: "#22c55e",

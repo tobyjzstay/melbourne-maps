@@ -14,7 +14,7 @@ export function getRouteCode(route: Route): typeof route.route_short_name {
     case RouteType.LongDistanceRail:
     case RouteType.RegionalCoach:
     case RouteType.UrbanRail:
-    case RouteType.ReplacementBus: // replaces a rail line — code from the id, like the line it replaces
+    case RouteType.ReplacementBus:
       routeCode = route.route_id
         .substring(ROUTE_ID_PREFIX.length)
         .replace(/:$/, "")
@@ -33,18 +33,18 @@ export function getRouteCode(route: Route): typeof route.route_short_name {
   return routeCode.toUpperCase();
 }
 
-const { unknownRoute, unknownRouteText } = COLORS;
-
-// `fallbackRouteType` supplies the mode when there's no route (e.g. a not-live "dummy" fleet vehicle).
-export function getRouteColors(route?: Route, fallbackRouteType?: RouteType) {
+export function getRouteColors(
+  route: Route | undefined,
+  routeType?: RouteType,
+) {
   const { route_color, route_text_color } = route ?? {};
-  // Unknown route → fall back to the mode's colour (white text), not the generic red.
-  const modeKey = route?.feed ?? String(route?.route_type ?? fallbackRouteType ?? "");
-  const modeColor = MODE_COLORS.get(modeKey) ?? unknownRoute;
+  const { color: unknownColor, text: unknownTextColor } = COLORS.unknown;
+
+  const modeColor = MODE_COLORS.get(route?.feed ?? String(routeType ?? ""));
 
   return {
-    color: normalise(route_color, modeColor),
-    textColor: normalise(route_text_color, unknownRouteText),
+    color: normalise(route_color, modeColor ?? unknownColor),
+    textColor: normalise(route_text_color, unknownTextColor),
   };
 }
 

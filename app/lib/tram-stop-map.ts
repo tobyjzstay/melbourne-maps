@@ -1,16 +1,3 @@
-// TramTracker StopNo → GTFS stop_id — the authoritative tram stop mapping.
-//
-// Bootstrapped by matching each TramTracker stop to the GTFS stop on the SAME street
-// with the same stop number (scripts/build-tram-stops.ts), not just the nearest — so
-// most entries are correct even when the right stop is 100 m away. Still hand-editable
-// and the source of truth at runtime. Fix a wrong value or use null for no equivalent.
-//
-// Each comment shows: <TramTracker name> -> <GTFS name> (<distance>). Lines flagged
-// CHECK fell back to nearest (no street-name match) or are unmapped — review those.
-//
-// Turn on debug mode to see each StopNo on the map and its link to the GTFS stop.
-
-// 19669 doesn't have a TT stop
 export const TRAM_STOP_MAP: Record<number, string | null> = {
   1010: "4474",
   1022: "19676",
@@ -213,7 +200,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1273: "18084",
   1274: "18085",
   1275: "18086",
-  1281: "19595",
+  1281: "17959",
   1283: "19259",
   1284: "19260",
   1285: "19261",
@@ -228,7 +215,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1298: "46899",
   1299: "19274",
   1301: "46901",
-  1302: "19657",
+  1302: "19277",
   1303: "19376",
   1304: "19467",
   1305: "19468",
@@ -252,7 +239,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1325: "17955",
   1326: "17954",
   1328: "46894",
-  1330: "18526",
+  1330: "17951",
   1332: "17949",
   1333: "17948",
   1335: "17946",
@@ -281,7 +268,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1363: "4460",
   1364: "4461",
   1365: "4462",
-  1366: "4154",
+  1366: "4463",
   1367: "4464",
   1368: "4465",
   1369: "4466",
@@ -614,7 +601,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1885: "18577",
   1886: "18576",
   1887: "18575",
-  1888: "18356",
+  1888: "18574",
   1889: "20895",
   1891: "18571",
   1892: "18570",
@@ -888,7 +875,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2298: "19625",
   2299: "46900",
   2301: "46902",
-  2302: "19277",
+  2302: "19657",
   2303: "19658",
   2304: "19659",
   2305: "19660",
@@ -911,7 +898,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2325: "18530",
   2326: "18529",
   2328: "46893",
-  2330: "17951",
+  2330: "18526",
   2332: "18524",
   2333: "18523",
   2335: "18521",
@@ -940,7 +927,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2363: "4151",
   2364: "4152",
   2365: "4153",
-  2366: "4463",
+  2366: "4154",
   2367: "4155",
   2368: "4156",
   2369: "4157",
@@ -1259,7 +1246,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2885: "18353",
   2886: "18354",
   2887: "18355",
-  2888: "18574",
+  2888: "18356",
   2889: "18357",
   2891: "18359",
   2892: "18360",

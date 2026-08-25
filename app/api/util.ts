@@ -1,4 +1,5 @@
 import { RouteId } from "@/generated/route-ids";
+import { RouteType } from "@/types/gtfs";
 import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -245,13 +246,49 @@ export async function getAllShapesData(): Promise<Response> {
   return gzipResponse(buf);
 }
 
+// The shape_ids the default map actually draws — getMainShapesData's "main line" set (is_main + canonical
+// line shapes). Cached as a side effect of that build so the route-ticks layer can emit ticks for EXACTLY
+// the drawn shapes (every canonical variant), not just is_main. Date-independent (canonical doesn't depend
+// on the date), so a static key; refreshed whenever getMainShapesData rebuilds.
+const MAIN_LINE_SHAPE_IDS_KEY = "main-line-shape-ids:v1";
+async function getMainLineShapeIds(): Promise<Set<string>> {
+  let ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
+  if (!ids) {
+    await getMainShapesData(); // builds + caches the set (cache-hit + cheap once built today)
+    ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
+  }
+  return ids ?? new Set();
+}
+
+// Every shape that can EVER appear as a polyline — one per (variant-group, geometry) across ALL
+// classified shapes, not just browse-drawn ones. Clicking any route/variant/vehicle draws that variant's
+// geometry (mergeGroupShapeIds fan-out), so the route-ticks layer emits ticks for all of these; the
+// selection also fetches + draws the same geometries (see useSelection), keeping ticks and polylines in
+// lockstep for EVERY variant (incl. "hidden until selected" ones). Cached by getMainShapesData.
+const DRAWABLE_SHAPE_IDS_KEY = "drawable-shape-ids:v2";
+async function getDrawableShapeIds(): Promise<Set<string>> {
+  let ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
+  if (!ids) {
+    await getMainShapesData();
+    ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
+  }
+  return ids ?? new Set();
+}
+
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
-  // v7: the per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
+  // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
+  // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
+  // route_ids collapse to one variant everywhere (filter list + map canonical). v12: buses additionally
+  // merge "effectively the same" canonical variants (same headsign + endpoints → keep the fullest). v11:
+  // the canonical-line set (maximal non-skipping stopping patterns, subset ones
+  // dropped) covers buses too, not just metro. v10 introduced it for metro (full branch + City Loop) and
+  // the per-shape `mainLine` flag. v8: each shape's metadata gains a `skips` flag. v7: the
+  // per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
   // service-day minutes (24:00+ kept whole), so the key carries the Melbourne date — a new day rebuilds
   // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
-  const key = `shapes:main:v7:${melbParts(new Date()).dateStr}`;
+  const key = `shapes:main:v15:${melbParts(new Date()).dateStr}`; // v15: m gained `geom` (geom_idx) for tick matching
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -264,13 +301,240 @@ export async function getMainShapesData(): Promise<Response> {
     geomByIdx.set(r.idx, JSON.parse(r.coords));
   }
 
-  // Keep geometry only for main shapes, remapping to a compact index range.
-  const mainRows = db
-    .prepare("SELECT shape_id, geom_idx FROM shapes WHERE is_main = 1")
+  // Parent-station variant grouping AND express-skip detection — both derived from each pattern's
+  // (parent-collapsed) station sequence, so computed together in one pass over a representative trip per
+  // pattern. groupByPattern is the variant-merge key (platform-only variants collapse; trams/buses have
+  // no parents so stay per-pattern). skipsByPattern flags express/limited patterns and drives BOTH the
+  // metro geometry selection below and each shape's `skips` metadata.
+  // Route "group key" (feed + short + long name) — the identity the filter groups route_ids by. Victorian
+  // GTFS splits one route across several operator/contract route_ids ("1 Moe - Traralgon" under 64/65/66-
+  // L01); parentGroup below is keyed by THIS, not route_id, so a route's duplicate route_ids sharing a
+  // stop sequence collapse to one variant everywhere (filter list + map). Different routes keep distinct
+  // keys, so they never merge.
+  const routeGroupKey = new Map<string, string>();
+  for (const row of db
+    .prepare("SELECT route_id, route_type, short_name, json FROM routes")
+    .iterate()) {
+    const r = row as {
+      route_id: string;
+      route_type: number;
+      short_name: string | null;
+      json: string;
+    };
+    let feed = String(r.route_type);
+    let longName = "";
+    try {
+      const j = JSON.parse(r.json) as {
+        feed?: string;
+        route_long_name?: string;
+      };
+      feed = j.feed ?? feed;
+      longName = j.route_long_name ?? "";
+    } catch {
+      /* keep defaults */
+    }
+    routeGroupKey.set(
+      r.route_id,
+      `${feed}\x1f${r.short_name ?? ""}\x1f${longName}`,
+    );
+  }
+  const gkOf = (routeId: string) => routeGroupKey.get(routeId) ?? routeId;
+
+  const patternRep = db
+    .prepare(
+      "SELECT route_id, direction, pattern, MIN(trip_id) AS tid FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL GROUP BY route_id, direction, pattern",
+    )
+    .all() as Array<{
+    route_id: string;
+    direction: number;
+    pattern: number;
+    tid: string;
+  }>;
+  const nodeSeqStmt = db.prepare(
+    "SELECT COALESCE(s.parent_station, st.stop_id) AS node FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id WHERE st.trip_id = ? ORDER BY st.stop_sequence",
+  );
+  // Express "skip" edges per route+direction (from build-skips): a from→to station pair a pattern runs
+  // as a shortcut, passing the stations between without stopping. A pattern SKIPS if any consecutive
+  // pair of its stations is such an edge.
+  const skipEdges = new Map<string, Set<string>>(); // "route|dir" → {"from|to"}
+  for (const row of db
+    .prepare("SELECT route_id, direction, from_stop, to_stop FROM skips")
+    .iterate()) {
+    const r = row as {
+      route_id: string;
+      direction: number;
+      from_stop: string;
+      to_stop: string;
+    };
+    const key = `${r.route_id}|${r.direction}`;
+    let set = skipEdges.get(key);
+    if (!set) skipEdges.set(key, (set = new Set()));
+    set.add(`${r.from_stop}|${r.to_stop}`);
+  }
+  const groupByFingerprint = new Map<string, number>();
+  const groupByPattern = new Map<string, number>();
+  const skipsByPattern = new Map<string, boolean>();
+  const groupStations = new Map<number, Set<string>>(); // parentGroup gid → its station set
+  const groupEnds = new Map<number, [string, string]>(); // gid → [first, last] station
+  let nextParentGroup = 1;
+  for (const r of patternRep) {
+    const nodes = (nodeSeqStmt.all(r.tid) as Array<{ node: string }>).map(
+      (x) => x.node,
+    );
+    const fp = `${gkOf(r.route_id)}|${r.direction}|${nodes.join(",")}`;
+    let gid = groupByFingerprint.get(fp);
+    if (gid == null) {
+      groupByFingerprint.set(fp, (gid = nextParentGroup++));
+      groupStations.set(gid, new Set(nodes));
+      if (nodes.length)
+        groupEnds.set(gid, [nodes[0], nodes[nodes.length - 1]]);
+    }
+    groupByPattern.set(`${r.route_id}|${r.direction}|${r.pattern}`, gid);
+
+    const edges = skipEdges.get(`${r.route_id}|${r.direction}`);
+    let skips = false;
+    if (edges)
+      for (let i = 1; i < nodes.length; i++)
+        if (edges.has(`${nodes[i - 1]}|${nodes[i]}`)) {
+          skips = true;
+          break;
+        }
+    skipsByPattern.set(`${r.route_id}|${r.direction}|${r.pattern}`, skips);
+  }
+
+  const shapeRows = db
+    .prepare(
+      "SELECT sh.shape_id AS shape_id, sh.geom_idx AS geom_idx, sh.route_id AS route_id, sh.direction AS direction, sh.pattern AS pattern, sh.is_main AS is_main, sh.pat_trips AS pat_trips, sh.headsign AS headsign, r.route_type AS route_type FROM shapes sh JOIN routes r ON r.route_id = sh.route_id WHERE sh.kind IS NOT NULL",
+    )
     .all() as Array<{
     shape_id: string;
     geom_idx: number;
+    route_id: string;
+    direction: number;
+    pattern: number;
+    is_main: number;
+    pat_trips: number | null;
+    headsign: string | null;
+    route_type: number;
   }>;
+
+  // "Canonical line" shapes — the maximal stopping patterns that match a line map (full branch + City
+  // Loop for metro; every genuinely-distinct routing for buses) without the short-workings, express
+  // variants and reissue duplicates that made a line like Craigieburn render 13 polylines. Per
+  // route+direction: take the non-skipping parent-station groups, drop any whose station SET is a subset
+  // of another (a "shorter version" — short-working or express, whose stops are all contained in a fuller
+  // run), and keep ONE representative geometry per surviving group (the most-served). Applied to metro +
+  // all road modes (bus, regional bus, coach, replacement bus): metro's two CBD routings (via-loop /
+  // via-Southern Cross) are each maximal so both survive (the loop ring draws); a road route keeps each
+  // branch/deviation that stops somewhere the others don't. Road modes have no parent stations (so
+  // grouping is by stop sequence) and no skip edges (so nothing is filtered as express) — the same code
+  // handles all of them. Trams keep their own is_main + a/d-variant system.
+  const CANONICAL_LINE_MODES = new Set<number>([
+    RouteType.UrbanRail,
+    RouteType.Bus,
+    RouteType.RegionalBus,
+    RouteType.RegionalCoach,
+    RouteType.ReplacementBus,
+  ]);
+  // Road modes: use the canonical set as the sole main-line source (no is_main re-add) and get the
+  // "effectively same" headsign+endpoints merge. Metro is canonical too but keeps is_main and no merge.
+  const ROAD_MODES = new Set<number>([
+    RouteType.Bus,
+    RouteType.RegionalBus,
+    RouteType.RegionalCoach,
+    RouteType.ReplacementBus,
+  ]);
+  const canonicalLine = new Set<string>(); // representative shape_ids
+  {
+    type Group = {
+      gid: number;
+      set: Set<string>;
+      bestShape: string;
+      bestTrips: number;
+      headsign: string;
+    };
+    const byRouteDir = new Map<
+      string,
+      { routeType: number; gids: Map<number, Group> }
+    >();
+    for (const r of shapeRows) {
+      if (!CANONICAL_LINE_MODES.has(r.route_type)) continue;
+      const pkey = `${r.route_id}|${r.direction}|${r.pattern}`;
+      if (skipsByPattern.get(pkey)) continue; // all-stops (non-skipping) only
+      const gid = groupByPattern.get(pkey);
+      const set = gid != null ? groupStations.get(gid) : undefined;
+      if (gid == null || !set) continue;
+      // Scope by route group (not route_id) so a route's split route_ids share one canonical set — the
+      // rep is picked across them, collapsing cross-route_id copies (identical or not) to one geometry.
+      const rd = `${gkOf(r.route_id)}|${r.direction}`;
+      let entry = byRouteDir.get(rd);
+      if (!entry)
+        byRouteDir.set(rd, (entry = { routeType: r.route_type, gids: new Map() }));
+      const trips = r.pat_trips ?? 0;
+      const g = entry.gids.get(gid);
+      if (!g)
+        entry.gids.set(gid, {
+          gid,
+          set,
+          bestShape: r.shape_id,
+          bestTrips: trips,
+          headsign: r.headsign ?? "",
+        });
+      else if (trips > g.bestTrips) {
+        g.bestShape = r.shape_id;
+        g.bestTrips = trips;
+        g.headsign = r.headsign ?? "";
+      }
+    }
+    for (const { routeType, gids } of byRouteDir.values()) {
+      const all = [...gids.values()];
+      // Drop "shorter versions": a group whose station set is a subset of another's (short-working /
+      // express — all its stops are covered by a fuller run).
+      let kept = all.filter(
+        (g) =>
+          !all.some(
+            (o) =>
+              o !== g &&
+              g.set.size < o.set.size &&
+              [...g.set].every((x) => o.set.has(x)),
+          ),
+      );
+      // Road modes only: merge variants that are "effectively the same" — same headsign AND same
+      // endpoints (first & last stop) is the same origin→destination service with minor mid-route
+      // deviations, so keep the fullest (most stops). NOT applied to metro, whose via-loop and
+      // via-Southern-Cross routings share endpoints yet must both draw (the loop ring). merge_group can't
+      // do this (it needs an identical physical path); these road deviations differ by real stops.
+      if (ROAD_MODES.has(routeType)) {
+        const byEnds = new Map<string, Group>();
+        for (const g of kept) {
+          const [first, last] = groupEnds.get(g.gid) ?? ["", ""];
+          const key = `${g.headsign}${first}${last}`;
+          const cur = byEnds.get(key);
+          if (!cur || g.set.size > cur.set.size) byEnds.set(key, g);
+        }
+        kept = [...byEnds.values()];
+      }
+      for (const g of kept) canonicalLine.add(g.bestShape);
+    }
+  }
+
+  // A shape is drawn on the default map ("main line"). Road modes use the canonical set ONLY (the pure
+  // subset rule) — deliberately NOT is_main, because a road route's most-served pattern is often itself a
+  // short-working, and re-adding it would contradict "don't render shorter versions" (the fuller run we
+  // keep already covers its stops). Metro keeps is_main OR canonical (unchanged); every other mode is
+  // is_main only (not a canonical-line mode, so canonicalLine.has is false → is_main).
+  const isMainLine = (r: {
+    shape_id: string;
+    is_main: number;
+    route_type: number;
+  }) =>
+    ROAD_MODES.has(r.route_type)
+      ? canonicalLine.has(r.shape_id)
+      : r.is_main === 1 || canonicalLine.has(r.shape_id);
+  const mainRows = shapeRows.filter(isMainLine);
+  const mainLineShapes = new Set(mainRows.map((r) => r.shape_id));
+  // Share the drawn-shape set with the route-ticks layer (see getMainLineShapeIds).
+  cache.put(MAIN_LINE_SHAPE_IDS_KEY, mainLineShapes, ONE_DAY);
   const used = [...new Set(mainRows.map((r) => r.geom_idx))].sort(
     (a, b) => a - b,
   );
@@ -312,13 +576,16 @@ export async function getMainShapesData(): Promise<Response> {
       validTo: string | null;
       duration: number;
       isMain: boolean;
+      skips: boolean;
+      mainLine: boolean;
+      geom: number;
       mergeGroup: number | null;
       parentGroup: number | null;
     }
   > = {};
   for (const row of db
     .prepare(
-      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main, merge_group FROM shapes WHERE kind IS NOT NULL",
+      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main, geom_idx, merge_group FROM shapes WHERE kind IS NOT NULL",
     )
     .iterate()) {
     const r = row as {
@@ -332,6 +599,7 @@ export async function getMainShapesData(): Promise<Response> {
       pat_trips: number | null;
       pat_days: number | null;
       is_main: number | null;
+      geom_idx: number;
       merge_group: number | null;
     };
     m[r.shape_id] = {
@@ -347,46 +615,41 @@ export async function getMainShapesData(): Promise<Response> {
       validTo: null,
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
+      skips: false, // filled below (per pattern)
+      mainLine: mainLineShapes.has(r.shape_id),
+      geom: r.geom_idx, // DB geometry id — the stable key matching route-ticks' `geom` (reissues share it)
       mergeGroup: r.merge_group ?? null,
       parentGroup: null, // filled below
     };
   }
 
-  // Parent-station variant grouping: patterns sharing the same (route, direction, PARENT-station
-  // sequence) collapse to one variant. Metro stops have parent stations, so a route's platform-only
-  // variants merge; trams/buses have none, so their "parent sequence" is just their stop sequence and
-  // they stay per-pattern. One representative trip per pattern, grouped by that node sequence.
-  const patternRep = db
-    .prepare(
-      "SELECT route_id, direction, pattern, MIN(trip_id) AS tid FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL GROUP BY route_id, direction, pattern",
-    )
-    .all() as Array<{
-    route_id: string;
-    direction: number;
-    pattern: number;
-    tid: string;
-  }>;
-  const nodeSeqStmt = db.prepare(
-    "SELECT COALESCE(s.parent_station, st.stop_id) AS node FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id WHERE st.trip_id = ? ORDER BY st.stop_sequence",
-  );
-  const groupByFingerprint = new Map<string, number>();
-  const groupByPattern = new Map<string, number>();
-  let nextParentGroup = 1;
-  for (const r of patternRep) {
-    const seq = (nodeSeqStmt.all(r.tid) as Array<{ node: string }>)
-      .map((x) => x.node)
-      .join(",");
-    const fp = `${r.route_id}|${r.direction}|${seq}`;
-    let gid = groupByFingerprint.get(fp);
-    if (gid == null) groupByFingerprint.set(fp, (gid = nextParentGroup++));
-    groupByPattern.set(`${r.route_id}|${r.direction}|${r.pattern}`, gid);
-  }
+  // Assign each shape's variant-merge group + skip flag from the per-pattern maps computed above.
   for (const meta of Object.values(m)) {
-    meta.parentGroup =
-      groupByPattern.get(
-        `${meta.route_id}|${meta.direction}|${meta.pattern}`,
-      ) ?? null;
+    const key = `${meta.route_id}|${meta.direction}|${meta.pattern}`;
+    meta.parentGroup = groupByPattern.get(key) ?? null;
+    meta.skips = skipsByPattern.get(key) ?? false;
   }
+
+  // Drawable shapes = one representative shape per (variant-group, geometry) for EVERY classified shape —
+  // not just the browse-drawn ones. Clicking any route/variant/vehicle fans out to its group
+  // (mergeGroupShapeIds) and draws its geometries, so ticks must exist for all of them (incl. the
+  // "hidden until selected" express/short-working variants). Keyed by parentGroup (fallback: shape_id)
+  // so it matches the client's variant grouping; deduped by geometry so reissues don't pile up; prefers
+  // a main-line shape as each geometry's rep so its tick carries main_line=true (drives the browse
+  // filter). ≈ old payload (~4.1k shapes / 122k points). Mirrored by useSelection, which fetches+draws.
+  const drawableShapes = new Set<string>();
+  const seenGroupGeom = new Set<string>();
+  for (const preferMainLine of [true, false])
+    for (const r of shapeRows) {
+      if (preferMainLine && !mainLineShapes.has(r.shape_id)) continue;
+      const group = m[r.shape_id]?.parentGroup ?? `s${r.shape_id}`;
+      const gg = `${group}|${r.geom_idx}`;
+      if (seenGroupGeom.has(gg)) continue;
+      seenGroupGeom.add(gg);
+      drawableShapes.add(r.shape_id);
+    }
+  cache.put(DRAWABLE_SHAPE_IDS_KEY, drawableShapes, ONE_DAY);
+
 
   // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
   // since-SERVICE-midnight on each GTFS service weekday (Mon=0 … Sun=6). Lets the filter show a time-
@@ -512,10 +775,17 @@ export async function getMainShapesData(): Promise<Response> {
 // (~34M segment ops projecting ~60k stops onto ~935k geometry points) runs once and is cached, so
 // the client just renders the gzipped GeoJSON FeatureCollection at /api/route-ticks.
 export async function getRouteTicks(): Promise<Response> {
-  const key = "route-ticks:v10"; // bump when the tick payload changes (v10: rail-replacement variant ticks)
+  const key = "route-ticks:v16"; // bump when the tick payload changes (v16: tick gained `geom` for geometry-id matching)
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
+  // Ticks are emitted for every drawable polyline: the drawable set (main-line browse shapes + each drawn
+  // variant's full selection fan-out) plus all tram/rail-replacement variants. mainLineShapes marks the
+  // browse-drawn ones (`main_line` tick property). The client filters to browse (main_line) vs the
+  // selected group (its fan-out) — and the selection fetches+draws those same geometries (useSelection),
+  // so ticks and polylines stay in lockstep.
+  const mainLineShapes = await getMainLineShapeIds();
+  const drawableShapes = await getDrawableShapeIds();
 
   // Geometry per idx (flat [lat, lon, …], shared across shapes) and route colour per route_id.
   const geomByIdx = new Map<number, number[]>();
@@ -539,7 +809,7 @@ export async function getRouteTicks(): Promise<Response> {
       route_type: number | string;
       json: string;
     };
-    let color: string = COLORS.unknownRoute;
+    let color: string = COLORS.unknown.color;
     let feed = String(r.route_type);
     try {
       const j = JSON.parse(r.json) as {
@@ -570,9 +840,9 @@ export async function getRouteTicks(): Promise<Response> {
     `SELECT s.stop_id AS stop_id, s.json AS json FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id
      WHERE st.trip_id = ? ORDER BY st.stop_sequence`,
   );
-  // The shapes the map actually draws (app/maps.tsx routes-line): every route's main shape (all modes)
-  // plus every tram shape (its variants). So ticks — including per-variant terminus caps — exist for
-  // each rendered polyline; the client filters to the visible/selected ones.
+  // Every classified shape with a trip — filtered below to the drawable set (one per variant-group +
+  // geometry, ALL variants). So ticks — including per-variant terminus caps — exist for each
+  // rendered/selectable polyline independently; the client filters to the browse/selected ones.
   const shapes = db
     .prepare(
       "SELECT shape_id, geom_idx, route_id, trip_id, is_main FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL",
@@ -593,19 +863,16 @@ export async function getRouteTicks(): Promise<Response> {
   for (const sh of shapes) {
     if (!sh.trip_id) continue;
     const info = sh.route_id ? routeInfo.get(sh.route_id) : undefined;
-    // Keep only rendered/selectable shapes: any route's main shape, every tram (route_type 0) variant,
-    // plus every rail-replacement ("-R") variant. A rail-replacement route's selected trip is usually a
-    // NON-main variant, and without its ticks here the whole selected line loses its stop ticks (only the
-    // main shape would carry them) — so emit ticks for all their variants (a small set).
-    const isMainOrTram = !!sh.is_main || info?.routeType === 0;
-    const isRailReplacement = (sh.route_id ?? "").endsWith("-R:");
-    if (!isMainOrTram && !isRailReplacement) continue;
+    // Keep every drawable shape — one representative per variant-group + geometry, across ALL variants
+    // (browse main-line + every selectable variant's fan-out). Everything else is a reissue duplicate of
+    // a geometry already covered.
+    if (!drawableShapes.has(sh.shape_id)) continue;
     const coords = geomByIdx.get(sh.geom_idx);
     if (!coords || coords.length < 4) continue;
     const path: { latitude: number; longitude: number }[] = [];
     for (let i = 0; i < coords.length; i += 2)
       path.push({ latitude: coords[i], longitude: coords[i + 1] });
-    const color = info?.color ?? COLORS.unknownRoute;
+    const color = info?.color ?? COLORS.unknown.color;
     const sortKey = -(
       (modeRank.get(info?.feed ?? "") ?? MODES.length) * 100000 +
       (routeZ.get(sh.route_id ?? "") ?? routeZ.size)
@@ -629,11 +896,11 @@ export async function getRouteTicks(): Promise<Response> {
 
       // Direction from the line toward the stop: where the name label is placed (opposite the tick).
       // Record it per stop against this shape's sortKey so the top (visible) route decides the label side.
-      // Only browse-visible shapes (main / tram) drive it — non-main "-R" variants emit tick features but
-      // must not flip a stop's label side, since they're only shown on selection.
+      // Only browse-drawn shapes (the main-line set) drive it — tram/rail-replacement variants shown only
+      // on selection emit tick features but must not flip a stop's label side.
       const towardBearing = bearing(foot, s);
       const prevDir = stopDir.get(stopRows[idx].stop_id);
-      if (isMainOrTram && (!prevDir || sortKey > prevDir.sortKey))
+      if (mainLineShapes.has(sh.shape_id) && (!prevDir || sortKey > prevDir.sortKey))
         stopDir.set(stopRows[idx].stop_id, { sortKey, bearing: towardBearing });
 
       // A normal tick sits at the polyline point nearest the stop, pointing toward the stop. A terminus
@@ -662,7 +929,12 @@ export async function getRouteTicks(): Promise<Response> {
           feed: info?.feed ?? "",
           route_id: sh.route_id ?? "",
           shape_id: sh.shape_id,
+          // Geometry id (DB geom_idx) — the stable key the client matches a selection's drawn shapes to
+          // (via shapeMetaMap[shape].geom), so reissues sharing a geometry all resolve to this tick.
+          geom: sh.geom_idx,
           is_main: !!sh.is_main,
+          // Browse-drawn (main-line) shape → its ticks show in browse; other ticks show only on selection.
+          main_line: mainLineShapes.has(sh.shape_id),
           terminus,
         },
         geometry: {
@@ -2031,38 +2303,115 @@ export function getPlatformSiblings(stopId: string): string[] {
 // a platform to its GTFS direction_id (0 Outbound / 1 Inbound) when it's a clear majority, else null
 // (ambiguous: a terminus turnaround or single-track platform used both ways). Runtime lookup for the
 // station Platforms list.
+// Routes excluded from every direction vote: loops that traverse their stops in both directions, so
+// their trips never indicate a travel direction. The tram City Circle (short_name "35") and the metro
+// City Circle Line (route_id aus:vic:vic-02-CCL, short_name "City Circle" — no trips yet, excluded
+// ahead of its introduction).
+const DIRECTION_LOOP_ROUTES = ["35", "City Circle"];
+// Per-stop route exclusions from the direction vote. Moonee Ponds Junction #32 (its two stop records)
+// is a junction, not a terminus: route 82 runs opposite to the through route (59) there and would
+// deadlock an otherwise-unanimous vote, so drop route 82's vote at those stops.
+const DIRECTION_ROUTE_EXCLUSIONS: Record<string, string> = {
+  "19269": "82",
+  "19608": "82",
+};
+// Mode priority for a multimodal stop's "primary" mode — the vote uses only that mode's routes, because
+// direction_id conventions aren't comparable across modes (a tram and a bus sharing a stop can label
+// the same physical direction oppositely). Lower rank wins; rail/tram outrank road modes.
+const DIRECTION_MODE_PRIORITY: Record<number, number> = {
+  [RouteType.Tram]: 0,
+  [RouteType.UrbanRail]: 1,
+  [RouteType.Rail]: 2,
+  [RouteType.LongDistanceRail]: 3,
+  [RouteType.RegionalCoach]: 4,
+  [RouteType.RegionalBus]: 5,
+  [RouteType.Bus]: 6,
+  [RouteType.ReplacementBus]: 7,
+};
+
+type StopDirectionRow = {
+  route_id: string;
+  route_type: number;
+  dir: number;
+  pos: string; // 'T' through | 'O' origin | 'D' destination
+  n: number;
+};
+
+// A stop's single travel direction (GTFS direction_id 0 Outbound / 1 Inbound), or null when it has
+// none. Each route serving the stop's primary mode casts ONE vote: its physical direction from THROUGH
+// trips (a trip passing through a stop record goes one way), or — when the route only starts/ends here
+// (a terminus for it) — its DEPARTURES direction (trips originating here), which is what a boarding
+// passenger cares about. A direction is returned only when every voting route agrees; any disagreement,
+// any route that runs both ways through/from the stop (a single-platform or loop stop), or no votes →
+// null. Loop routes (City Circle) and non-main tram shapes (the a/d depot variants — only trams carry
+// meaningful shape kinds for this) never vote, and a per-stop exclusion drops a nominated route. This is
+// frequency-independent (a busier route can't tip it) and threshold-free.
+function getStopDirection(stopId: string): 0 | 1 | null {
+  const excludeRoute = DIRECTION_ROUTE_EXCLUSIONS[stopId] ?? "";
+  const loopPlaceholders = DIRECTION_LOOP_ROUTES.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(
+      `WITH tr AS (SELECT trip_id FROM stop_times WHERE stop_id = ?),
+            ends AS (SELECT s.trip_id AS trip_id,
+                            MIN(s.stop_sequence) AS mn, MAX(s.stop_sequence) AS mx
+                     FROM stop_times s JOIN tr ON tr.trip_id = s.trip_id
+                     GROUP BY s.trip_id)
+       SELECT r.route_id AS route_id, r.route_type AS route_type, t.direction_id AS dir,
+              CASE WHEN st.stop_sequence > e.mn AND st.stop_sequence < e.mx THEN 'T'
+                   WHEN st.stop_sequence = e.mn THEN 'O' ELSE 'D' END AS pos,
+              COUNT(*) AS n
+       FROM stop_times st
+       JOIN ends e ON e.trip_id = st.trip_id
+       JOIN trips t ON t.trip_id = st.trip_id
+       JOIN routes r ON r.route_id = t.route_id
+       LEFT JOIN shapes sh ON sh.shape_id = t.shape_id
+       WHERE st.stop_id = ?
+         AND t.direction_id IN (0, 1)
+         AND r.short_name NOT IN (${loopPlaceholders})
+         AND NOT (r.route_type = ${RouteType.Tram} AND (sh.kind IS NULL OR sh.kind != 'main'))
+         AND r.short_name != ?
+       GROUP BY r.route_id, t.direction_id, pos`,
+    )
+    .all(stopId, stopId, ...DIRECTION_LOOP_ROUTES, excludeRoute) as StopDirectionRow[];
+  if (rows.length === 0) return null;
+
+  // Primary mode = the highest-priority route_type present; only its routes vote.
+  let primaryRank = Infinity;
+  for (const row of rows) {
+    const rank = DIRECTION_MODE_PRIORITY[row.route_type] ?? 99;
+    if (rank < primaryRank) primaryRank = rank;
+  }
+
+  // Per route: the set of directions it runs THROUGH the stop, and ORIGINATES from it.
+  const perRoute = new Map<string, { through: Set<0 | 1>; origin: Set<0 | 1> }>();
+  for (const row of rows) {
+    if ((DIRECTION_MODE_PRIORITY[row.route_type] ?? 99) !== primaryRank) continue;
+    let r = perRoute.get(row.route_id);
+    if (!r) {
+      r = { through: new Set(), origin: new Set() };
+      perRoute.set(row.route_id, r);
+    }
+    if (row.pos === "T") r.through.add(row.dir as 0 | 1);
+    else if (row.pos === "O") r.origin.add(row.dir as 0 | 1);
+  }
+
+  const votes = new Set<0 | 1>();
+  for (const { through, origin } of perRoute.values()) {
+    // Through trips define the stop's physical direction; with none, the route terminates here, so its
+    // departures do. A route running both ways (either set holding both) makes the stop ambiguous.
+    const src = through.size ? through : origin;
+    if (src.size === 2) return null;
+    if (src.size === 1) votes.add([...src][0]);
+    // src.size === 0 → this route only ever terminates here (never departs) → abstain
+  }
+  return votes.size === 1 ? [...votes][0] : null;
+}
+
 export function getPlatformDirections(
   stopIds: string[],
 ): Record<string, 0 | 1 | null> {
   const out: Record<string, 0 | 1 | null> = {};
-  if (stopIds.length === 0) return out;
-  const placeholders = stopIds.map(() => "?").join(",");
-  const rows = getDb()
-    .prepare(
-      `SELECT st.stop_id AS stop_id, t.direction_id AS dir, COUNT(*) AS n
-       FROM stop_times st JOIN trips t ON t.trip_id = st.trip_id
-       WHERE st.stop_id IN (${placeholders}) AND t.direction_id IN (0, 1)
-       GROUP BY st.stop_id, t.direction_id`,
-    )
-    .all(...stopIds) as Array<{ stop_id: string; dir: number; n: number }>;
-  const counts = new Map<string, [number, number]>(); // stop → [outbound(0), inbound(1)]
-  for (const r of rows) {
-    const c = counts.get(r.stop_id) ?? [0, 0];
-    c[r.dir as 0 | 1] = r.n;
-    counts.set(r.stop_id, c);
-  }
-  for (const id of stopIds) {
-    const c = counts.get(id);
-    const total = c ? c[0] + c[1] : 0;
-    if (!c || total === 0) {
-      out[id] = null;
-      continue;
-    }
-    const top: 0 | 1 = c[1] >= c[0] ? 1 : 0;
-    // Only label when one direction clearly dominates; a near-even split is a terminus/single-track
-    // platform used both ways, where a direction label would mislead.
-    out[id] = c[top] / total >= 0.6 ? top : null;
-  }
+  for (const id of stopIds) out[id] = getStopDirection(id);
   return out;
 }
 

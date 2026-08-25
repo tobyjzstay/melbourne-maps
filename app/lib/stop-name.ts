@@ -1,26 +1,33 @@
-// Rail-replacement bus stops are dedicated stops (served only by the "-R" routes), named
-// "… Rail Replacement Bus Stop". They carry a bogus platform_code ("Replacement bus"), so callers
-// must exclude them from platform labelling and otherwise treat them as ordinary stops.
-export const isRailReplacementStop = (name: string | undefined): boolean =>
-  /rail replacement bus stop/i.test(name ?? "");
+import { Feed } from "@/types/feed";
 
-// The single display cleaner for stop names — everything that renders a stop name goes through here.
-// PTV GTFS stop names bake in a stop number, e.g. "Glenferrie Rd/Wattletree Rd #45",
-// "Bourke St/Collins St #D18" (Docklands), "23-Victoria St/Sydney Rd", or "53A-Matthews Ave/Keilor Rd".
-// For display we strip just the number — a leading "<n>-"/"<n><letter>-" stop-sequence prefix and a
-// trailing " #<token>" tram stop number (digits, optionally with a letter like the Docklands "D" or a
-// suffix "A") — keeping the full "A/B" cross-street name. The leading strip requires a non-digit to
-// follow so it doesn't eat an address range like "166-180 Dohertys Rd". Rail PARENT-station names
-// arrive as "… Railway Station (Suburb)"
-// (the served platforms are already "… Station"); normalise those to the "… Station" form so a
-// station reads the same however it's sourced. Detection helpers (e.g. isRailReplacementStop) must
-// keep using the raw name, not this.
+export const REPLACEMENT_BUS_PLATFORM_CODE = "Replacement bus";
+
+export const isRailReplacementStop = (stop: {
+  platform_code?: string | null;
+}): boolean => stop.platform_code === REPLACEMENT_BUS_PLATFORM_CODE;
+
+// Road-mode feeds whose passenger stop number is the PTV "Stop ID" printed on the flag (not a tram
+// number). Trams carry their own number in the name ("#45"); trains use platforms instead.
+const BUS_FLAG_FEEDS = new Set<string>([Feed.Bus, Feed.RegionalBus, Feed.Coach]);
+
+// A bus/coach stop's passenger number: the PTV Timetable stop id parsed from its stop_url
+// (…/stop/{id}/…) — the "Stop ID" on the physical flag. Null for non-bus stops or when the stop
+// carries no PTV url (GTFS stop_code is unusable — it's always a copy of stop_id in this feed).
+export const busStopNumber = (stop: {
+  modes?: string[] | null;
+  stop_url?: string | null;
+}): string | null => {
+  if (!stop.modes?.some((mode) => BUS_FLAG_FEEDS.has(mode))) return null;
+  return stop.stop_url?.match(/\/stop\/(\d+)\//)?.[1] ?? null;
+};
+
 export function formatStopName(name: string | undefined | null): string {
   if (!name) return "";
   const cleaned = name
-    .replace(/^\d+[A-Za-z]?-(?=\D)/, "") // leading "23-" / "53A-" stop-sequence prefix (not "166-180" address range)
-    .replace(/\s*#[A-Za-z0-9]+\s*$/, "") // trailing "#45" / "#D18" / "#7B" stop number
-    .replace(/\s+Railway Station\b\s*(?:\([^)]*\))?\s*$/i, " Station") // "X Railway Station (Suburb)" → "X Station"
+    .replace(/^\d+[A-Za-z]?-(?=\D)/, "")
+    .replace(/\s*#[A-Za-z0-9]+\s*$/, "")
+    .replace(/(\bRailway Station\b)\s*\([^)]*\)\s*$/i, "$1")
+    .replace(/\bRailway Station\b/gi, "Station")
     .trim();
   return cleaned || name;
 }

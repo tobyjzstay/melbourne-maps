@@ -68,7 +68,12 @@ export function useMapData() {
         // Parse the tram stop number from the raw GTFS name's "#45"/"#D2" suffix BEFORE the TramTracker
         // overlay replaces the name (which drops it). Kept for "#45"/"Stop 45" search — see search.ts.
         for (const s of stops.values()) {
-          const m = s.stop_name?.match(/#([A-Za-z0-9]+)\s*$/);
+          // The tram route stop number, from the raw name: a trailing "#45"/"#D2", or (for ~54 inner
+          // stops, e.g. "53A-Matthews Ave/Keilor Rd") a leading "23-"/"53A-" sequence prefix. The
+          // (?=\D) guard skips address ranges like "166-180 Dohertys Rd".
+          const m =
+            s.stop_name?.match(/#([A-Za-z0-9]+)\s*$/) ??
+            s.stop_name?.match(/^(\d+[A-Za-z]?)-(?=\D)/);
           if (m) s.designation = m[1];
         }
         // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).

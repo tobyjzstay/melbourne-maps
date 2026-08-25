@@ -9,6 +9,7 @@ import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
+import { mergeGroupShapeIds } from "./lib/variants";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
@@ -206,7 +207,7 @@ function buildStopFeatures(
     // skip it; only fall back to feed for stops that never had modes computed.
     const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
     if (modes.length === 0) return;
-    const rr = isRailReplacementStop(stop.stop_name);
+    const rr = isRailReplacementStop(stop);
     for (const mode of modes) {
       features.push({
         type: "Feature",
@@ -256,7 +257,7 @@ export function Stops() {
   const { networkModes, showStops, showTicks, nightMode } =
     React.useContext(MapSettingsContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
-  const { trip, vehicle, stop } = selected;
+  const { trip, vehicle, stop, departure } = selected;
   // The sheet's live mid height — the focus effect re-runs when it settles (see below).
   const sheetHalfHeight = useSheetHalfHeight();
 
@@ -314,6 +315,24 @@ export function Stops() {
     trip?.shape_id ??
     vehicleShapeId ??
     (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
+  // The shapes the selection highlights — mirrors useSelection: a VARIANT (route/variant from the list —
+  // trip set, no vehicle/departure) fans out to its whole parent-group; an INDIVIDUAL TRIP (vehicle or
+  // service/departure) is just its own shape. The DB geometry ids of those shapes drive the tick filter,
+  // so ticks match the drawn polylines exactly (reissues share a geom id → the deduped tick still matches).
+  const selectedGeoms = React.useMemo(() => {
+    if (!resolvedShapeId) return [];
+    const isVariant = !!trip && !vehicle && !departure;
+    const ids =
+      isVariant && shapeMetaMap
+        ? mergeGroupShapeIds(resolvedShapeId, shapeMetaMap)
+        : [resolvedShapeId];
+    const geoms = new Set<number>();
+    for (const id of ids) {
+      const g = shapeMetaMap?.get(id)?.geom;
+      if (g != null) geoms.add(g);
+    }
+    return [...geoms];
+  }, [resolvedShapeId, trip, vehicle, departure, shapeMetaMap]);
 
   const token = resolvedTripId
     ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}`
@@ -846,14 +865,18 @@ export function Stops() {
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
     if (renderIds) {
+      // Match every polyline the selection draws, by GEOMETRY id (not shape_id): a variant fans out to
+      // its parent-group's geometries, an individual trip (vehicle/service) is its one geometry. Matching
+      // by geom (not shape_id) means a reissued shape — different shape_id, same physical path — still
+      // resolves to the deduped tick that was emitted for that geometry.
       const onShape: maplibregl.FilterSpecification = [
-        "==",
-        ["get", "shape_id"],
-        resolvedShapeId ?? "",
+        "in",
+        ["get", "geom"],
+        ["literal", selectedGeoms],
       ];
       map.setFilter(TICK_LAYER, onShape);
       map.setLayoutProperty(TICK_LAYER, "icon-image", tickImageExpr(true)); // larger ticks on the selected route
-      // The same shape's termini, but drawn on TOP of the selection highlight (see TICK_TERMINUS_LAYER).
+      // The same shapes' termini, but drawn on TOP of the selection highlight (see TICK_TERMINUS_LAYER).
       if (map.getLayer(TICK_TERMINUS_LAYER))
         map.setFilter(TICK_TERMINUS_LAYER, [
           "all",
@@ -866,7 +889,7 @@ export function Stops() {
       return;
     } else {
       const browse: Filter[] = [
-        ["==", ["get", "is_main"], true],
+        ["==", ["get", "main_line"], true],
         ["!", ["in", ["get", "route_id"], ["literal", [...hiddenIds]]]],
       ];
       if (nightMode)
@@ -881,7 +904,7 @@ export function Stops() {
       if (map.getLayer(TICK_TERMINUS_LAYER))
         map.setFilter(TICK_TERMINUS_LAYER, MATCH_NONE);
     }
-  }, [map, renderIds, resolvedShapeId, token, hiddenIds, nightMode]);
+  }, [map, renderIds, selectedGeoms, token, hiddenIds, nightMode]);
 
   return null;
 }

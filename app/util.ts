@@ -254,6 +254,17 @@ export type ShapeMeta = {
   // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
   // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
   isMain: boolean;
+  // Whether this variant SKIPS stops — its stop pattern runs a "skip edge" (from the skips table),
+  // passing stations an all-stops pattern serves (an express/limited). false for all-stops patterns
+  // and for modes without skips (trams/buses). Drives the "all-stops shapes" debug view.
+  skips?: boolean;
+  // Whether this shape is drawn on the default map: the is_main winner, or a canonical-line shape (the
+  // maximal stopping patterns, subset "shorter versions" dropped) for metro + buses. Only these shapes'
+  // geometry is downloaded by default. Drives the routes-line filter + the variant "rendered" badge.
+  mainLine?: boolean;
+  // Geometry id (DB geom_idx) — the stable key shared with route-ticks' `geom` property. Shapes that are
+  // reissues of the same physical path share it; used to match a selection's drawn shapes to their ticks.
+  geom?: number;
   // Variant-merge group (from build-skips): the lowest pattern id of the patterns that share this
   // one's full physical path (stops with skips reinserted) AND headsign — express/all-stops and
   // reissued-per-service-period variants collapse to one. null when it merges with nothing (the

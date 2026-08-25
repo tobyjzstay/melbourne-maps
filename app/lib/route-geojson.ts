@@ -1,6 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Route, Shape } from "@/types/gtfs";
-import { isReplacementBus } from "../filters/groups";
+import { groupKey, isReplacementBus } from "../filters/groups";
 import { ShapeMeta } from "../util";
 import { MODES } from "./modes";
 import { getRouteColors } from "./routes";
@@ -46,8 +46,13 @@ export function buildRoutesGeoJSON(
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
 ): { type: "FeatureCollection"; features: object[] } {
-  // Dedup: skip shape_ids whose route already has this geometry.
-  const seenRouteGeom = new Map<string, Set<Shape[]>>();
+  // Dedup by (route group, geometry): draw each distinct geometry once per route. Victorian GTFS splits
+  // one route across several route_ids (operator/contract variants — e.g. "1 Moe - Traralgon" under 3
+  // route_ids), all carrying the SAME geometry, which would otherwise draw stacked 3× over. Grouping by
+  // groupKey (feed + short + long name) collapses those while never merging two genuinely different
+  // routes (distinct groupKey). Shapes sharing a geom_idx are the SAME array instance (decodeCompactShapes),
+  // so reference identity in the Set = geometry identity.
+  const seenGeom = new Map<string, Set<Shape[]>>(); // groupKey → geometries drawn
 
   const features: object[] = [];
   for (const [shapeId, shapes] of shapesMap) {
@@ -56,17 +61,20 @@ export function buildRoutesGeoJSON(
     const route = routeMap.get(meta.route_id);
     if (!route) continue;
 
-    let seen = seenRouteGeom.get(meta.route_id);
-    if (!seen) {
-      seen = new Set();
-      seenRouteGeom.set(meta.route_id, seen);
-    }
+    const gk = groupKey(route);
+    let seen = seenGeom.get(gk);
+    if (!seen) seenGeom.set(gk, (seen = new Set()));
     if (seen.has(shapes)) continue;
     seen.add(shapes);
 
     const { color } = getRouteColors(route);
     const isMain = meta.kind === "main";
     const feed = route.feed ?? String(route.route_type);
+    // Whether this variant skips stops (express/limited) — for the "all-stops shapes" debug view.
+    const skips = meta.skips === true;
+    // Whether this shape is part of the default map rendering (is_main or metro canonical line) — the
+    // routes-line layer's default filter.
+    const mainLine = meta.mainLine === true;
 
     const coords = lineCoords(shapes);
 
@@ -80,6 +88,8 @@ export function buildRoutesGeoJSON(
       feed,
       color,
       is_main: isMain,
+      skips,
+      main_line: mainLine,
       // Future lines are single alignments drawn once per direction (overlapping), so a per-line
       // direction arrow would show BOTH ways — suppress the base arrow; direction shows on selection.
       is_future: FUTURE_FEEDS.has(feed),

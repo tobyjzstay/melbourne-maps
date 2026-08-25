@@ -25,7 +25,7 @@ function platformOrder(code: string | undefined): number {
 export function platformStops(stops: Stop[] | undefined): Stop[] {
   if (!stops) return [];
   return stops
-    .filter((s) => !!s.platform_code && !isRailReplacementStop(s.stop_name))
+    .filter((s) => !!s.platform_code && !isRailReplacementStop(s))
     .sort(
       (a, b) => platformOrder(a.platform_code) - platformOrder(b.platform_code),
     );

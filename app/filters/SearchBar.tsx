@@ -12,7 +12,6 @@ import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { stationCode } from "../lib/rail-stations";
-import { isRailReplacementStop } from "../lib/stop-name";
 import {
   LiveShapesContext,
   MapContext,
@@ -755,14 +754,7 @@ function RowButton({
     secondary = row.result.secondary;
   } else {
     const { stop } = row.result;
-    const feed = MODES.find((m) => stop.modes?.includes(m.feed))?.feed;
-    icon = (
-      <StopIcon
-        feed={feed}
-        railReplacement={isRailReplacementStop(stop.stop_name)}
-        className="size-5"
-      />
-    );
+    icon = <StopIcon stop={stop} className="size-5" />;
     primary = row.result.label;
     secondary = row.result.sub;
   }

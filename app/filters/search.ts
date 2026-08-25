@@ -16,7 +16,7 @@ import { MODES } from "../lib/modes";
 import { once } from "../lib/once";
 import { buildRailStations, stationCode } from "../lib/rail-stations";
 import { getRouteCode } from "../lib/routes";
-import { formatStopName } from "../lib/stop-name";
+import { busStopNumber, formatStopName } from "../lib/stop-name";
 import { TRAM_STOP_MAP } from "../lib/tram-stop-map";
 import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
@@ -217,17 +217,22 @@ export function buildSearchIndex({
       const terms: Term[] = [T(lower(clean), "name")];
       const raw = lower(s.stop_name ?? "");
       if (raw && raw !== lower(clean)) terms.push(T(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
+      // stop_code is a copy of stop_id in this feed (never a real passenger number), but indexing it keeps
+      // a stop findable by typing its internal id.
       if (s.stop_code) terms.push(T(lower(String(s.stop_code)), "stopId"));
-      // Tram stops: make their TramTracker StopNo(s) searchable, and show them as the stop number (a tram
-      // stop has no GTFS stop_code, so this is its passenger-facing number).
+      // Tram stops: make their TramTracker StopNo(s) searchable, and show them as the stop number.
       const ttNos = STOP_NOS_BY_STOP_ID.get(s.stop_id);
       if (ttNos) for (const n of ttNos) terms.push(T(String(n), "stopId"));
       // Tram stop number (from the "#45"/"#D2" name suffix) — searched only as "#45"/"Stop 45".
       if (s.designation) terms.push(T(lower(s.designation), "stopDesignation"));
-      // Sub-line stop number. The passenger stop number (bus/coach stop_code, or a tram's "#45" route stop
-      // number) takes the "Stop N" label; the TramTracker StopNo follows after " · ". A stop with only a
-      // TramTracker StopNo shows it bare (it isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
-      const stopNo = s.stop_code ?? s.designation;
+      // Bus/coach PTV flag "Stop ID" — searchable by that number, like a tram's.
+      const busNo = busStopNumber(s);
+      if (busNo) terms.push(T(busNo, "stopId"));
+      // Sub-line stop number: the tram's "#45" route number (stop.designation), else a bus/coach stop's
+      // PTV flag "Stop ID" (busNo) — NOT stop_code, which is just the stop_id here. It takes the "Stop N"
+      // label; the TramTracker StopNo follows after " · ". A stop with only a TramTracker StopNo shows it
+      // bare (it isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
+      const stopNo = s.designation ?? busNo;
       const tt = ttNos?.length ? ttNos.join(", ") : null;
       const stopNumber = stopNo
         ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}`

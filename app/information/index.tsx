@@ -35,8 +35,11 @@ import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
-import { MODES } from "../lib/modes";
-import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
+import {
+  busStopNumber,
+  formatStopName,
+  isRailReplacementStop,
+} from "../lib/stop-name";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
 import {
   LiveShapesContext,
@@ -97,24 +100,49 @@ function joinIds(ids: string[]): string {
   return `${ids[0].slice(0, cut)}: ${ids.map((id) => id.slice(cut)).join(", ")}`;
 }
 
-// Focus button for a live-vehicle selection: a follow-mode TOGGLE styled like the filter toggles (the
-// `active` prop dims it when off). While on, the map keeps re-centring on the vehicle as it moves and
-// the stop timeline follows the current stop (see useVehicleFollow / StopTimeline). A user pan or
-// list-scroll turns it off; pressing this re-arms it. Reads only follow state from SelectedContext, so
-// it re-renders on toggle — not per poll.
-function VehicleFocusButton() {
+// The single Focus control in the header. What it focuses is decided in onClick by the selection kind:
+//   • a live vehicle → a follow-mode TOGGLE (styled like the filter toggles; `active` dims it when off).
+//     While on, the map keeps re-centring on the vehicle as it moves and the timeline follows the current
+//     stop (see useVehicleFollow / StopTimeline); a user pan or list-scroll turns it off, pressing re-arms.
+//   • a stop (has a position) → one-shot pan to that position.
+//   • a trip/route (has a shape) → one-shot fit to the shape's bounds.
+// Reads follow state from SelectedContext itself, so it re-renders on toggle — not the whole info panel.
+function FocusButton({
+  isVehicle,
+  hasPosition,
+  focusPosition,
+  focusShape,
+}: {
+  isVehicle: boolean;
+  hasPosition: boolean;
+  focusPosition: () => void;
+  focusShape: () => void;
+}) {
   const { autoFocus, setAutoFocus, refocus } =
     React.useContext(SelectedContext);
-  const toggle = () =>
-    setAutoFocus((v) => {
-      if (!v) refocus(); // turning follow back on re-scrolls the timeline too
-      return !v;
-    });
+  const onClick = () => {
+    if (isVehicle) {
+      setAutoFocus((v) => {
+        if (!v) refocus(); // turning follow back on re-scrolls the timeline too
+        return !v;
+      });
+    } else if (hasPosition) {
+      focusPosition();
+    } else {
+      focusShape();
+    }
+  };
   return (
     <IconButton
-      label={autoFocus ? "Following vehicle" : "Follow vehicle"}
-      onClick={toggle}
-      active={autoFocus}
+      label={
+        isVehicle
+          ? autoFocus
+            ? "Following vehicle"
+            : "Follow vehicle"
+          : "Focus"
+      }
+      onClick={onClick}
+      active={isVehicle ? autoFocus : undefined}
     >
       <Icon icon={Focus} />
     </IconButton>
@@ -152,7 +180,7 @@ export const Information = React.memo(function Information({
     React.useContext(SelectedContext);
   const { stop, trip, vehicle, departure } = selected;
 
-  const { stop_code, stop_id: _stopId, stop_url } = stop ?? {};
+  const { stop_id: _stopId, stop_url } = stop ?? {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip ?? {};
   const { trip: _vehicleTrip, vehicle: _vehicle } = vehicle ?? {};
   const { startDate, startTime } = _vehicleTrip ?? {};
@@ -185,7 +213,7 @@ export const Information = React.memo(function Information({
     route_text_color: _route_text_color,
     route_type,
   } = route ?? {};
-  const routeColor = _route_color ? `#${_route_color}` : COLORS.unknownRoute;
+  const routeColor = _route_color ? `#${_route_color}` : COLORS.unknown.color;
   const routeTextColor = _route_text_color
     ? `#${_route_text_color}`
     : COLORS.white;
@@ -472,7 +500,11 @@ export const Information = React.memo(function Information({
     shelter,
     ytShelter,
   } = stopInfo ?? {};
-  const stopNumber = flagStopNo || stop_code;
+  // The passenger stop number: TramTracker's flag number, else the tram "#45" from the GTFS name
+  // (stop.designation), else a bus/coach stop's PTV flag "Stop ID". NOT stop_code — it's always a copy
+  // of stop_id in this feed. No number available → no chip (no fallback).
+  const stopNumber =
+    flagStopNo || stop?.designation || (stop ? busStopNumber(stop) : null);
 
   // Accessibility for the header chip: the selected vehicle's fleet class, else the stop's own
   // accessibility — TramTracker's easyAccess, then GTFS wheelchair_boarding (rail platforms, and
@@ -483,12 +515,14 @@ export const Information = React.memo(function Information({
     stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
   const tripDirection =
     direction_id != null ? directionLabels[direction_id] : null;
-  // A bare rail-platform stop selection has no trip, so show the PLATFORM's own travel direction instead
-  // (derived from the trips that call there — GTFS carries none on the stop). Same chip as a trip's.
+  // A bare stop selection has no trip, so show the STOP's own travel direction instead — derived from the
+  // trips that call there (GTFS carries no direction on a stop, so getPlatformDirections takes the
+  // dominant direction_id, null when ambiguous). Works for any mode — rail platforms, trams, buses,
+  // coaches — with a single dominant direction; station-level rail (no platform granularity), termini
+  // and loops resolve to null and simply show no chip. Rail-replacement bus stops are excluded.
+  const wantsStopDirection = isStopOnly && !!stop && !isRailReplacementStop(stop);
   const platformDirs = usePlatformDirections(
-    isStopOnly && stop?.platform_code && !isRailReplacementStop(stop.stop_name)
-      ? [stop.stop_id]
-      : [],
+    wantsStopDirection && stop ? [stop.stop_id] : [],
   );
   const platformDir = stop?.stop_id != null ? platformDirs[stop.stop_id] : null;
   const direction =
@@ -505,7 +539,7 @@ export const Information = React.memo(function Information({
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
   const platformText =
-    stop?.platform_code && !isRailReplacementStop(stop.stop_name)
+    stop?.platform_code && !isRailReplacementStop(stop)
       ? `Platform ${stop.platform_code}`
       : null;
   const subtitle = [route_long_name ?? cityDirection, platformText]
@@ -526,8 +560,8 @@ export const Information = React.memo(function Information({
       !!shapeId && mainShapeIds.has(shapeId),
     );
 
-  // Stop-selection focus target. A live vehicle's target is handled by VehicleFocusButton, which reads
-  // the moving position from context so the panel needn't re-render each poll to keep it current.
+  // Stop-selection focus target. A live vehicle's target is handled inside FocusButton (follow mode),
+  // which reads the moving position from context so the panel needn't re-render each poll to keep it current.
   const latLng = React.useMemo(() => {
     if (!stop) return null;
     return { lat: stop.stop_lat ?? 0, lng: stop.stop_lon ?? 0 };
@@ -660,15 +694,7 @@ export const Information = React.memo(function Information({
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
-          {stop && (
-            <StopIcon
-              feed={MODES.find((m) => stop.modes?.includes(m.feed))?.feed}
-              railReplacement={isRailReplacementStop(stop.stop_name)}
-              className="size-6 shrink-0"
-            />
-          )}
-          {/* `group` scopes the (non-auto) subtitle marquee's hover trigger to the text block only, so
-              hovering the icon or the Focus/Close buttons doesn't start it scrolling. */}
+          {stop && <StopIcon stop={stop} className="size-6 shrink-0" />}
           <div className="group min-w-0 flex-1">
             <Marquee
               auto
@@ -676,27 +702,19 @@ export const Information = React.memo(function Information({
             >
               {title}
             </Marquee>
-            {/* Reserve the subtitle line so the header doesn't grow (and resize/re-centre the sheet) when
-                a stop's "towards …" direction resolves async. The reserve must match the RENDERED line
-                height at each breakpoint — text-sm is 20px (min-h-5), md:text-xs is 16px (md:min-h-4);
-                the old flat min-h-4 under-reserved on mobile, so the sheet still grew ~4px. */}
             <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey md:min-h-4 md:text-xs">
               {subtitle}
             </Marquee>
           </div>
           <div className="flex gap-1">
-            {vehicle ? (
-              <VehicleFocusButton />
-            ) : latLng || (trip && shapeGeom) ? (
-              <IconButton
-                label="Focus"
-                onClick={latLng ? focusPosition : focusShape}
-              >
-                <Icon icon={Focus} />
-              </IconButton>
-            ) : null}
-            {/* Always an X (close) — dismissing deselects, revealing the map (desktop) or the browse sheet
-              (mobile/tablet). */}
+            {(vehicle || latLng || (trip && shapeGeom)) && (
+              <FocusButton
+                isVehicle={!!vehicle}
+                hasPosition={!!latLng}
+                focusPosition={focusPosition}
+                focusShape={focusShape}
+              />
+            )}
             <IconButton label="Close" onClick={() => setSelected({})}>
               <Icon icon={X} />
             </IconButton>

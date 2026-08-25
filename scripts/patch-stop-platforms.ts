@@ -1,7 +1,8 @@
 /**
  * Patch missing `platform_code`s that PTV's GTFS omits, so the Platforms list (app/information/
- * Platforms.tsx) can label them. Only stops that lack a code are touched — a real code from the feed
- * always wins, so this is a no-op once/if PTV starts publishing them.
+ * Platforms.tsx) can label them, and so a rail-replacement stop carries its "Replacement bus" sentinel
+ * code (the one isRailReplacementStop matches on). Only stops that lack a code are touched — a real code
+ * from the feed always wins, so this is a no-op once/if PTV starts publishing them.
  *
  * Southern Cross (parent vic:rail:SSS) is the motivating case: the feed gives its platforms no
  * platform_code and an identical name. Its rail service is split across seven GTFS stops — six METRO
@@ -22,6 +23,7 @@ import { Stop } from "@/types/gtfs";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
+import { REPLACEMENT_BUS_PLATFORM_CODE } from "../app/lib/stop-name";
 
 // stop_id → platform_code for stops the feed leaves blank. See the file header for how these are derived.
 const PLATFORM_PATCH: Record<string, string> = {
@@ -32,6 +34,9 @@ const PLATFORM_PATCH: Record<string, string> = {
   "22191": "12", // Frankston via City Loop
   "22192": "13", // Werribee, Williamstown, Sandringham (direct)
   "22193": "14", // Werribee, Williamstown, Craigieburn (direct)
+  // Southern Cross's rail-replacement bus stop — the only replacement stop the feed leaves without the
+  // sentinel platform_code, which isRailReplacementStop matches on.
+  "26282": REPLACEMENT_BUS_PLATFORM_CODE,
 };
 
 export function patchStopPlatforms(db: DatabaseSync): { patched: number } {
@@ -48,6 +53,7 @@ export function patchStopPlatforms(db: DatabaseSync): { patched: number } {
     update.run(JSON.stringify(s), stopId);
     patched++;
   }
+
   db.exec("COMMIT");
   return { patched };
 }

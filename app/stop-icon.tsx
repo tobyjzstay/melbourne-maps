@@ -1,24 +1,33 @@
 import { Feed } from "@/types/feed";
+import { Stop } from "@/types/gtfs";
 import { COLORS, MAP } from "./constants";
 import { MODES } from "./lib/modes";
+import { isRailReplacementStop } from "./lib/stop-name";
 
-const { alert, black, white } = COLORS;
+const { alert, white, unknown } = COLORS;
 const { fill, ring } = MAP.stroke.stop;
 const DIAMETER = fill + 2 * ring;
 const RADIUS = DIAMETER / 2;
 const INNER_RADIUS = RADIUS - ring / 2;
 
 export function StopIcon({
-  className,
+  stop,
   feed,
-  railReplacement,
+  className,
 }: {
-  className?: string;
+  stop?: Stop;
   feed?: Feed;
-  railReplacement?: boolean;
+  className?: string;
 }) {
-  const { color } = MODES.find((m) => m.feed === feed) ?? {};
-  const stroke = railReplacement ? alert.disruption : (color ?? black);
+  const { modes } = stop ?? {};
+
+  const mode = MODES.find((mode) =>
+    feed ? mode.feed === feed : modes?.includes(mode.feed),
+  );
+  const stroke =
+    stop && isRailReplacementStop(stop)
+      ? alert.disruption
+      : (mode?.color ?? unknown.color);
 
   return (
     <svg
