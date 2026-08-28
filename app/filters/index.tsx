@@ -1,3 +1,4 @@
+import { Disruption } from "@/types/disruptions";
 import { Feed } from "@/types/feed";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
 import { ChevronLeft } from "lucide-react";
@@ -13,6 +14,7 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
 import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
+import { DisruptionsContext } from "../useDisruptions";
 import { RouteIcon } from "../route-icon";
 import { SheetContext } from "../SheetContext";
 import { getFitPadding } from "../useLayoutMode";
@@ -33,6 +35,9 @@ import { buildVariants } from "./variants";
 // The navigation state (`openMode` + `openRoute`, both single-open) is owned by ResponsivePanels so it's
 // shared across layouts and survives a resize. `drillIn` (mobile) presents the open mode — and then the open
 // route's variants — as full drill pages with a back arrow; the wider layouts open them inline (single-open).
+// Shared empty list so undisrupted rows all get the same reference (most rows).
+const NO_DISRUPTIONS: Disruption[] = [];
+
 export function Filters({
   bare = false,
   drillIn = false,
@@ -61,6 +66,7 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
+  const disruptions = React.useContext(DisruptionsContext);
   const { networkModes, tramTrack, activeToday, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
@@ -244,6 +250,20 @@ export function Filters({
   };
 
   // Same rich rows for every mode: route icon, variants, group toggle, click.
+  // Active disruptions affecting a route group — deduped across its member route_ids.
+  const groupDisruptions = (group: RouteGroup): Disruption[] => {
+    if (disruptions.byRouteId.size === 0) return NO_DISRUPTIONS;
+    const seen = new Set<string>();
+    const out: Disruption[] = [];
+    for (const id of group.memberIds)
+      for (const d of disruptions.byRouteId.get(id) ?? [])
+        if (!seen.has(d.id)) {
+          seen.add(d.id);
+          out.push(d);
+        }
+    return out.length ? out : NO_DISRUPTIONS;
+  };
+
   // One row per RouteGroup — its checkbox drives every collapsed member route_id.
   // Rows render whether or not the route has variants.
   const renderRow = (group: RouteGroup) => (
@@ -256,6 +276,7 @@ export function Filters({
       variants={displayVariantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
       now={now}
+      disruptions={groupDisruptions(group)}
       shapeMetaMap={shapeMetaMap}
       mainShapeIds={mainShapeIds}
       onToggle={() => toggleGroup(group.memberIds)}
@@ -353,7 +374,9 @@ export function Filters({
             style={{ backgroundColor: drilled.color }}
           />
         )}
-        <span className="flex-1 text-lg md:text-base font-semibold">{drilled.label}</span>
+        <span className="min-w-0 flex-1 truncate text-lg md:text-base font-semibold">
+          {drilled.label}
+        </span>
         <IconButton label="Back" onClick={() => onOpenMode(null)}>
           <Icon icon={ChevronLeft} />
         </IconButton>

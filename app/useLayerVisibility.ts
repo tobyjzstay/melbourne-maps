@@ -115,11 +115,13 @@ export function useLayerVisibility({
     // The double-line cover: the ordinary rail lines redrawn over the white centre, so it shows only on a
     // double-line route's own (unshared) track. Rail only — the double-line routes are metro rail, so they
     // can only share a corridor with another rail line; excluding themselves leaves just the line(s) they'd
-    // otherwise bleed onto.
+    // otherwise bleed onto. Must match routes-line's filter (main_line, i.e. is_main OR canonical) — a
+    // trunk drawn as a canonical variant that ISN'T the is_main winner (e.g. Craigieburn north of Southern
+    // Cross) still needs to cover the white, or the double-line stripe bleeds onto it.
     if (map.getLayer(LAYERS.routes.doubleCover)) {
       map.setFilter(LAYERS.routes.doubleCover, [
         "all",
-        ["==", ["get", "is_main"], true],
+        ["==", ["get", "main_line"], true],
         [
           "in",
           ["get", "route_type"],

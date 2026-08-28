@@ -1,6 +1,7 @@
 import { WheelchairBoarding } from "@/types/gtfs";
 import { Accessibility, Loader2 } from "lucide-react";
 import React from "react";
+import { Badge } from "../components/Badge";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { formatStopName } from "../lib/stop-name";
@@ -204,17 +205,8 @@ const StopRow = React.memo(function StopRow({
                   !!stop.scheduledPlatform &&
                   stop.platform !== stop.scheduledPlatform;
                 return (
-                  <span
-                    className={`shrink-0 rounded px-1 text-[10px] font-medium leading-normal tabular-nums ${
-                      changed
-                        ? "bg-unscheduled font-semibold text-white"
-                        : "bg-hover"
-                    }`}
-                    aria-label={
-                      changed
-                        ? `Platform changed from ${stop.scheduledPlatform} to ${stop.platform}`
-                        : `Platform ${stop.platform}`
-                    }
+                  <Badge
+                    variant={changed ? "alert" : "default"}
                     title={
                       changed
                         ? `Platform changed from ${stop.scheduledPlatform} to ${stop.platform}`
@@ -222,7 +214,7 @@ const StopRow = React.memo(function StopRow({
                     }
                   >
                     {stop.platform}
-                  </span>
+                  </Badge>
                 );
               })()}
             <StopTimes

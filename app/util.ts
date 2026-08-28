@@ -1,6 +1,19 @@
+import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
+
+// Active service alerts (disruptions) across all modes. Empty when the feed isn't configured.
+export async function getServiceAlerts(): Promise<Disruption[]> {
+  try {
+    const res = await fetch("/api/gtfs/servicealerts");
+    if (!res.ok) return [];
+    const { disruptions } = (await res.json()) as ServiceAlertsResponse;
+    return disruptions ?? [];
+  } catch {
+    return [];
+  }
+}
 
 export async function getRouteMap() {
   const response = await fetch("/api/gtfs/routes");
@@ -412,6 +425,15 @@ export async function getTramTrackerRun(
   up: boolean;
   matchedTripId: string | null;
   matchedShapeId: string | null;
+  // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
+  lowFloor: boolean | null;
+  airConditioned: boolean | null;
+  // Live service-alert flags (disruption ranks higher than special event).
+  hasDisruption: boolean;
+  hasSpecialEvent: boolean;
+  specialEventMessage: string | null;
+  // Raw upstream TramTracker JSON for the debug panel.
+  raw: { run: unknown; board: unknown } | null;
 }> {
   const empty = {
     stops: [],
@@ -420,6 +442,12 @@ export async function getTramTrackerRun(
     up: false,
     matchedTripId: null,
     matchedShapeId: null,
+    lowFloor: null,
+    airConditioned: null,
+    hasDisruption: false,
+    hasSpecialEvent: false,
+    specialEventMessage: null,
+    raw: null,
   };
   const q = new URLSearchParams({ tram_no: tramNo });
   if (routeId) q.set("route_id", routeId);
@@ -432,6 +460,12 @@ export async function getTramTrackerRun(
     up?: boolean;
     matchedTripId?: string | null;
     matchedShapeId?: string | null;
+    lowFloor?: boolean | null;
+    airConditioned?: boolean | null;
+    hasDisruption?: boolean;
+    hasSpecialEvent?: boolean;
+    specialEventMessage?: string | null;
+    raw?: { run: unknown; board: unknown } | null;
   };
   return {
     stops: data.stops ?? [],
@@ -440,6 +474,12 @@ export async function getTramTrackerRun(
     up: Boolean(data.up),
     matchedTripId: data.matchedTripId ?? null,
     matchedShapeId: data.matchedShapeId ?? null,
+    lowFloor: data.lowFloor ?? null,
+    airConditioned: data.airConditioned ?? null,
+    hasDisruption: Boolean(data.hasDisruption),
+    hasSpecialEvent: Boolean(data.hasSpecialEvent),
+    specialEventMessage: data.specialEventMessage ?? null,
+    raw: data.raw ?? null,
   };
 }
 

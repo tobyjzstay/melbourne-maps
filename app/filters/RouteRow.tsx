@@ -1,10 +1,12 @@
+import { Disruption } from "@/types/disruptions";
 import { Route } from "@/types/gtfs";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, CircleAlert } from "lucide-react";
 import { Checkbox } from "../components/Checkbox";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
+import { countActiveDisruptions } from "../lib/disruptions";
 import { RouteIcon } from "../route-icon";
 import { ShapeMeta } from "../util";
 import { getName } from "./format";
@@ -21,6 +23,7 @@ type RouteRowProps = {
   variants: Variant[];
   liveShapeIds: Set<string>;
   now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
+  disruptions: Disruption[]; // alerts affecting this route group, active or planned (empty when none)
   shapeMetaMap: Map<string, ShapeMeta> | null;
   mainShapeIds: Set<string>;
   onToggle: () => void;
@@ -35,6 +38,7 @@ export function RouteRow({
   variants,
   liveShapeIds,
   now,
+  disruptions,
   shapeMetaMap,
   mainShapeIds,
   onToggle,
@@ -73,14 +77,21 @@ export function RouteRow({
             <Marquee className="w-0 flex-1 font-semibold text-sm md:text-xs">
               {name}
             </Marquee>
+            {/* Only something happening NOW earns the alert glyph. A route with nothing but planned works
+                stays unmarked — the disruption is still there in its info panel, but flagging every route
+                with a car-park closure booked for next March would mark most of the network and make the
+                icon meaningless. */}
+            {countActiveDisruptions(disruptions) > 0 && (
+              <Icon className="text-alert-disruption" icon={CircleAlert} />
+            )}
             {hasVariants && (
               <span className="flex items-center gap-1">
+                <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
                 <Icon
                   icon={ChevronRight}
                   control
                   className={cn("transition", expanded && "rotate-90")}
                 />
-                <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
               </span>
             )}
           </span>

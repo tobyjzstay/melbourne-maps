@@ -93,6 +93,43 @@ export function getTramRouteIdByNumber(): Map<string, string> {
   return getRouteIdByNumber(0);
 }
 
+// Every GTFS route_id, for existence-checking an id built from another source. The PTV Timetable API
+// names routes by their OLD-format GTFS id ("3-006", "2-ALM") which maps onto our new-format ids
+// ("aus:vic:vic-03-6:", "aus:vic:vic-02-ALM:") — the transform is right for rail and tram but wrong for
+// buses (whose ids come from a differently-shaped feed), so the result has to be checked, not trusted.
+export function getRouteIdSet(): Set<string> {
+  const key = "route-id-set";
+  const hit = cache.get(key) as Set<string> | null;
+  if (hit) return hit;
+  const set = new Set<string>();
+  for (const row of getDb().prepare("SELECT route_id FROM routes").iterate())
+    set.add((row as { route_id: string }).route_id);
+  cache.put(key, set, ONE_DAY);
+  return set;
+}
+
+// The reverse of getStopPtvId(): PTV Timetable stop_id → every GTFS stop carrying it. One-to-many —
+// a station's platforms all share the station's PTV id — so disruptions naming a PTV stop attach to the
+// platform stops too. Scans the whole stops table, so it's cached (~20k ids over ~31k stops).
+export function getStopIdsByPtvId(): Map<number, string[]> {
+  const key = "stop-ids-by-ptv-id";
+  const hit = cache.get(key) as Map<number, string[]> | null;
+  if (hit) return hit;
+  const map = new Map<number, string[]>();
+  for (const row of getDb().prepare("SELECT stop_id, json FROM stops").iterate()) {
+    const r = row as { stop_id: string; json: string };
+    const url = (JSON.parse(r.json) as { stop_url?: string }).stop_url ?? "";
+    const m = /\/stop\/(\d+)\//.exec(String(url));
+    if (!m) continue;
+    const ptvId = Number(m[1]);
+    const arr = map.get(ptvId);
+    if (arr) arr.push(r.stop_id);
+    else map.set(ptvId, [r.stop_id]);
+  }
+  cache.put(key, map, ONE_DAY);
+  return map;
+}
+
 const gzipResponse = (body: BodyInit | Buffer) =>
   new Response(body as BodyInit, {
     headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },

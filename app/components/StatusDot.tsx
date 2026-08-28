@@ -39,7 +39,7 @@ export function StatusDot({
   return (
     <span
       title={title}
-      className="relative flex size-1.5 shrink-0 items-center justify-center"
+      className="relative flex size-1.5 shrink-0 items-center justify-center m-1"
     >
       {live && (
         <span
@@ -51,7 +51,7 @@ export function StatusDot({
       )}
       <span
         className={cn(
-          "relative size-1.5 rounded-full pl-0.5",
+          "relative size-1.5 rounded-full",
           live && "animate-pulse",
           ring ? "border-[1.5px] border-live" : className,
         )}

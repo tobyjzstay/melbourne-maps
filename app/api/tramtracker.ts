@@ -221,6 +221,21 @@ export type TramTrackerRun = {
   // the route shape, stop timeline and variant. Null when there's no confident match.
   matchedTripId?: string | null;
   matchedShapeId?: string | null;
+  // Live attributes of THIS physical tram — low-floor (wheelchair accessible) + air-conditioned. The run
+  // endpoint doesn't carry them, so they're read from the stop board (GetNextPredictedRoutesCollection,
+  // which does) at the tram's first upcoming stop, matched by VehicleNo. null when unavailable → the
+  // caller falls back to the static fleet-class data. This is the authoritative per-vehicle source.
+  lowFloor: boolean | null;
+  airConditioned: boolean | null;
+  // Live service-alert flags for this run, from TramTracker: a disruption and/or a special-event notice.
+  // Disruption ranks higher when both are set (see the info panel's alert dot).
+  hasDisruption: boolean;
+  hasSpecialEvent: boolean;
+  // The special-event notice text (TramTracker SpecialEventMessage), when present.
+  specialEventMessage: string | null;
+  // Raw upstream JSON for the debug panel: the run response + the matched stop-board row (the source of
+  // lowFloor/airConditioned). null when the run itself is unavailable.
+  raw: { run: unknown; board: unknown } | null;
 };
 
 // The selected tram's run from TramTracker (its fleet number = GTFS-RT vehicle.id).
@@ -238,6 +253,9 @@ export async function getTramTrackerRun(
       HeadBoardRouteNo?: string;
       RouteNo?: string;
       Up?: boolean;
+      HasDisruption?: boolean;
+      HasSpecialEvent?: boolean;
+      SpecialEventMessage?: string;
       NextPredictedStopsDetails?: {
         StopNo: number;
         PredictedArrivalDateTime: string;
@@ -258,6 +276,38 @@ export async function getTramTrackerRun(
       "",
     );
     const up = Boolean(obj?.Up);
+
+    // Live low-floor / air-con for this physical tram. The run endpoint omits them, but the stop board
+    // (GetNextPredictedRoutesCollection) carries them per prediction — so query the tram's FIRST upcoming
+    // stop and pick the row whose VehicleNo is this tram. Best-effort: any failure (no upcoming stop, tram
+    // not listed, upstream error) leaves them null so the caller falls back to the static fleet data.
+    let lowFloor: boolean | null = null;
+    let airConditioned: boolean | null = null;
+    let rawBoard: unknown = null;
+    const firstStopNo = obj?.NextPredictedStopsDetails?.[0]?.StopNo;
+    if (firstStopNo != null) {
+      try {
+        const boardRows = await ttGet<Record<string, unknown>[]>(
+          `GetNextPredictedRoutesCollection/${firstStopNo}/0/false`,
+        );
+        const row = (boardRows ?? []).find(
+          (r) => Number(r.VehicleNo) === Number(tramNo),
+        );
+        if (row) {
+          lowFloor = Boolean(row.IsLowFloorTram);
+          airConditioned = Boolean(row.AirConditioned);
+          rawBoard = row;
+        }
+      } catch (error) {
+        console.error(
+          getTimestamp(),
+          "TramTracker board lookup failed for tram",
+          tramNo,
+          error,
+        );
+      }
+    }
+
     // Recover the scheduled variant + the specific trip from the tram's live stops (with predicted times,
     // so the right run of the day is chosen) — for a trip absent from the static feed.
     const match = matchVariantByTramRun(routeId, up, stops);
@@ -268,6 +318,12 @@ export async function getTramTrackerRun(
       up,
       matchedTripId: match?.tripId ?? null,
       matchedShapeId: match?.shapeId ?? null,
+      lowFloor,
+      airConditioned,
+      hasDisruption: Boolean(obj?.HasDisruption),
+      hasSpecialEvent: Boolean(obj?.HasSpecialEvent),
+      specialEventMessage: obj?.SpecialEventMessage?.trim() || null,
+      raw: { run: obj, board: rawBoard },
     };
   } catch (error) {
     console.error(

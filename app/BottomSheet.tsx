@@ -24,6 +24,20 @@ function findScroller(
   return null;
 }
 
+// Nearest horizontally-scrollable ancestor (the overflowing tab bar). `touch-action:none` disables native
+// panning across the sheet, so a horizontal drag over one of these is scrolled by hand — see onMove.
+function findHScroller(
+  from: HTMLElement | null,
+  within: HTMLElement | null,
+): HTMLElement | null {
+  for (let el = from; el && el !== within; el = el.parentElement) {
+    const ox = getComputedStyle(el).overflowX;
+    if ((ox === "auto" || ox === "scroll") && el.scrollWidth > el.clientWidth)
+      return el;
+  }
+  return null;
+}
+
 // The merged-layout container for tablet + mobile — ONE component so the content instance is reused
 // (not remounted) when resizing across the two: only `variant` and the child props change.
 //   variant="panel" (tablet) — a static full-height side panel; the snap machinery is inert.
@@ -62,11 +76,21 @@ export function BottomSheet({
   const drag = React.useRef<{
     startX: number;
     startY: number;
+    x: number; // last clientX — for scrolling a horizontal scroller (the tab bar) incrementally
     y: number; // last clientY — deltas are consumed incrementally so scroll↔drag can hand off mid-gesture
     scroller: HTMLElement | null; // inner list under the finger (touch only); null → drag the sheet directly
-    mode: "undecided" | "active" | "dead"; // dead = decided horizontal, ignore the rest of the gesture
+    hScroller: HTMLElement | null; // horizontally-scrollable el under the finger (the tab bar), touch only
+    // active = vertical drag/scroll chain; hscroll = horizontal scroll of `hScroller`; dead = horizontal
+    // with nothing to scroll sideways, ignore the rest of the gesture.
+    mode: "undecided" | "active" | "hscroll" | "dead";
   } | null>(null);
   const animate = React.useRef(false);
+  // Tallest "sections top → first list top" (the tab bar + gaps) seen at the current width. The Stops tab
+  // is the tallest — its source badge can wrap the tab bar to two rows — so pinning the mid snap to this
+  // max keeps the panel at the Stops-page height across every tab. Reset when the width changes (only a
+  // resize can change where the tab bar wraps), so it also shrinks back when a wider sheet un-wraps it.
+  const chromeRef = React.useRef(0);
+  const widthRef = React.useRef(0);
   const [heights, setHeights] = React.useState({
     peek: 200,
     half: 380,
@@ -95,10 +119,34 @@ export function BottomSheet({
     // Full is a fixed height (the viewport max) regardless of content, so "fully expanded" is consistent
     // across selections and tabs; longer content just scrolls within it. peek ≤ half ≤ full.
     const full = Math.round(maxH);
-    // Half = header + a FIXED `halfExtra` (the section's chrome + ~5 rows of list, see ResponsivePanels).
-    // Pre-computed from the header alone — it never measures the async list, so the sheet doesn't resize
-    // when the list mounts. halfExtra is sized to a whole number of rows, so rows aren't clipped.
-    const half = Math.min(clamp(headerH + halfExtra), full);
+    // Half = the sections' top + the TALLEST chrome (tab bar) seen + a FIXED `halfExtra` (~5 rows, see
+    // ResponsivePanels). The [data-snap="sections"] marker's top is constant across tabs (below the Hatch
+    // banners); the chrome (marker top → first [data-snap-list] top) is the tab bar, which is TALLEST on
+    // the Stops tab (its source badge can wrap it to two rows). Pinning to that max fixes the mid to the
+    // Stops-page height, so switching to a shorter-tab-bar tab — or one with no list at all — never
+    // resizes the sheet. It also keeps a full 5 rows there (`halfExtra` is a pure row allowance, never
+    // eaten by the tab bar). Falls back to the header when there's no marker (the filters view).
+    // A width change is the only thing that can re-wrap the tab bar, so drop the accumulated max there —
+    // this lets the mid SHRINK back when a wider sheet un-wraps the Stops tab bar, and re-measure on any
+    // tab. Same width (a tab switch, a poll) keeps the max, so switching tabs never resizes the panel.
+    const width = body.clientWidth;
+    if (width !== widthRef.current) {
+      widthRef.current = width;
+      chromeRef.current = 0;
+    }
+    const sectionsEl = body.querySelector<HTMLElement>('[data-snap="sections"]');
+    let midBase = headerH;
+    if (sectionsEl) {
+      const sectionsTop = Math.round(sectionsEl.getBoundingClientRect().top - top);
+      const listEl = sectionsEl.querySelector<HTMLElement>("[data-snap-list]");
+      if (listEl) {
+        const chrome =
+          Math.round(listEl.getBoundingClientRect().top - top) - sectionsTop;
+        if (chrome > chromeRef.current) chromeRef.current = chrome;
+      }
+      midBase = sectionsTop + chromeRef.current;
+    }
+    const half = Math.min(clamp(midBase + halfExtra), full);
     const peek = Math.min(clamp(headerH), half);
     return { peek, half, full, handle: handleH };
   }, [halfExtra]);
@@ -129,6 +177,9 @@ export function BottomSheet({
     const body = bodyRef.current;
     if (!body) return;
     measure();
+    // The body's own ResizeObserver catches width changes (a resize) as well as height; computeHeights
+    // drops the accumulated max chrome whenever the width changes, so the mid re-measures then — while a
+    // tab switch (same width) keeps the max, so the panel stays at the Stops-page height across tabs.
     const ro = new ResizeObserver(() => measure());
     ro.observe(body);
     return () => ro.disconnect();
@@ -259,8 +310,10 @@ export function BottomSheet({
     drag.current = {
       startX: e.clientX,
       startY: e.clientY,
+      x: e.clientX,
       y: e.clientY,
       scroller: null,
+      hScroller: null,
       mode: "active",
     };
   };
@@ -276,10 +329,15 @@ export function BottomSheet({
     drag.current = {
       startX: e.clientX,
       startY: e.clientY,
+      x: e.clientX,
       y: e.clientY,
       scroller:
         e.pointerType === "touch"
           ? findScroller(e.target as HTMLElement, bodyRef.current)
+          : null,
+      hScroller:
+        e.pointerType === "touch"
+          ? findHScroller(e.target as HTMLElement, bodyRef.current)
           : null,
       mode: "undecided",
     };
@@ -293,16 +351,26 @@ export function BottomSheet({
       const dy = e.clientY - d.startY;
       // Below the threshold it's still a tap — let it fall through to the row's click (no preventDefault yet).
       if (Math.abs(dy) < DRAG_THRESHOLD && Math.abs(dx) < DRAG_THRESHOLD) return;
-      // Horizontal intent — nothing scrolls sideways here, so just sit the gesture out.
+      // Horizontal intent: scroll the tab bar under the finger if there is one; otherwise sit it out.
       if (Math.abs(dx) > Math.abs(dy)) {
-        d.mode = "dead";
-        return;
+        d.mode = d.hScroller ? "hscroll" : "dead";
+        d.x = e.clientX; // rebaseline so the threshold slop doesn't jump the scroll
+      } else {
+        d.mode = "active";
+        d.y = e.clientY; // rebaseline so the threshold slop doesn't jump the sheet
       }
-      d.mode = "active";
-      d.y = e.clientY; // rebaseline so the threshold slop doesn't jump the sheet
+      if (d.mode === "dead") return;
       // Capture now (not on press): keeps the events coming for the rest of the drag without stealing the
       // click from a plain tap that never crossed the threshold.
       e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    if (d.mode === "hscroll") {
+      // Native panning is off (touch-action:none), so move the tab bar by hand, finger-locked.
+      const dx = e.clientX - d.x;
+      d.x = e.clientX;
+      if (d.hScroller) d.hScroller.scrollLeft -= dx;
+      e.preventDefault();
+      return;
     }
     if (d.mode !== "active") return;
     // Incremental finger delta since the last move (+ down / − up), routed along the scroll chain.
@@ -349,7 +417,10 @@ export function BottomSheet({
       ref={sheetRef}
       className={`${
         sheet
-          ? "fixed inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
+          ? // absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it
+            // when the viewport is below the min width, instead of pinning to a narrower viewport. The
+            // container is h-screen at top:0, so bottom-0 is the same visual position as fixed otherwise.
+            "absolute inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
           : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl bg-ptv-black-10/80 backdrop-blur"
       } flex select-none flex-col overflow-hidden text-text shadow-2xl ring-1 ring-white/20`}
     >

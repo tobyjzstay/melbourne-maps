@@ -287,6 +287,15 @@ type TramRun = {
   // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
   matchedTripId: string | null;
   matchedShapeId: string | null;
+  // Live per-vehicle low-floor / air-con (authoritative over the static fleet class); null when the stop
+  // board didn't yield them → the panel falls back to fleet data. `raw` is the upstream JSON for debug.
+  lowFloor: boolean | null;
+  airConditioned: boolean | null;
+  // Live service-alert flags for this run (disruption ranks higher than special event).
+  hasDisruption: boolean;
+  hasSpecialEvent: boolean;
+  specialEventMessage: string | null;
+  raw: { run: unknown; board: unknown } | null;
 };
 const EMPTY_RUN: TramRun = {
   byStop: new Map<string, string>(),
@@ -295,6 +304,12 @@ const EMPTY_RUN: TramRun = {
   up: false,
   matchedTripId: null,
   matchedShapeId: null,
+  lowFloor: null,
+  airConditioned: null,
+  hasDisruption: false,
+  hasSpecialEvent: false,
+  specialEventMessage: null,
+  raw: null,
 };
 
 export function useTramTrackerRun(
@@ -313,8 +328,20 @@ export function useTramTrackerRun(
     let cancelled = false;
     const load = async () => {
       try {
-        const { stops, suffix, routeNo, up, matchedTripId, matchedShapeId } =
-          await getTramTrackerRun(tramNo, routeId);
+        const {
+          stops,
+          suffix,
+          routeNo,
+          up,
+          matchedTripId,
+          matchedShapeId,
+          lowFloor,
+          airConditioned,
+          hasDisruption,
+          hasSpecialEvent,
+          specialEventMessage,
+          raw,
+        } = await getTramTrackerRun(tramNo, routeId);
         if (!cancelled)
           setState({
             key,
@@ -325,6 +352,12 @@ export function useTramTrackerRun(
               up,
               matchedTripId,
               matchedShapeId,
+              lowFloor,
+              airConditioned,
+              hasDisruption,
+              hasSpecialEvent,
+              specialEventMessage,
+              raw,
             },
           });
       } catch {

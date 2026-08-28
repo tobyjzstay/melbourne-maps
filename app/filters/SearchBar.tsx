@@ -551,7 +551,9 @@ export function SearchBar({
             aria-activedescendant={
               open && active >= 0 ? optId(active) : undefined
             }
-            className="w-full bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey md:text-xs [&::-webkit-search-cancel-button]:hidden"
+            // truncate so a long placeholder/value ellipsises instead of overflowing when the input is
+            // narrow (v4: `truncate`, not the dead standalone `text-ellipsis` — see the Marquee note).
+            className="w-full truncate bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey md:text-xs [&::-webkit-search-cancel-button]:hidden"
           />
           {(query || fill) && (
             <button

@@ -109,9 +109,11 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
 
   // Tablet + mobile share ONE BottomSheet (side panel vs drag-up sheet by variant) so the merged content
   // instance is reused — not remounted — when resizing across the two; only the variant and Filters'
-  // drillIn change. Mid snap (sheet only) = the header + this allowance, PRE-computed (BottomSheet never
-  // measures the async list) so it doesn't resize when content loads. Sized to whole rows:
-  //   details — section chrome (~28) + PANE_FLOOR_MOBILE (5 rows of 32px (mobile min-h-8)) + padding (~8)
+  // drillIn change. Mid snap (sheet only) = a measured base + this allowance, PRE-computed (BottomSheet
+  // never measures the async list) so it doesn't resize when content loads. Sized to whole rows:
+  //   details — PANE_FLOOR_MOBILE (5 rows of 32px (mobile min-h-8)) + list padding (~8). NO section chrome:
+  //     the sheet measures the mid base at the LIST's top, so the heading/tab bar (one row OR two, when the
+  //     tabs + source badge wrap) is already in the base and never eats into these 5 rows.
   //   filters — 4 zones (the mode list sits right under the header, so it gets the full allowance)
   //   mode page — a filters view too, so it matches the MAIN filters' mid height: same 4 zones PLUS the
   //     header delta, since its header (mode pictogram + name) is ~80px shorter than the main FilterHeader
@@ -119,7 +121,7 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
   //     resizing when you drill in — measured 151px vs 71px across 360–414px widths.
   const FILTER_HEADER_DELTA = 80;
   const halfExtra = details
-    ? PANE_FLOOR_MOBILE + 36
+    ? PANE_FLOOR_MOBILE + 8
     : openMode
       ? 4 * 48 + FILTER_HEADER_DELTA
       : 4 * 48;

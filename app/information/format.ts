@@ -16,6 +16,37 @@ export const hhmm = (iso: string) =>
     hour12: false,
   });
 
+// Epoch seconds → "DD/MM HH:MM", matching the panel's date (DD/MM, see servicePeriodStatus) and time
+// (HH:MM 24-hour, see hhmm) conventions. Used for disruption windows.
+export const dateTimeShort = (sec: number): string => {
+  const d = new Date(sec * 1000);
+  const date = `${String(d.getDate()).padStart(2, "0")}/${String(
+    d.getMonth() + 1,
+  ).padStart(2, "0")}`;
+  const time = d.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: false,
+  });
+  return `${date} ${time}`;
+};
+
+// The window to show for a disruption: the currently-active period, else the first. undefined when there
+// are no periods (open-ended / always active).
+export function disruptionWindow(
+  periods: { start?: number; end?: number }[],
+): { start?: number; end?: number } | undefined {
+  if (!periods.length) return undefined;
+  const nowSec = Date.now() / 1000;
+  return (
+    periods.find(
+      (p) =>
+        (p.start == null || p.start <= nowSec) &&
+        (p.end == null || nowSec <= p.end),
+    ) ?? periods[0]
+  );
+}
+
 export const routeBase = (r: string) => r.replace(/\D.*$/, ""); // "3a" → "3" (drop the variant suffix)
 
 export const directionLabels: Record<Direction, string> = {

@@ -56,7 +56,7 @@ export function Mode({
           disabled={toggleDisabled}
           label={`Show or hide all ${name}`}
         />
-        <span className="flex flex-1 items-center gap-2 text-left">
+        <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
           {image && (
             // CSS-masked local SVG pictogram tinted via backgroundColor; next/image can't mask it and
             // offers no benefit here.
@@ -70,8 +70,10 @@ export function Mode({
               }}
             />
           )}
-          <span className="text-base md:text-sm font-semibold">{name}</span>
-          <span className="text-sm tabular-nums opacity-80 md:text-xs">
+          <span className="truncate text-base md:text-sm font-semibold">
+            {name}
+          </span>
+          <span className="shrink-0 text-sm tabular-nums opacity-80 md:text-xs">
             {count}
           </span>
         </span>

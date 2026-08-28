@@ -1,4 +1,4 @@
-import { Direction, Route, RouteType, Shape, Trip } from "@/types/gtfs";
+import { Direction, Route, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "./constants";
@@ -9,6 +9,8 @@ import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
 import { mergeGroupShapeIds } from "./lib/variants";
 import type { Selected } from "./maps";
+import { countActiveDisruptions } from "./lib/disruptions";
+import type { DisruptionIndex } from "./useDisruptions";
 import { getFitPadding } from "./useLayoutMode";
 import { getShapeById, getShapesByIds, getTripsByIds, ShapeMeta } from "./util";
 
@@ -30,7 +32,7 @@ export function useSelection({
   setTripShapeMap,
   liveShapeIds,
   debugMode,
-  mainShapeIds,
+  disruptions,
 }: {
   map: maplibregl.Map | null;
   selected: Selected;
@@ -44,7 +46,9 @@ export function useSelection({
   >;
   liveShapeIds: Set<string>;
   debugMode: boolean;
-  mainShapeIds: Set<string>;
+  // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
+  // trip/vehicle whose route has ≥1 disruption is drawn hatched).
+  disruptions: DisruptionIndex;
 }) {
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
   // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
@@ -145,6 +149,25 @@ export function useSelection({
     return merged;
   }, [shapesMap, liveShapeGeom]);
 
+  // Does the selected service's route have an active disruption? Derived as a stable boolean so the 60s
+  // disruptions poll only rebuilds the highlight when this actually flips (not on every poll). Drives the
+  // hatched treatment below — the selected-state equivalent of the base map's non-main tram hatching.
+  const selectedShapeId =
+    selected.trip?.shape_id ??
+    (selected.vehicle?.trip?.tripId
+      ? tripShapeMap?.get(selected.vehicle.trip.tripId)
+      : undefined);
+  const selectedRouteId =
+    selected.trip?.route_id ??
+    (selectedShapeId ? shapeMetaMap?.get(selectedShapeId)?.route_id : undefined);
+  // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the line.
+  // Merely "has an entry in byRouteId" would hatch almost every selection — the PTV source lists planned
+  // disruptions against ~200 routes, most of them car-park closures months out.
+  const hasDisruption =
+    countActiveDisruptions(
+      (selectedRouteId && disruptions.byRouteId.get(selectedRouteId)) || [],
+    ) > 0;
+
   // Draw the selected-route highlight — the selected trip's exact shape. A selected
   // vehicle carries no trip object, so resolve its shape via the vehicle's trip_id
   // (same as buses). If the trip_id isn't in the static GTFS (an out-of-date feed),
@@ -196,11 +219,10 @@ export function useSelection({
       seenGeom.add(shapes);
       const coordinates = lineCoords(shapes);
       if (coordinates.length < 2) continue;
-      // An alternative service (p.168): a selected tram variant that isn't its route's main shape is
-      // drawn hatched (via selected-route-hatch), matching how non-main trams render on the base map.
-      // Per-shape so a merged group's main + alt members each render correctly.
-      const hatched =
-        route?.route_type === RouteType.Tram && !mainShapeIds.has(sid);
+      // A selected trip/vehicle whose route has ≥1 disruption is drawn hatched (via selected-route-hatch)
+      // — a selected-only cue that this service is disrupted. Per-route, so every shape of the selection
+      // hatches together.
+      const hatched = hasDisruption;
       features.push({
         type: "Feature",
         properties: { color, hatched, double },
@@ -240,7 +262,7 @@ export function useSelection({
     shapeMetaMap,
     routeMap,
     debugMode,
-    mainShapeIds,
+    hasDisruption,
   ]);
 
   // When selection changes to a shape not yet in shapesMap, fetch it on demand

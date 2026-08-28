@@ -28,6 +28,14 @@ export async function GET(request: Request) {
     up: run?.up ?? false,
     matchedTripId: run?.matchedTripId ?? null,
     matchedShapeId: run?.matchedShapeId ?? null,
+    // Live per-vehicle low-floor / air-con (from the stop board) + raw upstream JSON for the debug panel.
+    lowFloor: run?.lowFloor ?? null,
+    airConditioned: run?.airConditioned ?? null,
+    // Live service-alert flags (disruption ranks higher than special event).
+    hasDisruption: run?.hasDisruption ?? false,
+    hasSpecialEvent: run?.hasSpecialEvent ?? false,
+    specialEventMessage: run?.specialEventMessage ?? null,
+    raw: run?.raw ?? null,
   };
   cache.put(key, body, CACHE_MS);
   return Response.json(body);

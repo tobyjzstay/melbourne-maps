@@ -50,6 +50,11 @@ type Result = {
   // Whether a drag would actually redistribute space (the two panes' content overflows what fits). When
   // false there's nothing to resize, so the caller renders a plain gap in place of the draggable handle.
   canResize: boolean;
+  // Max height (px) for an expanded alerts accordion rendered ABOVE the primary (passed as `alertsRef`):
+  // the space that's left once both panes keep their floors. Cap the accordion here and let it scroll, so
+  // it grows to take the room the panes don't need but never squeezes the primary below its floor. null
+  // while unmeasured or when no accordion is mounted.
+  alertsMax: number | null;
 };
 
 // Layout controller for a PRIMARY (top) + SECONDARY (bottom) split inside the info panel, with a
@@ -76,8 +81,12 @@ export function useResizableSecondary(
   secondaryRef: React.RefObject<HTMLElement | null>,
   revalidate: unknown,
   resetKey: unknown,
+  // The currently-expanded alerts accordion, if any — measured so its cap (`alertsMax`) leaves the panes
+  // their floors. Pass null when no accordion is open.
+  alertsRef?: React.RefObject<HTMLElement | null>,
 ): Result {
   const [autoMax, setAutoMax] = React.useState(PANE_FLOOR);
+  const [alertsMax, setAlertsMax] = React.useState<number | null>(null);
   // Whether the two panes overflow the available space — i.e. dragging the divider can redistribute
   // something. Recomputed alongside autoMax; the caller hides the handle (plain gap) when false.
   const [resizable, setResizable] = React.useState(false);
@@ -116,10 +125,11 @@ export function useResizableSecondary(
         parseFloat(pcs.borderBottomWidth);
 
       const bcs = getComputedStyle(body);
-      const sectionsTop =
-        body.getBoundingClientRect().top +
-        parseFloat(bcs.paddingTop) +
-        parseFloat(bcs.borderTopWidth);
+      // The resizable area starts at the PRIMARY section's top, not the body's — so any content rendered
+      // above it (an expanded alerts accordion, the debug pre) is naturally excluded from the space the
+      // two panes share, without the hook needing to know about it. With the primary as the body's first
+      // child this equals the old body-content top.
+      const sectionsTop = primary.getBoundingClientRect().top;
       // The sections live in the body's content box, which — with the panel at max height — ends ABOVE
       // the panel's content bottom by the bottom padding/border of the body and of every ancestor up to
       // the panel (each is a bottom-flush flex-1 child: the body, and for the nested departures board its
@@ -173,6 +183,28 @@ export function useResizableSecondary(
       const minSecondary = Math.max(secFloor, available - rowGap - primaryContent);
       const maxSecondary = Math.min(secContent, available - rowGap - priFloor);
       setResizable(maxSecondary - minSecondary >= 1);
+
+      // An expanded accordion above the primary can grow until the panes hit their floors: its cap is its
+      // CURRENT height plus the slack the split has beyond those floors. The current height cancels out
+      // algebraically (a taller accordion pushes the primary down, shrinking `available` by the same
+      // amount), so this is stable frame-to-frame and independent of the accordion's own content.
+      // Use the plain `rowGap`, NOT the measured `overhead`, for the pane gap here: `overhead` includes the
+      // divider's footprint when it's shown, and the divider is shown only when `resizable` — which depends
+      // on `available`, which this cap sets via the accordion's height. Feeding the divider-inclusive gap
+      // back in couples the two into a feedback loop (accordion grows → divider hides → gap shrinks →
+      // accordion grows again), the same flip-flop the `resizable` decision above avoids with `rowGap`.
+      const alerts = alertsRef?.current;
+      if (alerts) {
+        const slack = available - priFloor - rowGap - secFloor;
+        setAlertsMax(
+          Math.max(
+            PANE_FLOOR,
+            Math.round(alerts.getBoundingClientRect().height + slack),
+          ),
+        );
+      } else {
+        setAlertsMax(null);
+      }
     };
 
     compute();
@@ -184,7 +216,7 @@ export function useResizableSecondary(
       ro.disconnect();
       window.removeEventListener("resize", compute);
     };
-  }, [bodyRef, primaryRef, secondaryRef, revalidate]);
+  }, [bodyRef, primaryRef, secondaryRef, alertsRef, revalidate]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     const secondary = secondaryRef.current;
@@ -266,5 +298,6 @@ export function useResizableSecondary(
     isManual: manual != null,
     // Keep the handle while a manual split is in effect (the user set it), even if content later fits.
     canResize: resizable || manual != null,
+    alertsMax,
   };
 }

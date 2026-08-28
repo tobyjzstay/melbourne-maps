@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import React from "react";
+import { Hatch } from "../components/Hatch";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
@@ -33,6 +34,7 @@ import { SegmentTabs } from "../components/SegmentTabs";
 import { Summary } from "../components/Summary";
 import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
+import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import {
@@ -49,10 +51,13 @@ import {
 } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { StopIcon } from "../stop-icon";
+import { countActiveDisruptions } from "../lib/disruptions";
+import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { MapSettingsContext } from "../useMapSettings";
-import { Connections, connectionRoutes } from "./Connections";
+import { connectionRoutes, Connections } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
+import { Disruptions } from "./Disruptions";
 import {
   directionLabels,
   formatDays,
@@ -172,6 +177,7 @@ export const Information = React.memo(function Information({
     mainShapeIds,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
+  const disruptions = React.useContext(DisruptionsContext);
   // Shapes with a live vehicle right now. Reference-stable across position-only polls (see
   // useVehiclePolling), so reading it here only re-renders when a variant gains/loses a vehicle — used
   // to decide whether an unscheduled variant (no static services) still has a live service to show.
@@ -207,6 +213,29 @@ export const Information = React.memo(function Information({
     _vehicleTrip?.routeId ??
     departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
+  // Active disruptions for this selection: those informing the selected route and/or stop, deduped (an
+  // alert can name both). Route-level alerts show for any route selection; stop-level for a stop.
+  const panelDisruptions = collectDisruptions(disruptions, routeId, [
+    stopId,
+    stop?.parent_station,
+  ]);
+  // None of them affecting services yet ⇒ the whole list is upcoming: the hatch greys out and says so, and
+  // on the merged layouts it isn't drawn at all (the tab still carries the content — see the Hatch block).
+  const disruptionsUpcoming =
+    panelDisruptions.length > 0 && countActiveDisruptions(panelDisruptions) === 0;
+  // Which alert (disruptions / special events) is expanded — at most one at a time. Desktop expands it in
+  // place (accordion); the merged layouts select it as a tab. The panel stays mounted across selections
+  // (memoised on `selected`), so reset it whenever the selection changes — adjusting state during render
+  // (per the selection key) avoids the one-paint flash an effect would leave.
+  const [openAlerts, setOpenAlerts] = React.useState<
+    "disruptions" | "special-event" | null
+  >(null);
+  const selectionKey = `${stopId ?? ""}|${tripId ?? ""}|${shapeId ?? ""}|${vehicleId ?? ""}|${routeId ?? ""}`;
+  const [prevSelectionKey, setPrevSelectionKey] = React.useState(selectionKey);
+  if (prevSelectionKey !== selectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setOpenAlerts(null);
+  }
   const {
     route_color: _route_color,
     route_long_name,
@@ -298,7 +327,7 @@ export const Information = React.memo(function Information({
 
   const {
     accessible: _accessible,
-    airConditioned,
+    airConditioned: _airConditioned,
     image,
     label: _label,
     name,
@@ -363,6 +392,15 @@ export const Information = React.memo(function Information({
   // terminus vs origin on an out-and-back route — and the frozen estimate goes stale, mixing up times.)
   const tramTrackerByStop = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
+  // Live TramTracker special-event flag for the selected tram — only while its run still matches this trip
+  // (same gate as the per-stop overlay: a tram that's moved on to another service carries that run's
+  // alerts, not this trip's). Drives the "Special Events" accordion.
+  const tramTrackerSpecialEvent = onSelectedTrip && ttRun.hasSpecialEvent;
+  // The special-event MESSAGE (a run can be flagged with no message). The hatch's count is the number of
+  // messages, NOT the flag: 0 → the static "Special Event" category label (no expand, no tab), 1 → the
+  // expandable message. So a flagged-but-message-less run reads "Special Event", not "1 special event".
+  const specialEventMessage = ttRun.specialEventMessage;
+  const specialEventCount = tramTrackerSpecialEvent && specialEventMessage ? 1 : 0;
 
   // A bare-vehicle selection whose trip is absent from the static feed (a mislabelled tram): inject the
   // scheduled variant matched from its live TramTracker stops (see matchVariantByTramRun) as the
@@ -506,13 +544,18 @@ export const Information = React.memo(function Information({
   const stopNumber =
     flagStopNo || stop?.designation || (stop ? busStopNumber(stop) : null);
 
-  // Accessibility for the header chip: the selected vehicle's fleet class, else the stop's own
-  // accessibility — TramTracker's easyAccess, then GTFS wheelchair_boarding (rail platforms, and
-  // trams via the ingest overlay). A stop is only ever set for a bare stop selection.
+  // Accessibility for the header chip. For a tram, TramTracker's LIVE low-floor flag for the actual
+  // vehicle on this run is the true source (reflects a substituted/mixed vehicle correctly); it falls back
+  // to the fleet class, then — for a bare stop selection — the stop's own accessibility (TramTracker
+  // easyAccess, then GTFS wheelchair_boarding). `?? ` keeps a live `false` (a high-floor tram) winning
+  // over the class default. lowFloor is null for non-trams / when the board lookup missed → fleet wins.
   const accessible =
+    ttRun.lowFloor ??
     _accessible ??
     easyAccess ??
     stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
+  // Air-con: same precedence — the live per-vehicle flag first, else the static fleet class.
+  const airConditioned = ttRun.airConditioned ?? _airConditioned;
   const tripDirection =
     direction_id != null ? directionLabels[direction_id] : null;
   // A bare stop selection has no trip, so show the STOP's own travel direction instead — derived from the
@@ -520,7 +563,8 @@ export const Information = React.memo(function Information({
   // dominant direction_id, null when ambiguous). Works for any mode — rail platforms, trams, buses,
   // coaches — with a single dominant direction; station-level rail (no platform granularity), termini
   // and loops resolve to null and simply show no chip. Rail-replacement bus stops are excluded.
-  const wantsStopDirection = isStopOnly && !!stop && !isRailReplacementStop(stop);
+  const wantsStopDirection =
+    isStopOnly && !!stop && !isRailReplacementStop(stop);
   const platformDirs = usePlatformDirections(
     wantsStopDirection && stop ? [stop.stop_id] : [],
   );
@@ -640,22 +684,54 @@ export const Information = React.memo(function Information({
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const stopsSectionRef = React.useRef<HTMLDivElement>(null);
   const servicesSectionRef = React.useRef<HTMLDivElement>(null);
+  // Attached to whichever alert accordion is expanded, so the hook can measure it and derive its cap.
+  const alertsRef = React.useRef<HTMLDivElement>(null);
   const {
     primaryStyle: stopsStyle,
     secondaryStyle: servicesStyle,
     dividerProps: servicesDividerProps,
     isManual: servicesManual,
     canResize: servicesResizable,
+    alertsMax,
   } = useResizableSecondary(
     bodyRef,
     stopsSectionRef,
     servicesSectionRef,
-    // Re-measure when the stops list mounts (loading spinner → <ol>) even if the row count is
-    // unchanged, and when either list's length changes.
-    `${timelineStops.length}:${serviceRows.length}:${hasLiveOnVariant}:${timelineLoading}`,
-    // Reset a manual split when the selected variant changes.
-    shapeId,
+    // Re-measure when the stops list mounts (loading spinner → <ol>) even if the row count is unchanged,
+    // when either list's length changes, and when an alert accordion opens/closes (it shifts the primary
+    // section's top — the resizable area starts there).
+    `${timelineStops.length}:${serviceRows.length}:${hasLiveOnVariant}:${timelineLoading}:${openAlerts}`,
+    // Reset a manual split when the selected variant changes, or when an alert opens/closes (reflows the
+    // sections to auto for the space that's now left, re-enabling the boards' recentring).
+    `${shapeId}:${openAlerts}`,
+    alertsRef,
   );
+
+  // Desktop treats an open alert as a capped, scrolling ACCORDION (`alertsExpand`); the merged layouts
+  // select it as a TAB instead (the Hatch is a banner shortcut, no in-place expansion).
+  const alertsExpand = !bare;
+
+  // Container props for an alert accordion. Open on desktop: a measured max-height (`alertsMax`) so it
+  // grows into the space the sections below don't need but caps and scrolls before squeezing the primary
+  // below its floor (flex-1 when there's no split to measure, e.g. a stop selection). Otherwise: on the
+  // merged layouts a row cell (flex-1 so two split evenly), on desktop a stacked banner (shrink-0).
+  const accordionProps = (variant: "disruptions" | "special-event") =>
+    openAlerts === variant && alertsExpand
+      ? {
+          className: cn(
+            "flex min-h-0 flex-col",
+            alertsMax != null ? "shrink-0" : "flex-1",
+          ),
+          style: alertsMax != null ? { maxHeight: alertsMax } : undefined,
+        }
+      : { className: alertsExpand ? "shrink-0" : "flex-1 min-w-0" };
+  // Tapping a Hatch: on desktop toggle the accordion open/closed; on the merged layouts switch to its tab
+  // (a section tab, not the Hatch, is how you leave). A merged selection that sticks stays expanded when
+  // the layout grows back to desktop.
+  const toggleAlert = (variant: "disruptions" | "special-event") =>
+    alertsExpand
+      ? setOpenAlerts((o) => (o === variant ? null : variant))
+      : setOpenAlerts(variant);
 
   // On mobile, swap the draggable Stops/Services split for tabs.
   const [stopsTab, setStopsTab] = React.useState<"stops" | "services">("stops");
@@ -685,9 +761,32 @@ export const Information = React.memo(function Information({
     timelineStops.length === 0 &&
     serviceRows.length === 0 &&
     !hasLiveOnVariant;
-  // Merged layouts (tablet + mobile sheet, i.e. `bare`) with both a Stops timeline and a Services list
-  // swap the draggable split for tabs; a single section just fills as usual.
-  const compactTabs = bare && hasStops && hasServices;
+  // Merged layouts (tablet + mobile sheet, i.e. `bare`) fold the sections AND any non-empty alert into ONE
+  // tab bar, in place of the draggable split. The Hatch banners above double as shortcuts to the alert
+  // tabs; an empty alert (0 count) renders its banner but is NOT a tab. `openAlerts` (set by a Hatch or an
+  // alert tab) wins over the section tab; picking a section clears it.
+  type BareTab = "stops" | "services" | "disruptions" | "special-event";
+  const bareTabs: { key: BareTab; label: string }[] = [];
+  if (hasStops) bareTabs.push({ key: "stops", label: "Stops" });
+  if (hasServices) bareTabs.push({ key: "services", label: "Services" });
+  if (panelDisruptions.length > 0)
+    bareTabs.push({ key: "disruptions", label: "Disruptions" });
+  // Only a tab when there's a message to show — a flagged run with no message is a static banner.
+  if (specialEventCount > 0)
+    bareTabs.push({ key: "special-event", label: "Special Events" });
+  const wantBareTab = openAlerts ?? stopsTab;
+  const bareTab: BareTab | undefined = bareTabs.some(
+    (t) => t.key === wantBareTab,
+  )
+    ? wantBareTab
+    : bareTabs[0]?.key;
+  const selectBareTab = (key: BareTab) => {
+    if (key === "disruptions" || key === "special-event") setOpenAlerts(key);
+    else {
+      setOpenAlerts(null);
+      setStopsTab(key);
+    }
+  };
 
   const body = (
     <>
@@ -870,72 +969,131 @@ export const Information = React.memo(function Information({
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
+        {/* Disruptions + special-events summary — each banner renders only when there's something (any
+            disruptions / a flagged special-events run), labelled with the count. Interactive: an accordion
+            on desktop, a tab on the merged layouts. Merged layouts lay them in an even row; desktop uses
+            `contents` (transparent) so each is a direct flex-col child of the body and expands in place,
+            sharing space with the sections. */}
+        <div className={cn(alertsExpand ? "contents" : "flex flex-row gap-2")}>
+          {/* The banner is skipped entirely on the merged layouts when nothing is active: an all-upcoming
+              list doesn't warrant a banner above the fold on a phone, and the Disruptions tab still
+              carries it. Desktop keeps it (greyed) — it's the accordion's only affordance there. */}
+          {panelDisruptions.length > 0 && !(bare && disruptionsUpcoming) && (
+            <div
+              ref={
+                openAlerts === "disruptions" && alertsExpand
+                  ? alertsRef
+                  : undefined
+              }
+              {...accordionProps("disruptions")}
+            >
+              <Hatch
+                variant="disruption"
+                count={panelDisruptions.length}
+                upcoming={disruptionsUpcoming}
+                chevron={alertsExpand}
+                open={openAlerts === "disruptions"}
+                onClick={() => toggleAlert("disruptions")}
+              />
+              {openAlerts === "disruptions" && alertsExpand && (
+                <div className="min-h-0 flex-1 overflow-y-auto pt-2">
+                  <Disruptions items={panelDisruptions} routeMap={routeMap} />
+                </div>
+              )}
+            </div>
+          )}
+          {/* Special events is a tram-run flag — render its banner only when set. Its count is the number
+              of messages (specialEventCount): 0 → static "Special Event" (no expand/tab), 1 → expandable. */}
+          {tramTrackerSpecialEvent && (
+            <div
+              ref={
+                openAlerts === "special-event" && alertsExpand
+                  ? alertsRef
+                  : undefined
+              }
+              {...accordionProps("special-event")}
+            >
+              <Hatch
+                variant="special-event"
+                count={specialEventCount}
+                chevron={alertsExpand}
+                open={openAlerts === "special-event"}
+                onClick={
+                  specialEventCount > 0
+                    ? () => toggleAlert("special-event")
+                    : undefined
+                }
+              />
+              {openAlerts === "special-event" &&
+                alertsExpand &&
+                specialEventCount > 0 && (
+                  <div className="min-h-0 flex-1 overflow-y-auto pt-2">
+                    <p className="text-xs text-subheading">
+                      {specialEventMessage}
+                    </p>
+                  </div>
+                )}
+            </div>
+          )}
+        </div>
+        {/* Debug: the raw TramTracker JSON for the selected tram (run response + the stop-board row that
+            sourced its live low-floor/air-con). Dev + debug mode only; present only for trams. */}
+        {openAlerts === null &&
+        process.env.NODE_ENV === "development" &&
+        debugMode &&
+        ttRun.raw ? (
+          <pre className="max-h-48 shrink-0 overflow-auto rounded bg-hover p-2 text-[10px] leading-tight text-ptv-black">
+            {JSON.stringify(ttRun.raw, null, 2)}
+          </pre>
+        ) : null}
         {bodyLoading ? (
           // Nothing ready yet — one overall spinner for the whole stops/services area (see bodyLoading).
           <div className="flex h-20 items-center justify-center">
             <Loader2 className="animate-spin" />
           </div>
-        ) : compactTabs ? (
-          // Same gap-1 wrapper as the single-section case, so the tab bar + list occupy exactly the same
-          // height as a heading + list — switching between them doesn't shift the layout.
-          <div className="flex min-h-0 flex-1 flex-col gap-1">
-            <SegmentTabs
-              tabs={[
-                { key: "stops", label: "Stops" },
-                { key: "services", label: "Services" },
-              ]}
-              value={stopsTab}
-              onChange={setStopsTab}
-              right={
-                stopsTab === "stops" && hasTimes ? (
-                  <SourceBadge
-                    rows={timelineStops}
-                    loading={stopsBadgeLoading}
-                  />
-                ) : null
-              }
-            />
-            {stopsTab === "stops" ? (
-              <StopTimeline
-                bare={bare}
-                stops={timelineStops}
-                hasTimes={hasTimes}
-                loading={stopsBadgeLoading}
-                focusKey={tripId ?? ""}
-                color={routeColor}
-                textColor={routeTextColor}
-                onFocus={onFocusStop}
-              />
-            ) : (
-              <ServicesBoard
-                bare={bare}
-                loading={servicesLoading}
-                rows={serviceRows}
-                routeMap={routeMap}
-                shapeMetaMap={shapeMetaMap}
-                mainShapeIds={mainShapeIds}
-                focusKey={shapeId ?? ""}
-                variantShapeIds={serviceShapeIds}
-                recenterOnResize
-              />
-            )}
-          </div>
-        ) : bare ? (
-          // Merged layout, single section: just fill and scroll (no draggable split / resizable style).
-          <>
-            {hasStops && (
-              <div className="flex min-h-0 flex-1 flex-col gap-1">
-                <Heading>
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span>Stops</span>
-                    {hasTimes && (
+        ) : hasStops || hasServices ? (
+          bare ? (
+            // Merged layouts fold the sections + any alert into ONE tab bar (the Hatch banners above are
+            // shortcuts to the alert tabs). Same gap-1 wrapper as a single heading + list, so switching
+            // tabs never shifts the layout. A single tab shows a plain heading instead of a one-tab bar.
+            // data-snap="sections": the sheet's mid snap measures from here (below the Hatch banners) so a
+            // full 5 rows show at mid instead of the banners eating into them.
+            <div
+              data-snap="sections"
+              className="flex min-h-0 flex-1 flex-col gap-1"
+            >
+              {bareTabs.length > 1 ? (
+                <SegmentTabs
+                  tabs={bareTabs}
+                  value={bareTab}
+                  onChange={selectBareTab}
+                  right={
+                    bareTab === "stops" && hasTimes ? (
                       <SourceBadge
                         rows={timelineStops}
                         loading={stopsBadgeLoading}
                       />
-                    )}
-                  </div>
+                    ) : null
+                  }
+                />
+              ) : (
+                <Heading>
+                  {bareTab === "services" ? (
+                    "Services"
+                  ) : (
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span>Stops</span>
+                      {hasTimes && (
+                        <SourceBadge
+                          rows={timelineStops}
+                          loading={stopsBadgeLoading}
+                        />
+                      )}
+                    </div>
+                  )}
                 </Heading>
+              )}
+              {bareTab === "stops" ? (
                 <StopTimeline
                   bare={bare}
                   stops={timelineStops}
@@ -946,11 +1104,7 @@ export const Information = React.memo(function Information({
                   textColor={routeTextColor}
                   onFocus={onFocusStop}
                 />
-              </div>
-            )}
-            {hasServices && (
-              <div className="flex min-h-0 flex-1 flex-col gap-1">
-                <Heading>Services</Heading>
+              ) : bareTab === "services" ? (
                 <ServicesBoard
                   bare={bare}
                   loading={servicesLoading}
@@ -962,88 +1116,119 @@ export const Information = React.memo(function Information({
                   variantShapeIds={serviceShapeIds}
                   recenterOnResize
                 />
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            {hasStops && (
-              <div
-                ref={stopsSectionRef}
-                className="flex min-h-0 flex-1 flex-col gap-1"
-                style={stopsStyle}
-              >
-                <Heading>
-                  <div className="flex w-full items-center justify-between gap-1">
-                    <span>Stops</span>
-                    {hasTimes && (
-                      <SourceBadge
-                        rows={timelineStops}
-                        loading={stopsBadgeLoading}
-                      />
-                    )}
-                  </div>
-                </Heading>
-                <StopTimeline
-                  bare={bare}
-                  stops={timelineStops}
-                  hasTimes={hasTimes}
-                  loading={stopsBadgeLoading}
-                  focusKey={tripId ?? ""}
-                  color={routeColor}
-                  textColor={routeTextColor}
-                  onFocus={onFocusStop}
-                />
-              </div>
-            )}
-            {hasServices && (
-              <>
-                {/* Only render the draggable divider when there's actually something to redistribute;
-                    otherwise the body's gap-2 gives a normal gap between the two sections. */}
-                {hasStops && servicesResizable && (
-                  <SectionDivider
-                    onPointerDown={servicesDividerProps.onPointerDown}
-                  />
-                )}
+              ) : bareTab === "disruptions" ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
+                  <Disruptions items={panelDisruptions} routeMap={routeMap} />
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+                  <p className="text-xs text-subheading">{specialEventMessage}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              {hasStops && (
                 <div
-                  ref={servicesSectionRef}
-                  className="flex min-h-0 shrink-0 flex-col gap-1"
-                  style={servicesStyle}
+                  ref={stopsSectionRef}
+                  className="flex min-h-0 flex-1 flex-col gap-1"
+                  style={stopsStyle}
                 >
-                  <Heading>Services</Heading>
-                  <ServicesBoard
+                  <Heading>
+                    <div className="flex w-full items-center justify-between gap-1">
+                      <span>Stops</span>
+                      {hasTimes && (
+                        <SourceBadge
+                          rows={timelineStops}
+                          loading={stopsBadgeLoading}
+                        />
+                      )}
+                    </div>
+                  </Heading>
+                  <StopTimeline
                     bare={bare}
-                    loading={servicesLoading}
-                    rows={serviceRows}
-                    routeMap={routeMap}
-                    shapeMetaMap={shapeMetaMap}
-                    mainShapeIds={mainShapeIds}
-                    focusKey={shapeId ?? ""}
-                    variantShapeIds={serviceShapeIds}
-                    recenterOnResize={!servicesManual}
+                    stops={timelineStops}
+                    hasTimes={hasTimes}
+                    loading={stopsBadgeLoading}
+                    focusKey={tripId ?? ""}
+                    color={routeColor}
+                    textColor={routeTextColor}
+                    onFocus={onFocusStop}
                   />
                 </div>
-              </>
-            )}
-          </>
-        )}
+              )}
+              {hasServices && (
+                <>
+                  {/* Only render the draggable divider when there's actually something to redistribute;
+                    otherwise the body's gap-2 gives a normal gap between the two sections. */}
+                  {hasStops && servicesResizable && (
+                    <SectionDivider
+                      onPointerDown={servicesDividerProps.onPointerDown}
+                    />
+                  )}
+                  <div
+                    ref={servicesSectionRef}
+                    className="flex min-h-0 shrink-0 flex-col gap-1"
+                    style={servicesStyle}
+                  >
+                    <Heading>Services</Heading>
+                    <ServicesBoard
+                      bare={bare}
+                      loading={servicesLoading}
+                      rows={serviceRows}
+                      routeMap={routeMap}
+                      shapeMetaMap={shapeMetaMap}
+                      mainShapeIds={mainShapeIds}
+                      focusKey={shapeId ?? ""}
+                      variantShapeIds={serviceShapeIds}
+                      recenterOnResize={!servicesManual}
+                    />
+                  </div>
+                </>
+              )}
+            </>
+          )
+        ) : null}
         {/* Desktop keeps Connections as its own section; the merged layouts fold it into the departures
-            board as the last tab (see the `connections` prop below). */}
+            board as a tab (see the `connections` prop below). Disruptions is likewise a board tab there
+            when there are any — driven by openAlerts so the Hatch banner above switches to it. */}
         {isStopOnly && stopId && !bare && (
           <Connections info={stopInfo} routeMap={routeMap} />
         )}
         {isStopOnly && stopId && (
-          <DeparturesBoard
-            stopId={stopId}
-            routeMap={routeMap}
-            shapeMetaMap={shapeMetaMap}
-            mainShapeIds={mainShapeIds}
-            connections={
-              bare && connectionRoutes(stopInfo, routeMap).length > 0 ? (
-                <Connections info={stopInfo} routeMap={routeMap} bare />
-              ) : undefined
-            }
-          />
+          // Wrapped so the resize hook can treat the board as the PRIMARY (stopsSectionRef) — that's what
+          // makes the desktop disruptions accordion's cap (alertsMax) compute for a stop, so it grows into
+          // spare space but leaves the board its floor (with Connections reserved above), instead of a flat
+          // 50/50 flex split. On the merged layouts alertsRef isn't set, so this stays inert (no cap).
+          <div ref={stopsSectionRef} className="flex min-h-0 flex-1 flex-col">
+            <DeparturesBoard
+              stopId={stopId}
+              routeMap={routeMap}
+              shapeMetaMap={shapeMetaMap}
+              mainShapeIds={mainShapeIds}
+              connections={
+                bare && connectionRoutes(stopInfo, routeMap).length > 0 ? (
+                  <Connections info={stopInfo} routeMap={routeMap} bare />
+                ) : undefined
+              }
+              disruptions={
+                bare && panelDisruptions.length > 0 ? (
+                  <div
+                    data-snap-list
+                    className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+                  >
+                    <Disruptions items={panelDisruptions} routeMap={routeMap} />
+                  </div>
+                ) : undefined
+              }
+              activeTab={
+                bare && openAlerts === "disruptions" ? "disruptions" : undefined
+              }
+              onTabChange={(t) =>
+                setOpenAlerts(t === "disruptions" ? "disruptions" : null)
+              }
+            />
+          </div>
         )}
       </div>
     </>

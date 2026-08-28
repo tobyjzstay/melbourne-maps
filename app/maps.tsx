@@ -19,6 +19,7 @@ import { RailTrack } from "./rail-track";
 import { RailStations } from "./rail-stations";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
+import { DisruptionsContext, useDisruptions } from "./useDisruptions";
 import { useLayerVisibility } from "./useLayerVisibility";
 import { useMapData } from "./useMapData";
 import { useVehicleFollow } from "./useVehicleFollow";
@@ -140,6 +141,9 @@ function Maps() {
   } = settings;
   // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
+  // Active disruptions (service alerts), indexed by route_id / stop_id — polled once here, shared via
+  // context to the filter and info panels.
+  const disruptions = useDisruptions();
   // Wall-clock, ticked slowly, so the "active today" map filter re-evaluates across midnight (it keys off
   // the weekday, not the minute — a minute cadence is plenty; live-vehicle churn refreshes it sooner).
   const [now, setNow] = React.useState(() => Date.now());
@@ -344,7 +348,7 @@ function Maps() {
     setTripShapeMap,
     liveShapeIds,
     debugMode,
-    mainShapeIds,
+    disruptions,
   });
 
   // Live vehicle positions (id → position) + their markers, polled on an interval.
@@ -452,18 +456,23 @@ function Maps() {
       : null;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden">
+    // min-w-[320px]: the smallest width the layout is designed for (the standard mobile floor). Narrower
+    // than that, the app holds 320px and the page scrolls horizontally (body overflow) instead of the UI
+    // squishing below what it's built for.
+    <div className="relative h-screen w-screen min-w-[320px] overflow-hidden">
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>
             {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
                 sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
                 filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
-            <LiveShapesContext.Provider value={liveShapeIds}>
-              <VehicleContext.Provider value={vehicleMap}>
-                <ResponsivePanels selected={selected} />
-              </VehicleContext.Provider>
-            </LiveShapesContext.Provider>
+            <DisruptionsContext.Provider value={disruptions}>
+              <LiveShapesContext.Provider value={liveShapeIds}>
+                <VehicleContext.Provider value={vehicleMap}>
+                  <ResponsivePanels selected={selected} />
+                </VehicleContext.Provider>
+              </LiveShapesContext.Provider>
+            </DisruptionsContext.Provider>
             <RailTrack />
             <TramTrack />
             <Stops />

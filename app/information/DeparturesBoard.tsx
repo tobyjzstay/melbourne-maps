@@ -2,6 +2,7 @@ import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
 import { Accessibility, Loader2 } from "lucide-react";
 import React from "react";
+import { Badge } from "../components/Badge";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
@@ -150,15 +151,8 @@ export function DepartureRow({
         // otherwise every row just repeats the board's own platform.
         if (platformMode === "single" && !changed) return null;
         return (
-          <span
-            className={`shrink-0 rounded px-1 text-[10px] font-medium leading-normal tabular-nums ${
-              changed ? "bg-unscheduled font-semibold text-white" : "bg-hover"
-            }`}
-            aria-label={
-              changed
-                ? `Platform changed from ${d.scheduledPlatform} to ${d.platform}`
-                : `Platform ${d.platform}`
-            }
+          <Badge
+            variant={changed ? "alert" : "default"}
             title={
               changed
                 ? `Platform changed from ${d.scheduledPlatform} to ${d.platform}`
@@ -166,7 +160,7 @@ export function DepartureRow({
             }
           >
             {d.platform}
-          </span>
+          </Badge>
         );
       })()}
       <StopTimes
@@ -198,6 +192,12 @@ type ViewProps = {
   // Optional "Platforms" content (station selection) — same deal: a last tab in the merged layouts,
   // rendered as its own section on desktop.
   platforms?: React.ReactNode;
+  // Optional "Disruptions" content — a last tab in the merged layouts (desktop renders it as the info
+  // panel's Hatch accordion instead). The host owns the tab selection (its Hatch banner switches to it),
+  // so it's a CONTROLLED tab: `activeTab` forces the shown tab and `onTabChange` reports every switch.
+  disruptions?: React.ReactNode;
+  activeTab?: string;
+  onTabChange?: (tab: string) => void;
 };
 
 function DeparturesView({
@@ -210,6 +210,9 @@ function DeparturesView({
   mainShapeIds,
   connections,
   platforms,
+  disruptions,
+  activeTab,
+  onTabChange,
   stationBoard,
 }: ViewProps & {
   rows: StopDeparture[];
@@ -268,11 +271,17 @@ function DeparturesView({
   // On the merged layouts (tablet + mobile sheet) swap the draggable Departures/Arrivals split for tabs,
   // plus a "Connections" tab last when the info panel supplies one.
   const compact = useLayoutMode() !== "desktop";
-  const [tab, setTab] = React.useState<
-    "departures" | "arrivals" | "connections" | "platforms"
-  >("departures");
+  // The tab is controlled when the host passes `activeTab` (its Hatch banner drives the Disruptions tab);
+  // otherwise it's internal. Either way `setTab` updates the internal fallback AND reports via onTabChange,
+  // so the host can clear its Hatch selection when the user picks another tab.
+  const [tabInternal, setTabInternal] = React.useState<string>("departures");
+  const tab = activeTab ?? tabInternal;
+  const setTab = (next: string) => {
+    setTabInternal(next);
+    onTabChange?.(next);
+  };
   const sections: {
-    key: "departures" | "arrivals" | "connections" | "platforms";
+    key: string;
     label: string;
     rows?: StopDeparture[];
     node?: React.ReactNode;
@@ -289,6 +298,12 @@ function DeparturesView({
     });
   if (platforms)
     sections.push({ key: "platforms", label: "Platforms", node: platforms });
+  if (disruptions)
+    sections.push({
+      key: "disruptions",
+      label: "Disruptions",
+      node: disruptions,
+    });
   const active = sections.find((s) => s.key === tab) ?? sections[0];
   const compactTabs = compact && sections.length > 1;
 
@@ -308,7 +323,13 @@ function DeparturesView({
   );
 
   return (
-    <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col gap-2">
+    // data-snap="sections": in the merged sheet the mid snap measures from here (below any Hatch banner the
+    // host renders above the board) so a full 5 rows show at mid instead of the banner eating into them.
+    <div
+      ref={bodyRef}
+      data-snap="sections"
+      className="flex min-h-0 flex-1 flex-col gap-2"
+    >
       {loading ? (
         <div className="flex h-20 items-center justify-center">
           <Loader2 className="animate-spin" />
