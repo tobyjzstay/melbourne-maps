@@ -135,7 +135,13 @@ export function Hatch({
       type="button"
       onClick={onClick}
       aria-expanded={!!open}
-      className={cn("block w-full", className)}
+      // Interactive affordance. The bars set their own backgroundColor inline, so a `hover:bg-*` fill on
+      // the button would sit behind them and never show — darken the whole device with a filter instead.
+      // cursor-pointer is explicit because Tailwind v4 gives <button> `cursor: default`.
+      className={cn(
+        "block w-full cursor-pointer transition hover:brightness-95 focus-visible:brightness-95",
+        className,
+      )}
     >
       {content}
     </button>

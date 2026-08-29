@@ -280,6 +280,11 @@ export function useTripStopDelays(tripId: string | null | undefined) {
 // 20s while a tram is selected.
 type TramRun = {
   byStop: Map<string, string>;
+  // The same predictions as an ORDERED list — byStop is a Map, which loses the run's sequence, and the
+  // sequence is what lets the timeline place a stop TramTracker knows about but GTFS doesn't. Note these
+  // are the stops AHEAD of the tram only (the endpoint is "next predicted"), so nothing here says
+  // anything about the stops it has already passed.
+  stops: { stopId: string; estimated: string }[];
   suffix: string;
   routeNo: string;
   up: boolean;
@@ -297,8 +302,10 @@ type TramRun = {
   specialEventMessage: string | null;
   raw: { run: unknown; board: unknown } | null;
 };
+const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
 const EMPTY_RUN: TramRun = {
   byStop: new Map<string, string>(),
+  stops: EMPTY_TT_STOPS,
   suffix: "",
   routeNo: "",
   up: false,
@@ -347,6 +354,7 @@ export function useTramTrackerRun(
             key,
             run: {
               byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
+              stops: stops.length ? stops : EMPTY_TT_STOPS,
               suffix,
               routeNo,
               up,

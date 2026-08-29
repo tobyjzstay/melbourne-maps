@@ -58,7 +58,7 @@ export function RouteRow({
       {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
           matches the fill exactly — no dead strip in the padding. The checkbox is overlaid on the button's
           leading slot rather than being a sibling that shrinks the button. relative wrapper scopes the
-          overlay to the row (not the expanded variants below). min-h-8 py-1 / md:min-h-6 md:py-0.5. */}
+          overlay to the row (not the expanded variants below). One list row tall (--list-row-h) + py-1/md:py-0.5. */}
       <div className="relative">
         <button
           type="button"
@@ -66,7 +66,7 @@ export function RouteRow({
           disabled={!hasVariants}
           className={cn(
             // Disabled (no variants) dims to match disabled IconButtons.
-            "group flex min-h-8 w-full items-center gap-2 rounded px-2 py-1 text-left md:min-h-6 md:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
+            "group flex min-h-(--list-row-h) w-full items-center gap-2 rounded px-2 py-1 text-left md:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
             hasVariants && "cursor-pointer hover:bg-hover",
           )}
         >

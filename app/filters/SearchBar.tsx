@@ -25,6 +25,7 @@ import {
   buildSearchIndex,
   buildVehicleIndex,
   dummyFleetEntries,
+  liveFleetKey,
   PlatformHit,
   routeIdentityMatch,
   RouteVariantHit,
@@ -91,12 +92,17 @@ export function SearchBar({
   focused,
   setFocused,
   fill = false,
+  className,
 }: {
   // Focus is owned by FloatingSearch so it can switch the mobile layout to a full-screen search on focus.
   focused: boolean;
   setFocused: (v: boolean) => void;
   // Results fill the available height (mobile full-screen) rather than a bounded dropdown (desktop panel).
   fill?: boolean;
+  // Extra classes for the root. FloatingSearch passes `select-text` because Panel is select-none and this
+  // is a text field; the in-sheet (mobile) call site deliberately doesn't, so the sheet keeps its own
+  // selection rules — a press-drag there must start a sheet drag, not a text selection.
+  className?: string;
 }) {
   const {
     map,
@@ -204,12 +210,17 @@ export function SearchBar({
     ],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
-  // we skip the "dummy" fallback for it.
+  // we skip the "dummy" fallback for it. Keyed BY MODE (liveFleetKey): a bare number means a different
+  // vehicle in each one, so an unscoped set let a live metro car suppress the tram sharing its digits.
   const liveFleetIds = React.useMemo(() => {
     const s = new Set<string>();
-    for (const e of vehicleIndex)
+    for (const e of vehicleIndex) {
+      if (e.result.kind !== "vehicle") continue;
+      const { route_type } = e.result.route;
       for (const { t, k } of e.terms)
-        if (k === "vehicleId" || k === "vehicleIdNum") s.add(t);
+        if (k === "vehicleId" || k === "vehicleIdNum")
+          s.add(liveFleetKey(route_type, t));
+    }
     return s;
   }, [vehicleIndex]);
   // Defer the scan so fast typing never blocks the input from painting.
@@ -499,7 +510,11 @@ export function SearchBar({
   return (
     <div
       // `fill` (mobile in-sheet, focused): grow to fill the sheet so the results (flex-1) expand into it.
-      className={cn("flex min-h-0 w-full flex-col", fill && "flex-1")}
+      className={cn(
+        "flex min-h-0 w-full flex-col",
+        fill && "flex-1",
+        className,
+      )}
       // Blur closes the dropdown; a click on a row fires first (onMouseDown → preventDefault keeps focus).
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node))
@@ -650,7 +665,7 @@ function RouteHeaderRow({
       onMouseLeave={onMouseLeave}
       // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
       // :hover — so only ever one row is highlighted at a time.
-      className={`group flex min-h-8 md:min-h-6 w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs ${active ? "bg-hover" : ""}`}
+      className={`group flex min-h-(--list-row-h) w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">
         {/* The parent shows the route's main icon (no variant suffix) with its night-route marker if any,
@@ -779,15 +794,16 @@ function RowButton({
       }}
       onMouseMove={onMouseMove}
       onMouseLeave={onMouseLeave}
-      // Single-line rows: min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop), matching every list row.
-      // A row with a subtext stacks primary + secondary: min-h-12 py-1 (48px mobile) / md:min-h-10
-      // md:py-0.5 (40px desktop). Child rows indent under their parent header (pl-8).
+      // Single-line rows are one list row tall (--list-row-h) + py-1/md:py-0.5, matching every list row.
+      // A row with a subtext stacks primary + secondary and is sized independently — 48px mobile / 40px
+      // desktop isn't a whole multiple of the row height, so it keeps its own min-h-12/md:min-h-10.
+      // Child rows indent under their parent header (pl-8).
       // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
       // :hover — so only ever one row is highlighted at a time.
       className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold md:text-xs ${
         secondary
           ? "min-h-12 py-1 md:min-h-10 md:py-0.5"
-          : "min-h-8 py-1 md:min-h-6 md:py-0.5"
+          : "min-h-(--list-row-h) py-1 md:py-0.5"
       } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>

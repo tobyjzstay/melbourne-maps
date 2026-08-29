@@ -93,6 +93,68 @@ export function getTramRouteIdByNumber(): Map<string, string> {
   return getRouteIdByNumber(0);
 }
 
+// GTFS route_id middle segment (uppercased) → every route_id of `routeType` carrying it, e.g. "G53" →
+// the four 67/68/69/70-G53-aus-1 routes. Bus route_ids are "<feed>-<code>-<agency>-<n>" and the same
+// public route is duplicated across operator feeds, so this is one-to-many by design. It exists because
+// the PTV Timetable API names regional buses by a LETTER-PREFIXED code ("4-G53" = Geelong 53) while their
+// GTFS short_name is the bare number ("53") — which Bendigo's B53 also has. Matching on the number alone
+// therefore crosses towns; matching on the code doesn't. Routes whose id isn't in that shape (rail/tram,
+// "aus:vic:vic-03-6:") simply don't appear here — they're resolved by their id directly.
+export function getRouteIdsByCode(routeType: number): Map<string, string[]> {
+  const key = `route-ids-by-code:${routeType}`;
+  const hit = cache.get(key) as Map<string, string[]> | null;
+  if (hit) return hit;
+  const map = new Map<string, string[]>();
+  for (const row of getDb()
+    .prepare("SELECT route_id FROM routes WHERE route_type = ?")
+    .iterate(routeType)) {
+    const { route_id } = row as { route_id: string };
+    const m = /^\d+-([^-]+)-/.exec(route_id);
+    if (!m) continue;
+    const code = m[1].toUpperCase();
+    const arr = map.get(code);
+    if (arr) arr.push(route_id);
+    else map.set(code, [route_id]);
+  }
+  cache.put(key, map, ONE_DAY);
+  return map;
+}
+
+// Public route NUMBER → every route_id carrying it, but ONLY where the route_id's own middle segment
+// agrees with the number ("53-400-aus-1" short_name "400" segment "400" ✓). Returns all matches, because
+// the same public bus route is duplicated across operator feeds (200 = 14/17/33-200-aus-1) and a
+// disruption naming it affects every copy.
+//
+// The corroboration requirement is what stops a bare number matching the wrong town. Neither field is
+// sufficient alone, and each rejects a case the other lets through:
+//   - short_name alone matched Mildura's "6-M40-vpt-1" (short_name "400") to Melbourne's route 400.
+//   - the id segment alone matched Albury's "6-901-vpt-2" (segment "901", short_name "NSW901") to the
+//     Frankston–Melbourne Airport SmartBus, and "21-695-F-aus-1" (segment "695") to route 695.
+// Requiring both to say the same thing excludes all of them and keeps every genuine metro-bus match.
+// A route whose number is only in one of the two fields simply isn't matchable this way — deliberately,
+// since guessing would attach a disruption to a town 300 km from the one it's about.
+export function getRouteIdsByNumber(routeType: number): Map<string, string[]> {
+  const key = `route-ids-by-number:corroborated:${routeType}`;
+  const hit = cache.get(key) as Map<string, string[]> | null;
+  if (hit) return hit;
+  const map = new Map<string, string[]>();
+  for (const row of getDb()
+    .prepare(
+      "SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''",
+    )
+    .iterate(routeType)) {
+    const r = row as { route_id: string; short_name: string };
+    const segment = /^\d+-([^-]+)-/.exec(r.route_id)?.[1];
+    if (!segment || segment.toUpperCase() !== r.short_name.toUpperCase())
+      continue;
+    const arr = map.get(r.short_name);
+    if (arr) arr.push(r.route_id);
+    else map.set(r.short_name, [r.route_id]);
+  }
+  cache.put(key, map, ONE_DAY);
+  return map;
+}
+
 // Every GTFS route_id, for existence-checking an id built from another source. The PTV Timetable API
 // names routes by their OLD-format GTFS id ("3-006", "2-ALM") which maps onto our new-format ids
 // ("aus:vic:vic-03-6:", "aus:vic:vic-02-ALM:") — the transform is right for rail and tram but wrong for
@@ -108,23 +170,34 @@ export function getRouteIdSet(): Set<string> {
   return set;
 }
 
-// The reverse of getStopPtvId(): PTV Timetable stop_id → every GTFS stop carrying it. One-to-many —
-// a station's platforms all share the station's PTV id — so disruptions naming a PTV stop attach to the
-// platform stops too. Scans the whole stops table, so it's cached (~20k ids over ~31k stops).
+// The reverse of getStopPtvId(): PTV Timetable stop_id → the GTFS stop id(s) it names, COLLAPSED TO THE
+// PARENT STATION where there is one. A station's platforms all carry the station's PTV id, so the raw
+// reverse lookup returns every platform (Essendon → 15543, 15544, 15545, 22253); collapsing to
+// `parent_station` (vic:rail:ESD) both dedupes them and matches the convention GTFS-R alerts already use,
+// which is what lets the panel render one station badge per affected station. Stops with no parent (bus
+// and tram stops) keep their own id. Still one-to-many: one PTV id can name several unrelated stops.
+// Scans the whole stops table, so it's cached (~20k ids over ~31k stops).
 export function getStopIdsByPtvId(): Map<number, string[]> {
-  const key = "stop-ids-by-ptv-id";
+  const key = "stop-ids-by-ptv-id:v2"; // bump when the collapsing below changes
   const hit = cache.get(key) as Map<number, string[]> | null;
   if (hit) return hit;
   const map = new Map<number, string[]>();
-  for (const row of getDb().prepare("SELECT stop_id, json FROM stops").iterate()) {
+  for (const row of getDb()
+    .prepare("SELECT stop_id, json FROM stops")
+    .iterate()) {
     const r = row as { stop_id: string; json: string };
-    const url = (JSON.parse(r.json) as { stop_url?: string }).stop_url ?? "";
-    const m = /\/stop\/(\d+)\//.exec(String(url));
+    const stop = JSON.parse(r.json) as {
+      stop_url?: string;
+      parent_station?: string;
+    };
+    const m = /\/stop\/(\d+)\//.exec(String(stop.stop_url ?? ""));
     if (!m) continue;
     const ptvId = Number(m[1]);
+    const id = stop.parent_station?.trim() || r.stop_id;
     const arr = map.get(ptvId);
-    if (arr) arr.push(r.stop_id);
-    else map.set(ptvId, [r.stop_id]);
+    if (arr) {
+      if (!arr.includes(id)) arr.push(id);
+    } else map.set(ptvId, [id]);
   }
   cache.put(key, map, ONE_DAY);
   return map;
@@ -423,8 +496,7 @@ export async function getMainShapesData(): Promise<Response> {
     if (gid == null) {
       groupByFingerprint.set(fp, (gid = nextParentGroup++));
       groupStations.set(gid, new Set(nodes));
-      if (nodes.length)
-        groupEnds.set(gid, [nodes[0], nodes[nodes.length - 1]]);
+      if (nodes.length) groupEnds.set(gid, [nodes[0], nodes[nodes.length - 1]]);
     }
     groupByPattern.set(`${r.route_id}|${r.direction}|${r.pattern}`, gid);
 
@@ -506,7 +578,10 @@ export async function getMainShapesData(): Promise<Response> {
       const rd = `${gkOf(r.route_id)}|${r.direction}`;
       let entry = byRouteDir.get(rd);
       if (!entry)
-        byRouteDir.set(rd, (entry = { routeType: r.route_type, gids: new Map() }));
+        byRouteDir.set(
+          rd,
+          (entry = { routeType: r.route_type, gids: new Map() }),
+        );
       const trips = r.pat_trips ?? 0;
       const g = entry.gids.get(gid);
       if (!g)
@@ -686,7 +761,6 @@ export async function getMainShapesData(): Promise<Response> {
       drawableShapes.add(r.shape_id);
     }
   cache.put(DRAWABLE_SHAPE_IDS_KEY, drawableShapes, ONE_DAY);
-
 
   // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
   // since-SERVICE-midnight on each GTFS service weekday (Mon=0 … Sun=6). Lets the filter show a time-
@@ -937,7 +1011,10 @@ export async function getRouteTicks(): Promise<Response> {
       // on selection emit tick features but must not flip a stop's label side.
       const towardBearing = bearing(foot, s);
       const prevDir = stopDir.get(stopRows[idx].stop_id);
-      if (mainLineShapes.has(sh.shape_id) && (!prevDir || sortKey > prevDir.sortKey))
+      if (
+        mainLineShapes.has(sh.shape_id) &&
+        (!prevDir || sortKey > prevDir.sortKey)
+      )
         stopDir.set(stopRows[idx].stop_id, { sortKey, bearing: towardBearing });
 
       // A normal tick sits at the polyline point nearest the stop, pointing toward the stop. A terminus
@@ -1932,8 +2009,28 @@ export function getTripOrigins(
 // The trailing run number of a PTV trip_id ("01-TRN--4-T2-8455" → "8455"). PTV reissues the same run
 // under different pattern segments ("-4-" expired vs "-9-" active), keeping this number — so it's a
 // strong tie-breaker between candidates that otherwise match.
+//
+// A newer id shape appends the service DATE ("vic:02HBE:_:H:vpt._Hurstbridge_7755_20260829"), and the
+// bare trailing-digits read would return "20260829" — the date, not the run — so strip that suffix first.
+// Getting this wrong doesn't just miss a match, it invents one: every trip on a given day shares the same
+// date, so the "run number" tie-break would treat them all as the same run.
 const tripRunNumber = (tripId: string): string | null =>
-  tripId.match(/(\d+)$/)?.[1] ?? null;
+  tripId.replace(/_\d{8}$/, "").match(/(\d+)$/)?.[1] ?? null;
+
+// PTV's newer realtime trip_id WRAPS the static one and appends the service date:
+//   "vic:60409:_:R:aus._409_60-409--1-Sat11-2579_20260829"  →  "60-409--1-Sat11-2579"
+// Strip the trailing _<YYYYMMDD>, then take the segment after the last "_". This is not a heuristic — it's
+// the static id the feed is handing us — so it's only accepted when it names a trip we actually have.
+// Rail uses the same wrapper but puts only a RUN number there ("…_Hurstbridge_7755_20260829"), which is
+// no trip_id; that case falls through to the run-number matching in resolveTripId.
+function embeddedTripId(tripId: string): string | null {
+  const withoutDate = tripId.replace(/_\d{8}$/, "");
+  if (withoutDate === tripId) return null; // no date suffix → nothing wrapped
+  const cut = withoutDate.lastIndexOf("_");
+  if (cut < 0) return null;
+  const inner = withoutDate.slice(cut + 1);
+  return inner && tripExists(inner) ? inner : null;
+}
 
 // Re-match a mislabelled vehicle trip to the real one it's running. PTV's V/Line realtime sometimes
 // stamps a vehicle with a trip_id whose static service has EXPIRED (so its schedule/stops are stale and
@@ -1954,6 +2051,11 @@ export function resolveTripId(
   },
 ): string {
   const { routeId, startTime, startDate, directionId } = opts;
+  // Before anything else: the id may simply CONTAIN the static one (see embeddedTripId). That's an exact
+  // answer, so it doesn't need — and mustn't wait for — the route/time checks below. It has to come first
+  // in particular because buses send routeId: "", which trips the guard on the next line.
+  const embedded = embeddedTripId(tripId);
+  if (embedded) return embedded;
   if (!routeId || !startTime || !startDate) return tripId;
   const db = getDb();
 
@@ -2023,7 +2125,20 @@ export function resolveTripId(
       (firstDep.get(t.trip_id) as { dep: string | null } | undefined)?.dep ===
         startTime,
   );
-  if (cands.length === 0) return tripId;
+  // FALLBACK — nothing matched on time + active service. That's the stale-static-feed case: the vehicle is
+  // running a service whose static calendar has already expired (so it isn't "active today"), and whose
+  // scheduled departure has since been retimed (so the start_time test fails too). The run number survives
+  // both — PTV keeps it across reissues — so match on that alone, scoped to the same route. Accept ONLY a
+  // unique hit: several patterns can share a run number, and a wrong trip means wrong stops and shape,
+  // which is worse than the empty panel this replaces.
+  if (cands.length === 0) {
+    const run = tripRunNumber(tripId);
+    if (!run) return tripId;
+    const byRun = trips.filter(
+      (t) => t.trip_id !== tripId && tripRunNumber(t.trip_id) === run,
+    );
+    return byRun.length === 1 ? byRun[0].trip_id : tripId;
+  }
 
   // Tie-break: reported direction (only if it doesn't eliminate everything), then the run number.
   if (directionId != null && cands.some((t) => t.direction_id === directionId))
@@ -2409,7 +2524,12 @@ function getStopDirection(stopId: string): 0 | 1 | null {
          AND r.short_name != ?
        GROUP BY r.route_id, t.direction_id, pos`,
     )
-    .all(stopId, stopId, ...DIRECTION_LOOP_ROUTES, excludeRoute) as StopDirectionRow[];
+    .all(
+      stopId,
+      stopId,
+      ...DIRECTION_LOOP_ROUTES,
+      excludeRoute,
+    ) as StopDirectionRow[];
   if (rows.length === 0) return null;
 
   // Primary mode = the highest-priority route_type present; only its routes vote.
@@ -2420,9 +2540,13 @@ function getStopDirection(stopId: string): 0 | 1 | null {
   }
 
   // Per route: the set of directions it runs THROUGH the stop, and ORIGINATES from it.
-  const perRoute = new Map<string, { through: Set<0 | 1>; origin: Set<0 | 1> }>();
+  const perRoute = new Map<
+    string,
+    { through: Set<0 | 1>; origin: Set<0 | 1> }
+  >();
   for (const row of rows) {
-    if ((DIRECTION_MODE_PRIORITY[row.route_type] ?? 99) !== primaryRank) continue;
+    if ((DIRECTION_MODE_PRIORITY[row.route_type] ?? 99) !== primaryRank)
+      continue;
     let r = perRoute.get(row.route_id);
     if (!r) {
       r = { through: new Set(), origin: new Set() };

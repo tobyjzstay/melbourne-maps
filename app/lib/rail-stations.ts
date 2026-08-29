@@ -47,3 +47,25 @@ export function buildRailStations(
   }
   return out;
 }
+
+// parent_station id → its RailStation, for looking one up by id (a station badge's `vic:rail:MCE`).
+// buildRailStations scans every stop, so the index is cached against the stopMap instance it was built
+// from — a WeakMap, so it's dropped with the map rather than pinning it. Single-platform stations aren't
+// in here (buildRailStations keeps multi-platform ones only); callers fall back to the stop itself.
+const stationIndexCache = new WeakMap<
+  Map<string, Stop>,
+  Map<string, RailStation>
+>();
+
+export function railStationIndex(
+  stopMap: Map<string, Stop> | null | undefined,
+): Map<string, RailStation> {
+  if (!stopMap) return new Map();
+  const hit = stationIndexCache.get(stopMap);
+  if (hit) return hit;
+  const index = new Map(
+    buildRailStations(stopMap).map((station) => [station.id, station]),
+  );
+  stationIndexCache.set(stopMap, index);
+  return index;
+}

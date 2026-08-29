@@ -107,9 +107,7 @@ export function variantStatus(
   // vehicle on a variant with NO service touching today is UNSCHEDULED. Mirrors the Services board, which
   // surfaces that same trip via its yesterday frame.
   if (live)
-    return running || ranToday(variant, now)
-      ? Status.LIVE
-      : Status.UNSCHEDULED;
+    return running || ranToday(variant, now) ? Status.LIVE : Status.UNSCHEDULED;
   if (running) return Status.RUNNING;
   if (upcoming) return Status.SCHEDULED;
   return Status.INACTIVE;
@@ -118,8 +116,9 @@ export function variantStatus(
 // Does a weekly service-day timetable have any trip that TOUCHES today — a departure on today's GTFS
 // service day (incl. its 24:00+ late trips), or yesterday's after-midnight tail that physically ran this
 // morning? Ignores whether trips have already departed (a service earlier today still counts, "ran
-// today"). The building block for the "active today" filter on both the list and the map.
-export function departuresRunToday(departures: number[][], now: number): boolean {
+// today"). Feeds variantStatus below — it's what separates a variant that simply isn't running right
+// now from one with no service today at all.
+function departuresRunToday(departures: number[][], now: number): boolean {
   const { weekday } = melbNow(now);
   if ((departures[weekday] ?? []).length > 0) return true;
   return (departures[(weekday + 6) % 7] ?? []).some(
@@ -128,9 +127,11 @@ export function departuresRunToday(departures: number[][], now: number): boolean
 }
 
 // A variant's "ran today". Patternless variants (no loaded timetable) can't be judged, so they're
-// treated as running — never hidden.
-export function ranToday(variant: Variant, now: number): boolean {
-  return variant.hasSchedule ? departuresRunToday(variant.departures, now) : true;
+// treated as running.
+function ranToday(variant: Variant, now: number): boolean {
+  return variant.hasSchedule
+    ? departuresRunToday(variant.departures, now)
+    : true;
 }
 
 // The parent row's status = the highest-priority state among its variants. The Status enum is ordered

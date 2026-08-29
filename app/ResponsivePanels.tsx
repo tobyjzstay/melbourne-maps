@@ -8,12 +8,11 @@ import { FleetInformation } from "./information/FleetInformation";
 import { StationInformation } from "./information/StationInformation";
 import { PANE_FLOOR_MOBILE } from "./information/useResizableSecondary";
 import { Selected, SelectedContext } from "./maps";
-import { Navigation } from "./navigation";
 import { SheetContext } from "./SheetContext";
 import { useLayoutMode } from "./useLayoutMode";
 
 // Chooses the panel layout by screen size:
-//   desktop — two floating cards, exactly as before (+ trip navigation)
+//   desktop — two floating cards, exactly as before
 //   tablet  — one left side panel: Filters until something is selected, then its details view
 //   mobile  — a drag-up bottom sheet (peek / half / full) with the same auto-switch model
 // Selecting a route/stop/vehicle auto-shows its details; each details view has its own close button
@@ -75,25 +74,26 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
         {/* One top flex row so the left panel, the search and the right panel are layout-aware: the panels
             are fixed-width (shrink-0); the search (FloatingSearch, flex-1) fills the gap and shrinks as the
             window narrows or a right panel appears. pointer-events-none lets map clicks through the gaps. */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex items-start gap-2">
+        <div className="pointer-events-none absolute inset-x-(--panel-gap) top-(--panel-gap) z-10 flex items-start gap-2">
           {/* Always reserve the left-panel slot (w-80), even before Filters has data (it returns null
               until routes load), so the search doesn't shift left while the panel is missing — mirrors
               the right-panel slot below. */}
-          <div className="w-80 shrink-0">
+          <div className="w-(--panel-width) shrink-0">
             <Filters {...filterNav} />
           </div>
           <FloatingSearch />
           {/* Always reserve the right-panel slot (w-80), even when empty, so the search's width and
               position stay fixed whether or not something is selected. */}
-          <div className="w-80 shrink-0">
+          <div className="w-(--panel-width) shrink-0">
             <Information selected={selected} />
             {selected.station && (
               <StationInformation station={selected.station} />
             )}
-            {selected.fleet && <FleetInformation fleet={selected.fleet} />}
+            {selected.fleet && !selected.trip && (
+              <FleetInformation fleet={selected.fleet} />
+            )}
           </div>
         </div>
-        <Navigation />
       </SheetContext.Provider>
     );
   }
@@ -101,7 +101,7 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
   // Merged (tablet + mobile): the details view for the current selection, else the filter list.
   const details = selected.station ? (
     <StationInformation station={selected.station} bare />
-  ) : selected.fleet ? (
+  ) : selected.fleet && !selected.trip ? (
     <FleetInformation fleet={selected.fleet} bare />
   ) : someSelected ? (
     <Information selected={selected} bare />
@@ -127,8 +127,11 @@ export function ResponsivePanels({ selected }: { selected: Selected }) {
       : 4 * 48;
   return (
     <SheetContext.Provider value={sheetCtx}>
-      {/* Tablet (centred right of the side panel) / mobile (top bar → full-screen) — self-positioning. */}
-      <FloatingSearch />
+      {/* Tablet only — centred right of the side panel, self-positioning. Mobile's search lives inside the
+          sheet (Filters), so the floating one must not mount here: it isn't merely hidden, it would build
+          a SECOND search index over the whole stop/route map alongside the sheet's. Gating here rather
+          than returning null inside FloatingSearch keeps the layout-mode read in one place. */}
+      {mode === "tablet" && <FloatingSearch />}
       <BottomSheet
         variant={mode === "mobile" ? "sheet" : "panel"}
         snap={snap}

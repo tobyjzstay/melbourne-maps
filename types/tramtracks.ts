@@ -45,10 +45,3 @@ export type TrackLayout = {
 // Heavy-rail (/api/rail-track) shares the tram TrackLayout shape: plain drawable LineStrings, no per-way
 // properties. Operational-vs-future and tourist filtering happens at build time (see buildRailLayout), so
 // the client draws the whole network as one layer, exactly like trams.
-
-export type RouteResult = {
-  found: boolean;
-  path: Point[];
-  distance_m: number;
-  duration_s: number;
-};

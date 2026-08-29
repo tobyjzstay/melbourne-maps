@@ -1,5 +1,5 @@
 import { StopDeparture } from "@/types/departures";
-import { Direction, Route, RouteType, Trip } from "@/types/gtfs";
+import { Direction, RouteType, Trip } from "@/types/gtfs";
 import {
   Accessibility,
   IdCard,
@@ -18,39 +18,12 @@ import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
+import { findTramRun } from "../lib/tram-run";
 import { shapeBounds } from "../lib/geo";
-import { getRouteCode } from "../lib/routes";
 import { MapContext, Selected, SelectedContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { getFitPadding } from "../useLayoutMode";
-import { getTramTrackerRun, ShapeMeta } from "../util";
-
-// The best static shape/trip for a tram route running a given direction — the "main" (busiest) pattern, so a
-// located tram highlights its usual line. Direction comes from TramTracker's Up flag (Up↔1, Down↔0, matching
-// GTFS direction_id, per the info panel's ttRun overlay).
-function findTramRun(
-  routeNo: string,
-  up: boolean,
-  routeMap: Map<string, Route> | null,
-  shapeMetaMap: Map<string, ShapeMeta> | null,
-): { routeId: string; shapeId: string; meta: ShapeMeta } | null {
-  if (!routeNo || !routeMap || !shapeMetaMap) return null;
-  const dir = up ? Direction.Inbound : Direction.Outbound;
-  let best: { routeId: string; shapeId: string; meta: ShapeMeta } | null = null;
-  let bestScore = -1;
-  for (const [shapeId, meta] of shapeMetaMap) {
-    if (meta.direction !== dir) continue;
-    const route = routeMap.get(meta.route_id);
-    if (!route || route.route_type !== RouteType.Tram) continue;
-    if ((getRouteCode(route) ?? "") !== routeNo) continue;
-    const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
-    if (score > bestScore) {
-      bestScore = score;
-      best = { routeId: meta.route_id, shapeId, meta };
-    }
-  }
-  return best;
-}
+import { getTramTrackerRun } from "../util";
 
 // Info panel for a "dummy" fleet selection: a vehicle searched by fleet number that isn't live right now
 // (see Selected.fleet / SearchBar). Shows the class/image getFleet derives from the number. For a tram we can
@@ -108,8 +81,7 @@ export function FleetInformation({
     if (!hit) return;
     const { routeId, shapeId, meta } = hit;
     const directionId = run?.up ? 1 : 0;
-    const destination =
-      getName(RouteType.Tram, meta.headsign ?? "") || routeNo;
+    const destination = getName(RouteType.Tram, meta.headsign ?? "") || routeNo;
     const trip: Trip = {
       trip_id: meta.trip_id,
       route_id: routeId as Trip["route_id"],
@@ -131,7 +103,9 @@ export function FleetInformation({
       vehicleRef: vehicleId,
       vehicleNo: Number(vehicleId) || null,
     };
-    setSelected({ trip, departure });
+    // Keep `fleet` set: it marks this as FOLLOW-THIS-TRAM (rather than a service the user picked),
+    // which is what lets the info panel re-derive the trip when the tram turns onto its next run.
+    setSelected((prev) => ({ ...prev, trip, departure }));
     const shapes = shapesMap?.get(shapeId);
     if (map && shapes) {
       const b = shapeBounds(shapes);
@@ -220,7 +194,7 @@ export function FleetInformation({
       {locating && (
         // Same spinner + container as the stop timeline's loading state.
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-20 items-center justify-center">
+          <div className="flex list-placeholder items-center justify-center">
             <Loader2 className="animate-spin" />
           </div>
         </div>
@@ -231,7 +205,10 @@ export function FleetInformation({
   return bare ? (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
-    <Panel flow className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden">
+    <Panel
+      flow
+      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+    >
       {body}
     </Panel>
   );

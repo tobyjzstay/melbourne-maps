@@ -260,7 +260,7 @@ export function ServicesBoard({
   // still landing (mirrors StopTimeline).
   if (loading && allRows.length === 0) {
     return (
-      <div className="flex h-20 items-center justify-center">
+      <div className="flex list-placeholder items-center justify-center">
         <Loader2 className="animate-spin" />
       </div>
     );

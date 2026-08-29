@@ -234,9 +234,7 @@ export function buildSearchIndex({
       // bare (it isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
       const stopNo = s.designation ?? busNo;
       const tt = ttNos?.length ? ttNos.join(", ") : null;
-      const stopNumber = stopNo
-        ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}`
-        : tt;
+      const stopNumber = stopNo ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}` : tt;
       entries.push({
         terms,
         result: {
@@ -284,7 +282,8 @@ export function buildSearchIndex({
       // still finds the route. One wrapper entry per route carries all its variants.
       const terms: Term[] = [T(lower(code), "routeCode")];
       if (long) terms.push(T(lower(long), "name"));
-      if (short && lower(short) !== lower(code)) terms.push(T(lower(short), "name"));
+      if (short && lower(short) !== lower(code))
+        terms.push(T(lower(short), "name"));
       const variants: RouteVariantHit[] = [];
       for (const variant of buildVariants(
         trips,
@@ -428,7 +427,8 @@ export function buildVehicleIndex({
     if (code) terms.push(T(lower(code), "routeCode"));
     if (headsign) terms.push(T(lower(headsign), "name")); // literal (stripped) destination
     if (v.vehicle?.label) terms.push(T(lower(v.vehicle.label), "vehicleClass"));
-    if (fleet) for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
+    if (fleet)
+      for (const c of fleetClassTokens(fleet)) terms.push(T(c, "vehicleClass"));
     // Every id we know for this vehicle — the feed id + fleet CAR ids — split on "-" so a metro set
     // "9027M-9927M" (or a long run-id) is matchable per car. Each fleet-number-shaped token indexes its
     // full form (exact: "213"/"v2227"/"9027m") and, when it has letters, its digits-only core (exact, one
@@ -448,7 +448,8 @@ export function buildVehicleIndex({
     // The whole unit id ("eirs-10", "xt2017-11") as a class-style prefix term. The "-"-split above only
     // indexes the parts ("eirs", "10"), so a full or partial unit id ("eirs-10", "eirs-1") would never
     // match. The alpha-boundary prefix rule (shared with class tokens) keeps "eirs" on the class token.
-    for (const unit of units) if (unit) terms.push(T(lower(unit), "vehicleClass"));
+    for (const unit of units)
+      if (unit) terms.push(T(lower(unit), "vehicleClass"));
     if (terms.length === 0) continue;
 
     entries.push({
@@ -507,12 +508,19 @@ function fleetClassTokens(fleet: Fleet): string[] {
 // dummy and the class-roster enumeration below. `vehicleId` is what selecting the row looks up — a tram
 // number, or a metro car that getFleet re-expands to the whole set. Matched like a live vehicle: by class
 // (label/name/unit-prefix) and by any id, full or digits-only core.
-function fleetEntry(routeType: RouteType, vehicleId: string, fleet: Fleet): Entry {
+function fleetEntry(
+  routeType: RouteType,
+  vehicleId: string,
+  fleet: Fleet,
+): Entry {
   const name = fleet.name || "";
   const label = fleet.label || "";
   const cls = name && label ? `${name} (${label})` : label || name;
   const number = fleet.ids?.map((f) => f.id).join(", ") || vehicleId;
-  const unitDisplay = fleet.ids?.map((f) => f.unit).filter(Boolean).join(", ");
+  const unitDisplay = fleet.ids
+    ?.map((f) => f.unit)
+    .filter(Boolean)
+    .join(", ");
   const identity = joinIdentity(cls, unitDisplay, number); // class · unit · id
 
   const terms: Term[] = [];
@@ -553,7 +561,12 @@ function fleetEntry(routeType: RouteType, vehicleId: string, fleet: Fleet): Entr
 
 // The whole fleet roster (fleet.ts) pre-built into match-ready entries, with each vehicle's class strings and
 // the ids to check for liveness pulled out. Built once, lazily on the first class search.
-type RosterItem = { entry: Entry; classes: string[]; liveKeys: string[] };
+type RosterItem = {
+  entry: Entry;
+  routeType: RouteType;
+  classes: string[];
+  liveKeys: string[];
+};
 const fleetRosterIndex = once((): RosterItem[] =>
   getFleetRoster().map(({ routeType, id, fleet }) => {
     const entry = fleetEntry(routeType, id, fleet);
@@ -561,10 +574,11 @@ const fleetRosterIndex = once((): RosterItem[] =>
     // A dummy is "already live" only when one of its actual CARS is live — match full car ids, not the
     // digits-only core (vehicleIdNum). The core collides across modes (a live W-class tram "867" shares
     // the core of metro car "867M"), which was wrongly dropping non-live units of a searched class.
+    // The mode is carried alongside because liveKey() scopes the lookup to it — see there.
     const liveKeys = entry.terms
       .filter((t) => t.k === "vehicleId")
       .map((t) => t.t);
-    return { entry, classes, liveKeys };
+    return { entry, routeType, classes, liveKeys };
   }),
 );
 
@@ -573,7 +587,18 @@ const fleetRosterIndex = once((): RosterItem[] =>
 // name/label (e.g. "z3", "comeng", or exact "s") enumerates that class's roster so a dummy is searchable by
 // class exactly like a live vehicle. Either way we drop any that are currently live — the live result (with
 // route + position) is richer. Called per keystroke with the set of live fleet ids.
-export function dummyFleetEntries(query: string, liveIds: Set<string>): Entry[] {
+// Key for the "is this id already live?" set. Scoped BY MODE, because a bare fleet number means different
+// vehicles in different ones: metro car "959M" indexes the core "959", which is also W8 tram 959 — and an
+// unscoped set let that live train suppress the tram entirely, so searching 959 returned nothing while
+// 6018 (a number no live car happens to share) worked. Only a live vehicle of the SAME mode can stand in
+// for a fleet entry.
+export const liveFleetKey = (routeType: RouteType, id: string) =>
+  `${routeType}|${id}`;
+
+export function dummyFleetEntries(
+  query: string,
+  liveIds: Set<string>,
+): Entry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   // A fleet-number-shaped query → the one vehicle it names, if valid and not already live. The trailing
@@ -582,14 +607,18 @@ export function dummyFleetEntries(query: string, liveIds: Set<string>): Entry[] 
   if (/^[a-z]*\d+[mt]?$/.test(q)) {
     for (const routeType of FLEET_MODES) {
       const fleet = getFleet(routeType, q);
-      if (fleet) return liveIds.has(q) ? [] : [fleetEntry(routeType, q, fleet)];
+      if (fleet)
+        return liveIds.has(liveFleetKey(routeType, q))
+          ? []
+          : [fleetEntry(routeType, q, fleet)];
     }
   }
   // Otherwise a class query (label/name) → every roster vehicle of that class, minus the live ones.
   const out: Entry[] = [];
   for (const item of fleetRosterIndex()) {
     if (!item.classes.some((c) => classMatches(c, q))) continue;
-    if (item.liveKeys.some((k) => liveIds.has(k))) continue;
+    if (item.liveKeys.some((k) => liveIds.has(liveFleetKey(item.routeType, k))))
+      continue;
     out.push(item.entry);
   }
   return out;
@@ -619,10 +648,13 @@ function modeRank(r: SearchResult): number {
 const num = (s: string | null | undefined) => Number(s) || 0;
 // A vehicle/fleet id's leading number — parseInt, not Number, so a metro set ("9027M-9127M-…") still yields
 // its first car's number instead of NaN.
-const leadNum = (s: string | null | undefined) => parseInt(String(s ?? ""), 10) || 0;
+const leadNum = (s: string | null | undefined) =>
+  parseInt(String(s ?? ""), 10) || 0;
 // The number a stop sorts by on a numeric query — its GTFS stop_code, else its TramTracker StopNo.
 const stopNum = (s: Stop) =>
-  s.stop_code ? num(s.stop_code) : (STOP_NOS_BY_STOP_ID.get(s.stop_id)?.[0] ?? 0);
+  s.stop_code
+    ? num(s.stop_code)
+    : (STOP_NOS_BY_STOP_ID.get(s.stop_id)?.[0] ?? 0);
 
 // Every distinct fleet class token — label/name (Z3, B2, Comeng, HCMT, …) and unit-type prefix (HILL, IRS,
 // NIRS, …) — lower-cased, from the roster. Built once. Drives the class-query detection below.
@@ -724,7 +756,11 @@ const classOf = (r: SearchResult): string => {
 
 // Tie-break within a group (a and b are the same kind, unless it's the merged vehicle+fleet group): by name
 // A-Z, by route order (numeric code), by stop/fleet number.
-function kindTiebreak(a: SearchResult, b: SearchResult, numeric: boolean): number {
+function kindTiebreak(
+  a: SearchResult,
+  b: SearchResult,
+  numeric: boolean,
+): number {
   if (a.kind === "route" && b.kind === "route")
     return compareIconText(a.label, b.label);
   if (a.kind === "vehicle" && b.kind === "vehicle")
@@ -758,7 +794,8 @@ export function routeIdentityMatch(
   const short = (r.route.route_short_name ?? "").toLowerCase();
   return (
     code === q ||
-    (q.length >= 2 && (long.includes(q) || (short !== code && short.includes(q))))
+    (q.length >= 2 &&
+      (long.includes(q) || (short !== code && short.includes(q))))
   );
 }
 
@@ -767,7 +804,9 @@ function nestedVariants(
   q: string,
 ): RouteVariantHit[] {
   if (routeIdentityMatch(r, q) || q.length < 2) return r.variants;
-  const matched = r.variants.filter((v) => v.headsign.toLowerCase().includes(q));
+  const matched = r.variants.filter((v) =>
+    v.headsign.toLowerCase().includes(q),
+  );
   return matched.length ? matched : r.variants;
 }
 
@@ -872,9 +911,13 @@ export function searchIndex(
         return (
           modeRank(a.r) - modeRank(b.r) ||
           (classBy.get(a.r) ?? "").localeCompare(classBy.get(b.r) ?? "") ||
-          (unitBy.get(a.r) ?? "").localeCompare(unitBy.get(b.r) ?? "", undefined, {
-            numeric: true,
-          }) ||
+          (unitBy.get(a.r) ?? "").localeCompare(
+            unitBy.get(b.r) ?? "",
+            undefined,
+            {
+              numeric: true,
+            },
+          ) ||
           fleetIdOf(a.r) - fleetIdOf(b.r) ||
           a.r.key.localeCompare(b.r.key)
         );

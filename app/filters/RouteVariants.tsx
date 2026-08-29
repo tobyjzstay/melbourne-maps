@@ -4,6 +4,7 @@ import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { SegmentTabs } from "../components/SegmentTabs";
 import { getRouteCode } from "../lib/routes";
+import { SelectedContext } from "../maps";
 import { variantSuffix } from "../lib/variants";
 import { ShapeMeta } from "../util";
 import { compareIconText } from "./format";
@@ -35,6 +36,15 @@ export function RouteVariants({
   onSelectVariant: (variant: Variant) => void;
   drill?: boolean;
 }) {
+  // Which variant (if any) is the current selection. Matched against the variant's whole shapeIds set,
+  // not just its representative trip's shape_id: PTV reissues one geometry under several shape_ids per
+  // service period, and buildVariants collapses those into one row — so the selection can legitimately
+  // carry a different id from the same group.
+  const { selected } = React.useContext(SelectedContext);
+  const selectedShapeId = selected.trip?.shape_id;
+  const isSelected = (variant: Variant) =>
+    !!selectedShapeId && variant.shapeIds.includes(selectedShapeId);
+
   const suffixOf = (variant: Variant) =>
     variantSuffix(
       variant.trip.shape_id
@@ -74,6 +84,7 @@ export function RouteVariants({
       suffix={suffixOf(variant)}
       status={variantStatus(variant, liveShapeIds, now)}
       onSelect={() => onSelectVariant(variant)}
+      selected={isSelected(variant)}
       size={drill ? "md" : "sm"}
     />
   );

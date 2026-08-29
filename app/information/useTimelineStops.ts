@@ -13,6 +13,7 @@ import { TimelineStop } from "./types";
 
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];
+const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
 
 // GTFS platform_code as a badge value — numeric-ish only, so placeholders ("Replacement bus") drop out.
 const platformOf = (code: string | undefined | null): string | null => {
@@ -27,6 +28,86 @@ const ptvIdOfStop = (s: Stop | undefined): number | null => {
   return m ? Number(m[1]) : null;
 };
 
+// Reconcile the GTFS stop pattern against TramTracker's, for a tram whose run we've confirmed IS this trip.
+// TramTracker knows what the tram is actually doing; the static pattern can be a stale or wrong variant.
+//
+// Three properties of the source shape the rules, and each one narrows what we're willing to assert:
+//   1. It returns the stops AHEAD of the tram, so it says nothing about the ones behind. The override
+//      starts at the first GTFS stop TramTracker also lists and leaves everything before it untouched.
+//   2. A GTFS stop sitting BETWEEN two TramTracker-confirmed stops is one the tram demonstrably passes
+//      without serving → mark it skipped (the muted "does not stop here" row express runs already use)
+//      rather than dropping it, so the difference stays visible.
+//   3. GTFS stops after TramTracker's LAST prediction are DROPPED. TramTracker lists every remaining stop
+//      of a run, so its last entry is the tram's actual destination, not the edge of a prediction window
+//      — sampled across in-service trams, six of seven ended exactly on their GTFS terminus and the
+//      seventh was a genuine short working. Dropped rather than skipped (rule 2's treatment) because the
+//      two say different things: a skipped stop is one the tram passes without serving, which is worth
+//      showing, while these are stops it never reaches at all. A tram short-working to Elizabeth
+//      St/Flinders St on a route 70 trip booked through to Docklands ends its timeline there.
+// A stop TramTracker lists that GTFS lacks is inserted at TramTracker's position for it.
+//
+// Deliberately does NOT touch the drawn shape — the polyline still follows GTFS, so a real divergence
+// between the two shows up on the map rather than being silently papered over.
+export function applyTramTrackerPattern(
+  rows: TimelineStop[],
+  ttStops: { stopId: string; estimated: string }[],
+  stopMap: Map<string, Stop> | null | undefined,
+): TimelineStop[] {
+  if (ttStops.length === 0 || rows.length === 0) return rows;
+  const ttIds = new Set(ttStops.map((t) => t.stopId));
+
+  // Where TramTracker's knowledge starts. No overlap at all means the run isn't this trip after all —
+  // leave GTFS alone rather than rewriting the whole pattern off a bad match.
+  const anchor = rows.findIndex((r) => ttIds.has(r.stopId ?? ""));
+  if (anchor < 0) return rows;
+
+  const skip = (row: TimelineStop): TimelineStop => ({
+    ...row,
+    skipped: true,
+    scheduled: null,
+    estimated: null,
+    estimatedTt: null,
+    estimatedPtv: null,
+    utcAnchor: null,
+  });
+
+  const out: TimelineStop[] = rows.slice(0, anchor);
+  let cursor = anchor; // next unconsumed GTFS row
+  for (const { stopId, estimated } of ttStops) {
+    let found = -1;
+    for (let i = cursor; i < rows.length; i++)
+      if (rows[i].stopId === stopId) {
+        found = i;
+        break;
+      }
+    if (found >= 0) {
+      // Everything the run stepped over on its way here is a stop it doesn't serve.
+      for (let i = cursor; i < found; i++) out.push(skip(rows[i]));
+      out.push(rows[found]);
+      cursor = found + 1;
+      continue;
+    }
+    // TramTracker serves a stop the static pattern doesn't have — insert it here, in its order.
+    const stop = stopMap?.get(stopId);
+    if (!stop) continue; // not a stop we know at all; nothing to place or draw
+    out.push({
+      key: `tt-${stopId}`,
+      stopId,
+      name: stop.stop_name ?? stopId,
+      scheduled: null,
+      estimated,
+      estimatedTt: estimated,
+      estimatedPtv: null,
+      utcAnchor: estimated,
+      position: stopPosition(stop),
+      wheelchairBoarding: stop.wheelchair_boarding ?? null,
+    });
+  }
+  // Rule 3: the run ends at TramTracker's last prediction, so the scheduled trip's remaining rows describe
+  // a journey this tram doesn't make — drop them and let the timeline end where the tram does.
+  return out;
+}
+
 // Build the merged stop timeline for the selected trip/route: GTFS stops as the base (map
 // positions + local scheduled times), overlaid with the live estimates — PTV run pattern,
 // GTFS-R TripUpdate delays, and TramTracker predictions. Handles fetching the GTFS stop_times
@@ -37,6 +118,7 @@ export function useTimelineStops({
   pattern,
   tripStopDelays,
   tramTrackerByStop,
+  tramTrackerStops = EMPTY_TT_STOPS,
   stopMap,
   serviceDate,
 }: {
@@ -47,6 +129,9 @@ export function useTimelineStops({
   pattern: RunPattern | null;
   tripStopDelays: { stopSequence: number; delay: number | null }[];
   tramTrackerByStop: Map<string, string>;
+  // TramTracker's own view of the run, in order — see applyTramTrackerPattern. Only pass it when the run
+  // has been confirmed to BE this trip (route + direction agree); an empty list disables the override.
+  tramTrackerStops?: { stopId: string; estimated: string }[];
   stopMap: Map<string, Stop> | null | undefined;
   // Only live vehicles supply a service date; without one, GTFS times aren't anchored to a
   // day, so static route/variant selections get no past/current/next highlighting.
@@ -134,6 +219,7 @@ export function useTimelineStops({
       // GTFS not loaded yet — show PTV-only stops so something appears immediately.
       rows = ptvSorted.map((ps, i): TimelineStop => ({
         key: `ptv-${i}`,
+        stopId: null,
         name: ps.stopName,
         scheduled: ps.scheduled,
         estimated: ps.estimated,
@@ -192,6 +278,7 @@ export function useTimelineStops({
         const estimated = estimatedTt ?? estimatedPtv;
         return {
           key: `${st.stop_id}-${st.stop_sequence}`,
+          stopId: st.stop_id ?? null,
           name: s?.stop_name ?? st.stop_id ?? "",
           scheduled: scheduledUtc,
           estimated,
@@ -235,7 +322,8 @@ export function useTimelineStops({
 
     // Interleave skipped stations (express runs) after the served stop they follow. Only in the GTFS
     // branch, where `gated` aligns 1:1 with `gtfsSorted` so `afterStopSequence` resolves by index.
-    if (skips.length === 0 || gtfsSorted.length === 0) return gated;
+    if (skips.length === 0 || gtfsSorted.length === 0)
+      return applyTramTrackerPattern(gated, tramTrackerStops, stopMap);
     const skipsBySeq = new Map(
       skips.map((s) => [s.afterStopSequence, s.stops]),
     );
@@ -247,6 +335,7 @@ export function useTimelineStops({
         for (const s of skipped)
           merged.push({
             key: `skip-${s.stop_id}-${gtfsSorted[i].stop_sequence}`,
+            stopId: s.stop_id,
             name: s.stop_name,
             scheduled: null,
             estimated: null,
@@ -261,7 +350,7 @@ export function useTimelineStops({
             skipped: true,
           });
     }
-    return merged;
+    return applyTramTrackerPattern(merged, tramTrackerStops, stopMap);
   }, [
     gtfsData,
     ptvSorted,
@@ -269,6 +358,7 @@ export function useTimelineStops({
     serviceDate,
     tripStopDelays,
     tramTrackerByStop,
+    tramTrackerStops,
     skips,
     now,
   ]);

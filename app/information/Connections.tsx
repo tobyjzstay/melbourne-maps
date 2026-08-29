@@ -2,15 +2,23 @@ import { Route } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { StationBadge } from "../components/StationBadge";
 import { Section } from "../components/Section";
-import { routeZOrder } from "../lib/z-index";
+import { IconEntry, orderIcons } from "../lib/icon-order";
 import { BOX, RouteIcon, SIZES } from "../route-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
 const GRID_GAP = 4;
 
-// The connecting routes served at this stop (trams, then trains, then buses), resolved to Route objects
-// and ordered like the map. Exported so callers can tell whether there are any before rendering a tab.
+// The connecting RAILWAY STATIONS at this stop, as GTFS parent-station ids. Badged ahead of the routes:
+// at a tram stop outside a station, the interchange itself is the useful thing to see — `info.trains`
+// lists the lines calling there, which says which station only if you already know the network.
+export function connectionStations(info: StopInfo | null): string[] {
+  return info?.stations ?? [];
+}
+
+// The connecting routes served at this stop, resolved to Route objects. Exported so callers can tell
+// whether there are any before rendering a tab.
 export function connectionRoutes(
   info: StopInfo | null,
   routeMap: Map<string, Route> | null | undefined,
@@ -21,9 +29,9 @@ export function connectionRoutes(
     ids
       .map((id) => routeMap?.get(id))
       .filter((route): route is Route => !!route);
-  return [...resolve(trams), ...resolve(trains), ...resolve(buses)].sort(
-    (a, b) => routeZOrder(a.route_id) - routeZOrder(b.route_id),
-  );
+  // Unordered here — orderIcons does the sorting, so Connections and a disruption's Affected grid put
+  // the same badges in the same places.
+  return [...resolve(trams), ...resolve(trains), ...resolve(buses)];
 }
 
 export function Connections({
@@ -38,6 +46,7 @@ export function Connections({
   bare?: boolean;
 }) {
   const routes = connectionRoutes(info, routeMap);
+  const stations = connectionStations(info);
 
   const size = React.useMemo(() => (bare ? "md" : "sm"), [bare]);
   const gridCellWidth = React.useMemo(
@@ -45,11 +54,22 @@ export function Connections({
     [size],
   );
 
-  if (routes.length === 0) return null;
+  if (routes.length === 0 && stations.length === 0) return null;
 
-  const cells = routes.map((route) => (
-    <RouteIcon key={route.route_id} route={route} size={size} />
-  ));
+  // Grouped by mode, stations leading their group — see orderIcons. StationBadge is the same UrbanRail
+  // treatment the disruptions grid uses (and is clickable), so a station reads and behaves identically
+  // wherever it appears.
+  const cells = orderIcons(routes, stations).map((entry: IconEntry) =>
+    entry.kind === "station" ? (
+      <StationBadge key={`s:${entry.stopId}`} stopId={entry.stopId} size={size} />
+    ) : (
+      <RouteIcon
+        key={entry.route.route_id}
+        route={entry.route}
+        size={size}
+      />
+    ),
+  );
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;
   // Cap at MAX_LIST_ROWS icon-rows, then scroll — the same cap in every layout (see Platforms). One row
   // is a route icon (BOX.height * the size scale) plus the inter-row gap.

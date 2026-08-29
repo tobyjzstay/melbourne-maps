@@ -8,6 +8,8 @@ export const MAX_LIST_ROWS = 5;
 // List-row heights the pane floors below are sized in: list rows floor at min-h-8 py-1 md:min-h-6 md:py-0.5
 // — 32px on the mobile sheet, 24px on desktop/tablet (see SearchBar / RouteRow / Platforms). The floors
 // count whole rows, so each layout must use the height it actually renders — otherwise "5 rows" clips.
+// The CSS twin of these three is --list-row-h / --list-rows in app/globals.css (used by the
+// `list-placeholder` utility, which sizes a section's pre-render spinner to a full list). Keep in step.
 const LIST_ROW_H = 24;
 const LIST_ROW_H_MOBILE = 32;
 

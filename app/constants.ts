@@ -143,8 +143,5 @@ export const COLORS = {
   white: "#ffffff", // --color-ptv-white
   black: "#000000", // --color-ptv-black
   night: "#041c2c", // --color-night-network
-  navRoute: "#22d3ee",
-  pinStart: "#22c55e",
-  pinEnd: "#ef4444",
   stale: "#d7d2cb", // --color-ptv-light-warm-grey (passed stops; see PASSED_STOP_COLOR)
 } as const;

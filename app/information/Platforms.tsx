@@ -43,8 +43,9 @@ function PlatformRow({
     <li
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width because
       // the <ol> is bled past the container padding (-mx-2). Matches DepartureRow.
-      // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — matches every list row.
-      className="group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
+      // One list row tall: min-h-(--list-row-h) (32px mobile / 24px desktop, see globals.css) + the
+      // per-breakpoint padding. Matches every list row.
+      className="group flex min-h-(--list-row-h) py-1 md:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}

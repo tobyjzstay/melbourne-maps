@@ -85,12 +85,6 @@ export function BottomSheet({
     mode: "undecided" | "active" | "hscroll" | "dead";
   } | null>(null);
   const animate = React.useRef(false);
-  // Tallest "sections top → first list top" (the tab bar + gaps) seen at the current width. The Stops tab
-  // is the tallest — its source badge can wrap the tab bar to two rows — so pinning the mid snap to this
-  // max keeps the panel at the Stops-page height across every tab. Reset when the width changes (only a
-  // resize can change where the tab bar wraps), so it also shrinks back when a wider sheet un-wraps it.
-  const chromeRef = React.useRef(0);
-  const widthRef = React.useRef(0);
   const [heights, setHeights] = React.useState({
     peek: 200,
     half: 380,
@@ -119,32 +113,22 @@ export function BottomSheet({
     // Full is a fixed height (the viewport max) regardless of content, so "fully expanded" is consistent
     // across selections and tabs; longer content just scrolls within it. peek ≤ half ≤ full.
     const full = Math.round(maxH);
-    // Half = the sections' top + the TALLEST chrome (tab bar) seen + a FIXED `halfExtra` (~5 rows, see
-    // ResponsivePanels). The [data-snap="sections"] marker's top is constant across tabs (below the Hatch
-    // banners); the chrome (marker top → first [data-snap-list] top) is the tab bar, which is TALLEST on
-    // the Stops tab (its source badge can wrap it to two rows). Pinning to that max fixes the mid to the
-    // Stops-page height, so switching to a shorter-tab-bar tab — or one with no list at all — never
-    // resizes the sheet. It also keeps a full 5 rows there (`halfExtra` is a pure row allowance, never
-    // eaten by the tab bar). Falls back to the header when there's no marker (the filters view).
-    // A width change is the only thing that can re-wrap the tab bar, so drop the accumulated max there —
-    // this lets the mid SHRINK back when a wider sheet un-wraps the Stops tab bar, and re-measure on any
-    // tab. Same width (a tab switch, a poll) keeps the max, so switching tabs never resizes the panel.
-    const width = body.clientWidth;
-    if (width !== widthRef.current) {
-      widthRef.current = width;
-      chromeRef.current = 0;
-    }
-    const sectionsEl = body.querySelector<HTMLElement>('[data-snap="sections"]');
+    // Half = the first list's top + a FIXED `halfExtra` (~5 rows, see ResponsivePanels), so the mid snap
+    // always shows a whole number of rows and never resizes on a tab switch. Both parts are now constant
+    // across tabs: the [data-snap="sections"] marker's top sits below the Hatch banners, and the chrome
+    // between it and the first [data-snap-list] is the tab bar, which is a fixed single line (SegmentTabs
+    // used to wrap to two rows when the source badge didn't fit, which is why this used to track the
+    // TALLEST chrome seen at a given width and reset it on resize — the badge is gone, so it doesn't).
+    // Falls back to the header when there's no marker (the filters view).
+    const sectionsEl = body.querySelector<HTMLElement>(
+      '[data-snap="sections"]',
+    );
     let midBase = headerH;
     if (sectionsEl) {
-      const sectionsTop = Math.round(sectionsEl.getBoundingClientRect().top - top);
       const listEl = sectionsEl.querySelector<HTMLElement>("[data-snap-list]");
-      if (listEl) {
-        const chrome =
-          Math.round(listEl.getBoundingClientRect().top - top) - sectionsTop;
-        if (chrome > chromeRef.current) chromeRef.current = chrome;
-      }
-      midBase = sectionsTop + chromeRef.current;
+      midBase = listEl
+        ? Math.round(listEl.getBoundingClientRect().top - top)
+        : Math.round(sectionsEl.getBoundingClientRect().top - top);
     }
     const half = Math.min(clamp(midBase + halfExtra), full);
     const peek = Math.min(clamp(headerH), half);
@@ -350,7 +334,8 @@ export function BottomSheet({
       const dx = e.clientX - d.startX;
       const dy = e.clientY - d.startY;
       // Below the threshold it's still a tap — let it fall through to the row's click (no preventDefault yet).
-      if (Math.abs(dy) < DRAG_THRESHOLD && Math.abs(dx) < DRAG_THRESHOLD) return;
+      if (Math.abs(dy) < DRAG_THRESHOLD && Math.abs(dx) < DRAG_THRESHOLD)
+        return;
       // Horizontal intent: scroll the tab bar under the finger if there is one; otherwise sit it out.
       if (Math.abs(dx) > Math.abs(dy)) {
         d.mode = d.hScroller ? "hscroll" : "dead";
@@ -397,7 +382,8 @@ export function BottomSheet({
     const d = drag.current;
     drag.current = null;
     if (!d || d.mode !== "active") return;
-    const h = appliedH.current ?? sheetRef.current?.offsetHeight ?? heights.peek;
+    const h =
+      appliedH.current ?? sheetRef.current?.offsetHeight ?? heights.peek;
     let nearest: Snap = "peek";
     let best = Infinity;
     for (const s of ["full", "half", "peek"] as Snap[]) {
@@ -421,8 +407,8 @@ export function BottomSheet({
             // when the viewport is below the min width, instead of pinning to a narrower viewport. The
             // container is h-screen at top:0, so bottom-0 is the same visual position as fixed otherwise.
             "absolute inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
-          : "absolute bottom-3 left-3 top-3 z-10 w-80 rounded-xl bg-ptv-black-10/80 backdrop-blur"
-      } flex select-none flex-col overflow-hidden text-text shadow-2xl ring-1 ring-white/20`}
+          : "absolute bottom-(--panel-gap) left-(--panel-gap) top-(--panel-gap) z-10 w-(--panel-width) rounded-xl bg-ptv-black-10/80 backdrop-blur"
+      } flex select-none flex-col overflow-hidden text-text shadow-2xl`}
     >
       {/* Drag handle: sheet only. Rendered as a falsy at index 0 in panel mode so the body stays at a
           stable position and survives the variant swap. */}

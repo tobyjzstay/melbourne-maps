@@ -1,7 +1,6 @@
 import {
   Bug,
   CalendarArrowUp,
-  CalendarDays,
   Car,
   CircleSmall,
   Funnel,
@@ -39,7 +38,6 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     showVehicleUpdated,
     debugMode,
     nightMode,
-    activeToday,
     showRouteLabels,
     showArrows,
     showStops,
@@ -202,13 +200,6 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
               label="Night Network"
             >
               <Icon icon={Moon} />
-            </IconButton>
-            <IconButton
-              onClick={() => toggle("activeToday")}
-              active={activeToday}
-              label="Active today"
-            >
-              <Icon icon={CalendarDays} />
             </IconButton>
             <IconButton
               onClick={() => toggle("railTrack")}

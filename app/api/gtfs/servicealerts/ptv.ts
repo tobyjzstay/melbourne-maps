@@ -7,7 +7,12 @@ import {
 import cache from "memory-cache";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { ptvConfigured, ptvGet } from "../../ptv";
-import { getRouteIdByNumber, getRouteIdSet, getStopIdsByPtvId } from "../../util";
+import {
+  getRouteIdsByCode,
+  getRouteIdsByNumber,
+  getRouteIdSet,
+  getStopIdsByPtvId,
+} from "../../util";
 
 // PTV Timetable API v3 /v3/disruptions — the SECOND disruption source, alongside the GTFS-R Service
 // Alerts feed in ./feed.ts. It exists because our OpenData key can't read the bus or V/Line GTFS-R alert
@@ -108,16 +113,31 @@ const PTV_TO_GTFS_ROUTE_TYPES: Record<number, number[]> = {
   4: [3, 701],
 };
 
-// A PTV route reference → our GTFS route_id(s). Two tiers, because `route_gtfs_id` is the OLD-format id:
+// A PTV route reference → our GTFS route_id(s). THREE tiers, because `route_gtfs_id` is the OLD-format id
+// and our bus ids come from a differently-shaped feed. Each tier returns EVERY match and stops there:
 //   1. Rebuild the new-format id from it ("3-006" → "aus:vic:vic-03-6:", "2-ALM" → "aus:vic:vic-02-ALM:")
 //      and keep it only if it exists. Exact, and covers 100% of rail and tram references.
-//   2. Otherwise match the route NUMBER against short_name within the mode's GTFS route_types — buses
-//      come from a differently-shaped feed ("45-B05-aus-1"), so tier 1 can never hit them.
-// Measured together at 392/398 references; the residue is interstate coaches absent from our feed.
+//   2. Match the old id's CODE against the bus route_id's middle segment ("4-G53" → *-G53-*), but ONLY
+//      for a LETTERED code. Without this tier, tier 3 gets regional buses wrong: PTV's G53 is Geelong's
+//      route 53, but its GTFS short_name is the bare "53" — which Bendigo's B53 also has, so a
+//      Torquay–Geelong disruption landed on an Eaglehawk–Bendigo route. A NUMERIC code is excluded here
+//      because it carries no region: "4-901" (Frankston–Airport SmartBus) matched Albury's
+//      "6-901-vpt-2" on segment alone, and "4-695" matched "21-695-F-aus-1", which is route 695F.
+//   3. Otherwise match the route NUMBER via getRouteIdsByNumber, which requires the route_id segment to
+//      corroborate the short_name — see there for why either field alone mismatches.
+// Tiers 2 and 3 deliberately return ALL matches: the same public bus route is duplicated across operator
+// feeds (route 200 = 14/17/33-200-aus-1), and a disruption naming it affects every copy — taking the
+// first would leave the others looking undisrupted.
+// 10 of 405 references end up unmatched: 6 interstate coaches absent from our feed, Geelong's X54
+// (no matching GTFS route), and a couple of town buses whose number is in only one of the two fields.
 function resolveRouteIds(
   route: { route_type?: number; route_gtfs_id?: string | null; route_number?: string | null },
   routeIdSet: Set<string>,
 ): string[] {
+  const gtfsTypes =
+    route.route_type == null
+      ? []
+      : (PTV_TO_GTFS_ROUTE_TYPES[route.route_type] ?? []);
   const match = /^(\d+)-(.+)$/.exec(route.route_gtfs_id ?? "");
   if (match) {
     const [, mode, code] = match;
@@ -126,14 +146,20 @@ function resolveRouteIds(
     const unpadded = /^\d+$/.test(code) ? String(Number(code)) : code;
     const candidate = `aus:vic:vic-${mode.padStart(2, "0")}-${unpadded}:`;
     if (routeIdSet.has(candidate)) return [candidate];
+
+    // Lettered codes only — a bare number here is just the route number and matches across regions.
+    if (!/^\d+$/.test(code)) {
+      const byCode: string[] = [];
+      for (const gtfsType of gtfsTypes)
+        byCode.push(...(getRouteIdsByCode(gtfsType).get(code.toUpperCase()) ?? []));
+      if (byCode.length) return byCode;
+    }
   }
   const number = route.route_number?.trim();
-  if (!number || route.route_type == null) return [];
+  if (!number) return [];
   const out: string[] = [];
-  for (const gtfsType of PTV_TO_GTFS_ROUTE_TYPES[route.route_type] ?? []) {
-    const id = getRouteIdByNumber(gtfsType).get(number);
-    if (id) out.push(id);
-  }
+  for (const gtfsType of gtfsTypes)
+    out.push(...(getRouteIdsByNumber(gtfsType).get(number) ?? []));
   return out;
 }
 

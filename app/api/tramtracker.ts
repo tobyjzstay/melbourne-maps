@@ -1,6 +1,9 @@
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/lib/timestamp";
-import { TRAIN_STATION_ROUTES } from "@/generated/train-station-routes";
+import {
+  TRAIN_STATION_IDS,
+  TRAIN_STATION_ROUTES,
+} from "@/generated/train-station-routes";
 import { RouteId } from "@/generated/route-ids";
 import { RouteType } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
@@ -281,36 +284,45 @@ export async function getTramTrackerRun(
     // (GetNextPredictedRoutesCollection) carries them per prediction — so query the tram's FIRST upcoming
     // stop and pick the row whose VehicleNo is this tram. Best-effort: any failure (no upcoming stop, tram
     // not listed, upstream error) leaves them null so the caller falls back to the static fleet data.
+    //
+    // STARTED here but awaited below, so it overlaps the variant match. This second call can't be made
+    // parallel with the run call itself — it's addressed by the tram's first upcoming stop, which only
+    // exists once the run has come back — but the match that follows needs nothing from it, and used to
+    // sit behind it for no reason. Now the network wait and the DB pass happen together.
+    const firstStopNo = obj?.NextPredictedStopsDetails?.[0]?.StopNo;
+    const boardPending =
+      firstStopNo == null
+        ? null
+        : ttGet<Record<string, unknown>[]>(
+            `GetNextPredictedRoutesCollection/${firstStopNo}/0/false`,
+          ).catch((error) => {
+            console.error(
+              getTimestamp(),
+              "TramTracker board lookup failed for tram",
+              tramNo,
+              error,
+            );
+            return null;
+          });
+
+    // Recover the scheduled variant + the specific trip from the tram's live stops (with predicted times,
+    // so the right run of the day is chosen) — for a trip absent from the static feed. Synchronous (SQLite),
+    // and its first call of the day builds the tram variant index — which is the wait `boardPending` is
+    // covering.
+    const match = matchVariantByTramRun(routeId, up, stops);
+
     let lowFloor: boolean | null = null;
     let airConditioned: boolean | null = null;
     let rawBoard: unknown = null;
-    const firstStopNo = obj?.NextPredictedStopsDetails?.[0]?.StopNo;
-    if (firstStopNo != null) {
-      try {
-        const boardRows = await ttGet<Record<string, unknown>[]>(
-          `GetNextPredictedRoutesCollection/${firstStopNo}/0/false`,
-        );
-        const row = (boardRows ?? []).find(
-          (r) => Number(r.VehicleNo) === Number(tramNo),
-        );
-        if (row) {
-          lowFloor = Boolean(row.IsLowFloorTram);
-          airConditioned = Boolean(row.AirConditioned);
-          rawBoard = row;
-        }
-      } catch (error) {
-        console.error(
-          getTimestamp(),
-          "TramTracker board lookup failed for tram",
-          tramNo,
-          error,
-        );
-      }
+    const boardRows = boardPending ? await boardPending : null;
+    const row = (boardRows ?? []).find(
+      (r) => Number(r.VehicleNo) === Number(tramNo),
+    );
+    if (row) {
+      lowFloor = Boolean(row.IsLowFloorTram);
+      airConditioned = Boolean(row.AirConditioned);
+      rawBoard = row;
     }
-
-    // Recover the scheduled variant + the specific trip from the tram's live stops (with predicted times,
-    // so the right run of the day is chosen) — for a trip absent from the static feed.
-    const match = matchVariantByTramRun(routeId, up, stops);
     return {
       stops,
       suffix,
@@ -442,7 +454,8 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
 // Assemble the StopInfo (@/types/tramtracker) for a GTFS stop, merged across its StopNo(s):
 // physical-stop attributes are OR'd/maxed/unioned across a 2:1 mapping's two platforms, and
 // connecting tram/bus route numbers + train station names are resolved to GTFS route_ids
-// (trains via the hand-editable TRAIN_STATION_ROUTES). null when the stop isn't mapped.
+// (trains via the hand-editable TRAIN_STATION_ROUTES), and the stations themselves to their GTFS
+// parent-station ids (TRAIN_STATION_IDS). null when the stop isn't mapped.
 export async function getTramTrackerStopInfo(
   gtfsStopId: string,
 ): Promise<StopInfo | null> {
@@ -457,6 +470,10 @@ export async function getTramTrackerStopInfo(
   // Train route_ids, kept in first-seen (mapping) order so hand-edited ordering shows.
   const trains: RouteId[] = [];
   const seenTrain = new Set<string>();
+  // The connecting stations themselves, same first-seen order. Deduped by id, since TramTracker spells
+  // some stations two ways ("Flagstaff Station" / "Flagstaff station") that map to the one station.
+  const stations: string[] = [];
+  const seenStation = new Set<string>();
   const add = (set: Set<string>, csv: string | null) => {
     for (const part of (csv ?? "").split(",")) {
       const t = part.trim();
@@ -503,6 +520,11 @@ export async function getTramTrackerStopInfo(
     for (const part of (i.connectingTrains ?? "").split(",")) {
       const station = part.trim();
       if (!station) continue;
+      const stationId = TRAIN_STATION_IDS[station];
+      if (stationId && !seenStation.has(stationId)) {
+        seenStation.add(stationId);
+        stations.push(stationId);
+      }
       for (const routeId of TRAIN_STATION_ROUTES[station] ?? []) {
         if (!seenTrain.has(routeId)) {
           seenTrain.add(routeId);
@@ -538,6 +560,7 @@ export async function getTramTrackerStopInfo(
     trams: toRouteIds([...trams].sort(byNumber), byTram),
     trains,
     buses: toRouteIds([...buses].sort(byNumber), byBus),
+    stations,
   };
 }
 

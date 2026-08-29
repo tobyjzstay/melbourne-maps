@@ -25,7 +25,6 @@ export type StoredSettings = {
   showTicks: boolean;
   networkModes: string[];
   nightMode: boolean;
-  activeToday: boolean;
 };
 
 type Stored = {

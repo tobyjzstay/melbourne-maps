@@ -11,7 +11,7 @@ import { mergeGroupShapeIds } from "./lib/variants";
 import type { Selected } from "./maps";
 import { countActiveDisruptions } from "./lib/disruptions";
 import type { DisruptionIndex } from "./useDisruptions";
-import { getFitPadding } from "./useLayoutMode";
+import { getFitPadding, useSheetHalfHeight } from "./useLayoutMode";
 import { getShapeById, getShapesByIds, getTripsByIds, ShapeMeta } from "./util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
@@ -79,6 +79,51 @@ export function useSelection({
   // tripShapeMap grows (every vehicle poll), so we fit only when this differs — i.e.
   // on a genuine new selection — never on a routine position update.
   const fittedSelectionRef = React.useRef<Selected | null>(null);
+  // The last fit: its bounds, the selection it was for, and whether the settle-correction below has
+  // already been spent on it. All three matter — see the effect.
+  const lastFitRef = React.useRef<{
+    selection: Selected;
+    bounds: [[number, number], [number, number]];
+    corrected: boolean;
+  } | null>(null);
+  const selectedRef = React.useRef(selected);
+  React.useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  // Every fit goes through here so `lastFitRef` can't drift from what's actually on screen.
+  const fitTo = React.useCallback(
+    (bounds: [[number, number], [number, number]]) => {
+      lastFitRef.current = {
+        selection: selectedRef.current,
+        bounds,
+        corrected: false,
+      };
+      map?.fitBounds(bounds, { padding: getFitPadding() });
+    },
+    [map],
+  );
+
+  // The mobile sheet's mid height isn't known when a fit first runs, and it CHANGES with the selection's
+  // content — a stop with disruption/special-event banners pushes its list down, so the sheet settles
+  // taller than the fit reserved for, leaving the feature hidden behind it. When the sheet republishes,
+  // re-apply the fit against the corrected padding.
+  //
+  // Strictly ONCE, and only for the selection the fit was made for. Without those two guards this is a
+  // camera that grabs control back at arbitrary later moments: the sheet re-publishes its height for all
+  // sorts of reasons, and re-fitting then would yank the map after the user had panned away, or worse,
+  // re-apply a stale ROUTE fit while a VEHICLE is selected (vehicle selections never set this — they're
+  // followed by useVehicleFollow — so the stale entry would be whatever route was fitted before it).
+  // Off mobile it's inert anyway: sheetHalfHeight stays null there.
+  const sheetHalfHeight = useSheetHalfHeight();
+  React.useEffect(() => {
+    if (sheetHalfHeight == null || !map) return;
+    const last = lastFitRef.current;
+    if (!last || last.corrected || last.selection !== selectedRef.current)
+      return;
+    last.corrected = true;
+    map.fitBounds(last.bounds, { padding: getFitPadding() });
+  }, [sheetHalfHeight, map]);
 
   // Batch-load geometry for live vehicles' shapes that aren't already available
   // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
@@ -130,7 +175,8 @@ export function useSelection({
       if (cancelled || loaded.size === 0) return;
       setLiveShapeGeom((prev) => {
         const next = new Map(prev);
-        for (const [id, shapes] of loaded) if (!next.has(id)) next.set(id, shapes);
+        for (const [id, shapes] of loaded)
+          if (!next.has(id)) next.set(id, shapes);
         return next;
       });
     });
@@ -159,7 +205,9 @@ export function useSelection({
       : undefined);
   const selectedRouteId =
     selected.trip?.route_id ??
-    (selectedShapeId ? shapeMetaMap?.get(selectedShapeId)?.route_id : undefined);
+    (selectedShapeId
+      ? shapeMetaMap?.get(selectedShapeId)?.route_id
+      : undefined);
   // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the line.
   // Merely "has an entry in byRouteId" would hatch almost every selection — the PTV source lists planned
   // disruptions against ~200 routes, most of them car-park closures months out.
@@ -309,9 +357,9 @@ export function useSelection({
       };
     }
 
-    if (!shapeId || !shapesMapRef.current) return;
+    if (!shapeId || !shapesMap) return;
     // Preloaded main shape — a trip's onClick already fit to it (a vehicle flies to itself).
-    if (shapesMapRef.current.has(shapeId)) return;
+    if (shapesMap.has(shapeId)) return;
 
     // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
     // heading). Fit to it — onClick couldn't, it only sees shapesMap — but do NOT
@@ -319,12 +367,12 @@ export function useSelection({
     // every shape) for a variant that routes-line doesn't even draw (is_main only).
     // This is the main extra cost of selecting a metro/regional vehicle, which often
     // runs a non-main shape (trams/buses run main shapes, so they never hit this).
-    const live = liveShapeGeomRef.current?.get(shapeId);
+    const live = liveShapeGeom.get(shapeId);
     if (live) {
       if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(live);
-        if (bounds && map) map.fitBounds(bounds, { padding: getFitPadding() });
+        if (bounds) fitTo(bounds);
       }
       return;
     }
@@ -349,13 +397,30 @@ export function useSelection({
       if (fitToShape) {
         fittedSelectionRef.current = selected;
         const bounds = shapeBounds(shapes);
-        if (bounds && map) map.fitBounds(bounds, { padding: getFitPadding() });
+        if (bounds) fitTo(bounds);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [selected, tripShapeMap, map, setTripShapeMap]);
+    // `shapesMap` / `liveShapeGeom` are read as STATE here, not through their refs, so this effect
+    // re-runs when the geometry it's waiting for actually lands. It used to read the refs with only
+    // [selected, tripShapeMap, ...] as deps, which stranded the fit: on a variant/route click the loader
+    // effect above marks the shape in `loadingShapeIdsRef` first, so this effect returned at that guard
+    // without fitting — and then never re-ran when setLiveShapeGeom resolved, because the ref read is
+    // invisible to React. The pan only happened on the next unrelated re-run (a poll resolving a NEW
+    // trip_id mutates tripShapeMap — every 5s at best, never if no new trip appears), so the line drew
+    // immediately and the map panned ten-plus seconds later, or not at all. `fittedSelectionRef` still
+    // guarantees one fit per selection, so the extra re-runs are cheap no-ops.
+  }, [
+    selected,
+    tripShapeMap,
+    map,
+    setTripShapeMap,
+    shapesMap,
+    liveShapeGeom,
+    fitTo,
+  ]);
 
   // Click a route line → select it and highlight it.
   React.useEffect(() => {
@@ -392,16 +457,13 @@ export function useSelection({
       const bounds = shapes ? shapeBounds(shapes) : null;
       // Defer one frame so the sheet swaps to the details view and republishes its (shorter) mid height
       // first — otherwise the fit clears the taller filters height. See getFitPadding / selectVariant.
-      if (bounds)
-        requestAnimationFrame(() =>
-          map.fitBounds(bounds, { padding: getFitPadding() }),
-        );
+      if (bounds) requestAnimationFrame(() => fitTo(bounds));
     };
     map.on("click", LAYERS.routes.line, handler);
     return () => {
       map.off("click", LAYERS.routes.line, handler);
     };
-  }, [map, setSelected]);
+  }, [map, setSelected, fitTo]);
 
   // Click on empty map → deselect.
   React.useEffect(() => {

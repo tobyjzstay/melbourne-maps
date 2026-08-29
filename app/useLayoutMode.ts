@@ -13,8 +13,26 @@ const TABLET = "(min-width: 768px) and (max-width: 1023px)";
 // bottom sheet otherwise) — so there are no per-edge magic numbers, just gap + panel extent.
 const GAP = 32;
 
-// Extent a left side panel occupies (before the gap): left-3 margin (12) + w-80 panel (320).
-const SIDE_PANEL = 12 + 320;
+// The panel geometry, in px. This is the JS twin of --panel-gap / --panel-width in app/globals.css: the
+// CSS side positions and sizes the panels, this side tells the map how much room they take so a focused
+// feature lands in the clear area. They can't share a value — a custom property's declared value is what
+// getComputedStyle hands back (a calc() expression, not px) — so keep the two in step by hand; both are
+// derived from Tailwind's 0.25rem spacing unit, hence the *4.
+const PANEL_GAP = 3 * 4; // --panel-gap  (inset-3)
+const PANEL_WIDTH = 80 * 4; // --panel-width (w-80)
+
+// Extent a left side panel occupies (before the gap): its own edge inset plus its width.
+const SIDE_PANEL = PANEL_GAP + PANEL_WIDTH;
+
+// The floating search bar publishes its measured height here (desktop + tablet). It sits at the TOP of the
+// clear band between the side panels — exactly where a fit centres things — so without this a focused
+// feature can land underneath it. null when it isn't mounted (mobile, where the search lives in the sheet)
+// or while it's FOCUSED: an open results dropdown can be nearly viewport-tall, and reserving that would
+// leave no room to fit into. Selecting a result closes it, so the collapsed height is what fits see.
+let searchHeight: number | null = null;
+export function setSearchHeight(h: number | null) {
+  searchHeight = h;
+}
 
 // The mobile bottom sheet publishes its live "half" (mid) snap height here — a selection auto-expands
 // the sheet to that snap, so it's exactly the vertical room the sheet covers. getFitPadding reads it for
@@ -77,9 +95,13 @@ export function useSheetHeight(): number | null {
 // Read at call time (inside the fit callback), not via the hook, so it always reflects the live viewport
 // without threading the mode through every fit.
 export function getFitPadding() {
-  // Cards on both sides (clear left + right); top/bottom are open. Also the SSR fallback.
+  // Vertical extent the floating search occupies: its own edge inset plus its height, mirroring how
+  // SIDE_PANEL is the side panel's inset plus its width. Zero until it has measured (or on mobile).
+  const searchExtent = searchHeight != null ? PANEL_GAP + searchHeight : 0;
+  // Cards on both sides (clear left + right) and the search along the top; bottom is open. Also the SSR
+  // fallback.
   const desktop = {
-    top: GAP,
+    top: searchExtent + GAP,
     bottom: GAP,
     left: SIDE_PANEL + GAP,
     right: SIDE_PANEL + GAP,
@@ -95,8 +117,13 @@ export function getFitPadding() {
     return { top: GAP, bottom: reserve + GAP, left: GAP, right: GAP };
   }
   if (window.matchMedia(TABLET).matches)
-    // One left side panel; top/bottom/right are open.
-    return { top: GAP, bottom: GAP, left: SIDE_PANEL + GAP, right: GAP };
+    // One left side panel, and the search along the top of the band right of it; bottom/right are open.
+    return {
+      top: searchExtent + GAP,
+      bottom: GAP,
+      left: SIDE_PANEL + GAP,
+      right: GAP,
+    };
   return desktop;
 }
 

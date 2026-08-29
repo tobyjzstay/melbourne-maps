@@ -163,6 +163,40 @@
   --color-focus: var(--color-hover);
 
   --color-accent: #fdd835;
+
+  /* The gap every floating panel keeps from the viewport edge — the `3` in the inset-3 / top-3 / bottom-3
+     the panel containers use. Named so the panels' height cap can be DERIVED from it
+     (Panel's max-h is 100vh minus one of these at the top and one at the bottom) instead of hardcoding
+     the doubled value; change it here and both the insets and the cap follow. */
+  --panel-gap: calc(var(--spacing) * 3);
+  /* Width of a side panel (the old `w-80`). Paired with --panel-gap so anything that has to clear a side
+     panel can be derived rather than pre-added: the tablet search bar starts at
+     --panel-width + 2 * --panel-gap (the panel's own left inset, its width, then one gap). Keep
+     SIDE_PANEL in app/useLayoutMode.ts in step — it's the same extent, in px, for the map fit padding. */
+  --panel-width: calc(var(--spacing) * 80);
+
+  /* Height of ONE list row, and how many of them make a full list. Every row in the app is min-h-8 on
+     mobile / md:min-h-6 on desktop (see StopRow, DepartureRow, PlatformRow, RouteRow, VariantButton), and
+     the panes floor at 5 of them. Named so anything sized in ROWS — the loading/empty placeholders — is
+     derived rather than pinned to a pixel guess that only matches one breakpoint. Keep LIST_ROW_H /
+     LIST_ROW_H_MOBILE / MAX_LIST_ROWS in app/information/useResizableSecondary.ts in step; that's the
+     same geometry in px, for the JS-side pane maths. --list-row-h is overridden at md below. */
+  --list-row-h: calc(var(--spacing) * 8);
+  --list-rows: 5;
+}
+
+/* Desktop rows are md:min-h-6. Matches the `md` breakpoint (48rem). */
+@media (width >= 48rem) {
+  :root {
+    --list-row-h: calc(var(--spacing) * 6);
+  }
+}
+
+/* A box exactly as tall as a full list, for the spinner/empty state a section shows BEFORE its rows
+   render — so the section reserves the space its rows will occupy instead of popping from 80px to
+   whatever the list turns out to be. */
+@utility list-placeholder {
+  height: calc(var(--list-rows) * var(--list-row-h));
 }
 
 @layer base {
@@ -193,6 +227,19 @@
 
   *::-webkit-scrollbar-thumb:hover {
     background-color: var(--color-ptv-light-warm-grey);
+  }
+}
+
+/* Opt out of the slim scrollbars above, for a row that scrolls sideways as an interaction rather than as
+   a viewport — the section tab bar. Its labels overflow on a narrow phone, and an 8px bar under a ~20px
+   row eats a third of its height and reads as a stray artifact rather than a control. The row is still
+   scrollable: by swipe, and by BottomSheet's own horizontal drag handling (see findHScroller).
+   Declared with @utility (not a bare rule): a plain `.scrollbar-none::-webkit-scrollbar {}` is dropped
+   from the build — only the non-pseudo half survives — so the webkit part has to be nested in here. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 

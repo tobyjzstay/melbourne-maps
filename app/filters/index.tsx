@@ -26,7 +26,6 @@ import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
 import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
-import { ranToday } from "./status";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
 
@@ -67,7 +66,7 @@ export function Filters({
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
   const disruptions = React.useContext(DisruptionsContext);
-  const { networkModes, tramTrack, activeToday, update, toggle } =
+  const { networkModes, tramTrack, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
   const sheetCtx = React.useContext(SheetContext);
@@ -192,17 +191,9 @@ export function Filters({
     return m;
   }, [groupsByFeed, shapeMetaMap, shapesMap, patternSchedule]);
 
-  // "Active today" filter: prune each group's variants to those that ran/run today (a live vehicle also
-  // keeps a variant — it's running now). Routes stay listed either way; a group left with no variants
-  // renders as a variant-less row (no checkbox/expand — like a replacement bus). Off → the full map.
-  const displayVariantsByGroup = React.useMemo(() => {
-    if (!activeToday) return variantsByGroup;
-    const keep = (v: Variant) =>
-      ranToday(v, now) || v.shapeIds.some((id) => liveShapeIds.has(id));
-    const m = new Map<string, Variant[]>();
-    for (const [key, vs] of variantsByGroup) m.set(key, vs.filter(keep));
-    return m;
-  }, [variantsByGroup, activeToday, now, liveShapeIds]);
+  // Every group's variants, unfiltered. (This was the "Active today" filter's hook — it pruned variants
+  // to those running today; the toggle is gone, so the list is always the full set.)
+  const displayVariantsByGroup = variantsByGroup;
 
   if (!map || routes.length === 0) return null;
 
@@ -393,7 +384,9 @@ export function Filters({
           return groups.length > 0 ? (
             routeRows(groups)
           ) : (
-            <p className="px-4 py-2 text-sm text-subheading md:text-xs">Loading…</p>
+            <p className="px-4 py-2 text-sm text-subheading md:text-xs">
+              Loading…
+            </p>
           );
         })()}
       </div>
@@ -415,77 +408,85 @@ export function Filters({
       {/* px-2: breathing-room inset for the scroll region; mode headers bleed back
           out (-mx-2) to full-bleed dividers, row fills overflow to this edge.
           data-snap-list: the sheet reads this region's scrollHeight for its "full" snap. Hidden while the
-          in-sheet search is open so its results own the space. */}
+          in-sheet search is open so its results own the space.
+          flex flex-col: an inline-expanded mode is `flex-1` so it absorbs the height the collapsed headers
+          don't use and scrolls its OWN rows (see Mode) — that's what keeps them out from behind its
+          translucent header. overflow-y-auto stays as the fallback: if the collapsed headers alone don't
+          fit, the expanded region collapses to nothing and this scrolls as it always did. */}
       {!searchOpen && (
         <div
           data-snap-list
-          className="flex-1 overflow-y-auto px-2"
+          className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2"
           style={bare ? { paddingBottom: "8px" } : undefined}
         >
           {MODES.map((mode) => {
-          const modeGroups = groupsByFeed.get(mode.feed) ?? [];
-          // Parent reflects only the routes that actually have a checkbox: variant-less
-          // routes (e.g. replacement buses) draw nothing and can't be toggled, so
-          // counting them would peg the parent at indeterminate forever. Derive all/some
-          // from each group's own checked state (every member shown) — the exact value
-          // its child checkbox displays — so parent and children can never disagree.
-          // Uses the UNFILTERED variants so the checkbox's checked state (and toggle-all target) reflect
-          // real map visibility — it must not flip just because "Active today" hid a mode's rows.
-          const toggleableGroups = modeGroups.filter(
-            (g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0,
-          );
-          const shownCount = toggleableGroups.filter((g) =>
-            g.memberIds.every((id) => !hiddenIds.has(id)),
-          ).length;
-          const allShown =
-            toggleableGroups.length > 0 &&
-            shownCount === toggleableGroups.length;
-          const someShown = shownCount > 0;
-          const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
-          // Disable when the current filter leaves no routes rendered to act on — but keep the checkbox's
-          // state (above) unchanged so disabling doesn't visually uncheck it.
-          const noneShownNow = modeGroups.every(
-            (g) => (displayVariantsByGroup.get(g.key)?.length ?? 0) === 0,
-          );
-          return (
-            <Mode
-              key={mode.feed}
-              name={mode.label}
-              count={modeGroups.length}
-              checked={allShown}
-              indeterminate={someShown && !allShown}
-              onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
-              toggleDisabled={noneShownNow}
-              networkActive={networkModes.has(mode.feed)}
-              onToggleNetwork={
-                NO_NETWORK_FEEDS.has(mode.feed)
-                  ? undefined
-                  : () => toggleNetwork(mode.feed)
-              }
-              trackActive={
-                mode.feed === String(RouteType.Tram) ? tramTrack : undefined
-              }
-              onToggleTrack={
-                mode.feed === String(RouteType.Tram)
-                  ? () => toggle("tramTrack")
-                  : undefined
-              }
-              // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open
-              // accordion (only openMode expanded; tapping the open one again closes it). In drill-in mode
-              // expanded=false leaves the chevron pointing right ("go to page").
-              expanded={drillIn ? false : openMode === mode.feed}
-              onToggle={() =>
-                onOpenMode(drillIn || openMode !== mode.feed ? mode.feed : null)
-              }
-            >
-              {modeGroups.length > 0 ? (
-                routeRows(modeGroups)
-              ) : (
-                <p className="px-4 py-2 text-sm text-subheading md:text-xs">Loading…</p>
-              )}
-            </Mode>
-          );
-        })}
+            const modeGroups = groupsByFeed.get(mode.feed) ?? [];
+            // Parent reflects only the routes that actually have a checkbox: variant-less
+            // routes (e.g. replacement buses) draw nothing and can't be toggled, so
+            // counting them would peg the parent at indeterminate forever. Derive all/some
+            // from each group's own checked state (every member shown) — the exact value
+            // its child checkbox displays — so parent and children can never disagree.
+            // Uses the UNFILTERED variants so the checkbox's checked state (and toggle-all target) reflect
+            // real map visibility — it must not flip just because "Active today" hid a mode's rows.
+            const toggleableGroups = modeGroups.filter(
+              (g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0,
+            );
+            const shownCount = toggleableGroups.filter((g) =>
+              g.memberIds.every((id) => !hiddenIds.has(id)),
+            ).length;
+            const allShown =
+              toggleableGroups.length > 0 &&
+              shownCount === toggleableGroups.length;
+            const someShown = shownCount > 0;
+            const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
+            // Disable when the current filter leaves no routes rendered to act on — but keep the checkbox's
+            // state (above) unchanged so disabling doesn't visually uncheck it.
+            const noneShownNow = modeGroups.every(
+              (g) => (displayVariantsByGroup.get(g.key)?.length ?? 0) === 0,
+            );
+            return (
+              <Mode
+                key={mode.feed}
+                name={mode.label}
+                count={modeGroups.length}
+                checked={allShown}
+                indeterminate={someShown && !allShown}
+                onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
+                toggleDisabled={noneShownNow}
+                networkActive={networkModes.has(mode.feed)}
+                onToggleNetwork={
+                  NO_NETWORK_FEEDS.has(mode.feed)
+                    ? undefined
+                    : () => toggleNetwork(mode.feed)
+                }
+                trackActive={
+                  mode.feed === String(RouteType.Tram) ? tramTrack : undefined
+                }
+                onToggleTrack={
+                  mode.feed === String(RouteType.Tram)
+                    ? () => toggle("tramTrack")
+                    : undefined
+                }
+                // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open
+                // accordion (only openMode expanded; tapping the open one again closes it). In drill-in mode
+                // expanded=false leaves the chevron pointing right ("go to page").
+                expanded={drillIn ? false : openMode === mode.feed}
+                onToggle={() =>
+                  onOpenMode(
+                    drillIn || openMode !== mode.feed ? mode.feed : null,
+                  )
+                }
+              >
+                {modeGroups.length > 0 ? (
+                  routeRows(modeGroups)
+                ) : (
+                  <p className="px-4 py-2 text-sm text-subheading md:text-xs">
+                    Loading…
+                  </p>
+                )}
+              </Mode>
+            );
+          })}
         </div>
       )}
     </>
@@ -494,7 +495,10 @@ export function Filters({
   return bare ? (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
-    <Panel flow className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden">
+    <Panel
+      flow
+      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+    >
       {body}
     </Panel>
   );

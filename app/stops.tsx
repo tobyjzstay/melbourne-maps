@@ -12,6 +12,7 @@ import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
 import { mergeGroupShapeIds } from "./lib/variants";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { useTramPattern } from "./lib/tram-pattern";
 import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
@@ -368,10 +369,25 @@ export function Stops() {
     };
   }, [token, resolvedTripId]);
 
-  const renderIds = React.useMemo(
-    () => (stored && stored.token === token ? stored.ids : null),
-    [stored, token],
-  );
+  // The info panel's TramTracker-corrected pattern for the selected tram, when it has one (see
+  // setTramPattern). It supersedes the static stop_times fetched above so the map shows the stops the tram
+  // is ACTUALLY serving — minus the ones TramTracker says it skips, plus any the static pattern lacks.
+  // Deliberately scoped to the stop layer: the route polyline still comes from the GTFS shape, so a
+  // divergence between the two stays visible on the map rather than being hidden.
+  const tramPattern = useTramPattern();
+  const renderIds = React.useMemo(() => {
+    // The panel publishes the corrected pattern against the physical TRAM number, which for a tram
+    // reached through TramTracker alone comes from the departure rather than a live marker — mirror its
+    // derivation here or the map silently ignores the pattern in exactly the case that needs it most
+    // (no GTFS-R trip, so the map's own fallback is the route's representative stopping pattern).
+    const vehicleId =
+      vehicle?.vehicle?.id ??
+      departure?.vehicleRef ??
+      (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
+    if (tramPattern && vehicleId && tramPattern.token === vehicleId)
+      return new Set(tramPattern.stopIds);
+    return stored && stored.token === token ? stored.ids : null;
+  }, [stored, token, tramPattern, vehicle, departure]);
 
   // ─── Add stops source + layers once when stopMap loads ───────────────────────
   React.useEffect(() => {
@@ -579,10 +595,28 @@ export function Stops() {
   // Also re-runs on `sheetHalfHeight`: the header's "towards …" line (and any info chips) resolve a beat
   // after the first commit, growing the mid height. When that settles, this re-fits onto the corrected
   // offset — zeroing the small first-fit residual. `zoom` is Math.max so the re-centre never zooms out and
-  // continues a still-running zoom-in; keyed on `stop` identity otherwise → one fit per fresh selection.
+  // continues a still-running zoom-in.
+  //
+  // That correction fires exactly ONCE per selected stop. The sheet republishes its mid height for all
+  // sorts of later reasons (content settling, a snap change, a poll), and re-flying on each of them is a
+  // camera that takes control back at arbitrary moments — long after you've panned somewhere else. A stop
+  // has no "follow" state to consult (unlike a vehicle's autoFocus: panning deliberately does NOT clear it
+  // here, so the timeline keeps auto-scrolling), so bounding it to one correction is the guard available.
+  const focusedStopRef = React.useRef<{
+    stop: Stop;
+    corrected: boolean;
+  } | null>(null);
   React.useEffect(() => {
     if (!map || !stop || stop.stop_lat == null || stop.stop_lon == null) return;
     void sheetHalfHeight; // dependency-only: re-centre when the settled mid height changes
+    const last = focusedStopRef.current;
+    if (last?.stop === stop) {
+      // Same stop → this run is a settle correction. Spend it, or bail if it's already been spent.
+      if (last.corrected) return;
+      last.corrected = true;
+    } else {
+      focusedStopRef.current = { stop, corrected: false };
+    }
     map.flyTo({
       center: [stop.stop_lon, stop.stop_lat],
       zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),

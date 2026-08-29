@@ -21,4 +21,7 @@ export type StopInfo = {
   trams: RouteId[]; // connecting routes as GTFS route_ids (route badge each)
   trains: RouteId[];
   buses: RouteId[];
+  // Connecting railway stations as GTFS parent-station ids ("vic:rail:MCE"), badged alongside the
+  // train lines above — `trains` lists the LINES that call at them, this is the interchange itself.
+  stations: string[];
 };

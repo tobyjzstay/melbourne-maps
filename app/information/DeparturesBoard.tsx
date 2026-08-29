@@ -18,7 +18,6 @@ import { RouteIcon } from "../route-icon";
 import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
-import { SourceBadge } from "./SourceBadge";
 import { StopTimes } from "./StopTimes";
 import { useResizableSecondary } from "./useResizableSecondary";
 import { useSelectDeparture } from "./useSelectDeparture";
@@ -123,7 +122,7 @@ export function DepartureRow({
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
       // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — same rule across every list row.
-      className={`group flex min-h-8 py-1 md:min-h-6 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
+      className={`group flex min-h-(--list-row-h) py-1 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -217,8 +216,9 @@ function DeparturesView({
 }: ViewProps & {
   rows: StopDeparture[];
   loading: boolean;
-  // Schedule-first response showing while the live board builds in the background — drives the SourceBadge
-  // spinner so the board tells the user live data is still on its way.
+  // A schedule-first response is showing while the live board builds in the background. Distinct from
+  // `loading` (nothing to show yet) — there ARE rows, they're just not the final times — but for the
+  // heading spinner both mean the same thing: what's below isn't settled.
   pending?: boolean;
   // Identity of the selected stop/station — resets a manual divider split when the selection changes.
   resetKey: string;
@@ -229,6 +229,8 @@ function DeparturesView({
   // Live-vehicle-aware selection lives here (not the host panel) so per-poll vehicle updates re-render
   // just this board, keeping the (memoised) info panel off the poll path.
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
+  // Either kind of in-flight state spins the section headings — see the `pending` note above.
+  const busy = loading || !!pending;
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
@@ -331,11 +333,11 @@ function DeparturesView({
       className="flex min-h-0 flex-1 flex-col gap-2"
     >
       {loading ? (
-        <div className="flex h-20 items-center justify-center">
+        <div className="flex list-placeholder items-center justify-center">
           <Loader2 className="animate-spin" />
         </div>
       ) : sections.length === 0 ? (
-        <div className="flex h-20 items-center justify-center text-subheading text-base md:text-sm">
+        <div className="flex list-placeholder items-center justify-center text-subheading text-base md:text-sm">
           No upcoming services
         </div>
       ) : compact && active ? (
@@ -345,23 +347,10 @@ function DeparturesView({
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
               value={active.key}
               onChange={setTab}
-              right={
-                active.rows ? (
-                  <SourceBadge rows={active.rows} loading={pending} />
-                ) : null
-              }
+              loading={busy}
             />
           ) : (
-            <Heading>
-              {active.rows ? (
-                <div className="flex w-full items-center justify-between gap-1">
-                  {active.label}
-                  <SourceBadge rows={active.rows} loading={pending} />
-                </div>
-              ) : (
-                active.label
-              )}
-            </Heading>
+            <Heading loading={busy}>{active.label}</Heading>
           )}
           {active.rows ? (
             <ol
@@ -388,12 +377,7 @@ function DeparturesView({
               className="min-h-0 flex-1"
               style={departuresStyle}
             >
-              <Heading>
-                <div className="flex w-full items-center justify-between gap-1">
-                  Departures
-                  <SourceBadge rows={departures} loading={pending} />
-                </div>
-              </Heading>
+              <Heading loading={busy}>Departures</Heading>
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
               <ol
                 data-snap-list
@@ -420,12 +404,7 @@ function DeparturesView({
               }
               style={departures.length > 0 ? arrivalsStyle : undefined}
             >
-              <Heading>
-                <div className="flex w-full items-center justify-between gap-1">
-                  Arrivals
-                  <SourceBadge rows={arrivals} loading={pending} />
-                </div>
-              </Heading>
+              <Heading loading={busy}>Arrivals</Heading>
               <ol
                 data-snap-list
                 className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"

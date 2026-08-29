@@ -56,6 +56,8 @@ function getRouteIdParts(route) {
     case 102: // Long Distance Rail
     case 204: // Regional Coach
     case 400: // Urban Rail
+    case 714: // Rail replacement bus — PTV lists these inside the train feed and the ingest retags them
+    //         to ReplacementBus, but their ids keep the rail shape ("aus:vic:vic-02-ALM-R:")
     case 900: // Synthetic future rail (SRL/MAR) — see FUTURE_ROUTE_TYPE; ids look like rail
       parts = route.route_id
         .substring(ROUTE_ID_PREFIX.length)

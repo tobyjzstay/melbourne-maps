@@ -3,7 +3,7 @@ import {
   DisruptionCause,
   DisruptionEffect,
 } from "@/types/disruptions";
-import { Route, RouteType } from "@/types/gtfs";
+import { Route } from "@/types/gtfs";
 import {
   Route as _Route,
   Accessibility,
@@ -12,7 +12,6 @@ import {
   CircleQuestionMark,
   CircleX,
   ClockAlert,
-  CircleDot,
   ClockArrowDown,
   ClockArrowUp,
   CloudSunRain,
@@ -25,9 +24,7 @@ import {
   LucideIcon,
   Megaphone,
   Parasol,
-  RadioTower,
   RefreshCw,
-  Rss,
   Siren,
   TrafficCone,
   Users,
@@ -35,6 +32,7 @@ import {
 } from "lucide-react";
 import React from "react";
 import { Heading } from "../components/Heading";
+import { StationBadge } from "../components/StationBadge";
 import { Icon } from "../components/Icon";
 import { InfoChip } from "../components/InfoChip";
 import { Section } from "../components/Section";
@@ -44,13 +42,18 @@ import {
   effectLabel,
   isDisruptionActive,
 } from "../lib/disruptions";
-import { stationCode } from "../lib/rail-stations";
+import { groupKey } from "../filters/groups";
+import { orderIcons } from "../lib/icon-order";
 import { BOX, RouteIcon, SIZES } from "../route-icon";
 import { dateTimeShort, disruptionWindow } from "./format";
 
 // Match Connections' icon grid exactly: fixed-width cells packed by auto-fill, gap-1.
 const AFFECTED_SIZE = "sm";
 const CELL_WIDTH = Math.ceil(BOX.width * SIZES[AFFECTED_SIZE]);
+
+// Parent-station stop ids are namespaced ("vic:rail:ESD"); a plain numeric id is a bus/tram stop with no
+// station code. Both feeds use this convention — GTFS-R natively, and PTV via getStopIdsByPtvId's collapse.
+const RAIL_STATION_PREFIX = "vic:rail:";
 
 // How many lines of an expanded disruption's description to show before the "Show more" toggle.
 const DETAIL_LINES = 4;
@@ -143,8 +146,6 @@ function DisruptionCard({
     activePeriods,
     routeIds,
     stopIds,
-    source,
-    status,
     category,
   } = disruption;
 
@@ -153,23 +154,44 @@ function DisruptionCard({
   // is reserved for what's happening now, matching the Hatch banner above the list.
   const active = isDisruptionActive(disruption);
 
-  const affected: React.ReactNode[] = [];
-  for (const id of routeIds) {
-    const route = routeMap?.get(id);
-    if (route)
-      affected.push(
-        <RouteIcon key={`r:${id}`} route={route} size={AFFECTED_SIZE} />,
-      );
-  }
-  for (const id of stopIds)
-    affected.push(
-      <RouteIcon
-        key={`s:${id}`}
-        routeType={RouteType.UrbanRail}
-        code={stationCode(id)}
+  // One badge per REAL route. Melbourne reissues a single bus route under several dataset partitions, so
+  // "200 Bulleen - City" is three route_ids (14/17/33-200-aus-1) and Geelong's 53 is four — a disruption
+  // naming one names them all, which drew four identical "53" badges. They aren't variants; they're the
+  // same service split across feed partitions, so `groupKey` (feed + short + long name) is exactly the
+  // right collapse: it's what the filter list already uses to show them as one row, and it never merges
+  // two genuinely different routes, since regional towns reuse bare numbers. Removes 163 of 620 badges.
+  const seenGroups = new Set<string>();
+  const routes = routeIds
+    .map((id) => routeMap?.get(id))
+    .filter((route): route is Route => !!route)
+    .filter((route) => {
+      const key = groupKey(route);
+      if (seenGroups.has(key)) return false;
+      seenGroups.add(key);
+      return true;
+    });
+  // Only STATIONS get a badge. `stopIds` also carries bus and tram stops (the PTV source names them for
+  // stop closures/relocations), but those have no station code — the badge would read "3276", the raw
+  // GTFS stop_id. They stay in stopIds so the disruption still attaches to the stop; the affected grid
+  // just has nothing meaningful to draw for them, and the title already names the stop.
+  const stations = stopIds.filter((id) => id.startsWith(RAIL_STATION_PREFIX));
+  // Grouped by mode, stations leading their group — the same order the stop panel's Connections grid
+  // uses, so an interchange reads the same in both places. See orderIcons.
+  const affected = orderIcons(routes, stations).map((entry) =>
+    entry.kind === "station" ? (
+      <StationBadge
+        key={`s:${entry.stopId}`}
+        stopId={entry.stopId}
         size={AFFECTED_SIZE}
-      />,
-    );
+      />
+    ) : (
+      <RouteIcon
+        key={`r:${entry.route.route_id}`}
+        route={entry.route}
+        size={AFFECTED_SIZE}
+      />
+    ),
+  );
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -204,30 +226,14 @@ function DisruptionCard({
             {dateTimeShort(period.end)}
           </InfoChip>
         )}
-        {/* PTV-only fields: its live/upcoming flag and its own finer-grained category, both absent from
-            GTFS-R. The effect now leads the heading as a badge, so the chip row is cause + timing only.
-            PTV's raw status value is "Planned", but it's shown as "Upcoming" to match the hatch: here it
-            means "hasn't started", whereas everywhere else in Victorian transport "planned" means planned
-            WORKS — which is what the Category chip beside it actually reports. */}
-        {status && (
-          <InfoChip icon={CircleDot} title="Status">
-            {status === "Current" ? "Now" : "Upcoming"}
-          </InfoChip>
-        )}
+        {/* PTV's own finer-grained category ("Planned Works", "Planned Closure", …), absent from GTFS-R.
+            No status chip: the heading glyph's colour already says active vs upcoming. No source chip
+            either — which feed an item came from is our plumbing, not something a rider needs. */}
         {category && (
           <InfoChip icon={Info} title="Category">
             {category}
           </InfoChip>
         )}
-        {/* Which feed this came from. The two sources are unioned without deduping (they share no id and
-            aren't one-to-one — see app/api/gtfs/servicealerts/ptv.ts), so the same works package can
-            appear twice with different wording; this is what tells them apart. */}
-        <InfoChip
-          icon={source === "ptv" ? Rss : RadioTower}
-          title="Source"
-        >
-          {source === "ptv" ? "PTV" : "GTFS-R"}
-        </InfoChip>
       </div>
       <Section>
         <Heading>Affected</Heading>

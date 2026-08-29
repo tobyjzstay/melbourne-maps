@@ -7,6 +7,10 @@ export type LatLng = { lat: number; lng: number };
 // `position` is the resolved GTFS lat/lon to centre the map on when clicked.
 export type TimelineStop = {
   key: string;
+  /** The GTFS stop_id this row is for. Null only for a PTV-run-pattern row that has no GTFS counterpart.
+   *  Kept as its own field rather than parsed back out of `key` — ids aren't all numeric ("vic:rail:MCE"),
+   *  so splitting the key on "-" is wrong in general. */
+  stopId: string | null;
   name: string;
   scheduled: string | null;
   /** Primary estimate (TramTracker preferred, else PTV) — drives progress tracking. */
@@ -35,9 +39,3 @@ export type TimelineStop = {
   wheelchairBoarding: WheelchairBoarding | null;
 };
 
-// The estimate fields a departure/timeline row exposes — the minimum SourceBadge needs.
-export type EstimateFields = {
-  estimatedTt?: string | null;
-  estimatedPtv?: string | null;
-  estimated?: string | null;
-};

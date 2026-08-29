@@ -17,6 +17,7 @@ import { RouteIcon } from "../route-icon";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
+import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
@@ -48,6 +49,20 @@ export function StationInformation({
   const disruptionsUpcoming =
     stationDisruptions.length > 0 &&
     countActiveDisruptions(stationDisruptions) === 0;
+  // A disruptions banner appearing pushes the board down, but the sheet measured its mid snap from the
+  // board's old top and can't see the change (its body box is pinned to the snap height) — so the board
+  // just shows fewer rows. Nudge it to re-measure. Same as the stop/route panel; see the note there.
+  const { remeasure } = React.useContext(SheetContext);
+  const hasDisruptionsBanner = stationDisruptions.length > 0;
+  const bannerMounted = React.useRef(false);
+  React.useEffect(() => {
+    if (!bannerMounted.current) {
+      bannerMounted.current = true;
+      return;
+    }
+    remeasure();
+  }, [hasDisruptionsBanner, remeasure]);
+
   // Whether the disruptions accordion (desktop) / board tab (merged) is open. Reset when the station
   // changes (adjusting state during render — the panel stays mounted across selections).
   const [disruptionsOpen, setDisruptionsOpen] = React.useState(false);
@@ -234,7 +249,7 @@ export function StationInformation({
   ) : (
     <Panel
       flow
-      className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden"
+      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
     >
       {body}
     </Panel>

@@ -88,6 +88,14 @@ const StopRow = React.memo(function StopRow({
   // Skipped stops and PTV-fallback stops (no GTFS coords, so no stop to go to) are inert.
   const interactive = !skipped && !!stop.position;
 
+  // The row keeps the darker `focus:bg-focus` fill after a tap/click (it's a role="button" with a tab
+  // stop, so clicking focuses it) — there's no separate selected state. Mirror that into the label:
+  // the focused row scrolls its name like the current stop's does, so a name too long for the row can
+  // actually be read once you've picked it. Tracked as state rather than a :focus CSS rule because the
+  // marquee's always-on mode is a prop on Marquee, and because :hover-driven scrolling never fires on
+  // touch — which is exactly where tapping a row is the only way to reveal the rest of the name.
+  const [rowFocused, setRowFocused] = React.useState(false);
+
   return (
     <li
       aria-current={current ? "true" : undefined}
@@ -97,7 +105,7 @@ const StopRow = React.memo(function StopRow({
       // (the trip doesn't stop there), so its row is non-interactive.
       // min-h-8 (mobile) / md:min-h-6 (desktop), matching every list row — but NO py here: the centre
       // line is two flex-1 segments that must run edge-to-edge, so vertical padding would break it.
-      className={`group flex min-h-8 md:min-h-6 items-stretch gap-2 rounded px-2 ${
+      className={`group flex min-h-(--list-row-h) items-stretch gap-2 rounded px-2 ${
         interactive
           ? "cursor-pointer hover:bg-hover focus:bg-focus"
           : "cursor-default"
@@ -113,6 +121,8 @@ const StopRow = React.memo(function StopRow({
           : undefined
       }
       onClick={interactive ? handleClick : undefined}
+      onFocus={interactive ? () => setRowFocused(true) : undefined}
+      onBlur={interactive ? () => setRowFocused(false) : undefined}
       ref={rowRef}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
@@ -185,7 +195,7 @@ const StopRow = React.memo(function StopRow({
         >
           <Marquee
             className={`min-w-0 text-sm font-semibold md:text-xs ${skipped ? "text-inactive" : ""}`}
-            auto={current}
+            auto={current || rowFocused}
           >
             {/* Single string child (not `{name}{" "}`, which is a fresh array each render): keeps the
                 marquee's overflow effect from re-firing — and restarting — on time-only re-renders. */}
@@ -195,7 +205,7 @@ const StopRow = React.memo(function StopRow({
         {/* Icon + times pinned right (ml-auto), rendered the same as a served stop — a skipped station
             still shows its accessibility, and StopTimes self-hides since it has no times. */}
         {!skipped && (
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {stop.wheelchairBoarding === WheelchairBoarding.Accessible && (
               <Icon icon={Accessibility} label="Accessible" />
             )}
@@ -403,7 +413,7 @@ export const StopTimeline = React.memo(function StopTimeline({
       {/* Spinner only while we have nothing to show yet. Once stops are present we render them even if a
           live overlay (run pattern / TramTracker) is still landing — the source badge carries that. */}
       {loading && stops.length === 0 ? (
-        <div className="flex h-20 items-center justify-center">
+        <div className="flex list-placeholder items-center justify-center">
           <Loader2 className="animate-spin" />
         </div>
       ) : (

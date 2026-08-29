@@ -36,6 +36,7 @@ import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
 import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
+import { findTramRun } from "../lib/tram-run";
 import { shapeBounds } from "../lib/geo";
 import {
   busStopNumber,
@@ -54,8 +55,14 @@ import { StopIcon } from "../stop-icon";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
+import { setTramPattern } from "../lib/tram-pattern";
+import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../useMapSettings";
-import { connectionRoutes, Connections } from "./Connections";
+import {
+  connectionRoutes,
+  Connections,
+  connectionStations,
+} from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
 import {
@@ -78,13 +85,13 @@ import {
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { ServicesBoard } from "./ServicesBoard";
-import { SourceBadge } from "./SourceBadge";
 import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
 import { useResizableSecondary } from "./useResizableSecondary";
 import { useTimelineStops } from "./useTimelineStops";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
+const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 // Debug-chip formatting: ids of a merged variant share a long prefix (e.g. many "3-59-vpt-…" shapes),
@@ -222,7 +229,8 @@ export const Information = React.memo(function Information({
   // None of them affecting services yet ⇒ the whole list is upcoming: the hatch greys out and says so, and
   // on the merged layouts it isn't drawn at all (the tab still carries the content — see the Hatch block).
   const disruptionsUpcoming =
-    panelDisruptions.length > 0 && countActiveDisruptions(panelDisruptions) === 0;
+    panelDisruptions.length > 0 &&
+    countActiveDisruptions(panelDisruptions) === 0;
   // Which alert (disruptions / special events) is expanded — at most one at a time. Desktop expands it in
   // place (accordion); the merged layouts select it as a tab. The panel stays mounted across selections
   // (memoised on `selected`), so reset it whenever the selection changes — adjusting state during render
@@ -247,22 +255,32 @@ export const Information = React.memo(function Information({
     ? `#${_route_text_color}`
     : COLORS.white;
 
-  // route_id → a representative static trip (the most-served "main" pattern). V/Line
-  // (regional) live trip_ids reference a service period absent from the static feed,
-  // so getStopTimesForTrip on the live id returns nothing; fall back to this so the
-  // stop timeline still populates from the route's stopping pattern.
+  // A representative static trip (the most-served "main" pattern), keyed BOTH by route_id and by
+  // "route_id|direction". V/Line (regional) live trip_ids reference a service period absent from the
+  // static feed, so getStopTimesForTrip on the live id returns nothing; fall back to this so the stop
+  // timeline still populates from the route's stopping pattern.
+  //
+  // The per-direction key exists because the route-level pick is direction-blind — it's whichever
+  // direction happens to run more trips. For a selection that knows its direction but has no trip (a
+  // tram identified only by TramTracker, say) that's a coin flip, and landing on the opposite direction
+  // is worse than useless: none of the tram's stops appear in it, so the TramTracker overlay finds no
+  // anchor and silently leaves the whole wrong-way route rendered as-is.
   const routeRepTrip = React.useMemo(() => {
     const best = new Map<string, { trip: string; score: number }>();
+    const consider = (key: string, trip: string, score: number) => {
+      const cur = best.get(key);
+      if (!cur || score > cur.score) best.set(key, { trip, score });
+    };
     if (shapeMetaMap)
       for (const m of shapeMetaMap.values()) {
         if (!m.route_id || !m.trip_id) continue;
         const score = (m.kind === "main" ? 1e6 : 0) + (m.trips ?? 0);
-        const cur = best.get(m.route_id);
-        if (!cur || score > cur.score)
-          best.set(m.route_id, { trip: m.trip_id, score });
+        consider(m.route_id, m.trip_id, score);
+        if (m.direction != null)
+          consider(`${m.route_id}|${m.direction}`, m.trip_id, score);
       }
     const out = new Map<string, string>();
-    for (const [rid, v] of best) out.set(rid, v.trip);
+    for (const [key, v] of best) out.set(key, v.trip);
     return out;
   }, [shapeMetaMap]);
 
@@ -314,13 +332,6 @@ export const Information = React.memo(function Information({
   // A merged variant spans ≥2 patterns; its timeline uses the union of the group's stops (below).
   const isMergedVariant = mergedPatternCount >= 2;
 
-  // The trip whose static stop_times drive the timeline for a NON-merged selection: an explicit
-  // selection, else the route's representative trip. Merged variants use the stop union instead.
-  const gtfsTripId =
-    tripId ?? (routeId ? routeRepTrip.get(routeId) : undefined);
-
-  const direction_id =
-    trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   // Variant rollups: trip count + the days it runs — totalled across a merged variant's patterns.
   const variantTrips = !vehicle && variantTripsTotal;
   const variantDays = formatDays(variantDaysMask);
@@ -374,6 +385,26 @@ export const Information = React.memo(function Information({
     isTram && vehicleId ? vehicleId : null,
     routeId,
   );
+  const direction_id =
+    trip?.direction_id ?? (vehicleMeta?.direction as Direction);
+  // The trip whose static stop_times drive the timeline for a NON-merged selection: an explicit
+  // selection, else the route's representative trip. Merged variants use the stop union instead.
+  //
+  // Prefer the representative trip for the DIRECTION we're going when one is known. A tram reached
+  // through TramTracker alone (a departure or a fleet search — no GTFS-R trip to inherit) has no
+  // direction of its own, but TramTracker states it, and the route-level rep trip is direction-blind:
+  // route 70 resolves to its Docklands-bound pattern, which shares not one stop with a city-bound tram,
+  // so the overlay below can't anchor and the entire wrong-way route renders as scheduled.
+  const repTripDirection =
+    direction_id ?? (ttRun.stops.length > 0 ? (ttRun.up ? 1 : 0) : null);
+  const gtfsTripId =
+    tripId ??
+    (routeId
+      ? ((repTripDirection != null
+          ? routeRepTrip.get(`${routeId}|${repTripDirection}`)
+          : undefined) ?? routeRepTrip.get(routeId))
+      : undefined);
+
   // GetNextPredictedArrivalTimeAtStopsForTramNo follows the physical tram, so once it finishes
   // this run and moves to its next (e.g. the return service), its predictions belong to a
   // different trip and would leak a future arrival onto this trip's shared stops. TramTracker
@@ -391,6 +422,13 @@ export const Information = React.memo(function Information({
   // dummy the trip is a representative pattern, so that stop can map to the wrong occurrence — e.g. a
   // terminus vs origin on an out-and-back route — and the frozen estimate goes stale, mixing up times.)
   const tramTrackerByStop = onSelectedTrip ? ttRun.byStop : EMPTY_TT_BY_STOP;
+  // The same run as an ordered list, which additionally makes TramTracker authoritative for the STOP
+  // PATTERN, not just the times: it can mark a GTFS stop the tram skips, and add one GTFS is missing.
+  // Gated on the same `onSelectedTrip` match — a tram that has moved on to another service must not
+  // rewrite this trip's stops — and on the merged-variant case being off, where the timeline is a union
+  // of several patterns and a single run says nothing about it. See applyTramTrackerPattern.
+  const tramTrackerStops =
+    onSelectedTrip && !isMergedVariant ? ttRun.stops : EMPTY_TT_STOPS;
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
   // Live TramTracker special-event flag for the selected tram — only while its run still matches this trip
   // (same gate as the per-stop overlay: a tram that's moved on to another service carries that run's
@@ -400,7 +438,60 @@ export const Information = React.memo(function Information({
   // messages, NOT the flag: 0 → the static "Special Event" category label (no expand, no tab), 1 → the
   // expandable message. So a flagged-but-message-less run reads "Special Event", not "1 special event".
   const specialEventMessage = ttRun.specialEventMessage;
-  const specialEventCount = tramTrackerSpecialEvent && specialEventMessage ? 1 : 0;
+  const specialEventCount =
+    tramTrackerSpecialEvent && specialEventMessage ? 1 : 0;
+
+  // FOLLOW-THE-TRAM: a fleet-searched tram is a physical vehicle, not a service, so when it finishes a run
+  // and turns onto the next one the panel has to follow it. FleetInformation picks the trip once, from the
+  // route + direction TramTracker reported at selection time, and then unmounts — nothing re-derives it. So
+  // on the turnaround `onSelectedTrip` goes false (direction mismatch) and every TramTracker overlay
+  // switches off at once, leaving the stale opposite-direction GTFS route rendered as scheduled: exactly
+  // the "it stopped using TramTracker" failure. Re-derive the trip instead.
+  //
+  // Scoped to `selected.fleet` — a departure the user picked off a stop board IS a specific service, and
+  // for that the overlay should still fall away once the tram moves on.
+  const followFleet = !!selected.fleet;
+  React.useEffect(() => {
+    if (!followFleet || !ttRun.routeNo || onSelectedTrip) return;
+    const hit = findTramRun(ttRun.routeNo, ttRun.up, routeMap, shapeMetaMap);
+    if (!hit) return;
+    const { routeId: nextRouteId, shapeId: nextShapeId, meta } = hit;
+    // Already on it (the mismatch was something else) — don't loop.
+    if (trip?.trip_id === meta.trip_id) return;
+    const directionId = (ttRun.up ? 1 : 0) as Direction;
+    setSelected((prev) => ({
+      ...prev,
+      trip: {
+        trip_id: meta.trip_id,
+        route_id: nextRouteId as Trip["route_id"],
+        shape_id: nextShapeId,
+        trip_headsign: meta.headsign,
+        direction_id: directionId,
+        service_id: "",
+      },
+      departure: prev.departure
+        ? {
+            ...prev.departure,
+            tripId: meta.trip_id,
+            routeId: nextRouteId,
+            routeNumber: ttRun.routeNo,
+            destination:
+              getName(RouteType.Tram, meta.headsign ?? "") || ttRun.routeNo,
+            directionId,
+            shapeId: nextShapeId,
+          }
+        : prev.departure,
+    }));
+  }, [
+    followFleet,
+    onSelectedTrip,
+    ttRun.routeNo,
+    ttRun.up,
+    routeMap,
+    shapeMetaMap,
+    trip?.trip_id,
+    setSelected,
+  ]);
 
   // A bare-vehicle selection whose trip is absent from the static feed (a mislabelled tram): inject the
   // scheduled variant matched from its live TramTracker stops (see matchVariantByTramRun) as the
@@ -669,9 +760,30 @@ export const Information = React.memo(function Information({
     pattern,
     tripStopDelays,
     tramTrackerByStop,
+    tramTrackerStops,
     stopMap,
     serviceDate: departure?.serviceDate ?? startDate ?? null,
   });
+  // Publish the corrected pattern so the MAP's stop layer matches the timeline (see setTramPattern) —
+  // it fetches the trip's stop_times itself and would otherwise keep drawing stops TramTracker says the
+  // tram doesn't serve. Only while TramTracker is actually driving the pattern; otherwise clear, so the
+  // map falls back to the static stops. Tokened by the tram, which is what the run is keyed on.
+  const tramPatternToken =
+    tramTrackerStops.length > 0 && vehicleId ? vehicleId : null;
+  React.useEffect(() => {
+    if (!tramPatternToken) {
+      setTramPattern(null);
+      return;
+    }
+    setTramPattern({
+      token: tramPatternToken,
+      stopIds: timelineStops
+        .filter((row) => !row.skipped && row.stopId)
+        .map((row) => row.stopId as string),
+    });
+    return () => setTramPattern(null);
+  }, [tramPatternToken, timelineStops]);
+
   const timelineLoading = patternLoading || gtfsLoading;
   // The Stops source badge also spins while TramTracker is still responding for a selected tram — its live
   // source, which timelineLoading doesn't cover (we skip the run pattern for trams). Kept out of
@@ -707,6 +819,27 @@ export const Information = React.memo(function Information({
     alertsRef,
   );
 
+  // The alert banners sit ABOVE the sections, so when one appears it pushes the list down — and the sheet's
+  // mid snap was measured from the list's OLD top, so the list keeps the height it was given and simply
+  // shows fewer rows (a disruption banner costs about two of the five). The sheet can't notice on its own:
+  // its body box is pinned to the snap height, so the ResizeObserver sees no size change. Nudge it to
+  // re-measure whenever the banner set changes, exactly as FilterHeader does for its animated toggle row.
+  // The banners resolve at different times — disruptions arrive on their own poll, and a tram's special
+  // event only after the TramTracker run fetch — so this can fire well after the panel first paints.
+  // Skips the mount run: a fresh selection is already measured as it rises, and re-tracking mid-animation
+  // would interrupt it. A no-op off mobile (SheetContext.remeasure only acts there).
+  const { remeasure } = React.useContext(SheetContext);
+  const alertBanners =
+    (panelDisruptions.length > 0 ? 1 : 0) + (tramTrackerSpecialEvent ? 1 : 0);
+  const bannersMounted = React.useRef(false);
+  React.useEffect(() => {
+    if (!bannersMounted.current) {
+      bannersMounted.current = true;
+      return;
+    }
+    remeasure();
+  }, [alertBanners, remeasure]);
+
   // Desktop treats an open alert as a capped, scrolling ACCORDION (`alertsExpand`); the merged layouts
   // select it as a TAB instead (the Hatch is a banner shortcut, no in-place expansion).
   const alertsExpand = !bare;
@@ -739,7 +872,9 @@ export const Information = React.memo(function Information({
   // A station selection is rendered by StationInformation, a fleet selection by FleetInformation (which
   // hands a located tram back here as a trip/departure — clearing `fleet` — so this then renders it).
   if (selected.station) return null;
-  if (selected.fleet) return null;
+  // `fleet` survives the locate handoff as a follow-this-tram marker, so only defer to FleetInformation
+  // while it hasn't produced a trip yet.
+  if (selected.fleet && !selected.trip) return null;
   if (!Object.values(selected).some(Boolean)) return null;
 
   // Render the Stops section while its data is still loading too (not only once populated), so the gap
@@ -1048,7 +1183,7 @@ export const Information = React.memo(function Information({
         ) : null}
         {bodyLoading ? (
           // Nothing ready yet — one overall spinner for the whole stops/services area (see bodyLoading).
-          <div className="flex h-20 items-center justify-center">
+          <div className="flex list-placeholder items-center justify-center">
             <Loader2 className="animate-spin" />
           </div>
         ) : hasStops || hasServices ? (
@@ -1067,30 +1202,22 @@ export const Information = React.memo(function Information({
                   tabs={bareTabs}
                   value={bareTab}
                   onChange={selectBareTab}
-                  right={
-                    bareTab === "stops" && hasTimes ? (
-                      <SourceBadge
-                        rows={timelineStops}
-                        loading={stopsBadgeLoading}
-                      />
-                    ) : null
+                  // Only the two data-backed tabs load; the alert tabs render from data already in hand.
+                  loading={
+                    bareTab === "stops"
+                      ? stopsBadgeLoading
+                      : bareTab === "services"
+                        ? servicesLoading
+                        : false
                   }
                 />
               ) : (
-                <Heading>
-                  {bareTab === "services" ? (
-                    "Services"
-                  ) : (
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span>Stops</span>
-                      {hasTimes && (
-                        <SourceBadge
-                          rows={timelineStops}
-                          loading={stopsBadgeLoading}
-                        />
-                      )}
-                    </div>
-                  )}
+                <Heading
+                  loading={
+                    bareTab === "services" ? servicesLoading : stopsBadgeLoading
+                  }
+                >
+                  {bareTab === "services" ? "Services" : "Stops"}
                 </Heading>
               )}
               {bareTab === "stops" ? (
@@ -1122,7 +1249,9 @@ export const Information = React.memo(function Information({
                 </div>
               ) : (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-                  <p className="text-xs text-subheading">{specialEventMessage}</p>
+                  <p className="text-xs text-subheading">
+                    {specialEventMessage}
+                  </p>
                 </div>
               )}
             </div>
@@ -1134,17 +1263,7 @@ export const Information = React.memo(function Information({
                   className="flex min-h-0 flex-1 flex-col gap-1"
                   style={stopsStyle}
                 >
-                  <Heading>
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span>Stops</span>
-                      {hasTimes && (
-                        <SourceBadge
-                          rows={timelineStops}
-                          loading={stopsBadgeLoading}
-                        />
-                      )}
-                    </div>
-                  </Heading>
+                  <Heading loading={stopsBadgeLoading}>Stops</Heading>
                   <StopTimeline
                     bare={bare}
                     stops={timelineStops}
@@ -1171,7 +1290,7 @@ export const Information = React.memo(function Information({
                     className="flex min-h-0 shrink-0 flex-col gap-1"
                     style={servicesStyle}
                   >
-                    <Heading>Services</Heading>
+                    <Heading loading={servicesLoading}>Services</Heading>
                     <ServicesBoard
                       bare={bare}
                       loading={servicesLoading}
@@ -1207,7 +1326,11 @@ export const Information = React.memo(function Information({
               shapeMetaMap={shapeMetaMap}
               mainShapeIds={mainShapeIds}
               connections={
-                bare && connectionRoutes(stopInfo, routeMap).length > 0 ? (
+                // Stations count too — a stop can connect to a station without any resolvable line.
+                bare &&
+                connectionRoutes(stopInfo, routeMap).length +
+                  connectionStations(stopInfo).length >
+                  0 ? (
                   <Connections info={stopInfo} routeMap={routeMap} bare />
                 ) : undefined
               }
@@ -1239,7 +1362,7 @@ export const Information = React.memo(function Information({
   ) : (
     <Panel
       flow
-      className="pointer-events-auto flex max-h-[calc(100vh-1.5rem)] w-80 shrink-0 flex-col overflow-hidden"
+      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
     >
       {body}
     </Panel>

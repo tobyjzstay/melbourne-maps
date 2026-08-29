@@ -45,7 +45,9 @@ function getTramFleet(vehicleId: string): Fleet | null {
   if (n >= 116 && n <= 230) return { label: "Z3", image: "/fleet/tram/z3.png" };
   if (n >= 232 && n <= 258) return { label: "A1", image: "/fleet/tram/a.png" };
   if (n >= 259 && n <= 300) return { label: "A2", image: "/fleet/tram/a.png" };
-  if (n >= 856 && n <= 1020)
+  if (
+    [856, 888, 925, 928, 946, 957, 959, 961, 981, 983, 1000, 1010].includes(n)
+  )
     return { label: "W8", image: "/fleet/tram/w8.png" };
   if (n >= 2003 && n <= 2132)
     return { label: "B2", image: "/fleet/tram/b2.png", airConditioned: true };
