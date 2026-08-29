@@ -20,6 +20,7 @@
     "generate:train-station-routes": "tsx scripts/build-train-station-routes.ts",
     "generate:future-rail": "tsx scripts/build-future-rail-gtfs.ts",
     "check:tram-stops": "tsx scripts/check-tram-stops.ts",
+    "check:tramtracker-types": "tsx scripts/check-tramtracker-types.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "ingest": "tsx scripts/ingest-gtfs.ts",

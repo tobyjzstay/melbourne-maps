@@ -6,7 +6,20 @@ import {
 } from "@/generated/train-station-routes";
 import { RouteId } from "@/generated/route-ids";
 import { RouteType } from "@/types/gtfs";
-import { StopInfo } from "@/types/tramtracker";
+import {
+  StopInfo,
+  TtDirectionStop,
+  TtNextPredictedRoute,
+  TtPlatformStop,
+  TtRouteDestination,
+  TtRouteDestinations,
+  TtRouteStopDetail,
+  TtRouteSummary,
+  TtStopInformation,
+  TtStopRoute,
+  TtTramRun,
+  TtUpdatesSince,
+} from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
@@ -31,6 +44,12 @@ const CID = process.env.TRAMTRACKER_CID ?? "2";
 // re-mints on rejection — so this just caps how long we reuse a good token (and keeps
 // token minting rare, which avoids upstream rate-limiting).
 const TOKEN_TTL_MS = 30 * 60 * 1000;
+// Proxy cache lifetimes (see TT_METHODS): the directory only changes with the timetable, predictions
+// change constantly. LIVE_TTL_MS matches the run endpoint's existing 20s cache so a proxied board and
+// the app's own calls don't disagree within a poll.
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const ONE_HOUR_MS = 60 * 60 * 1000;
+const LIVE_TTL_MS = 20 * 1000;
 
 type TtEnvelope<T> = {
   hasError: boolean;
@@ -587,3 +606,152 @@ export async function getTramStopNames(): Promise<Record<string, string>> {
   stopNamesCache = out;
   return out;
 }
+
+// ─── Typed 1:1 wrappers over the REST service ──────────────────────────────────
+// One function per TramTracker web method, keeping its name and argument order, returning the raw
+// response typed (see @/types/tramtracker). The functions above are the app's opinionated views —
+// merged across a 2:1 stop mapping, resolved to GTFS ids, cached; these are the wire underneath, for
+// callers that want exactly what the service said.
+//
+// Four documented methods are NOT here because the REST service 500s on them, though its SOAP sibling
+// advertises them: GetMainRoutes, GetSchedulesCollection, GetSchedulesForTrip, GetNewClientGuid.
+
+/** Every route, with both terminus names and TramTracker's colour NAME (not a hex). 23 rows, 1 call. */
+export const ttGetRouteSummaries = () =>
+  ttGet<TtRouteSummary[]>("GetRouteSummaries");
+
+/** One row per route AND direction (49) — the cheapest enumeration of the network's route-directions. */
+export const ttGetDestinationsForAllRoutes = () =>
+  ttGet<TtRouteDestination[]>("GetDestinationsForAllRoutes");
+
+export const ttGetDestinationsForRoute = (routeNo: string) =>
+  ttGet<TtRouteDestinations[]>(
+    `GetDestinationsForRoute/${encodeURIComponent(routeNo)}`,
+  );
+
+/** Which routes serve a stop. */
+export const ttGetMainRoutesForStop = (stopNo: number | string) =>
+  ttGet<TtStopRoute[]>(`GetMainRoutesForStop/${encodeURIComponent(stopNo)}`);
+
+/** BOTH directions of a route in one call (~120 rows), with coordinates, sequence and the connection
+ *  flags that otherwise cost a GetStopInformation call each — 23 of these cover the whole network. */
+export const ttGetRouteStopsByRoute = (routeNo: string) =>
+  ttGet<TtRouteStopDetail[]>(
+    `GetRouteStopsByRoute/${encodeURIComponent(routeNo)}`,
+  );
+
+/** One direction of one route. Carries neither StopSequence nor connection flags — prefer
+ *  ttGetRouteStopsByRoute for bulk work. This is what the offline bridge builder uses. */
+export const ttGetListOfStopsByRouteNoAndDirection = (
+  routeNo: string,
+  isUpDirection: boolean,
+) =>
+  ttGet<TtDirectionStop[]>(
+    `GetListOfStopsByRouteNoAndDirection/${encodeURIComponent(routeNo)}/${isUpDirection}`,
+  );
+
+/** Only the platform (level-access) stops of a route-direction. */
+export const ttGetPlatformStopsByRouteAndDirection = (
+  routeNo: string,
+  isUpDirection: boolean,
+) =>
+  ttGet<TtPlatformStop[]>(
+    `GetPlatformStopsByRouteAndDirection/${encodeURIComponent(routeNo)}/${isUpDirection}`,
+  );
+
+/** Full facilities detail for one stop. */
+export const ttGetStopInformation = (stopNo: number | string) =>
+  ttGet<TtStopInformation[]>(
+    `GetStopInformation/${encodeURIComponent(stopNo)}`,
+  );
+
+/** A stop's departure board — the ONLY endpoint that reports which physical tram is coming, so the only
+ *  way to enumerate what's running without GTFS-R. `routeNo` 0 means all routes. */
+export const ttGetNextPredictedRoutesCollection = (
+  stopNo: number | string,
+  routeNo: number | string = 0,
+  lowFloor = false,
+) =>
+  ttGet<TtNextPredictedRoute[]>(
+    `GetNextPredictedRoutesCollection/${encodeURIComponent(stopNo)}/${encodeURIComponent(routeNo)}/${lowFloor}`,
+  );
+
+/** One tram's whole remaining run. Takes NO trailing boolean — adding one 500s the call. */
+export const ttGetNextPredictedArrivalTimeAtStopsForTramNo = (
+  tramNo: number | string,
+) =>
+  ttGet<TtTramRun>(
+    `GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`,
+  );
+
+/** Change feed for the static directory, so cached stop/route blobs refresh only when something moved.
+ *  `since` is ISO yyyy-mm-dd. */
+export const ttGetStopsAndRoutesUpdatesSince = (since: string) =>
+  ttGet<TtUpdatesSince>(
+    `GetStopsAndRoutesUpdatesSince/${encodeURIComponent(since)}`,
+  );
+
+// The proxy's dispatch table (see app/api/tramtracker/[...method]/route.ts). Arity is checked against
+// the URL segments before dispatch, and `ttlMs` reflects how fast each method's data actually moves:
+// the directory ones are static between timetable changes, the two live ones are not.
+export const TT_METHODS: Record<
+  string,
+  { arity: number; ttlMs: number; call: (args: string[]) => Promise<unknown> }
+> = {
+  GetRouteSummaries: {
+    arity: 0,
+    ttlMs: ONE_DAY_MS,
+    call: () => ttGetRouteSummaries(),
+  },
+  GetDestinationsForAllRoutes: {
+    arity: 0,
+    ttlMs: ONE_DAY_MS,
+    call: () => ttGetDestinationsForAllRoutes(),
+  },
+  GetDestinationsForRoute: {
+    arity: 1,
+    ttlMs: ONE_DAY_MS,
+    call: ([r]) => ttGetDestinationsForRoute(r),
+  },
+  GetMainRoutesForStop: {
+    arity: 1,
+    ttlMs: ONE_DAY_MS,
+    call: ([s]) => ttGetMainRoutesForStop(s),
+  },
+  GetRouteStopsByRoute: {
+    arity: 1,
+    ttlMs: ONE_DAY_MS,
+    call: ([r]) => ttGetRouteStopsByRoute(r),
+  },
+  GetListOfStopsByRouteNoAndDirection: {
+    arity: 2,
+    ttlMs: ONE_DAY_MS,
+    call: ([r, up]) => ttGetListOfStopsByRouteNoAndDirection(r, up === "true"),
+  },
+  GetPlatformStopsByRouteAndDirection: {
+    arity: 2,
+    ttlMs: ONE_DAY_MS,
+    call: ([r, up]) => ttGetPlatformStopsByRouteAndDirection(r, up === "true"),
+  },
+  GetStopInformation: {
+    arity: 1,
+    ttlMs: ONE_DAY_MS,
+    call: ([s]) => ttGetStopInformation(s),
+  },
+  GetStopsAndRoutesUpdatesSince: {
+    arity: 1,
+    ttlMs: ONE_HOUR_MS,
+    call: ([d]) => ttGetStopsAndRoutesUpdatesSince(d),
+  },
+  GetNextPredictedRoutesCollection: {
+    arity: 3,
+    ttlMs: LIVE_TTL_MS,
+    call: ([s, r, lf]) =>
+      ttGetNextPredictedRoutesCollection(s, r, lf === "true"),
+  },
+  GetNextPredictedArrivalTimeAtStopsForTramNo: {
+    arity: 1,
+    ttlMs: LIVE_TTL_MS,
+    call: ([t]) => ttGetNextPredictedArrivalTimeAtStopsForTramNo(t),
+  },
+};
