@@ -25,7 +25,7 @@ export type TtTramRun = {
   HeadBoardRouteNo: string;
   NextPredictedStopsDetails: TtPredictedStop[];
   RouteNo: string;
-  SpecialEventMessage: string;
+  SpecialEventMessage: string | null; // null when the run carries no notice
   Up: boolean; // maps 1:1 to GTFS direction_id (true ↔ 1)
   VehicleNo: number;
 };

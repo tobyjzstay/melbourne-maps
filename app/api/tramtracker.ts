@@ -24,6 +24,7 @@ import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
 import { getRouteIdByNumber, matchVariantByTramRun } from "./util";
+import { assignedTramTrip } from "./tram-sweep";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -122,6 +123,30 @@ export function parseDotNetDate(
   return m ? new Date(Number(m[1])).toISOString() : null;
 }
 
+/** Drag a prediction back onto the day it must belong to.
+ *
+ *  AFTER MIDNIGHT, GetNextPredictedArrivalTimeAtStopsForTramNo returns its times a full day ahead. Same
+ *  tram, same stop, same instant, the two endpoints disagree by exactly 24h: the run said
+ *  /Date(1788358662000+1000)/ (02 Sep 14:17Z) while the stop board said /Date(1788272287449+1000)/
+ *  (01 Sep 14:18Z). The run's value carries whole seconds and the board's real milliseconds, so the run
+ *  endpoint is composing a date from a time-of-day and choosing tomorrow once the clock passes midnight.
+ *
+ *  Left alone it doesn't look wrong, it looks EMPTY: the timeline treats a run starting tomorrow as not
+ *  yet departed and clears every estimate, so a tram running in to the depot after midnight shows its
+ *  scheduled times and no TramTracker ones at all. Reported on trams 2009, 2020 and 6053.
+ *
+ *  Safe to correct because no legitimate value is anywhere near: TramTracker predicts about 40 minutes
+ *  ahead at most, so anything half a day out is this defect and nothing else. Whole days only, so a
+ *  correct timestamp is never touched. */
+function sameDayAs(iso: string | null, now: number): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const DAY = 86_400_000;
+  const days = Math.round((ms - now) / DAY);
+  return days === 0 ? iso : new Date(ms - days * DAY).toISOString();
+}
+
 // ─── Stop ↔ StopNo bridge ───────────────────────────────────────────────────────
 type TramStopBridge = {
   // GTFS stop_id → TramTracker StopNo(s). Usually one, but a single-platform stop can
@@ -159,6 +184,15 @@ export async function getTramTrackerStopNos(
 ): Promise<number[]> {
   const bridge = await loadBridge();
   return bridge.byGtfs[gtfsStopId] ?? [];
+}
+
+/** The GTFS stop_id a TramTracker StopNo maps to, for callers working in StopNos (the sweep). Everything
+ *  downstream of TramTracker matches on GTFS ids, so a StopNo has to cross this bridge first. */
+export async function gtfsStopIdsForStopNos(
+  stopNos: number[],
+): Promise<(string | undefined)[]> {
+  const bridge = await loadBridge();
+  return stopNos.map((stopNo) => bridge.byStopNo[String(stopNo)]);
 }
 
 export type TtStopPrediction = {
@@ -249,6 +283,11 @@ export type TramTrackerRun = {
   // caller falls back to the static fleet-class data. This is the authoritative per-vehicle source.
   lowFloor: boolean | null;
   airConditioned: boolean | null;
+  // Where the tram is actually headed, as its headboard states it ("West Maribyrnong") — from the same
+  // stop-board row as the flags above. The run endpoint itself carries no destination, and a tram located
+  // through TramTracker has no GTFS trip to take a headsign from, so this is the only thing that can
+  // title the panel for one. Null when the board lookup missed.
+  destination: string | null;
   // Live service-alert flags for this run, from TramTracker: a disruption and/or a special-event notice.
   // Disruption ranks higher when both are set (see the info panel's alert dot).
   hasDisruption: boolean;
@@ -267,6 +306,9 @@ export async function getTramTrackerRun(
   // The vehicle's GTFS route_id (authoritative), used to match the tram's live stops to its scheduled
   // variant. Optional — matching is skipped when absent.
   routeId?: string | null,
+  // What the stop-board sweep last saw this tram displaying ("6a"). Passed in rather than imported, so
+  // this module stays free of a dependency on the sweep (which imports it). See the headboard chain below.
+  sweptHeadBoard?: string | null,
 ): Promise<TramTrackerRun | null> {
   const bridge = await loadBridge();
   if (!bridge) return null;
@@ -286,17 +328,15 @@ export async function getTramTrackerRun(
       `GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`,
     );
     const stops: { stopId: string; estimated: string }[] = [];
+    const now = Date.now();
     for (const d of obj?.NextPredictedStopsDetails ?? []) {
       const stopId = bridge.byStopNo[String(d.StopNo)];
-      const estimated = parseDotNetDate(d.PredictedArrivalDateTime);
+      const estimated = sameDayAs(
+        parseDotNetDate(d.PredictedArrivalDateTime),
+        now,
+      );
       if (stopId && estimated) stops.push({ stopId, estimated });
     }
-    // The non-numeric tail of the headboard route number is the variant suffix.
-    const suffix = String(obj?.HeadBoardRouteNo ?? "").replace(/^\d+/, "");
-    const routeNo = String(obj?.RouteNo ?? obj?.HeadBoardRouteNo ?? "").replace(
-      /\D.*$/,
-      "",
-    );
     const up = Boolean(obj?.Up);
 
     // Live low-floor / air-con for this physical tram. The run endpoint omits them, but the stop board
@@ -328,10 +368,16 @@ export async function getTramTrackerRun(
     // so the right run of the day is chosen) — for a trip absent from the static feed. Synchronous (SQLite),
     // and its first call of the day builds the tram variant index — which is the wait `boardPending` is
     // covering.
-    const match = matchVariantByTramRun(routeId, up, stops);
+    // Prefer the fleet-wide assignment: the sweep resolves trips across every running tram at once, so a
+    // trip can't be handed to two of them. Matching here in isolation is what allowed that — 16 trips
+    // were each claimed by two trams. Falls back to a solo match when the sweep hasn't placed this tram
+    // (it isn't running, or the sweep hasn't reached it yet).
+    const assigned = assignedTramTrip(String(tramNo));
+    const match = assigned ?? matchVariantByTramRun(routeId, up, stops);
 
     let lowFloor: boolean | null = null;
     let airConditioned: boolean | null = null;
+    let destination: string | null = null;
     let rawBoard: unknown = null;
     const boardRows = boardPending ? await boardPending : null;
     const row = (boardRows ?? []).find(
@@ -340,8 +386,29 @@ export async function getTramTrackerRun(
     if (row) {
       lowFloor = Boolean(row.IsLowFloorTram);
       airConditioned = Boolean(row.AirConditioned);
+      destination = String(row.Destination ?? "").trim() || null;
       rawBoard = row;
     }
+
+    // The route + variant the tram is RUNNING, from the headboard it displays ("72a" → route 72, variant
+    // "a"). Prefer a BOARD's headboard over the run object's: the two disagree on a tram mid-service
+    // change — one observed run reported RouteNo 72 with headboard 73, while its own board row said
+    // 72 / 72a — and the board's comes from the same row as the destination, so it's at least
+    // self-consistent.
+    //
+    // Two board sources, freshest first: the row just fetched at this tram's next stop, then the sweep's
+    // last sighting of it. The sweep matters because that single lookup misses often — the board can come
+    // back empty, or not list the tram — and the fallback it used to drop to is the least reliable value
+    // of the three. Live sampling put all four of forty headboard disagreements on the run object: it
+    // called three 6a trams "69" and one "1". See sweptTramHeadboard.
+    const headBoard =
+      String(row?.HeadBoardRouteNo ?? "") ||
+      String(sweptHeadBoard ?? "") ||
+      String(obj?.HeadBoardRouteNo ?? "");
+    const suffix = headBoard.replace(/^\d+/, "");
+    const routeNo =
+      headBoard.replace(/\D.*$/, "") ||
+      String(obj?.RouteNo ?? "").replace(/\D.*$/, "");
     return {
       stops,
       suffix,
@@ -351,6 +418,7 @@ export async function getTramTrackerRun(
       matchedShapeId: match?.shapeId ?? null,
       lowFloor,
       airConditioned,
+      destination,
       hasDisruption: Boolean(obj?.HasDisruption),
       hasSpecialEvent: Boolean(obj?.HasSpecialEvent),
       specialEventMessage: obj?.SpecialEventMessage?.trim() || null,

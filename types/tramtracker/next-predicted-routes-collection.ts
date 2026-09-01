@@ -22,7 +22,7 @@ export type TtNextPredictedRoute = {
   IsTTAvailable: boolean;
   PredictedArrivalDateTime: DotNetDate;
   RouteNo: string;
-  SpecialEventMessage: string;
+  SpecialEventMessage: string | null; // null when the departure carries no notice
   TripID: number;
   VehicleNo: number;
 };

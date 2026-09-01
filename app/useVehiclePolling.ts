@@ -2,6 +2,7 @@ import { Route, Shape } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { refreshFromVehicleBatch } from "./lib/live-trams";
 import { VEHICLES } from "./constants";
 import { getTripsByIds } from "./util";
 
@@ -76,6 +77,11 @@ export function useVehiclePolling({
         // status dot drops from a live dot back to a "running" ring once a variant's last vehicle leaves.
         // Keep the previous Set when membership is unchanged so a position-only poll doesn't re-render
         // consumers (the geometry loader in useSelection, the filter dots).
+        // Tram estimates ride on this batch rather than a clock of their own — see
+        // refreshFromVehicleBatch. Fired here, after a successful parse, so a failed fetch doesn't
+        // advance the estimates past the last thing we actually know.
+        refreshFromVehicleBatch();
+
         setLiveShapeIds((prev) => {
           if (
             prev.size === currentShapeIds.size &&
@@ -123,7 +129,12 @@ export function useVehiclePolling({
               .toUpperCase()
               .split("-")
               .filter((s) => /^\d+[MT]$/.test(s));
-            entries.push({ id, vehicle, cars, ts: Number(vehicle.timestamp) || 0 });
+            entries.push({
+              id,
+              vehicle,
+              cars,
+              ts: Number(vehicle.timestamp) || 0,
+            });
           });
 
           // A physical rail car can't be in two consists at once, yet the feed briefly reports both while a

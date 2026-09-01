@@ -13,7 +13,7 @@ import { Status, StatusDot } from "../components/StatusDot";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
-import { VehicleContext } from "../maps";
+import { ApproximateVehiclesContext, VehicleContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
@@ -33,6 +33,7 @@ export function DepartureRow({
   rowRef,
   statusDot,
   platformMode,
+  hideAccessibility,
   now,
 }: {
   d: StopDeparture;
@@ -58,9 +59,16 @@ export function DepartureRow({
   // the service moved platform (else redundant with the board you're on). Undefined (e.g. the Services
   // section) → never show; platform is a departures-board concept, not a trip-list one.
   platformMode?: "station" | "single";
+  // Suppress the accessibility glyph. Every row on a VEHICLE's own service list is that same vehicle, so
+  // the glyph just repeats the accessibility already stated in the panel's info chip, once per row.
+  // A route or stop list still shows it — there the rows are different vehicles.
+  hideAccessibility?: boolean;
   now?: number;
 }) {
   const vehicleMap = React.useContext(VehicleContext);
+  // Trams the sweep placed rather than the feed: really running, but their position is interpolated
+  // between the stop they left and the one they're predicted at, never reported. See below.
+  const approximateIds = React.useContext(ApproximateVehiclesContext);
   const route = routeMap?.get(d.routeId);
   const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
@@ -83,9 +91,24 @@ export function DepartureRow({
   // is on the live map (any current trip — it may still be finishing a prior run before this one), OR
   // a positioned vehicle is currently reporting this trip. A mere real-time estimate does NOT count —
   // there must be a position to show.
+  //
+  // A row flagged `future` is excluded: it names a vehicle that IS on the map, but on another trip — a
+  // tram's own later runs are listed beside its current one, and marking them live said the tram was
+  // somehow already running all three.
+  //
+  // A TramTracker-placed tram is excluded too, on either route into this: there IS a marker to pin, but
+  // its position was inferred from the next stop's prediction, not reported, so calling it live overstates
+  // what we know. Such a row falls through to the RUNNING ring when the timetable says the service is
+  // mid-journey — "we infer it" rather than "we can see it", the distinction the ring already draws — and
+  // to no dot at all when it has no schedule to be mid-journey against. Matches the translucent marker the
+  // map draws and the running ring the vehicle search rows show.
+  const tripVehicle = d.tripId != null ? tripVehicleId?.get(d.tripId) : null;
   const hasLivePosition =
-    (vehicleKey != null && !!vehicleMap?.has(vehicleKey)) ||
-    (d.tripId != null && !!tripVehicleId?.has(d.tripId));
+    !d.future &&
+    ((vehicleKey != null &&
+      !!vehicleMap?.has(vehicleKey) &&
+      !approximateIds.has(vehicleKey)) ||
+      (tripVehicle != null && !approximateIds.has(tripVehicle)));
   // Ongoing = the TIMETABLE says the service is mid-journey now: started (past its origin) and not yet
   // ended, i.e. now ∈ [start, end]. A real-time prediction does NOT count — a TramTracker estimate is an
   // upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
@@ -139,7 +162,9 @@ export function DepartureRow({
         {(d.destination && getName(d.routeType, d.destination)) ||
           d.routeNumber}
       </Marquee>
-      {accessible && <Icon icon={Accessibility} label="Accessible" />}
+      {accessible && !hideAccessibility && (
+        <Icon icon={Accessibility} label="Accessible" />
+      )}
       {(() => {
         // Platform badge only on departures boards (platformMode set) — never in the Services trip list.
         if (!d.platform || !platformMode) return null;

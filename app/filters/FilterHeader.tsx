@@ -18,11 +18,12 @@ import React from "react";
 import { Divider } from "../components/Divider";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
+import { Select } from "../components/Select";
 import { Summary } from "../components/Summary";
 import { MAP } from "../constants";
 import { MapContext, SelectedContext } from "../maps";
 import { SheetContext } from "../SheetContext";
-import { MapSettingsContext } from "../useMapSettings";
+import { MapSettingsContext, VehicleSource } from "../useMapSettings";
 
 // The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
 // rail-network selector and "collapse all". Reads its toggles straight from
@@ -37,6 +38,7 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
     showVehicleType,
     showVehicleUpdated,
     debugMode,
+    vehicleSource,
     nightMode,
     showRouteLabels,
     showArrows,
@@ -208,6 +210,26 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
             >
               <Icon icon={TrainTrack} />
             </IconButton>
+            {/* Debug only: which source supplies tram markers. Sits behind the bug toggle because it's a
+                diagnostic — the normal map always combines both. See MapSettings.vehicleSource. */}
+            {process.env.NODE_ENV === "development" && debugMode && (
+              <>
+                <Divider orientation="vertical" />
+                <Select
+                  value={vehicleSource}
+                  onChange={(value) =>
+                    update({ vehicleSource: value as VehicleSource })
+                  }
+                  options={[
+                    { value: "both", label: "Both" },
+                    { value: "gtfsr", label: "GTFS-R" },
+                    { value: "tramtracker", label: "TramTracker" },
+                  ]}
+                  icon={Car}
+                  aria-label="Tram position source"
+                />
+              </>
+            )}
           </div>
         </div>
       </div>

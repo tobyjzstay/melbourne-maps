@@ -1,0 +1,166 @@
+import React from "react";
+import { TramSighting } from "@/types/tram-sweep";
+import { getLiveTrams } from "../util";
+
+// The network-wide live tram picture, shared by every component that wants it.
+//
+// A module-level store rather than a hook-local fetch because the sweep behind it is expensive (~300
+// upstream board calls) and several places want the same answer at once — the search list, the fleet
+// panel. A per-component hook would either duplicate that work or need a provider threaded through the
+// tree; this is the same publish/subscribe shape the sheet heights and the corrected tram pattern use.
+//
+// Polling starts when the first POLLING consumer mounts and stops when the last unmounts, so a page that
+// never asks for live trams never triggers a sweep; subscribing alone is free (see useLiveTrams).
+
+/** Keyed by fleet number as a STRING, because that's what a search result and a GTFS-RT vehicle id are. */
+export type LiveTrams = {
+  byFleet: Map<string, TramSighting>;
+  sweptAt: string | null;
+  /** When the server last recomputed the interpolated positions. Drives when to ask again — see
+   *  refreshFromVehicleBatch. */
+  positionsAt: string | null;
+  /** True until the first response lands, so a caller can hold off on "not running" for an unknown tram. */
+  loading: boolean;
+};
+
+const EMPTY: LiveTrams = {
+  byFleet: new Map(),
+  sweptAt: null,
+  positionsAt: null,
+  loading: true,
+};
+// How stale the server's position batch has to be before another vehicle-position batch triggers a
+// re-fetch. Batches arrive every ~5s; asking more often than the server recomputes just re-downloads an
+// identical ~160KB payload (~400KB in peak).
+//
+// Measured against the SERVER's `positionsAt`, not against when this client last asked. Two independent
+// 15s clocks beat against each other: out of phase, the client asks, gets a batch the server won't
+// refresh yet, and then waits another full interval — observed drifting to 25s between updates, with
+// responses arriving 9s stale. Keyed off the server's own clock there is only one interval, and every
+// response is a batch computed for that request.
+//
+// Kept in step with POSITION_REFRESH_MS on the server rather than imported, because this module is
+// client-side and importing the sweep would drag node:sqlite into the browser bundle.
+const REFRESH_MS = 15_000;
+// Fallback cadence for the very first fetch and for a store that has never seen a batch.
+const WATCHDOG_MS = 30_000;
+
+let state: LiveTrams = EMPTY;
+const listeners = new Set<() => void>();
+let pollers = 0;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let inflight = false;
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+async function refresh() {
+  // The sweep can take seconds; overlapping polls would stack up requests for the same answer.
+  if (inflight) return;
+  inflight = true;
+  try {
+    const sweep = await getLiveTrams();
+    if (sweep) {
+      state = {
+        byFleet: new Map(
+          sweep.trams.map((tram) => [String(tram.vehicleNo), tram]),
+        ),
+        sweptAt: sweep.sweptAt,
+        positionsAt: sweep.positionsAt ?? null,
+        loading: false,
+      };
+    } else {
+      // Keep the last good picture; only clear `loading` so callers stop waiting on a first result.
+      state = { ...state, loading: false };
+    }
+    emit();
+  } finally {
+    inflight = false;
+  }
+  scheduleNext();
+}
+
+/** Ask again exactly when the server's batch expires.
+ *
+ *  The batch trigger alone can only notice expiry when a vehicle batch happens to land, and those arrive
+ *  every ~5s — so an update due at 15s was picked up at 16-19s. Scheduling against the batch's own
+ *  lifetime removes that quantisation; the batch path stays as the thing that keeps the two in step when
+ *  the server recomputes off-cycle. */
+function scheduleNext() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (pollers === 0) return;
+  const age = state.positionsAt
+    ? Date.now() - Date.parse(state.positionsAt)
+    : null;
+  // A little PAST expiry, not exactly on it: landing on the boundary loses a race against the server's
+  // own window often enough to show up as an occasional double-length gap (15s, 20s, 15s, 20s).
+  const wait =
+    age == null ? WATCHDOG_MS : Math.max(250, REFRESH_MS - age + 400);
+  timer = setTimeout(() => void refresh(), wait);
+}
+
+// Subscribing and polling are separate because a consumer can need one without the other. The search
+// list wants to re-render when a sweep lands, but it must not START one just by being mounted — a tram
+// only reaches its live-vehicle index because the MAP is already sweeping. Tying the two together made
+// the two mutually dependent (the index needs the sweep; the poll gate needed the index).
+function addListener(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Advance the tram picture now that a new vehicle-position batch has landed.
+ *
+ *  The estimates are only worth anything next to the reported vehicles, so they move on the same beat —
+ *  but only every REFRESH_MS, matching how often the server recomputes them. A batch arriving inside that
+ *  window is ignored: the response would be byte-identical and it is not a small one.
+ *
+ *  A no-op with no polling consumer, so a page that never asked for live trams still never triggers a
+ *  sweep. */
+export function refreshFromVehicleBatch() {
+  if (pollers === 0) return;
+  if (
+    state.positionsAt &&
+    Date.now() - Date.parse(state.positionsAt) < REFRESH_MS
+  )
+    return;
+  void refresh();
+}
+
+function requestPolling() {
+  pollers++;
+  if (pollers === 1) void refresh(); // schedules the next itself
+  return () => {
+    pollers--;
+    if (pollers === 0 && timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+}
+
+/** Every tram currently running, by fleet number. Client-only; the SSR snapshot is empty + loading.
+ *
+ *  Always subscribes, so a caller re-renders when a sweep lands. `poll` decides whether it also DRIVES
+ *  one, and callers should use it: a sweep is ~300 upstream board calls, so a component that merely might
+ *  need live trams would otherwise start one on every page load and keep it going every 30s for the life
+ *  of the tab. A non-polling caller still reads whatever another caller's sweep produced. */
+export function useLiveTrams(poll = true): LiveTrams {
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const stopListening = addListener(listener);
+      const stopPolling = poll ? requestPolling() : null;
+      return () => {
+        stopListening();
+        stopPolling?.();
+      };
+    },
+    [poll],
+  );
+  return React.useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => EMPTY,
+  );
+}

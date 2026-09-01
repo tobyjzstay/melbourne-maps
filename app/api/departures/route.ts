@@ -6,6 +6,7 @@ import {
   getStopPlatform,
   getStopPtvId,
   getTramRouteIdByNumber,
+  matchTramServiceTrip,
 } from "@/app/api/util";
 import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
 import { getTimestamp } from "@/app/lib/timestamp";
@@ -416,6 +417,56 @@ function mergeTramBoard(
   return rows;
 }
 
+// Give a TramTracker prediction the GTFS trip behind it, when the PTV merge above couldn't.
+//
+// TramTracker returns VehicleNo 0 for every service it hasn't yet assigned a tram to — everything past
+// its live view (the rest of tonight, tomorrow morning) and everything on a route it doesn't track in
+// real time, the City Circle being the standing example. Those rows arrive here with no vehicle AND no
+// trip, so there was nothing to select: the row rendered as clickable and the click did nothing.
+//
+// The stop and the clock identify the service on their own — one route calls at one stop once per run —
+// so resolve it straight from the schedule, the same way the sweep resolves a tram's later runs. The row
+// keeps TramTracker's predicted time; what it gains is the trip behind it, which is what makes the stop
+// timeline, shape and direction available on click.
+//
+// Deliberately narrow. Only rows the merge left unidentified, since a lent trip comes from a real PTV
+// departure record and is the better answer; only rows with no vehicle, since one naming a tram is
+// already selectable through it; and one trip per row, because two services can't be the same run.
+// A row that still resolves to nothing keeps its empty tripId and stays unselectable — better than
+// pointing it at a guess.
+function resolveUnmatchedTramTrips(
+  stopId: string,
+  rows: StopDeparture[],
+): void {
+  const taken = new Set(rows.map((row) => row.tripId).filter(Boolean));
+  const routeIdByNumber = getTramRouteIdByNumber();
+  for (const row of rows) {
+    if (
+      row.tripId ||
+      row.routeType !== RouteType.Tram ||
+      row.vehicleNo != null ||
+      row.vehicleRef != null
+    )
+      continue;
+    const routeId =
+      row.routeId ||
+      routeIdByNumber.get(row.routeNumber.replace(/[^0-9].*$/, "")) ||
+      "";
+    if (!routeId) continue;
+    const match = matchTramServiceTrip(
+      routeId,
+      stopId,
+      row.estimatedTt ?? row.scheduled,
+    );
+    if (!match || taken.has(match.tripId)) continue;
+    taken.add(match.tripId);
+    row.tripId = match.tripId;
+    row.shapeId ??= match.shapeId;
+    row.directionId ??= match.directionId;
+    row.serviceDate ??= match.serviceDate;
+  }
+}
+
 // The GTFS-only union of a station's platforms — every platform's schedule, time-sorted, no PTV. The fast
 // schedule-first payload (and the base buildStationUnion overlays).
 export function stationScheduleRows(
@@ -546,7 +597,9 @@ export async function buildStopDepartures(
     if (ttTram) {
       const ptvTram = ptvRows.filter((d) => d.routeType === RouteType.Tram);
       const nonTram = ptvRows.filter((d) => d.routeType !== RouteType.Tram);
-      rows = [...mergeTramBoard(ttTram, ptvTram), ...nonTram]
+      const tramRows = mergeTramBoard(ttTram, ptvTram);
+      resolveUnmatchedTramTrips(stopId, tramRows);
+      rows = [...tramRows, ...nonTram]
         .sort((a, b) =>
           (a.estimated ?? a.scheduled).localeCompare(
             b.estimated ?? b.scheduled,

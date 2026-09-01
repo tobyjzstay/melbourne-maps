@@ -296,6 +296,8 @@ type TramRun = {
   // board didn't yield them → the panel falls back to fleet data. `raw` is the upstream JSON for debug.
   lowFloor: boolean | null;
   airConditioned: boolean | null;
+  // The tram's headboard destination (null when the board lookup missed).
+  destination: string | null;
   // Live service-alert flags for this run (disruption ranks higher than special event).
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
@@ -313,6 +315,7 @@ const EMPTY_RUN: TramRun = {
   matchedShapeId: null,
   lowFloor: null,
   airConditioned: null,
+  destination: null,
   hasDisruption: false,
   hasSpecialEvent: false,
   specialEventMessage: null,
@@ -344,6 +347,7 @@ export function useTramTrackerRun(
           matchedShapeId,
           lowFloor,
           airConditioned,
+          destination,
           hasDisruption,
           hasSpecialEvent,
           specialEventMessage,
@@ -362,6 +366,7 @@ export function useTramTrackerRun(
               matchedShapeId,
               lowFloor,
               airConditioned,
+              destination,
               hasDisruption,
               hasSpecialEvent,
               specialEventMessage,

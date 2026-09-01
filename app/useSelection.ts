@@ -198,11 +198,46 @@ export function useSelection({
   // Does the selected service's route have an active disruption? Derived as a stable boolean so the 60s
   // disruptions poll only rebuilds the highlight when this actually flips (not on every poll). Drives the
   // hatched treatment below — the selected-state equivalent of the base map's non-main tram hatching.
-  const selectedShapeId =
-    selected.trip?.shape_id ??
-    (selected.vehicle?.trip?.tripId
-      ? tripShapeMap?.get(selected.vehicle.trip.tripId)
-      : undefined);
+  // route_id → its representative shape: a "main" shape first, then the most-served pattern. Same choice
+  // the stop layer makes for the same reason (see routeRepTrip in stops.tsx).
+  const routeRepShape = React.useMemo(() => {
+    const best = new Map<string, { shapeId: string; score: number }>();
+    if (shapeMetaMap)
+      for (const [shapeId, meta] of shapeMetaMap) {
+        if (!meta.route_id) continue;
+        const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+        const cur = best.get(meta.route_id);
+        if (!cur || score > cur.score)
+          best.set(meta.route_id, { shapeId, score });
+      }
+    const out = new Map<string, string>();
+    for (const [routeId, pick] of best) out.set(routeId, pick.shapeId);
+    return out;
+  }, [shapeMetaMap]);
+
+  // The shape the selection draws, highlights and hatches. Resolved once so the polyline, its geometry
+  // fetch and the disruption hatch can't disagree about which line is selected.
+  //
+  // The last fallback is for a vehicle that names NO trip at all — a tram the sweep placed but couldn't
+  // match, most visibly one at layover, for which TramTracker publishes zero stop predictions. Its route
+  // is still certain (the headboard states it), so the route's representative line is drawn rather than
+  // nothing. The stop layer already fell back this way, which is why such a tram used to show stops with
+  // no line through them.
+  //
+  // Gated on there being no tripId: a vehicle that HAS one whose shape simply isn't in tripShapeMap yet
+  // must stay unresolved here, or the effect below would draw the route's main line and never fetch the
+  // trip to find the real one.
+  const selectedShapeId = React.useMemo(() => {
+    const vehicleTripId = selected.vehicle?.trip?.tripId;
+    const feedRouteId = selected.vehicle?.trip?.routeId;
+    return (
+      selected.trip?.shape_id ??
+      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ??
+      (!vehicleTripId && feedRouteId
+        ? routeRepShape.get(feedRouteId)
+        : undefined)
+    );
+  }, [selected, tripShapeMap, routeRepShape]);
   const selectedRouteId =
     selected.trip?.route_id ??
     (selectedShapeId
@@ -231,10 +266,7 @@ export function useSelection({
       debugSource?.setData(EMPTY_GEOJSON);
     };
 
-    const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId =
-      selected.trip?.shape_id ??
-      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+    const shapeId = selectedShapeId;
     if (!shapeId) {
       clear();
       return;
@@ -305,6 +337,7 @@ export function useSelection({
   }, [
     map,
     selected,
+    selectedShapeId,
     tripShapeMap,
     vehicleShapesMap,
     shapeMetaMap,
@@ -318,9 +351,7 @@ export function useSelection({
   // not yet in tripShapeMap, resolve it first via the trips endpoint.
   React.useEffect(() => {
     const vehicleTripId = selected.vehicle?.trip?.tripId;
-    const shapeId =
-      selected.trip?.shape_id ??
-      (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined);
+    const shapeId = selectedShapeId;
 
     // Fit the map at most once per selection. This effect also re-runs on every poll
     // (tripShapeMap grows as vehicles come and go), and we must not re-pan/zoom then.
@@ -414,6 +445,7 @@ export function useSelection({
     // guarantees one fit per selection, so the extra re-runs are cheap no-ops.
   }, [
     selected,
+    selectedShapeId,
     tripShapeMap,
     map,
     setTripShapeMap,

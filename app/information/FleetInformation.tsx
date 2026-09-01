@@ -18,6 +18,7 @@ import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
+import { useLiveTrams } from "../lib/live-trams";
 import { findTramRun } from "../lib/tram-run";
 import { shapeBounds } from "../lib/geo";
 import { MapContext, Selected, SelectedContext } from "../maps";
@@ -58,8 +59,15 @@ export function FleetInformation({
     key: string;
     run: Awaited<ReturnType<typeof getTramTrackerRun>> | null;
   }>({ key: "", run: null });
+  // The network sweep usually already knows this tram — route, direction and destination — so a searched
+  // tram can hand off instantly instead of waiting on a per-tram call. Fall back to that call when the
+  // sweep hasn't landed, doesn't have it, or saw it only at a stop serving both directions (`up` null),
+  // since a guessed direction picks the wrong way's stopping pattern.
+  const liveTrams = useLiveTrams();
+  const sighting = liveTrams.byFleet.get(vehicleId);
+  const fromSweep = sighting?.up != null ? sighting : undefined;
   React.useEffect(() => {
-    if (!isTram) return;
+    if (!isTram || fromSweep) return;
     let cancelled = false;
     getTramTrackerRun(vehicleId)
       .then((run) => !cancelled && setState({ key: vehicleId, run }))
@@ -67,20 +75,22 @@ export function FleetInformation({
     return () => {
       cancelled = true;
     };
-  }, [vehicleId, isTram]);
-  const resolved = state.key === vehicleId; // the current number's lookup has landed
-  const run = resolved ? state.run : null;
-  const routeNo = run?.routeNo ?? "";
+  }, [vehicleId, isTram, fromSweep]);
+  // Located once EITHER source has an answer: the sweep, or this number's own lookup landing.
+  const resolved = !!fromSweep || state.key === vehicleId;
+  const run = state.key === vehicleId ? state.run : null;
+  const routeNo = fromSweep?.routeNo ?? run?.routeNo ?? "";
+  const up = fromSweep ? fromSweep.up === true : !!run?.up;
 
   // Located: hand off to the full panel. Build the tram's current run as a synthetic departure (carrying the
   // fleet number so the header/fleet + TramTracker overlay resolve) plus its representative trip, then fit
   // its line. Replaces the selection (drops `fleet`), so Information takes over from here.
   React.useEffect(() => {
     if (!isTram || !resolved || !routeNo) return;
-    const hit = findTramRun(routeNo, !!run?.up, routeMap, shapeMetaMap);
+    const hit = findTramRun(routeNo, up, routeMap, shapeMetaMap);
     if (!hit) return;
     const { routeId, shapeId, meta } = hit;
-    const directionId = run?.up ? 1 : 0;
+    const directionId = up ? 1 : 0;
     const destination = getName(RouteType.Tram, meta.headsign ?? "") || routeNo;
     const trip: Trip = {
       trip_id: meta.trip_id,
@@ -117,7 +127,7 @@ export function FleetInformation({
   }, [
     isTram,
     resolved,
-    run,
+    up,
     routeNo,
     routeMap,
     shapeMetaMap,

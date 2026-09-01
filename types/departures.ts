@@ -64,6 +64,10 @@ export type StopDeparture = {
    *  run surfaced from the vehicle feed). Its status dot shows UNSCHEDULED, not LIVE — a live position
    *  alone isn't "live" unless the trip is also scheduled. */
   unscheduled?: boolean;
+  /** A run this vehicle is scheduled to make LATER, not the one it's on now. Its vehicle is live, but on
+   *  a different trip — so it must not read as LIVE, which otherwise follows from the row naming a
+   *  vehicle that's on the map. See the dot rules in DeparturesBoard. */
+  future?: boolean;
 };
 
 /** Which real-time source supplied the estimates on the board. */

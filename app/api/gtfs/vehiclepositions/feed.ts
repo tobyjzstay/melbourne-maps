@@ -1,4 +1,5 @@
 import { getTramTrackerRun } from "@/app/api/tramtracker";
+import { sweptTramHeadboard } from "@/app/api/tram-sweep";
 import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
 import {
   bearing as computeBearing,
@@ -468,7 +469,11 @@ async function refreshTramMatches(
   try {
     await Promise.allSettled(
       todo.map(async ({ key, tramNo, routeId }) => {
-        const run = await getTramTrackerRun(tramNo, routeId);
+        const run = await getTramTrackerRun(
+          tramNo,
+          routeId,
+          sweptTramHeadboard(tramNo),
+        );
         tramMatchCache.set(key, {
           trip: run?.matchedTripId ?? null,
           at: Date.now(),

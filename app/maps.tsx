@@ -2,11 +2,12 @@
 "use client";
 
 import { StopDeparture } from "@/types/departures";
+import { Feed } from "@/types/feed";
 import { Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP } from "./constants";
+import { MAP, VEHICLES } from "./constants";
 import { defaultHiddenRouteIds } from "./filters/groups";
 import { ResponsivePanels } from "./ResponsivePanels";
 import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
@@ -25,6 +26,7 @@ import { useVehicleFollow } from "./useVehicleFollow";
 import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
+import { useLiveTrams } from "./lib/live-trams";
 import { useVehiclePolling } from "./useVehiclePolling";
 import { PatternSchedule, ShapeMeta } from "./util";
 import { Vehicles } from "./vehicles";
@@ -98,6 +100,14 @@ export const VehicleContext = React.createContext<
 // context, not MapContext: unlike the rest of the map data it changes as vehicles come and go, so only
 // the filter (whose status dots depend on it) should re-render when it does — not every map layer.
 export const LiveShapesContext = React.createContext<Set<string>>(new Set());
+
+// Fleet numbers whose position came from the TramTracker sweep rather than a vehicle report — the tram
+// is really running, but where it is was interpolated between two stops, not measured (see Vehicles'
+// approximateIds, which draws them translucent). Anything that says "live" about a vehicle needs this to
+// tell a reported position from an inferred one.
+export const ApproximateVehiclesContext = React.createContext<Set<string>>(
+  new Set(),
+);
 
 export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
@@ -324,26 +334,200 @@ function Maps() {
     setLiveShapeIds,
   });
 
+  // The Vic GTFS-R tram feed reports only a FRACTION of the fleet — measured at 28 trams against the
+  // TramTracker sweep's 164, with GTFS-R a strict subset — and it drops out entirely for long stretches.
+  // So the sweep isn't an outage fallback, it's the rest of the network: without it the map shows a
+  // sixth of the trams that are actually running.
+  //
+  // Merged per VEHICLE, not per feed: a tram GTFS-R reports keeps its real GPS position (and bearing,
+  // and resolved trip); the sweep only supplies trams GTFS-R is silent about. Both key off the bare
+  // fleet number, which is what GTFS-R uses as its tram vehicle id, so the two line up directly.
+  //
+  // Gated on trams being visible at all, because a sweep is ~300 upstream calls every 30s — with the
+  // mode unchecked there's nothing to draw and no reason to poll.
+  const sweptTrams = useLiveTrams(
+    settings.showVehicles && activeFeeds.has(Feed.Tram),
+  );
+
+  // Synthesise a vehicle position per swept tram so the existing Vehicles layer draws, filters and
+  // selects them like any other — no parallel layer. GTFS-R always wins on a fleet number it also
+  // reports; these only fill the gaps.
+  //
+  // The position is the tram's NEXT stop, not an interpolated guess: TramTracker's ETAs are effectively
+  // minute-quantised and ~18% of consecutive stop pairs share an identical time, so sliding a marker
+  // along the segment would invent precision the data doesn't have. Accurate to one stop, and honest.
+  // Returns the swept ids alongside the map: which markers ended up coming from the SWEEP, so the layer
+  // can draw those as the approximations they are. Collected during the merge rather than taken from the
+  // sweep wholesale, because a tram GTFS-R also reports keeps its real position and is not approximate.
+  const { vehicleMapWithTrams, sweptIds } = React.useMemo(() => {
+    const source = settings.vehicleSource;
+    const none = new Set<string>();
+    if (source === "gtfsr")
+      return { vehicleMapWithTrams: vehicleMap, sweptIds: none };
+    // Nothing to add, and nothing to strip unless we're isolating the sweep.
+    if (sweptTrams.byFleet.size === 0 && source !== "tramtracker")
+      return { vehicleMapWithTrams: vehicleMap, sweptIds: none };
+    const merged = new Map(vehicleMap);
+    const swept = new Set<string>();
+    // Debug "TramTracker only": drop the feed's trams so the sweep supplies every one, which is what
+    // makes the two comparable — same map, same markers, one source. Other modes are left alone; this
+    // is about where TRAM positions come from.
+    if (source === "tramtracker" && routeMap)
+      for (const [id, vehicle] of merged) {
+        const routeId = vehicle.trip?.routeId;
+        if (routeId && routeMap.get(routeId)?.route_type === RouteType.Tram)
+          merged.delete(id);
+      }
+    // When these POSITIONS were computed, not when the boards behind them were read. The two differ: the
+    // sweep reads boards every 30s, while the positions are re-interpolated every 15s, so a marker
+    // stamped with `sweptAt` sat there visibly moving while its own last-updated badge aged past half a
+    // minute. `positionsAt` is what the drawn position is actually current to.
+    //
+    // It does flatter the tram slightly — the underlying observation can be 30s older than the badge
+    // implies — but a badge that disagrees with the marker it labels is the worse of the two.
+    // Falls back to the sweep for a response predating positionsAt. Reading the clock here would be an
+    // impure render, so both come from the server.
+    const stampedAt = sweptTrams.positionsAt ?? sweptTrams.sweptAt;
+    const timestamp = stampedAt
+      ? Math.floor(Date.parse(stampedAt) / 1000)
+      : undefined;
+    // Read in this memo rather than passed in: it recomputes on every vehicle poll, which is the only
+    // cadence staleness is measured at — the same reasoning as the staleness check in the Vehicles layer.
+    // eslint-disable-next-line react-hooks/purity
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const selectedFleetNumber = selected.vehicle?.vehicle?.id ?? null;
+    for (const [fleetNumber, tram] of sweptTrams.byFleet) {
+      if (!tram.routeId || tram.lat == null || tram.lon == null) continue;
+      // GTFS-R wins outright on a fleet number it reports: a real position beats an interpolated one.
+      // (In "tramtracker" mode its trams are already gone, so every one falls through.)
+      //
+      // Two exceptions, both about a tram the feed also reports.
+      //
+      // 1. STALE FIX — the feed's last report is older than a marker is allowed to be. The reported
+      //    position is then worse than the estimate: it says where the tram WAS, minutes ago, while the
+      //    sweep is still tracking it stop by stop. So the marker moves to the estimate and joins
+      //    `swept`, which draws it translucent (see approximateIds) and makes everything downstream read
+      //    it as approximate rather than live. It reverts by itself the moment a fresh fix arrives —
+      //    this runs on every poll, so there is no state to unwind.
+      // 2. SELECTED — for the one tram the user has open, the estimate is drawn TOO, as a second marker
+      //    under a suffixed key, so the gap between reported and estimated is visible rather than
+      //    described. Only for the selection: doing it for the whole fleet doubles every tram marker.
+      //    The key is suffixed so the layer mounts a separate marker; the vehicle id inside stays the
+      //    real fleet number so a click still resolves the tram's fleet data, and the markersMap
+      //    collision that causes is harmless (each marker removes itself on unmount — that map is only a
+      //    belt-and-braces cleanup for vehicles dropping off the feed).
+      const reported = merged.get(fleetNumber);
+      if (reported) {
+        const fixAge = nowSeconds - Number(reported.timestamp ?? 0);
+        if (fixAge > VEHICLES.staleSeconds) {
+          merged.set(fleetNumber, {
+            ...reported,
+            position: {
+              latitude: tram.lat,
+              longitude: tram.lon,
+              ...(tram.bearing != null ? { bearing: tram.bearing } : {}),
+            },
+            // The estimate's own freshness, so the age badge stops counting up from the dead fix.
+            timestamp,
+          });
+          swept.add(fleetNumber);
+          continue;
+        }
+        if (fleetNumber !== selectedFleetNumber) continue;
+      }
+      const key = reported ? `${fleetNumber}~tt` : fleetNumber;
+      swept.add(key);
+      merged.set(key, {
+        vehicle: { id: fleetNumber },
+        // The trip the sweep ASSIGNED this tram — resolved across the whole fleet, so it's unique and
+        // trustworthy (see assignTramTrips). Carrying it makes the tram resolvable by trip everywhere a
+        // real vehicle is: the Services board can tell that this vehicle is on this trip (and so which of
+        // its runs is live), and clicking a row keeps the vehicle instead of dropping it.
+        //
+        // Omitted while the sweep hasn't placed it, rather than fabricated — that was the original
+        // reason for leaving it out, and it still holds for an unmatched tram.
+        trip: {
+          routeId: tram.routeId,
+          ...(tram.tripId ? { tripId: tram.tripId } : {}),
+        },
+        // The bearing is derived from the route's stop order, not reported — see TramSighting.bearing.
+        // Supplying it means the marker points the right way like any other vehicle; the layer only
+        // infers a heading from the trip's shape, which a tram with no trip doesn't have.
+        position: {
+          latitude: tram.lat,
+          longitude: tram.lon,
+          ...(tram.bearing != null ? { bearing: tram.bearing } : {}),
+        },
+        timestamp,
+      });
+    }
+    return { vehicleMapWithTrams: merged, sweptIds: swept };
+  }, [
+    vehicleMap,
+    sweptTrams,
+    settings.vehicleSource,
+    selected.vehicle,
+    routeMap,
+  ]);
+
+  // The running variant per swept tram, from its headboard ("3a" → "a", "57" → ""). Without this the
+  // Vehicles layer falls back to assuming an unresolvable tram is a variant, which would suffix every
+  // one of them.
+  //
+  // Carries the headboard's route too, so the layer can check it's about the route the marker is drawing.
+  // A tram GTFS-R still has on the run it just finished, while the boards already show the next one,
+  // would otherwise take its badge from the feed and its variant from the headboard: tram 5002, route 6
+  // in the feed and "1d" on its board, drew as "6d".
+  const sweptSuffixes = React.useMemo(() => {
+    const out = new Map<string, { routeNo: string; suffix: string }>();
+    for (const [fleetNumber, tram] of sweptTrams.byFleet) {
+      const entry = {
+        routeNo: tram.routeNo,
+        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
+      };
+      out.set(fleetNumber, entry);
+      // The "both"-mode estimate marker is keyed separately (see the merge above) and needs the same
+      // headboard, or it would fall through to the layer's variant guess and read differently from the
+      // reported marker beside it.
+      out.set(`${fleetNumber}~tt`, entry);
+    }
+    return out;
+  }, [sweptTrams]);
+
   // Follow the selected vehicle on the map while autoFocus is on (re-centres each poll).
-  useVehicleFollow({ map, selected, autoFocus, setAutoFocus, vehicleMap });
+  useVehicleFollow({
+    map,
+    selected,
+    autoFocus,
+    setAutoFocus,
+    vehicleMap: vehicleMapWithTrams,
+  });
 
   // A watched vehicle can finish its run and start a new trip/route while it stays selected.
   // selected.vehicle is only the snapshot from selection time, so when the live feed reports a
   // different trip for the same physical vehicle, swap in the fresh position — this reloads the route
-  // and stop timeline for the new run (and, being a new `selected`, re-arms focus). Guarded on tripId
-  // so an unchanged trip doesn't churn every poll. Only works when the feed gives a stable vehicle id
+  // and stop timeline for the new run (and, being a new `selected`, re-arms focus). Guarded so an
+  // unchanged service doesn't churn every poll. Only works when the feed gives a stable vehicle id
   // (the map key falls back to tripId, which itself changes on a new trip).
+  //
+  // routeId is checked as well as tripId because a tram from the sweep has NO trip — the tripId guard
+  // alone would never fire for one, leaving a tram that changed service pinned to its old route (a
+  // route-72 tram observed still selected as a 16).
   React.useEffect(() => {
     const v = selected.vehicle;
     if (!v?.vehicle?.id) return;
-    const live = vehicleMap.get(v.vehicle.id);
-    if (live && live.trip?.tripId !== v.trip?.tripId) {
+    const live = vehicleMapWithTrams.get(v.vehicle.id);
+    if (
+      live &&
+      (live.trip?.tripId !== v.trip?.tripId ||
+        live.trip?.routeId !== v.trip?.routeId)
+    ) {
       // Syncing an external polled store into the selection; the tripId guard means this fires only on
       // an actual trip change (not every poll), so it can't cascade.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setSelected((s) => (s.vehicle === v ? { ...s, vehicle: live } : s));
     }
-  }, [selected, vehicleMap]);
+  }, [selected, vehicleMapWithTrams]);
 
   const selectedContextValue = React.useMemo(
     () => ({
@@ -431,9 +615,11 @@ function Maps() {
                 filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
             <DisruptionsContext.Provider value={disruptions}>
               <LiveShapesContext.Provider value={liveShapeIds}>
-                <VehicleContext.Provider value={vehicleMap}>
-                  <ResponsivePanels selected={selected} />
-                </VehicleContext.Provider>
+                <ApproximateVehiclesContext.Provider value={sweptIds}>
+                  <VehicleContext.Provider value={vehicleMapWithTrams}>
+                    <ResponsivePanels selected={selected} />
+                  </VehicleContext.Provider>
+                </ApproximateVehiclesContext.Provider>
               </LiveShapesContext.Provider>
             </DisruptionsContext.Provider>
             <RailTrack />
@@ -448,7 +634,9 @@ function Maps() {
                 shapesMap={vehicleShapesMap}
                 tripShapeMap={tripShapeMap}
                 shapeMetaMap={shapeMetaMap}
-                vehicleMap={vehicleMap}
+                vehicleMap={vehicleMapWithTrams}
+                vehicleSuffixes={sweptSuffixes}
+                approximateIds={sweptIds}
                 getVisibility={getVisibility}
                 selectedVehicleId={selectedVehicleId}
                 selectedShapeId={selectedShapeId}

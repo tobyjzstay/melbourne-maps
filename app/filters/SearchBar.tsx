@@ -1,5 +1,5 @@
 import { Feed } from "@/types/feed";
-import { RouteType, Trip } from "@/types/gtfs";
+import { Route as GtfsRoute, RouteType, Trip } from "@/types/gtfs";
 import type { LucideIcon } from "lucide-react";
 import { Car, ChevronRight, CircleSmall, Route, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
@@ -10,9 +10,12 @@ import { Select } from "../components/Select";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
+import { useLiveTrams } from "../lib/live-trams";
 import { MODES } from "../lib/modes";
 import { stationCode } from "../lib/rail-stations";
+import { getRouteCode } from "../lib/routes";
 import {
+  ApproximateVehiclesContext,
   LiveShapesContext,
   MapContext,
   SelectedContext,
@@ -117,6 +120,8 @@ export function SearchBar({
   const { setSelected } = React.useContext(SelectedContext);
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
   const liveShapeIds = React.useContext(LiveShapesContext);
+  // Trams the sweep placed rather than the feed — their dot says running, not live (see liveStatus).
+  const approximateIds = React.useContext(ApproximateVehiclesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
   const vehicleMap = React.useContext(VehicleContext);
 
@@ -190,6 +195,56 @@ export function SearchBar({
     [stopMap, routeMap, shapeMetaMap, shapesMap, patternSchedule, mainShapeIds],
   );
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
+  // What the sweep knows about each running tram: its route icon, running variant and destination.
+  //
+  // Read (not driven) here: a swept tram only reaches the live-vehicle index because the MAP is already
+  // sweeping, so this subscribes for re-renders without starting one of its own. Polling is requested
+  // separately, below, for the case the map can't cover — a tram searched while the tram mode is off,
+  // which produces a fleet dummy and no live vehicle at all.
+  //
+  // Keyed by fleet number, which is exactly what GTFS-R uses as a tram's vehicle id, so one map serves
+  // the live index, the fleet dummies and the row renderer alike.
+  const liveTramsForIndex = useLiveTrams(false);
+  const tramRuns = React.useMemo(() => {
+    const out = new Map<
+      string,
+      { destination: string; suffix: string; routeNo: string }
+    >();
+    for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
+      out.set(fleetNumber, {
+        destination: tram.destination,
+        // The non-numeric tail of the headboard is the running variant ("3a" → "a").
+        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
+        // ...and its numeric base, so a consumer can check the headboard is about the route it's
+        // labelling before borrowing the variant off it.
+        routeNo: tram.routeNo,
+      });
+    return out;
+  }, [liveTramsForIndex]);
+
+  // The same runs resolved to a GTFS route, for the FLEET-dummy row. That row is what a tram falls back
+  // to when the map isn't sweeping (tram mode off), so it can't take the live index's word for anything.
+  const liveFleet = React.useMemo(() => {
+    const out = new Map<
+      string,
+      { route: GtfsRoute | undefined; suffix: string; destination: string }
+    >();
+    if (!routeMap || liveTramsForIndex.byFleet.size === 0) return out;
+    const tramRoutesByCode = new Map<string, GtfsRoute>();
+    for (const route of routeMap.values())
+      if (route.route_type === RouteType.Tram) {
+        const code = getRouteCode(route);
+        if (code) tramRoutesByCode.set(code, route);
+      }
+    for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
+      out.set(fleetNumber, {
+        route: tramRoutesByCode.get(tram.routeNo),
+        suffix: tramRuns.get(fleetNumber)?.suffix ?? "",
+        destination: tram.destination,
+      });
+    return out;
+  }, [liveTramsForIndex, tramRuns, routeMap]);
+
   const vehicleIndex = React.useMemo(
     () =>
       buildVehicleIndex({
@@ -199,6 +254,8 @@ export function SearchBar({
         tripShapeMap,
         mainShapeIds,
         patternSchedule,
+        tramRuns,
+        approximateIds,
       }),
     [
       vehicleMap,
@@ -207,6 +264,8 @@ export function SearchBar({
       tripShapeMap,
       mainShapeIds,
       patternSchedule,
+      tramRuns,
+      approximateIds,
     ],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
@@ -471,6 +530,7 @@ export function SearchBar({
         onToggle={stationToggle}
         liveShapeIds={liveShapeIds}
         now={now}
+        liveFleet={liveFleet}
       />
     );
   };
@@ -701,6 +761,7 @@ function RowButton({
   onToggle,
   liveShapeIds,
   now,
+  liveFleet,
 }: {
   id: string;
   level: number;
@@ -715,6 +776,12 @@ function RowButton({
   onToggle?: () => void;
   liveShapeIds: Set<string>;
   now: number;
+  // Running trams by fleet number, so a not-in-GTFS-R tram row can show its route and destination
+  // without being clicked. Empty until the first sweep lands.
+  liveFleet: Map<
+    string,
+    { route: GtfsRoute | undefined; suffix: string; destination: string }
+  >;
 }) {
   // Child rows are indented (pl-8) under their parent header — route variants under a route, platform rows
   // under a station — mirroring the Filters panel's route→variant indent (RouteVariants' pl-8). Top-level
@@ -751,23 +818,38 @@ function RowButton({
     icon = <StopIcon feed={feed} className="size-5" />;
     primary = row.platform.label;
   } else if (row.result.kind === "vehicle") {
+    // A tram from the TramTracker sweep has no trip, so the index can't derive its headsign or variant.
+    // Its headboard states both — prefer that over the trip-derived values, which are respectively empty
+    // and a guess. Only consulted when the trip didn't supply one, so a real GTFS-R vehicle is untouched.
+    const live = liveFleet.get(row.result.vehicle.vehicle?.id ?? "");
     icon = (
       <RouteIcon
         route={row.result.route}
         size="md"
-        suffix={row.result.suffix}
+        suffix={
+          row.result.primary
+            ? row.result.suffix
+            : (live?.suffix ?? row.result.suffix)
+        }
       />
     );
     // A live vehicle whose trip carries no headsign shows "N/A" (like a not-live dummy).
-    primary = row.result.primary || "N/A";
+    primary = row.result.primary || live?.destination || "N/A";
     secondary = row.result.secondary;
     // LIVE when on a scheduled variant, UNSCHEDULED (amber) for an off-schedule run — matches the filter.
     dot = <StatusDot status={row.result.status} />;
   } else if (row.result.kind === "fleet") {
-    // A not-live "dummy" vehicle — rendered like a live vehicle, but with no route (RouteIcon shows its N/A
-    // badge in the mode colour) and no live headsign (→ N/A primary); the fleet identity is the secondary.
-    icon = <RouteIcon size="md" routeType={row.result.routeType} />;
-    primary = row.result.primary || "N/A";
+    // A "dummy" vehicle: not in GTFS-R. For a TRAM the sweep usually still has it, so show the route it's
+    // running and where it's headed — the same shape as a live vehicle row. Otherwise fall back to the
+    // bare fleet identity: no route (RouteIcon shows its N/A badge in the mode colour) and an N/A primary.
+    const live = liveFleet.get(row.result.vehicleId);
+    icon =
+      live?.route !== undefined ? (
+        <RouteIcon route={live.route} size="md" suffix={live.suffix} />
+      ) : (
+        <RouteIcon size="md" routeType={row.result.routeType} />
+      );
+    primary = live?.destination || row.result.primary || "N/A";
     secondary = row.result.secondary;
   } else {
     const { stop } = row.result;

@@ -28,6 +28,7 @@ export function ServicesBoard({
   focusKey,
   recenterOnResize = true,
   variantShapeIds,
+  hideAccessibility,
 }: {
   bare?: boolean;
   rows: StopDeparture[];
@@ -37,6 +38,8 @@ export function ServicesBoard({
   routeMap: Map<string, Route> | null | undefined;
   shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
+  /** Set when every row is the same vehicle (a vehicle's own services) — see DepartureRow. */
+  hideAccessibility?: boolean;
   focusKey: string; // changes when the selection changes → re-scroll to the next service
   // Re-center the next service when the list is resized (the section height settles asynchronously).
   // Disabled once the user drags the divider, so manual resizing doesn't yank the scroll position.
@@ -288,6 +291,7 @@ export function ServicesBoard({
           passed={nextIndex < 0 || i < nextIndex}
           rowRef={i === scrollIndex ? nextRef : undefined}
           statusDot
+          hideAccessibility={hideAccessibility}
           now={now}
         />
       ))}

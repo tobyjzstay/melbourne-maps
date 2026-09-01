@@ -1,5 +1,6 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { TramSweep } from "@/types/tram-sweep";
 import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
 
@@ -428,6 +429,8 @@ export async function getTramTrackerRun(
   // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
   lowFloor: boolean | null;
   airConditioned: boolean | null;
+  // The tram's headboard destination, from the stop board (null when unavailable).
+  destination: string | null;
   // Live service-alert flags (disruption ranks higher than special event).
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
@@ -444,6 +447,7 @@ export async function getTramTrackerRun(
     matchedShapeId: null,
     lowFloor: null,
     airConditioned: null,
+    destination: null,
     hasDisruption: false,
     hasSpecialEvent: false,
     specialEventMessage: null,
@@ -462,6 +466,7 @@ export async function getTramTrackerRun(
     matchedShapeId?: string | null;
     lowFloor?: boolean | null;
     airConditioned?: boolean | null;
+    destination?: string | null;
     hasDisruption?: boolean;
     hasSpecialEvent?: boolean;
     specialEventMessage?: string | null;
@@ -476,11 +481,25 @@ export async function getTramTrackerRun(
     matchedShapeId: data.matchedShapeId ?? null,
     lowFloor: data.lowFloor ?? null,
     airConditioned: data.airConditioned ?? null,
+    destination: data.destination ?? null,
     hasDisruption: Boolean(data.hasDisruption),
     hasSpecialEvent: Boolean(data.hasSpecialEvent),
     specialEventMessage: data.specialEventMessage ?? null,
     raw: data.raw ?? null,
   };
+}
+
+// Every tram currently running, from the stop-board sweep (see app/api/tram-sweep.ts) — the live
+// picture that doesn't depend on the GTFS-R tram feed. Empty on failure, so a caller degrades to
+// whatever static data it has rather than blanking.
+export async function getLiveTrams(): Promise<TramSweep | null> {
+  const res = await fetch("/api/tramtracker/live");
+  if (!res.ok) return null;
+  try {
+    return (await res.json()) as TramSweep;
+  } catch {
+    return null;
+  }
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when

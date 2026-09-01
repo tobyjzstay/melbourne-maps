@@ -6,6 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "./constants";
 import { isReplacementBus } from "./filters/groups";
+import { easeInOutQuad } from "./lib/ease";
 import {
   Bearing,
   bearingAlongShape,
@@ -13,15 +14,14 @@ import {
   Point,
   toCardinal,
 } from "./lib/geo";
-import { easeInOutQuad } from "./lib/ease";
 import { gtfsLocalToUtcIso } from "./lib/gtfs";
 import { MODES } from "./lib/modes";
-import { getRouteColors } from "./lib/routes";
+import { getRouteCode, getRouteColors } from "./lib/routes";
 import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { MapSettingsContext } from "./useMapSettings";
 import { iconBox, IconSize, RouteIcon } from "./route-icon";
+import { MapSettingsContext } from "./useMapSettings";
 import { ShapeMeta } from "./util";
 
 const ICON_SIZE: IconSize = "md";
@@ -132,6 +132,8 @@ export const Vehicles = React.memo(function Vehicles({
   tripShapeMap,
   shapeMetaMap,
   vehicleMap,
+  vehicleSuffixes,
+  approximateIds,
   getVisibility,
   selectedVehicleId,
   selectedShapeId,
@@ -143,6 +145,16 @@ export const Vehicles = React.memo(function Vehicles({
   tripShapeMap: Map<string, string> | null;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
+  // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
+  // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
+  vehicleSuffixes?: Map<string, { routeNo: string; suffix: string }>;
+  // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
+  // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
+  // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
+  approximateIds?: Set<string>;
+  /** Map key → a colour that replaces the route colour. Debug only: the TramTracker estimate markers are
+   *  drawn in the same per-tram hue as their connector and reach ring, so which estimate belongs to which
+   *  reported marker is readable at a glance instead of inferred from proximity. */
   getVisibility: (id: string) => boolean;
   // Selection filter, mirroring the stops/ticks: a selected vehicle → only that marker; a selected
   // route/variant (no pinned vehicle) → only vehicles running that variant, matched by the selected
@@ -250,8 +262,13 @@ export const Vehicles = React.memo(function Vehicles({
         // The explicitly-selected vehicle is always shown at its current position — the hide filters
         // below are for decluttering the browse view, so selecting an upcoming departure (whose vehicle
         // the feed may have already assigned to that future trip) must still reveal where it is now.
+        // Selection is about the VEHICLE, not the map key. A tram the feed reports gets a SECOND entry
+        // for the sweep's estimate, keyed "<fleet>~tt" so the layer mounts a separate marker while the
+        // vehicle inside stays the real fleet number — comparing the key would show the reported marker
+        // and silently drop the estimate beside it.
+        const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
         const isSelected =
-          selectedVehicleId != null && vehicleId === selectedVehicleId;
+          selectedVehicleId != null && fleetNumber === selectedVehicleId;
         // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
         // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
         // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.
@@ -331,15 +348,25 @@ export const Vehicles = React.memo(function Vehicles({
         const vehicleKind = shapeId
           ? shapeMetaMap.get(shapeId)?.kind
           : undefined;
-        // An unresolved shape (e.g. an absent-trip tram) has no known variant. Default to the variant
-        // suffix ("a" for trams) rather than main: the main route's shape almost always resolves, so an
-        // unresolvable run is more likely an off-schedule variant/detour. isMain is false when shapeId is
-        // absent, so variantSuffix yields "a" for trams (and "" for other modes). Matches the info panel.
-        const suffix = variantSuffix(
-          vehicleKind,
-          route.route_type,
-          !!shapeId && mainShapeIds.has(shapeId),
-        );
+        // A known suffix wins: a tram from the TramTracker sweep carries no trip by construction (the
+        // sweep can't identify one), so the heuristic below would brand every one of them a variant —
+        // but its headboard states the running variant outright, so it's passed in instead.
+        //
+        // Otherwise: an unresolved shape (e.g. an absent-trip tram) has no known variant. Default to the
+        // variant suffix ("a" for trams) rather than main: the main route's shape almost always resolves,
+        // so an unresolvable run is more likely an off-schedule variant/detour. isMain is false when
+        // shapeId is absent, so variantSuffix yields "a" for trams (and "" for other modes). Matches the
+        // info panel.
+        const swept = vehicleSuffixes?.get(vehicleId);
+        const suffix =
+          (swept && swept.routeNo === getRouteCode(route)
+            ? swept.suffix
+            : undefined) ??
+          variantSuffix(
+            vehicleKind,
+            route.route_type,
+            !!shapeId && mainShapeIds.has(shapeId),
+          );
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
         // selected vehicle, which stays visible even with its mode (or the master toggle) off.
@@ -364,7 +391,7 @@ export const Vehicles = React.memo(function Vehicles({
         // otherwise browse.
         const visible =
           selectedVehicleId != null
-            ? vehicleId === selectedVehicleId
+            ? fleetNumber === selectedVehicleId
             : selectedShapeId != null
               ? shapeId === selectedShapeId ||
                 (selectedVariantKey != null &&
@@ -383,6 +410,7 @@ export const Vehicles = React.memo(function Vehicles({
             heading={heading}
             networkColor={networkColor}
             suffix={suffix}
+            approximate={approximateIds?.has(vehicleId) ?? false}
             onClick={() => setSelected({ vehicle })}
             route={route}
             vehicle={vehicle}
@@ -400,6 +428,7 @@ function Marker({
   heading,
   suffix,
   networkColor,
+  approximate,
 }: {
   onClick: () => void;
   route: Route;
@@ -407,6 +436,9 @@ function Marker({
   heading: number | null;
   suffix: string;
   networkColor?: string;
+  /** Debug colour that wins over both the night-network colour and the route's own. */
+  // Position is an approximation, not a report — see Vehicles' approximateIds.
+  approximate: boolean;
 }) {
   const { map } = React.useContext(MapContext);
   const {
@@ -548,6 +580,13 @@ function Marker({
       );
     }
 
+    // Translucent for an APPROXIMATED position (a TramTracker-sweep tram placed at its next predicted
+    // stop rather than a reported one). Goes through MapLibre rather than the element's own style,
+    // because Marker owns element.style.opacity — it rewrites it every frame for terrain occlusion, so
+    // setting it directly is silently reverted. Reapplied each pass, since a tram can gain or lose a
+    // GTFS-R fix between polls and the marker element is reused across both.
+    markerRef.current.setOpacity(approximate ? "0.8" : undefined);
+
     markersMap.current.set(vehicleId, [markerRef.current]);
     // onClick is intentionally excluded — the click handler reads onClickRef, so a
     // new onClick identity each render must NOT re-run this effect (it would redo
@@ -555,6 +594,7 @@ function Marker({
     // vehicle's own data below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    approximate,
     effectiveColor,
     effectiveTextColor,
     heading,

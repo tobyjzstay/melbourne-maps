@@ -72,6 +72,8 @@ export function applyTramTrackerPattern(
   });
 
   const out: TimelineStop[] = rows.slice(0, anchor);
+  // Rows emitted as skipped, and where, so a later out-of-order TramTracker entry can undo one.
+  const skipped = new Map<string, { at: number; row: TimelineStop }>();
   let cursor = anchor; // next unconsumed GTFS row
   for (const { stopId, estimated } of ttStops) {
     let found = -1;
@@ -82,11 +84,29 @@ export function applyTramTrackerPattern(
       }
     if (found >= 0) {
       // Everything the run stepped over on its way here is a stop it doesn't serve.
-      for (let i = cursor; i < found; i++) out.push(skip(rows[i]));
+      for (let i = cursor; i < found; i++) {
+        skipped.set(rows[i].stopId ?? "", { at: out.length, row: rows[i] });
+        out.push(skip(rows[i]));
+      }
       out.push(rows[found]);
       cursor = found + 1;
       continue;
     }
+    // Not ahead of the cursor but already emitted, so TramTracker has listed two stops out of order
+    // rather than found a new one. That happens: on four pairs network-wide its stop NAMES are transposed
+    // against its own coordinates (2071/2072 St Kilda Town Hall and Chapel St, routes 3 and 16) and its
+    // sequence follows the names, so it serves them in the opposite order to GTFS. Both readings of that
+    // are wrong — inserting shows the stop twice, and the pass above has already marked it skipped, i.e.
+    // "does not stop here" for a stop TramTracker is predicting. So undo the skip and keep GTFS's order;
+    // TramTracker asserts no order between stops it predicts for the same minute, which is exactly the
+    // case these pairs are in. matchTramTrip groups them for the same reason.
+    const wrongOrder = skipped.get(stopId);
+    if (wrongOrder) {
+      out[wrongOrder.at] = wrongOrder.row;
+      skipped.delete(stopId);
+      continue;
+    }
+    if (out.some((row) => row.stopId === stopId)) continue; // served already; don't duplicate it
     // TramTracker serves a stop the static pattern doesn't have — insert it here, in its order.
     const stop = stopMap?.get(stopId);
     if (!stop) continue; // not a stop we know at all; nothing to place or draw

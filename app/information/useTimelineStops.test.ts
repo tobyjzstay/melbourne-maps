@@ -127,6 +127,26 @@ describe("applyTramTrackerPattern", () => {
     );
   });
 
+  test("18620/18619: keeps a transposed pair once each, and served", () => {
+    // TramTracker's names for 2071/2072 (St Kilda Town Hall, Chapel St) are transposed against its own
+    // coordinates and its sequence follows the names, so on routes 3 and 16 it lists the pair in the
+    // opposite order to GTFS. Seen live on trams 219 and 2027. Neither stop may be duplicated, and
+    // neither may end up marked "does not stop here".
+    const rows = [row("a"), row("b"), row("c"), row("d")];
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "b", "d"), stopMap)),
+      "a b c d",
+    );
+  });
+
+  test("does not re-insert a stop it has already served", () => {
+    const rows = [row("a"), row("b"), row("c")];
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("a", "b", "a", "c"), stopMap)),
+      "a b c",
+    );
+  });
+
   test("still truncates after inserting a TramTracker-only stop", () => {
     const rows = [row("a"), row("b"), row("d"), row("e")];
     assert.equal(

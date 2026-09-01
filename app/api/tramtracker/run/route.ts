@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { getTramTrackerRun } from "@/app/api/tramtracker";
+import { sweptTramHeadboard } from "@/app/api/tram-sweep";
 import cache from "memory-cache";
 
 // Predicted arrival (ISO UTC) at each upcoming GTFS stop for a physical tram, from
@@ -20,7 +21,11 @@ export async function GET(request: Request) {
   const cached = cache.get(key) as { stops: unknown; suffix: string } | null;
   if (cached) return Response.json(cached);
 
-  const run = await getTramTrackerRun(tramNo, routeId);
+  const run = await getTramTrackerRun(
+    tramNo,
+    routeId,
+    sweptTramHeadboard(tramNo),
+  );
   const body = {
     stops: run?.stops ?? [],
     suffix: run?.suffix ?? "",
@@ -31,6 +36,8 @@ export async function GET(request: Request) {
     // Live per-vehicle low-floor / air-con (from the stop board) + raw upstream JSON for the debug panel.
     lowFloor: run?.lowFloor ?? null,
     airConditioned: run?.airConditioned ?? null,
+    // The tram's headboard destination — titles the panel for a tram with no GTFS trip.
+    destination: run?.destination ?? null,
     // Live service-alert flags (disruption ranks higher than special event).
     hasDisruption: run?.hasDisruption ?? false,
     hasSpecialEvent: run?.hasSpecialEvent ?? false,

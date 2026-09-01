@@ -350,11 +350,19 @@ export function buildSearchIndex({
 // A live vehicle's status dot: LIVE when its variant is scheduled today, else UNSCHEDULED (an extra /
 // off-schedule run — amber). Mirrors variantStatus's live branch (a live vehicle is never RUNNING /
 // SCHEDULED / INACTIVE), so a vehicle search row matches the filter panel's dot for the same variant.
+//
+// Except when the position is the sweep's rather than the vehicle's own: a TramTracker tram is placed by
+// interpolating between the stop it just left and the one it's predicted at next, so we know it's running
+// but not where it is. That's RUNNING, whose hollow ring already draws the "we infer it" / "we can see it"
+// distinction — not LIVE, which claims a tracked vehicle. Matches the translucent marker the map draws and
+// the dot the departures board gives the same tram.
 function liveStatus(
   meta: ShapeMeta | undefined,
   patternSchedule: PatternSchedule | null,
   weekday: number,
+  approximate = false,
 ): Status {
+  if (approximate) return Status.RUNNING;
   // Can't resolve the vehicle's variant (no shape/meta) → don't claim off-schedule; assume LIVE.
   if (!meta) return Status.LIVE;
   // Trust the date-accurate timetable when there's a real pattern AND the schedule is loaded (an empty
@@ -379,6 +387,8 @@ export function buildVehicleIndex({
   tripShapeMap,
   mainShapeIds,
   patternSchedule,
+  tramRuns,
+  approximateIds,
 }: {
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   routeMap: Map<string, Route> | null;
@@ -390,6 +400,17 @@ export function buildVehicleIndex({
   // Per-pattern weekly timetable — decides whether a live vehicle's variant is scheduled today (LIVE) or
   // an off-schedule extra (UNSCHEDULED). See liveStatus.
   patternSchedule: PatternSchedule | null;
+  // What TramTracker says each running tram is doing, by fleet number (see the sweep). A tram it supplies
+  // has no GTFS trip, so the headsign and variant derived below come out empty and guessed respectively —
+  // its headboard states both. Also makes the destination SEARCHABLE, which a render-time patch couldn't:
+  // the terms are built here.
+  tramRuns?: Map<
+    string,
+    { destination: string; suffix: string; routeNo: string }
+  >;
+  // Fleet numbers the sweep placed rather than the feed — their position is interpolated, so they get the
+  // running ring instead of the live dot. See liveStatus.
+  approximateIds?: Set<string>;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
@@ -403,14 +424,32 @@ export function buildVehicleIndex({
     if (!route) continue; // need a route for the badge + route-based fields
 
     const code = getRouteCode(route) ?? "";
-    const suffix = variantSuffix(
-      meta?.kind,
-      route.route_type,
-      !!shapeId && mainShapeIds.has(shapeId),
-    );
-    const rawHeadsign = meta?.headsign ?? "";
-    const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
     const vehicleId = v.vehicle?.id ?? "";
+    // TramTracker's view of this physical tram. It WINS over the trip's, for both the variant and the
+    // destination: the headboard states what the tram is displaying, which is what a rider reads and what
+    // the map marker, the panel header and the Services rows all show. A tram running a 6a to Holmes &
+    // Moreland Rds on a trip whose GTFS shape is the main one otherwise listed here as plain "6 Moreland"
+    // — the one surface still reading from GTFS. It's a fallback now, and still the source for every
+    // other mode, and for a tram the sweep hasn't seen.
+    //
+    // An EMPTY suffix from the sweep is an ANSWER ("main route"), not a gap, so it isn't fallen through —
+    // same rule the panel's knownTramVariant applies. Without a shape AND without a sweep entry the
+    // variant is genuinely unknown, and variantSuffix defaults a tram to "a": right for a GTFS-R tram
+    // whose trip merely failed to resolve.
+    // ...but only while it's describing THIS route. GTFS-R can still have a tram on the run it just
+    // finished while the boards already show the next one, and taking the badge from one source and the
+    // suffix from the other produced a route that doesn't exist: tram 5002, feed-tagged route 6 and
+    // headboarded "1d", rendered as "6d". Same guard the panel applies (see onSelectedTrip) — on a
+    // mismatch the row stays wholly on GTFS, stale but coherent, until the feed catches up.
+    const swept = tramRuns?.get(vehicleId);
+    const tramRun = swept && swept.routeNo === code ? swept : undefined;
+    const suffix = tramRun
+      ? tramRun.suffix
+      : shapeId
+        ? variantSuffix(meta?.kind, route.route_type, mainShapeIds.has(shapeId))
+        : variantSuffix(meta?.kind, route.route_type, false);
+    const rawHeadsign = tramRun?.destination || (meta?.headsign ?? "");
+    const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
     const fleet = vehicleId ? getFleet(route.route_type, vehicleId) : undefined;
     const name = fleet?.name || "";
     const label = fleet?.label || v.vehicle?.label || "";
@@ -460,7 +499,12 @@ export function buildVehicleIndex({
         label: code,
         route,
         suffix,
-        status: liveStatus(meta, patternSchedule, weekday),
+        status: liveStatus(
+          meta,
+          patternSchedule,
+          weekday,
+          approximateIds?.has(mapKey) ?? false,
+        ),
         // Destination line = the live headsign; empty when the trip carries none, so the row renders
         // "N/A" (like a not-live dummy) rather than substituting the route name.
         primary: headsign,
