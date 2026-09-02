@@ -134,6 +134,7 @@ export const Vehicles = React.memo(function Vehicles({
   vehicleMap,
   vehicleSuffixes,
   approximateIds,
+  layoverIds,
   getVisibility,
   selectedVehicleId,
   selectedShapeId,
@@ -152,6 +153,9 @@ export const Vehicles = React.memo(function Vehicles({
   // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
   // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
   approximateIds?: Set<string>;
+  // Trams TramTracker reports parked at a layover, by FLEET NUMBER — waiting at a terminus to start a run
+  // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
+  layoverIds?: Set<string>;
   /** Map key → a colour that replaces the route colour. Debug only: the TramTracker estimate markers are
    *  drawn in the same per-tram hue as their connector and reach ring, so which estimate belongs to which
    *  reported marker is readable at a glance instead of inferred from proximity. */
@@ -269,6 +273,11 @@ export const Vehicles = React.memo(function Vehicles({
         const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
         const isSelected =
           selectedVehicleId != null && fleetNumber === selectedVehicleId;
+        // Parked at a layover between runs — present in the data, but not in service. Left out of the
+        // browse view for the same reason as the two filters below: it's a marker that will sit on a
+        // terminus unmoving, several deep at the busy ones. Selection still shows it, so searching a
+        // fleet number finds a tram sitting in a layover exactly like one out on the road.
+        if (!isSelected && layoverIds?.has(fleetNumber)) return null;
         // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
         // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
         // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.

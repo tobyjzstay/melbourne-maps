@@ -1,3 +1,4 @@
+import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
 import { getTimestamp } from "@/app/lib/timestamp";
 import {
@@ -208,10 +209,28 @@ export type TtStopPrediction = {
 async function fetchStopPredictions(
   stopNo: number,
 ): Promise<TtStopPrediction[]> {
-  const rows = await ttGet<Record<string, unknown>[]>(
-    `GetNextPredictedRoutesCollection/${stopNo}/0/false`,
-  );
-  return (rows ?? []).map((x) => ({
+  // Three sources, cheapest first.
+  //
+  // 1. The board the SWEEP read this cycle. Identical call, already made — and the only source that
+  //    carries the scheduled rows with no tram assigned yet (VehicleNo 0/-1).
+  // 2. The fleet's own PLANS, inverted by stop. Each tracked tram knows its whole remaining run, so a
+  //    stop can be answered from "who is coming here" without that stop ever being polled. This reaches
+  //    91% of the network against the sweep's 23%, and it is not capped at 3 rows per route the way a
+  //    board is — on the shared city corridors, where a board returns one row, the plans return every
+  //    tram heading that way.
+  // 3. Only if neither has anything: ask TramTracker for the board.
+  //
+  // 1 and 2 are MERGED rather than either/or, keyed by tram: the board wins on a tram both describe (it
+  // is that stop's own reading), the plans add the trams it left out.
+  const swept = getSweptBoard(stopNo);
+  const rows =
+    swept ??
+    (getPlanCalls(stopNo).length > 0
+      ? []
+      : await ttGet<Record<string, unknown>[]>(
+          `GetNextPredictedRoutesCollection/${stopNo}/0/false`,
+        ));
+  const fromBoard = (rows ?? []).map((x) => ({
     // HeadBoardRouteNo is the displayed number and carries the variant suffix
     // ("67a" for a short-working); RouteNo is the bare base ("67"). Prefer the former.
     routeNo: String(x.HeadBoardRouteNo ?? x.RouteNo ?? ""),
@@ -221,6 +240,21 @@ async function fetchStopPredictions(
     isLowFloor: Boolean(x.IsLowFloorTram),
     airConditioned: Boolean(x.AirConditioned),
   }));
+  // The board is authoritative for a tram it lists; the plans fill in the rest.
+  const listed = new Set(fromBoard.map((row) => row.vehicleNo).filter(Boolean));
+  const fromPlans = getPlanCalls(stopNo)
+    .filter((call) => !listed.has(call.vehicleNo))
+    .map((call) => ({
+      routeNo: call.routeNo,
+      destination: call.destination,
+      predicted: call.predicted,
+      vehicleNo: call.vehicleNo,
+      isLowFloor: call.isLowFloor,
+      airConditioned: call.airConditioned,
+    }));
+  return [...fromBoard, ...fromPlans].sort((a, b) =>
+    (a.predicted ?? "").localeCompare(b.predicted ?? ""),
+  );
 }
 
 // Merge predictions from several StopNos of the same physical stop, dropping the

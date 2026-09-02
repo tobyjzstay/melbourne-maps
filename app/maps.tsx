@@ -391,6 +391,23 @@ function Maps() {
     const timestamp = stampedAt
       ? Math.floor(Date.parse(stampedAt) / 1000)
       : undefined;
+    // Metres between two points, for the divergence test below. Flat-earth approximation: over the few
+    // hundred metres this compares, the error is centimetres.
+    const metresBetween = (
+      aLat: number,
+      aLon: number,
+      bLat: number,
+      bLon: number,
+    ) =>
+      Math.hypot(
+        (aLat - bLat) * 111_320,
+        (aLon - bLon) * 111_320 * Math.cos((aLat * Math.PI) / 180),
+      );
+    // Smallest angle between two compass bearings, 0-180.
+    const angleBetween = (a: number, b: number) => {
+      const diff = Math.abs(a - b) % 360;
+      return diff > 180 ? 360 - diff : diff;
+    };
     // Read in this memo rather than passed in: it recomputes on every vehicle poll, which is the only
     // cadence staleness is measured at — the same reasoning as the staleness check in the Vehicles layer.
     // eslint-disable-next-line react-hooks/purity
@@ -419,7 +436,56 @@ function Maps() {
       const reported = merged.get(fleetNumber);
       if (reported) {
         const fixAge = nowSeconds - Number(reported.timestamp ?? 0);
-        if (fixAge > VEHICLES.staleSeconds) {
+        // Four reasons to stop believing the reported position — TramTracker's stop pattern outranks a
+        // reported lat/long, so any of them moves the marker to the estimate.
+        //
+        // STALE — the fix is older than a marker is allowed to be, so it says where the tram WAS.
+        //
+        // WRONG TRIP — the feed named a different trip than the sweep, and the sweep's was used instead
+        //   (see TramSighting.feedTripReplaced). Every such disagreement the stopping pattern could judge
+        //   was the feed placing the tram on the OPPOSITE leg of its route, so its position is on the
+        //   wrong side of the road at best. An entry that has the tram's trip wrong has the tram wrong.
+        //
+        // IRRECONCILABLE — the two positions are further apart than the age of the fix can explain. A fix
+        //   is allowed to be OLD, and an old one is simply behind: Melbourne trams average ~16 km/h
+        //   door-to-door, so a 100-second-old fix sits ~440m back, and 75% of the fleet's gaps fall
+        //   inside that. Past it the feed is not late, it is wrong — a route 30 tram reports on the
+        //   opposite leg of a street both directions share, so its point is metres from the line and five
+        //   stops adrift while its trip id agrees perfectly. Neither the trip nor the timestamp catches
+        //   that. The distance does.
+        const reachMetres = Math.max(fixAge, 0) * (16_000 / 3600);
+        const reportedLat = reported.position?.latitude;
+        const reportedLon = reported.position?.longitude;
+        const diverged =
+          reportedLat != null &&
+          reportedLon != null &&
+          metresBetween(tram.lat, tram.lon, reportedLat, reportedLon) >
+            reachMetres;
+        // WRONG LEG — the feed's own heading points the opposite way to the direction the tram's matched
+        //   stop pattern has it travelling. TramTracker's pattern is the stronger claim: it comes from
+        //   the tram's own predicted stops, in order, while the feed states a heading without ever
+        //   reconciling it against the run. So a reversed heading condemns the whole entry — a position
+        //   on the reverse leg is not a late fix, it's the wrong tram's worth of data.
+        //
+        //   This is what the two tests above miss on route 30, whose trams the feed persistently tags
+        //   with the reverse leg: the trip id AGREES with ours (so nothing was replaced) and both legs
+        //   run down the same streets, so the gap can be tens of metres and sit well inside the reach
+        //   (tram 2097 reported 15m away, facing 179° wrong). Distance can't separate those, and being
+        //   distance-based it also flickered — the reach grows with the age of the fix, so the same
+        //   entry was distrusted on one poll and believed on the next. A heading is age-independent, so
+        //   a tram whose feed entry is on the wrong leg now STAYS on its TramTracker position.
+        const reportedBearing = reported.position?.bearing;
+        const wrongLeg =
+          tram.bearing != null &&
+          reportedBearing != null &&
+          angleBetween(reportedBearing, tram.bearing) >
+            VEHICLES.reversedBearingDegrees;
+        const distrusted =
+          fixAge > VEHICLES.staleSeconds ||
+          tram.feedTripReplaced ||
+          diverged ||
+          wrongLeg;
+        if (distrusted) {
           merged.set(fleetNumber, {
             ...reported,
             position: {
@@ -431,6 +497,11 @@ function Maps() {
             timestamp,
           });
           swept.add(fleetNumber);
+          // Selected: keep the REPORTED position too, under its own key, so the disagreement is visible
+          // rather than silently resolved. Not added to `swept` — it is a real fix, whatever else is
+          // wrong about the entry, and should draw solid against the translucent estimate.
+          if (fleetNumber === selectedFleetNumber)
+            merged.set(`${fleetNumber}~feed`, reported);
           continue;
         }
         if (fleetNumber !== selectedFleetNumber) continue;
@@ -491,6 +562,20 @@ function Maps() {
       // reported marker beside it.
       out.set(`${fleetNumber}~tt`, entry);
     }
+    return out;
+  }, [sweptTrams]);
+
+  // Trams parked at a layover — sitting at the origin of a run they haven't started (see
+  // TramSighting.atLayover). The boards name them, so the sweep places them, but they aren't going
+  // anywhere: ~8% of the fleet stacked on termini. The layer skips them unless one is the selection, so
+  // they stay findable — this set never leaves the render path, and search indexes the vehicle map.
+  //
+  // Keyed by FLEET NUMBER, not by map key, because the tram is at a layover whichever source drew it:
+  // the same number hides the sweep's estimate and the feed's own entry for a tram idling at a terminus.
+  const layoverIds = React.useMemo(() => {
+    const out = new Set<string>();
+    for (const [fleetNumber, tram] of sweptTrams.byFleet)
+      if (tram.atLayover) out.add(fleetNumber);
     return out;
   }, [sweptTrams]);
 
@@ -637,6 +722,7 @@ function Maps() {
                 vehicleMap={vehicleMapWithTrams}
                 vehicleSuffixes={sweptSuffixes}
                 approximateIds={sweptIds}
+                layoverIds={layoverIds}
                 getVisibility={getVisibility}
                 selectedVehicleId={selectedVehicleId}
                 selectedShapeId={selectedShapeId}

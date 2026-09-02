@@ -8,6 +8,7 @@ import {
   getTramRouteIdByNumber,
   matchTramServiceTrip,
 } from "@/app/api/util";
+import { BOARD_TTL_MS } from "@/app/api/tram-boards";
 import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
@@ -18,7 +19,11 @@ import { gtfsToPtvRouteType, ptvConfigured, ptvGet } from "../ptv";
 // Next arriving services at a stop: the GTFS static schedule, overlaid with PTV
 // Timetable real-time estimates when the stop carries a PTV id (stop_url) and the
 // API is configured. Estimates refresh often, so a cached board is fresh for 20s.
-const CACHE_MS = 20_000;
+// The same window the tram sweep uses, and deliberately the same constant: a swept stop's board is
+// SERVED from the sweep (see fetchStopPredictions), so the two caches expiring on different clocks meant
+// one could go looking for a fresher answer than the other could possibly give. Non-tram stops are
+// unaffected — they never touch the sweep, and 30s is still inside a minute-granularity board.
+const CACHE_MS = BOARD_TTL_MS;
 // Keep a board in the cache well past freshness so stale-while-revalidate can serve it instantly while a
 // refresh runs. Evicted after this, after which a cold request falls back to schedule-first again.
 const STALE_TTL_MS = 10 * 60_000;

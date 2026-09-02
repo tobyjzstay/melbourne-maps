@@ -8,6 +8,7 @@
 // silently change what's being compared against.
 import { getTramDirectory } from "@/app/api/tram-sweep";
 import {
+  TRAM_SWEEP_CITY_CIRCLE,
   TRAM_SWEEP_CROSSOVERS,
   TRAM_SWEEP_ORIGINS,
   TRAM_SWEEP_STOPS,
@@ -75,6 +76,7 @@ async function main() {
     ["crossovers", TRAM_SWEEP_CROSSOVERS],
     ["targeted", TRAM_SWEEP_TARGETED],
     ["termini", TRAM_SWEEP_TERMINI],
+    ["city circle", TRAM_SWEEP_CITY_CIRCLE],
     ["ALL (deduped)", unique],
   ];
   console.log(

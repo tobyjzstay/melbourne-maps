@@ -278,15 +278,27 @@ export const StopTimeline = React.memo(function StopTimeline({
   // so scanning for the first "≥ now" would wrongly stop there. Any stop already before now is passed,
   // which advances the marker past those. Minute granularity matches the HH:MM display; all reached →
   // firstColor = length (whole run passed); nothing passed → 0 (handled by originPending below).
-  // TramTracker's per-tram query (GetNextPredictedArrivalTimeAtStopsForTramNo) follows the physical
-  // tram and only predicts the stops it hasn't reached yet, so the FIRST stop carrying a TramTracker
-  // estimate IS the next stop — a direct, live progress marker. When present it wins outright: it's
-  // authoritative about where the tram actually is, unlike the time heuristic which misfires on an
-  // early/late-running tram. -1 when no stop has a TramTracker estimate.
-  const firstTt = React.useMemo(
-    () => (hasTimes ? stops.findIndex((s) => s.estimatedTt != null) : -1),
-    [stops, hasTimes],
-  );
+  // TramTracker follows the physical tram, so the next stop it still predicts is a direct, live progress
+  // marker — better than the time heuristic, which misfires on an early or late running tram.
+  //
+  // "Still predicts" is the operative part, and it has to be tested rather than assumed. The per-tram
+  // query only returns stops ahead, so the first stop carrying an estimate used to BE the next stop; the
+  // sweep now accumulates a run's estimates instead, keeping the last thing TramTracker said about a stop
+  // after the tram has passed it (see TramSighting.estimates). Under the old rule that put the marker
+  // back at the FIRST stop of the run, where the earliest surviving estimate is, and the whole line read
+  // as unstarted. So: the next stop is the first whose TramTracker estimate has not already gone by.
+  //
+  // Minute granularity, matching the display and the heuristic below — a stop due this minute has not
+  // been passed. -1 when no stop has a live TramTracker estimate.
+  const firstTt = React.useMemo(() => {
+    if (!hasTimes) return -1;
+    const nowMin = toMinute(now);
+    return stops.findIndex(
+      (s) =>
+        s.estimatedTt != null &&
+        toMinute(new Date(s.estimatedTt).getTime()) >= nowMin,
+    );
+  }, [stops, hasTimes, now]);
   const firstColor = React.useMemo(() => {
     if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
     if (firstTt >= 0) return firstTt; // TramTracker: current stop = first stop it still predicts

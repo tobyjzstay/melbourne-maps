@@ -29,9 +29,17 @@ export function StopTimes({
     hhmm(estimated) !== hhmm(scheduled);
   // TramTracker (per-tram, precise) is emphasised in semibold; PTV real-time is regular green;
   // scheduled/passed stay grey.
+  //
+  // A PASSED stop can now carry a TramTracker estimate too — the sweep keeps a run's estimates after the
+  // tram has been, so the last thing TramTracker said about a stop survives it. That's worth showing, but
+  // it is history, not a live prediction: it keeps the semibold that marks it as TramTracker's own number
+  // and takes the same grey as every other passed time, rather than reading green as if the tram were
+  // still due there.
   const timeClass =
     estimatedTt != null
-      ? "text-live font-semibold"
+      ? passed
+        ? "text-scheduled font-semibold"
+        : "text-live font-semibold"
       : passed
         ? "text-scheduled"
         : estimated

@@ -1,5 +1,6 @@
 import { getTramTrackerRun } from "@/app/api/tramtracker";
-import { sweptTramHeadboard } from "@/app/api/tram-sweep";
+import { noteTripReplaced } from "@/app/api/tram-boards";
+import { assignedTramTrip, sweptTramHeadboard } from "@/app/api/tram-sweep";
 import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
 import {
   bearing as computeBearing,
@@ -433,6 +434,55 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
     if (!trip || !tripId || !tramNo) continue;
     const hit = tramMatchCache.get(`${tramNo}|${tripId}`);
     if (hit?.trip && now - hit.at < TRAM_MATCH_TTL_MS) trip.tripId = hit.trip;
+    // THE SWEEP OUTRANKS THE FEED ON WHICH TRIP A TRAM IS RUNNING.
+    //
+    // The rewrite above only ever rescued trams whose trip_id is absent from the static feed; a tram
+    // carrying a trip that EXISTS was left alone, on the assumption that a vehicle_id → trip_id binding
+    // from the operator is authoritative. It frequently isn't. Measured against TramTracker's own
+    // stopping pattern for the same tram at the same moment: of 47 trams where the two sources named
+    // different trips, 46 had enough pattern to judge — the sweep's trip was supported 22 times, the
+    // feed's ZERO, and the remaining 24 fitted both equally. Every one of those 22 was a DIRECTION
+    // INVERSION, the feed placing the tram on the return leg (the route 30 case, but it is not route 30's
+    // alone — 58, 59, 70, 82, 12, 1, 48 and 109 all did it).
+    //
+    // The sweep's assignment is the stronger claim: it comes from matching the tram's whole TramTracker
+    // stop pattern against the route's variants, then settling the fleet so no two trams hold one trip.
+    // The vehicle id itself is still trusted — that is a real shared identifier, and it is what joins the
+    // two sources here. It is the feed's TRIP that is not.
+    const assigned = assignedTramTrip(tramNo);
+    if (assigned?.tripId && assigned.tripId !== trip.tripId) {
+      trip.tripId = assigned.tripId;
+      // Remember that this entry was wrong about the tram, so the map can decline to trust its position
+      // too — see tripWasReplaced.
+      noteTripReplaced(tramNo);
+    }
+  }
+
+  // ONE TRAM PER TRIP, after the rewrites above.
+  //
+  // The sweep hands each trip to exactly one tram, but that guarantee only covers trams it assigned. A
+  // tram it has no assignment for keeps whatever the feed said — which can be a trip the sweep just gave
+  // to someone ELSE, so the rewrite creates a duplicate rather than inheriting one. Live: the sweep put
+  // 03-72--88-T5-142612299 on tram 123 while tram 220 still carried it from the feed, and 03-3-…837 was
+  // held by both 2022 and 219.
+  //
+  // A trip is run by one vehicle, so one of the pair is certainly wrong, and the sweep's claim is the
+  // better evidenced — a whole stop pattern matched and settled fleet-wide, against an unvalidated
+  // binding. So the other vehicle loses the trip rather than sharing it. It keeps its route (trip.routeId
+  // is untouched), so it still draws on the right line; it just no longer asserts a specific service.
+  const owner = new Map<string, string>();
+  for (const { vehicle } of entities) {
+    const tramNo = vehicle?.vehicle?.id;
+    if (!tramNo) continue;
+    const assigned = assignedTramTrip(tramNo);
+    if (assigned?.tripId) owner.set(assigned.tripId, tramNo);
+  }
+  for (const { vehicle } of entities) {
+    const trip = vehicle?.trip;
+    const tramNo = vehicle?.vehicle?.id;
+    if (!trip?.tripId || !tramNo) continue;
+    const holder = owner.get(trip.tripId);
+    if (holder && holder !== tramNo) trip.tripId = null;
   }
 }
 

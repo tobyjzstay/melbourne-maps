@@ -576,23 +576,34 @@ export const Information = React.memo(function Information({
   // dummy the trip is a representative pattern, so that stop can map to the wrong occurrence — e.g. a
   // terminus vs origin on an out-and-back route — and the frozen estimate goes stale, mixing up times.)
   //
-  // When the run endpoint describes the tram, that's what's used. When it doesn't — it returns zero stops
-  // for every City Circle tram, running or not — the sweep's own sightings of it stand in: each is the
-  // same TramTracker prediction, read off a stop board instead of the tram. Sparse (the sweep polls one
-  // stop in eight), so it's a handful of real times rather than a full set, and deliberately NOT fed to
-  // the stop-pattern override below, which would truncate the timeline to whatever the sweep happened to
-  // see. Vehicle data first, boards only as the fallback.
+  // Two sources, and they cover different halves of the run. The run endpoint describes the tram itself
+  // but only FORWARDS — it returns the stops still ahead, so the moment a tram passes a stop that stop's
+  // prediction is gone. The sweep's estimates accumulate over the run instead (see TramSighting.estimates)
+  // and so keep the last thing TramTracker said about a stop after the tram has been, which is the only
+  // record of it that survives. It also stands in wholesale for the City Circle, whose trams the run
+  // endpoint refuses to describe at all.
+  //
+  // So they're MERGED, not chosen between: the accumulated history underneath, the live run on top where
+  // it has something to say. Choosing meant a selected tram showed TramTracker times ahead of itself and
+  // bare schedule behind — 26 of tram 131's 59 rows.
+  //
+  // Still not fed to the stop-pattern override below: that decides which stops the tram SERVES, and these
+  // are the stops TramTracker happened to mention.
   const sweptByStop = React.useMemo(() => {
     const out = new Map<string, string>();
     for (const estimate of sweptTram?.estimates ?? [])
       out.set(estimate.stopId, estimate.estimated);
     return out;
   }, [sweptTram]);
-  const tramTrackerByStop = !onSelectedTrip
-    ? EMPTY_TT_BY_STOP
-    : ttRun.byStop.size > 0
-      ? ttRun.byStop
-      : sweptByStop;
+  const tramTrackerByStop = React.useMemo(() => {
+    if (!onSelectedTrip) return EMPTY_TT_BY_STOP;
+    if (sweptByStop.size === 0) return ttRun.byStop;
+    if (ttRun.byStop.size === 0) return sweptByStop;
+    const merged = new Map(sweptByStop);
+    for (const [stopId, estimated] of ttRun.byStop)
+      merged.set(stopId, estimated);
+    return merged;
+  }, [onSelectedTrip, ttRun.byStop, sweptByStop]);
   const tramTrackerDestination = onSelectedTrip
     ? (ttRun.destination ?? sweptTram?.destination ?? null)
     : null;
@@ -830,6 +841,15 @@ export const Information = React.memo(function Information({
     );
     if (!dup) serviceRows.push(dep);
   }
+  // Chronological, soonest first. The rows arrive in construction order — the block chain, then the
+  // vehicle's active run, then its later runs, then a clicked departure appended last — which is not time
+  // order and visibly wasn't: tram 1010 listed its 13:27 upcoming above the 13:10 row appended after it.
+  //
+  // Sorted on the estimate where there is one, since that is the time the row DISPLAYS; falling back to
+  // the schedule keeps a row with no estimate in the right place rather than at one end.
+  serviceRows.sort((a, b) =>
+    (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled),
+  );
   // TramTracker detail for a bare stop selection — its attribute chips render in the
   // metadata row below, and its connections feed the Connections block.
   const stopInfo = useStopInfo(stopId);

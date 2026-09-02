@@ -329,15 +329,24 @@ export function useTimelineStops({
       firstT != null &&
       Math.floor(new Date(firstT).getTime() / 60000) <= Math.floor(now / 60000);
     const hasScheduled = rows.some((r) => r.scheduled != null);
+    // TramTracker's estimates SURVIVE the gate — only PTV's are dropped. The gate is about a source that
+    // echoes the timetable back as real-time before anything has moved; TramTracker doesn't do that,
+    // because its estimates only exist for a tram it has actually seen on a board.
+    //
+    // Keeping them matters most exactly where the gate misfires: it asks whether the run has reached its
+    // ORIGIN, which a tram matched to a trip it is about to start hasn't — on the City Circle every lap
+    // is the same route to the same destination, so a tram finishing one lap gets assigned the next one
+    // and reads as not-yet-departed for the last few minutes of the lap it is visibly running. Tram 1010
+    // sat on a trip booked from 15:27 at 15:24, and the whole timeline fell back to bare schedule while
+    // the sweep held 16 TramTracker times for it (and its stops' own boards showed them).
     const gated =
       departed || !hasScheduled
         ? rows
         : rows.map((r) => ({
             ...r,
-            estimated: null,
-            estimatedTt: null,
+            estimated: r.estimatedTt,
             estimatedPtv: null,
-            utcAnchor: r.scheduled,
+            utcAnchor: r.scheduled ?? r.estimatedTt,
           }));
 
     // Interleave skipped stations (express runs) after the served stop they follow. Only in the GTFS

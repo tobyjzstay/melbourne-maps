@@ -116,6 +116,12 @@ export type TramTrack = {
   lastEta: number | null;
   /** How many legs this tram has been observed completing. Diagnostic. */
   legsSeen: number;
+  /** TramTracker said the tram was sitting at a layover when this plan was captured — parked at the
+   *  origin of the run the plan describes, not yet running it. Only ever set by a capture, but cleared
+   *  as soon as the plan puts a stop BEHIND the tram, which is the plan's own account of it departing.
+   *  Without that, a tram would stay flagged for the whole run it left the layover to start, since a
+   *  tram with a working plan isn't recaptured. */
+  atLayover: boolean;
 };
 
 /** Advance an existing leg toward `eta`. Pure: returns the new progress, never moves backwards. */

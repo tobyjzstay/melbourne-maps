@@ -1,0 +1,147 @@
+import type { TtNextPredictedRoute } from "@/types/tramtracker/next-predicted-routes-collection";
+
+/** How long a stop's departure board counts as current, for BOTH readers of it.
+ *
+ *  The sweep and a rider's stop board ask TramTracker the identical question —
+ *  GetNextPredictedRoutesCollection/{stopNo}/0/false — and used to ask it separately, so a swept stop
+ *  could be fetched twice within the same half-minute by two subsystems that never compared notes. One
+ *  window, one answer: the sweep's cache expires on it, the departures board's cache expires on it, and
+ *  a board the sweep has already read is handed straight to the departures board rather than re-fetched.
+ *
+ *  30s is the sweep's cost floor — ~380 upstream calls per cycle — and a departure board is quoted to the
+ *  minute, so a reading up to half a minute old still rounds to the same displayed time. */
+export const BOARD_TTL_MS = 30 * 1000;
+
+/** Boards the sweep read this cycle, keyed by TramTracker StopNo. Raw rows, NOT the sweep's per-tram
+ *  sightings: the sweep keeps only the soonest sighting per tram and throws away the scheduled rows with
+ *  no tram assigned (VehicleNo 0/-1), which is exactly what a rider's board needs to show. */
+const boards = new Map<number, TtNextPredictedRoute[]>();
+let readAt = 0;
+
+/** Publish a completed sweep's boards. Replaces the previous cycle outright — a stop missing from the new
+ *  sweep is a stop we no longer have a current answer for, and holding the old one would be worse than
+ *  fetching. */
+export function putSweptBoards(
+  next: Map<number, TtNextPredictedRoute[]>,
+  at: number,
+): void {
+  boards.clear();
+  for (const [stopNo, rows] of next) boards.set(stopNo, rows);
+  readAt = at;
+}
+
+/** This stop's board as the sweep last read it, or null when the sweep doesn't cover the stop or its
+ *  reading has aged past BOARD_TTL_MS. Null means "fetch it yourself" — never a stale answer. */
+export function getSweptBoard(stopNo: number): TtNextPredictedRoute[] | null {
+  if (Date.now() - readAt > BOARD_TTL_MS) return null;
+  return boards.get(stopNo) ?? null;
+}
+
+/** For diagnostics: how many boards are held and how old the reading is. */
+export function sweptBoardStats(): { stops: number; ageMs: number } {
+  return { stops: boards.size, ageMs: Date.now() - readAt };
+}
+
+/** One tram's predicted call at a stop, derived from the tram's own run rather than from that stop's
+ *  board. Shaped like the fields a departure row needs, so the stop board can consume it directly. */
+export type PlanCall = {
+  vehicleNo: number;
+  /** Headboard number, which carries the variant suffix ("3a") the bare route drops. */
+  routeNo: string;
+  destination: string;
+  /** ISO UTC. */
+  predicted: string;
+  isLowFloor: boolean;
+  airConditioned: boolean;
+  /** Where the time came from, because the two are not equally strong.
+   *
+   *  "run"      — TramTracker's own prediction for this stop, from the tram's current run. Same number
+   *               the stop's board would show.
+   *  "upcoming" — a run the tram has NOT started. TramTracker named the vehicle for it and predicted the
+   *               ONE stop the sweep sighted it at; every other stop is the matched GTFS trip's schedule
+   *               shifted onto that sighting. The vehicle attribution is observed, the intermediate
+   *               times are projected. */
+  source: "run" | "upcoming";
+};
+
+/** Every stop the tracked fleet expects to reach, and when — keyed by TramTracker StopNo.
+ *
+ *  This is the sweep's other half. The sweep reads 381 BOARDS, but it also holds a PLAN for each tram:
+ *  that tram's whole remaining run, stop by stop, from TramTracker's per-tram endpoint. Inverted from
+ *  "tram → its stops" to "stop → the trams due there", those plans answer the stop-board question for
+ *  stops the sweep never polls.
+ *
+ *  Measured against the boards the sweep read at the same instant: the plans reach 1508 of 1658 stops
+ *  (91%), 1169 of which are not in the sweep list at all, and their times agree with the real boards to
+ *  p50 0s / p90 30s, 97% within a minute. Both numbers come from TramTracker, so agreement is expected —
+ *  the plan is the same prediction seen from the tram's side.
+ *
+ *  It also goes DEEPER than a board can. A stop board is capped at 3 rows per route and, on the shared
+ *  city corridors, usually returns one; the plans carry every tram heading for that stop regardless. On
+ *  the same reading that was 1231 rows the boards did not list. */
+const planCalls = new Map<number, PlanCall[]>();
+let planReadAt = 0;
+
+export function putPlanCalls(next: Map<number, PlanCall[]>, at: number): void {
+  planCalls.clear();
+  for (const [stopNo, calls] of next) planCalls.set(stopNo, calls);
+  planReadAt = at;
+}
+
+/** Plans outlive boards, deliberately.
+ *
+ *  A board reading is a snapshot of "who is due here next" and goes off quickly. A plan is a list of
+ *  ABSOLUTE arrival times for one tram's remaining run: an hour later it is still the same claim, just an
+ *  un-corrected one, drifting only by however much the run has slipped since the last re-timing.
+ *
+ *  It also has to outlive the board window for the thing to work at all. A cycle is BOARD_TTL_MS of
+ *  waiting plus the sweep itself, and in the morning peak that sweep takes ~20s — so plans expiring on
+ *  the board's clock would go dark for the last third of every cycle and send those stops back to
+ *  fetching. Three windows covers a slow cycle with room to spare. */
+const PLAN_TTL_MS = 3 * BOARD_TTL_MS;
+
+/** The trams due at this stop according to their own plans, soonest first. Past-due calls are dropped —
+ *  a plan keeps a stop until the tram is observed beyond it, so without this a board would still be
+ *  offering trams that left minutes ago. */
+export function getPlanCalls(stopNo: number): PlanCall[] {
+  if (Date.now() - planReadAt > PLAN_TTL_MS) return [];
+  const now = Date.now();
+  return (planCalls.get(stopNo) ?? []).filter(
+    (call) => Date.parse(call.predicted) >= now - 60_000,
+  );
+}
+
+export function planCallStats(): {
+  stops: number;
+  calls: number;
+  ageMs: number;
+} {
+  let calls = 0;
+  for (const list of planCalls.values()) calls += list.length;
+  return { stops: planCalls.size, calls, ageMs: Date.now() - planReadAt };
+}
+
+/** Trams whose GTFS-R trip the sweep overruled, and when.
+ *
+ *  Recorded because the correction erases its own evidence: once applyTramMatches has rewritten the trip,
+ *  the feed and the sweep agree and nothing downstream can tell that they ever didn't. But the fact
+ *  matters beyond the trip id — a feed entry that had the tram on the wrong leg of its route is telling
+ *  us its view of that tram is wrong, and its POSITION is part of that view. Measured, every
+ *  discriminating disagreement was a direction inversion, so the reported position was on the wrong side
+ *  of the route.
+ *
+ *  Written by the vehicle-positions merge, read by the sweep when it builds each sighting, so the client
+ *  can decide what to draw. TTL'd rather than cleared per poll: a tram is corrected on the polls where
+ *  the feed still disagrees, and a gap of one poll shouldn't flap the map. */
+const replacedTrips = new Map<string, number>();
+const REPLACED_TTL_MS = 2 * 60_000;
+
+export function noteTripReplaced(fleetNumber: string): void {
+  replacedTrips.set(fleetNumber, Date.now());
+  if (replacedTrips.size > 5000) replacedTrips.clear();
+}
+
+export function tripWasReplaced(fleetNumber: string): boolean {
+  const at = replacedTrips.get(fleetNumber);
+  return at != null && Date.now() - at < REPLACED_TTL_MS;
+}

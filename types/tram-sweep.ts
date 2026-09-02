@@ -81,12 +81,20 @@ export type TramSighting = {
      *  was only one candidate. */
     marginMs: number | null;
   } | null;
-  /** TramTracker's predicted arrival for THIS tram at each stop the sweep sighted it at on its current
-   *  run, bridged to GTFS stop ids. These are the same predictions the per-tram run endpoint serves — read
-   *  off the stop boards instead, which is the only place they exist for a tram that endpoint won't
-   *  describe (every City Circle tram). Sparse by construction: the sweep polls one stop in eight, so this
-   *  is a handful of real times along the run, NOT its stopping pattern — never use it to decide which
-   *  stops the tram serves. */
+  /** TramTracker's predicted arrival for THIS tram at each stop of its current run, bridged to GTFS stop
+   *  ids, ACCUMULATED over the life of the run.
+   *
+   *  Two sources, merged: the tram's captured plan, and the stop boards that named it. A board reading
+   *  wins on a stop both describe, being the fresher word on it.
+   *
+   *  Accumulated because both sources are forward-looking — the per-tram endpoint returns only the stops
+   *  still ahead, and a board only names a tram until it has been. A stop is added when first predicted,
+   *  updated while TramTracker keeps speaking about it, and then LEFT as it was once it falls out of the
+   *  feed, so the last thing TramTracker said about a stop survives the tram passing it. The list is
+   *  dropped whole when the tram starts a different run.
+   *
+   *  Still not a stopping pattern: it holds the stops TramTracker happened to mention, which is most of a
+   *  run but not a guarantee of one. Never use it to decide which stops the tram serves. */
   estimates: { stopId: string; estimated: string }[];
   /** The GTFS route_id for `routeNo`, resolved server-side. Null when the number has no GTFS route —
    *  without it the map can't attribute the tram to a route and won't draw it. */
@@ -104,6 +112,23 @@ export type TramSighting = {
    *  keep only the soonest; the rest are its later runs. Live, 96 of 164 trams had a next run already
    *  visible this way, including ones that change route (a 72 becoming a 16 forty minutes later). */
   upcoming: TramService[];
+  /** True when the GTFS-R feed named a DIFFERENT trip for this tram and the sweep's was used instead.
+   *
+   *  Every disagreement the stopping pattern could judge was the feed placing the tram on the opposite
+   *  leg of its route, so an entry that got this wrong is not to be trusted about where the tram is
+   *  either — the map draws the estimate instead, and keeps the reported position for the selected
+   *  vehicle only, where the two can be compared. */
+  feedTripReplaced: boolean;
+  /** The tram is parked at a layover: TramTracker's own `AtLayover`, taken from the per-tram response the
+   *  sweep already fetches for the plan. It does NOT mean the tram has no predictions — 8 of 9 flagged
+   *  trams in a live sample had a full plan. It means the tram is sitting at the ORIGIN of the run that
+   *  plan describes, waiting to start it, which is why the boards name it at all.
+   *
+   *  ~8% of the fleet at any moment, and every one of them clustered on a terminus. The map hides them
+   *  unless selected: a tram that isn't going anywhere is clutter, not information.
+   *
+   *  Goes false as soon as the plan puts a stop behind the tram (see TramTrack.atLayover). */
+  atLayover: boolean;
   /** How many sweep stops saw it. 1 means a single sighting, so treat the direction as weaker evidence. */
   sightings: number;
 };

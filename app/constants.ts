@@ -86,6 +86,13 @@ export const VEHICLES = {
   staleSeconds: 120,
   hideSeconds: 300,
   animationMs: 1000,
+  // How far a reported heading may differ from the direction a tram's matched stop pattern has it going
+  // before the feed entry is taken to describe the OPPOSITE leg (see the distrust rules in maps.tsx).
+  // Live, 227 trams reported both headings: the median disagreement is 3° and 28 exceed 120°, with only
+  // two anywhere in the 90–120° band — the two populations barely touch, so the threshold sits in the
+  // gap. Well clear of the ~90° a tram can legitimately show mid-corner, or on a leg whose bearing is
+  // taken across a curve.
+  reversedBearingDegrees: 120,
 } as const;
 
 // Blend a hex colour toward white by a print-style tint fraction (1 = full colour, 0 = white). PTV

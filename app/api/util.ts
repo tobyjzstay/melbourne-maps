@@ -2596,6 +2596,31 @@ export function getMainTramShapes(): {
   return rows;
 }
 
+/** A trip's stops in order with their GTFS local departure times ("HH:MM:SS", which can exceed 24h).
+ *  Static, cached for the day — the sweep asks it of every upcoming run it has resolved to a trip.
+ *
+ *  Times, unlike stopOrderForTrip's positions, because the caller is projecting a run the tram has not
+ *  started: TramTracker names the vehicle and predicts ONE stop, and the schedule supplies the shape of
+ *  the rest. */
+export function stopTimesForTrip(
+  tripId: string,
+): { stopId: string; time: string }[] {
+  const key = `trip-stop-times:v1:${melbParts(new Date()).dateStr}:${tripId}`;
+  const hit = cache.get(key) as { stopId: string; time: string }[] | null;
+  if (hit) return hit;
+  const rows = getDb()
+    .prepare(
+      `SELECT stop_id, COALESCE(departure_time, arrival_time) AS t
+         FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
+    )
+    .all(tripId) as { stop_id: string; t: string | null }[];
+  const out = rows.flatMap((row) =>
+    row.t ? [{ stopId: row.stop_id, time: row.t }] : [],
+  );
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 // A trip's stops as stop_id → 0-based position along it. Static GTFS, cached for the day: the sweep asks
 // this of every tram it placed, every 30s, to tell one lap of a loop route from the next.
 export function stopOrderForTrip(tripId: string): Map<string, number> {
@@ -2660,26 +2685,51 @@ export function matchTramServiceTrip(
   // once settle the closest fits first and hand out each trip only once (see the sweep's later runs).
   deltaMs: number;
 } | null {
-  const target = Date.parse(atIso);
-  if (!Number.isFinite(target)) return null;
-  let best: ServiceCall | null = null;
-  let bestDelta = toleranceMs;
-  for (const call of serviceCallsAt(routeId, gtfsStopId)) {
-    const delta = Math.abs(call.instant - target);
-    if (delta < bestDelta) {
-      bestDelta = delta;
-      best = call;
-    }
-  }
   return (
-    best && {
-      tripId: best.tripId,
-      shapeId: best.shapeId,
-      directionId: best.directionId,
-      serviceDate: best.serviceDate,
-      deltaMs: bestDelta,
-    }
+    matchTramServiceTrips(routeId, gtfsStopId, atIso, { toleranceMs })[0] ??
+    null
   );
+}
+
+/** The same match, RANKED — every trip within tolerance, closest first.
+ *
+ *  A caller settling many runs at once needs each tram's second choice, not just its first. With one
+ *  candidate a tram that loses its best trip to a closer fit gets nothing at all, and for the City Circle
+ *  that is the whole tier: those trams have no stop pattern to fall back on, so an unlucky tram ends up
+ *  with no trip, and with no trip there is no shape, no timeline, no Services list, and no lap boundary
+ *  to cut its estimates at. Measured live, 2 of 5 City Circle trams were losing their trip this way —
+ *  tram 1010 lost 03-35--88-T5-142606600 to tram 959, which fitted it 72s better.
+ *
+ *  Mirrors matchTramTrip, whose candidate list exists for exactly this reason. */
+export function matchTramServiceTrips(
+  routeId: string,
+  gtfsStopId: string,
+  atIso: string,
+  { toleranceMs = 10 * 60 * 1000, limit = 4 } = {},
+): {
+  tripId: string;
+  shapeId: string | null;
+  directionId: number | null;
+  serviceDate: string;
+  deltaMs: number;
+}[] {
+  const target = Date.parse(atIso);
+  if (!Number.isFinite(target)) return [];
+  const within: { call: ServiceCall; deltaMs: number }[] = [];
+  for (const call of serviceCallsAt(routeId, gtfsStopId)) {
+    const deltaMs = Math.abs(call.instant - target);
+    if (deltaMs < toleranceMs) within.push({ call, deltaMs });
+  }
+  return within
+    .sort((a, b) => a.deltaMs - b.deltaMs)
+    .slice(0, limit)
+    .map(({ call, deltaMs }) => ({
+      tripId: call.tripId,
+      shapeId: call.shapeId,
+      directionId: call.directionId,
+      serviceDate: call.serviceDate,
+      deltaMs,
+    }));
 }
 
 // A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).
