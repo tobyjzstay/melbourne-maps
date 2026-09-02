@@ -148,7 +148,10 @@ export const Vehicles = React.memo(function Vehicles({
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
   // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
-  vehicleSuffixes?: Map<string, { routeNo: string; suffix: string }>;
+  vehicleSuffixes?: Map<
+    string,
+    { routeNo: string; suffix: string; routeId: string | null }
+  >;
   // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
   // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
   // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
@@ -167,7 +170,8 @@ export const Vehicles = React.memo(function Vehicles({
   selectedShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }) {
-  const { activeFeeds, mainShapeIds } = React.useContext(MapContext);
+  const { activeFeeds, mainShapeIds, shapelessTripIds } =
+    React.useContext(MapContext);
   const { networkModes, nightMode, showVehicles, showVehicleUpdated } =
     React.useContext(MapSettingsContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
@@ -278,6 +282,21 @@ export const Vehicles = React.memo(function Vehicles({
         // terminus unmoving, several deep at the busy ones. Selection still shows it, so searching a
         // fleet number finds a tram sitting in a layover exactly like one out on the road.
         if (!isSelected && layoverIds?.has(fleetNumber)) return null;
+        // UNIDENTIFIED — neither source can say what this vehicle is running. GTFS-R names no trip (it
+        // reports a route and a start time and nothing else) and TramTracker has no predictions for it
+        // either, so it isn't in the sweep. There is no destination, no stopping pattern and no schedule
+        // to show: the panel falls back to the route's representative pattern, drawn untimed, and the
+        // header reads "N/A" — tram 2099 on route 59. Almost certainly not in passenger service.
+        //
+        // Live, 13 of 288 trams had no trip and 9 of those were unknown to TramTracker; every other mode
+        // had none at all. The 4 the sweep DOES know keep their marker — TramTracker says where they're
+        // going, which is the whole point of the sweep — so this only hides what nothing can describe.
+        //
+        // Hidden from the browse view only, like the layover rule above: search indexes the vehicle map
+        // rather than what the layer drew, so the tram stays findable and selecting it reveals it.
+        const identified =
+          !!vehicle.trip?.tripId || !!vehicleSuffixes?.has(vehicleId);
+        if (!isSelected && !identified) return null;
         // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
         // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
         // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.
@@ -321,13 +340,34 @@ export const Vehicles = React.memo(function Vehicles({
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
         // moment later; the rest are live trips absent from the static GTFS.
-        const route = resolveRoute(
+        const feedRoute = resolveRoute(
           vehicle,
           routeMap,
           tripShapeMap,
           shapeMetaMap,
         );
-        if (!route) return null;
+        if (!feedRoute) return null;
+        // TRAMTRACKER WINS ON WHAT THIS TRAM IS RUNNING. Its headboard is the number on the front of the
+        // tram — what a rider reads — and it changes at the moment the tram takes up the next run, while
+        // GTFS-R can still have it on the one it just finished.
+        //
+        // On a disagreement the marker becomes the headboard's route OUTRIGHT: badge, colour, variant
+        // suffix and mode filtering all move together. Taking the number from one source and the letter
+        // from the other is what produced a route that doesn't exist (tram 5002, feed-tagged route 6 and
+        // headboarded "1d", rendered as "6d"), and the previous fix for that — stay wholly on GTFS —
+        // kept the marker coherent but wrong, showing a plain "6" for a tram displaying "1d" to Holmes &
+        // Moreland Rds. Rare either way: 1 of 261 trams in both sources at the time of writing.
+        //
+        // Only when the headboard's route resolves to a real GTFS route; otherwise there's nothing to
+        // draw it as, and the feed's route stands.
+        const sweptEntry = vehicleSuffixes?.get(vehicleId);
+        const sweptRoute =
+          sweptEntry &&
+          sweptEntry.routeId &&
+          sweptEntry.routeNo !== getRouteCode(feedRoute)
+            ? routeMap.get(sweptEntry.routeId)
+            : undefined;
+        const route = sweptRoute ?? feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
         const shapeId = vehicle.trip?.tripId
@@ -361,21 +401,31 @@ export const Vehicles = React.memo(function Vehicles({
         // sweep can't identify one), so the heuristic below would brand every one of them a variant —
         // but its headboard states the running variant outright, so it's passed in instead.
         //
-        // Otherwise: an unresolved shape (e.g. an absent-trip tram) has no known variant. Default to the
-        // variant suffix ("a" for trams) rather than main: the main route's shape almost always resolves,
-        // so an unresolvable run is more likely an off-schedule variant/detour. isMain is false when
-        // shapeId is absent, so variantSuffix yields "a" for trams (and "" for other modes). Matches the
-        // info panel.
-        const swept = vehicleSuffixes?.get(vehicleId);
+        // Otherwise: a trip that RESOLVED to no shape has no known variant, and defaults to the variant
+        // suffix ("a" for trams) rather than main — the main route's shape almost always resolves, so a
+        // run that doesn't is more likely an off-schedule variant/detour.
+        //
+        // But only once we've actually asked. A trip we haven't resolved YET is unknown, not "not main":
+        // at startup every vehicle is briefly in that state, which flashed "<route>a" across the fleet
+        // for the round-trip it takes trip→shape resolution to land. `shapelessTripIds` is the answer to
+        // "we asked and there is no shape"; anything in neither map is still in flight and gets no
+        // suffix until it lands. Matches the info panel and the search rows.
+        const tripId = vehicle.trip?.tripId;
+        const shapeResolved =
+          !!shapeId || (!!tripId && shapelessTripIds.has(tripId));
+        // `route` is now whichever source won above, so this guard only rejects a headboard we couldn't
+        // redraw the marker as (an unresolvable route number) — never a headboard that simply disagreed.
         const suffix =
-          (swept && swept.routeNo === getRouteCode(route)
-            ? swept.suffix
+          (sweptEntry && sweptEntry.routeNo === getRouteCode(route)
+            ? sweptEntry.suffix
             : undefined) ??
-          variantSuffix(
-            vehicleKind,
-            route.route_type,
-            !!shapeId && mainShapeIds.has(shapeId),
-          );
+          (shapeResolved
+            ? variantSuffix(
+                vehicleKind,
+                route.route_type,
+                !!shapeId && mainShapeIds.has(shapeId),
+              )
+            : "");
         const routeFeed = route.feed ?? String(route.route_type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
         // selected vehicle, which stays visible even with its mode (or the master toggle) off.

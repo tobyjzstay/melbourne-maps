@@ -1,5 +1,5 @@
 import React from "react";
-import { TramSighting } from "@/types/tram-sweep";
+import { RememberedTram, TramSighting } from "@/types/tram-sweep";
 import { getLiveTrams } from "../util";
 
 // The network-wide live tram picture, shared by every component that wants it.
@@ -15,6 +15,10 @@ import { getLiveTrams } from "../util";
 /** Keyed by fleet number as a STRING, because that's what a search result and a GTFS-RT vehicle id are. */
 export type LiveTrams = {
   byFleet: Map<string, TramSighting>;
+  /** Trams the boards named earlier but not in this sweep — their last known identity (see
+   *  RememberedTram). Every surface falls back to this, so a tram TramTracker has stopped describing
+   *  keeps the route, variant and destination it last showed instead of each surface guessing its own. */
+  remembered: Map<string, RememberedTram>;
   sweptAt: string | null;
   /** When the server last recomputed the interpolated positions. Drives when to ask again — see
    *  refreshFromVehicleBatch. */
@@ -25,6 +29,7 @@ export type LiveTrams = {
 
 const EMPTY: LiveTrams = {
   byFleet: new Map(),
+  remembered: new Map(),
   sweptAt: null,
   positionsAt: null,
   loading: true,
@@ -65,6 +70,12 @@ async function refresh() {
       state = {
         byFleet: new Map(
           sweep.trams.map((tram) => [String(tram.vehicleNo), tram]),
+        ),
+        remembered: new Map(
+          (sweep.remembered ?? []).map((tram) => [
+            String(tram.vehicleNo),
+            tram,
+          ]),
         ),
         sweptAt: sweep.sweptAt,
         positionsAt: sweep.positionsAt ?? null,

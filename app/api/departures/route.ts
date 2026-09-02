@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import {
+  dropOffOnlyRoutes,
   getPlatformSiblings,
   getStopDepartures,
   getStopPlatform,
@@ -247,6 +248,10 @@ async function tramTrackerBoard(
   const preds = await getTramTrackerStopBoard(stopId);
   if (!preds || preds.length === 0) return null;
   const routeIdByNumber = getTramRouteIdByNumber();
+  // Routes that only ever TERMINATE here. Our TramTracker rows are partly derived from the sweep's
+  // captured plans, which run to the end of a tram's journey, so unlike a real TramTracker stop board
+  // they do contain terminating trams — see dropOffOnlyRoutes.
+  const terminating = dropOffOnlyRoutes(stopId);
   const rows: StopDeparture[] = [];
   for (const p of preds) {
     if (!p.predicted) continue;
@@ -268,6 +273,8 @@ async function tramTrackerBoard(
       estimatedPtv: null,
       vehicleNo: p.vehicleNo || null,
       vehicleRef: p.vehicleNo ? String(p.vehicleNo) : null,
+      // Arrivals, not departures: nothing of this route ever leaves this stop.
+      dropOffOnly: terminating.has(routeIdByNumber.get(base) ?? ""),
     });
   }
   rows.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
@@ -350,10 +357,14 @@ function mergeTramBoard(
   const rows: StopDeparture[] = ttRows.map((tt) => ({ ...tt })); // TramTracker = source of truth
   const usedPtv = new Set<StopDeparture>();
   const matchedTt = new Set<StopDeparture>();
-  // TramTracker only reports boardable (departing) trams, never terminating ones — so its rows
-  // are always departures. Merge them only against PTV *departures*; PTV's terminus rows
-  // (drop-off only) are arrivals and are appended untouched, so a through tram can't inherit a
-  // terminating trip's flag via a fuzzy time match.
+  // Departures merge with departures, arrivals with arrivals — never across, so a through tram can't
+  // inherit a terminating trip's identity (or flag) via a fuzzy time match.
+  //
+  // TramTracker's OWN stop boards only ever report boardable trams, so its rows used to be departures by
+  // construction and only the PTV side needed splitting. That no longer holds: a board partly derived
+  // from the sweep's captured plans includes a tram's final stop, so TramTracker rows are split the same
+  // way (see dropOffOnlyRoutes). Without this the arrivals merged against nothing and were appended
+  // beside the schedule rows describing the same trams — one arrival listed twice.
   const ptvDep = ptvTram.filter((p) => !p.dropOffOnly);
   const ptvArr = ptvTram.filter((p) => p.dropOffOnly);
   const lend = (tt: StopDeparture, p: StopDeparture) => {
@@ -376,49 +387,61 @@ function mergeTramBoard(
       tt.originScheduled = p.originScheduled;
   };
 
-  // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
-  //    Circle) where the same vehicle passes twice.
-  for (const tt of rows) {
-    if (tt.vehicleNo == null) continue;
-    const ttT = Date.parse(tt.estimatedTt ?? tt.scheduled);
-    let match: StopDeparture | undefined;
-    let bestDiff = Infinity;
-    for (const p of ptvDep) {
-      if (usedPtv.has(p) || p.vehicleNo == null || p.vehicleNo !== tt.vehicleNo)
-        continue;
-      const diff = Math.abs(Date.parse(p.scheduled) - ttT);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        match = p;
-      }
-    }
-    if (match) lend(tt, match);
-  }
-
-  // 2. Least-squares time alignment per base route over what's left.
   const byTime = (x: StopDeparture, y: StopDeparture) =>
     Date.parse(x.estimatedTt ?? x.scheduled) -
     Date.parse(y.estimatedTt ?? y.scheduled);
-  for (const r of new Set(
-    [...rows, ...ptvDep].map((x) => base(x.routeNumber)),
-  )) {
-    const tts = rows
-      .filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r)
-      .sort(byTime);
-    const pvs = ptvDep
-      .filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r)
-      .sort(byTime);
-    for (const [tt, p] of alignByTime(tts, pvs)) lend(tt, p);
-  }
 
-  // Every PTV departure that didn't merge into a prediction, plus every terminus row (arrivals,
-  // never merged), rendered as its own row.
-  for (const p of ptvDep) {
+  const mergeKind = (tts: StopDeparture[], ptvs: StopDeparture[]) => {
+    // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
+    //    Circle) where the same vehicle passes twice.
+    for (const tt of tts) {
+      if (tt.vehicleNo == null) continue;
+      const ttT = Date.parse(tt.estimatedTt ?? tt.scheduled);
+      let match: StopDeparture | undefined;
+      let bestDiff = Infinity;
+      for (const p of ptvs) {
+        if (
+          usedPtv.has(p) ||
+          p.vehicleNo == null ||
+          p.vehicleNo !== tt.vehicleNo
+        )
+          continue;
+        const diff = Math.abs(Date.parse(p.scheduled) - ttT);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          match = p;
+        }
+      }
+      if (match) lend(tt, match);
+    }
+
+    // 2. Least-squares time alignment per base route over what's left.
+    for (const r of new Set([...tts, ...ptvs].map((x) => base(x.routeNumber)))) {
+      const left = tts
+        .filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r)
+        .sort(byTime);
+      const right = ptvs
+        .filter((p) => !usedPtv.has(p) && base(p.routeNumber) === r)
+        .sort(byTime);
+      for (const [tt, p] of alignByTime(left, right)) lend(tt, p);
+    }
+  };
+
+  mergeKind(
+    rows.filter((tt) => !tt.dropOffOnly),
+    ptvDep,
+  );
+  mergeKind(
+    rows.filter((tt) => tt.dropOffOnly),
+    ptvArr,
+  );
+
+  // Every PTV row that didn't merge into a prediction, departures and arrivals alike, rendered as its
+  // own row.
+  for (const p of [...ptvDep, ...ptvArr]) {
     if (!usedPtv.has(p))
       rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   }
-  for (const p of ptvArr)
-    rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
   return rows;
 }
 

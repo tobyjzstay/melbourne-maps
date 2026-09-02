@@ -1397,22 +1397,40 @@ type MelbParts = {
   weekday: (typeof WEEKDAY_COL)[number];
 };
 
+// Both formatters are built ONCE. `new Intl.DateTimeFormat` is the expensive part of reading a
+// Melbourne wall clock — measured at 29µs per construction against 3µs for a call on a shared instance,
+// a 10x difference — and these two are asked for the time thousands of times per tram sweep. Constructing
+// them per call cost 2.7s of a 19s sweep, doing nothing but rebuilding the same two objects.
+//
+// Shared safely: a DateTimeFormat is immutable and holds no per-call state, and there is one locale/zone
+// pair here, not a user-selected one.
+const MELB_PARTS_FORMAT = new Intl.DateTimeFormat("en-GB", {
+  timeZone: MELB_TZ,
+  hour12: false,
+  weekday: "short",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+const MELB_OFFSET_FORMAT = new Intl.DateTimeFormat("en-US", {
+  timeZone: MELB_TZ,
+  hour12: false,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
 // Melbourne wall-clock parts for an instant: YYYYMMDD, seconds-since-midnight, and
 // the calendar weekday column name.
 function melbParts(d: Date): MelbParts {
-  const f = new Intl.DateTimeFormat("en-GB", {
-    timeZone: MELB_TZ,
-    hour12: false,
-    weekday: "short",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
   const p = Object.fromEntries(
-    f.formatToParts(d).map((x) => [x.type, x.value]),
+    MELB_PARTS_FORMAT.formatToParts(d).map((x) => [x.type, x.value]),
   );
   const hour = p.hour === "24" ? 0 : Number(p.hour);
   const wd =
@@ -1428,18 +1446,8 @@ function melbParts(d: Date): MelbParts {
 
 // Melbourne minutes-ahead-of-UTC at an instant (for local → UTC without a lib).
 function melbOffsetMin(d: Date): number {
-  const f = new Intl.DateTimeFormat("en-US", {
-    timeZone: MELB_TZ,
-    hour12: false,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
   const p = Object.fromEntries(
-    f.formatToParts(d).map((x) => [x.type, x.value]),
+    MELB_OFFSET_FORMAT.formatToParts(d).map((x) => [x.type, x.value]),
   );
   const asUtc = Date.UTC(
     +p.year,
@@ -1473,7 +1481,17 @@ function gtfsTimeToSec(t: string | null | undefined): number | null {
 // service_ids active on a given date, keyed `feed|service_id` (service_ids repeat
 // across feeds, so the feed disambiguates — matching trips.feed). Calendar weekday
 // + validity window, then calendar_dates: type 1 adds, type 2 removes.
+//
+// Memoised per service day. The two queries below are cheap individually, but every `serviceCallsAt`
+// cache miss asks for two days' worth and a tram sweep misses on hundreds of route/stop pairs — measured
+// at 4.8s of a 19s sweep, re-deriving a set that only changes at midnight.
+//
+// The returned Set is SHARED, so treat it as read-only: mutating it corrupts the memo for the rest of
+// the day (see activeTodaySet, which copies before unioning yesterday's tail in).
 function activeServices(dateStr: string, weekday: string): Set<string> {
+  const key = `active-services:v1:${dateStr}|${weekday}`;
+  const hit = cache.get(key) as Set<string> | null;
+  if (hit) return hit;
   const db = getDb();
   const active = new Set<string>();
   for (const r of db
@@ -1493,10 +1511,11 @@ function activeServices(dateStr: string, weekday: string): Set<string> {
     service_id: string;
     exception_type: number;
   }>) {
-    const key = `${r.feed}|${r.service_id}`;
-    if (r.exception_type === 1) active.add(key);
-    else if (r.exception_type === 2) active.delete(key);
+    const serviceKey = `${r.feed}|${r.service_id}`;
+    if (r.exception_type === 1) active.add(serviceKey);
+    else if (r.exception_type === 2) active.delete(serviceKey);
   }
+  cache.put(key, active, ONE_DAY);
   return active;
 }
 
@@ -1524,6 +1543,44 @@ type StopTimeRow = {
  * `StopDeparture`s (estimated left null — the PTV layer fills it). Considers the
  * current Melbourne service day plus yesterday's after-midnight tail.
  */
+/** route_ids that NEVER depart from this stop: every trip of that route calling here TERMINATES here.
+ *
+ *  A schedule row already knows this per trip (`dropOffOnly`, stop_sequence === the trip's last), but a
+ *  TramTracker row has no trip to ask. The board used to assume TramTracker only ever reports boardable
+ *  trams — true of its own stop boards, which publish nothing at a terminus — but our boards are now
+ *  partly derived from the sweep's captured plans, and a plan runs to the END of the tram's run. That put
+ *  arrivals in the Departures list at stop 46874 (Waterfront City/Docklands Dr, TramTracker StopNo 8008),
+ *  where all 4801 GTFS calls are trip-terminal and TramTracker itself publishes no board at all.
+ *
+ *  Per ROUTE, not per stop: a stop can terminate one route and be a through stop for another — Flinders
+ *  Street platform 1 ends every Belgrave and Glen Waverley trip that calls there while Hurstbridge and
+ *  Mernda trips carry on through it.
+ *
+ *  Cached for the day: it's a fact about the timetable, not about now. ~25ms for a stop with 4800 calls.
+ */
+export function dropOffOnlyRoutes(stopId: string): Set<string> {
+  const key = `drop-off-only-routes:v1:${melbParts(new Date()).dateStr}:${stopId}`;
+  const hit = cache.get(key) as Set<string> | null;
+  if (hit) return hit;
+  const rows = getDb()
+    .prepare(
+      `SELECT t.route_id AS route_id,
+              SUM(CASE WHEN st.stop_sequence <
+                    (SELECT MAX(s2.stop_sequence) FROM stop_times s2 WHERE s2.trip_id = st.trip_id)
+                  THEN 1 ELSE 0 END) AS departures
+         FROM stop_times st
+         JOIN trips t ON t.trip_id = st.trip_id
+        WHERE st.stop_id = ?
+        GROUP BY t.route_id`,
+    )
+    .all(stopId) as { route_id: string; departures: number }[];
+  const out = new Set(
+    rows.filter((row) => !row.departures).map((row) => row.route_id),
+  );
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 export function getStopDepartures(
   stopId: string,
   opts: { now?: Date; windowMin?: number; limit?: number } = {},
@@ -2177,7 +2234,8 @@ function activeTodaySet(): Set<string> {
   const hit = cache.get(key) as Set<string> | null;
   if (hit) return hit;
   const yesterday = melbParts(new Date(Date.now() - DAY_SECS * 1000));
-  const s = activeServices(today.dateStr, today.weekday);
+  // Copied, not mutated: activeServices now hands back a memoised Set shared with every other caller.
+  const s = new Set(activeServices(today.dateStr, today.weekday));
   for (const k of activeServices(yesterday.dateStr, yesterday.weekday))
     s.add(k);
   cache.put(key, s, ONE_DAY);

@@ -81,6 +81,10 @@ export const MapContext = React.createContext<{
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
+  // trip_ids we asked the static feed about and that have NO shape — the other half of the icon
+  // suffix's tri-state (see useVehiclePolling). A trip in neither this set nor tripShapeMap hasn't
+  // resolved yet, and its variant is unknown rather than "not main".
+  shapelessTripIds: Set<string>;
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
   // visibility by mode.
   activeFeeds: Set<string>;
@@ -325,7 +329,7 @@ function Maps() {
   });
 
   // Live vehicle positions (id → position) + their markers, polled on an interval.
-  const { vehicleMap, markersMapRef } = useVehiclePolling({
+  const { vehicleMap, markersMapRef, shapelessTripIds } = useVehiclePolling({
     routeMap,
     shapesMap,
     activeFeeds,
@@ -550,17 +554,42 @@ function Maps() {
   // would otherwise take its badge from the feed and its variant from the headboard: tram 5002, route 6
   // in the feed and "1d" on its board, drew as "6d".
   const sweptSuffixes = React.useMemo(() => {
-    const out = new Map<string, { routeNo: string; suffix: string }>();
+    const out = new Map<
+      string,
+      { routeNo: string; suffix: string; routeId: string | null }
+    >();
     for (const [fleetNumber, tram] of sweptTrams.byFleet) {
       const entry = {
         routeNo: tram.routeNo,
         suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
+        // The GTFS route behind the headboard number, so a marker whose feed route DISAGREES with the
+        // boards can be redrawn as the route TramTracker says it's running (see Vehicles).
+        routeId: tram.routeId,
+      };
+      // EVERY key this tram can be drawn under, because they are all the same physical tram and must
+      // read identically. The merge above draws it as `<fleet>` normally, adds `<fleet>~tt` for the
+      // estimate beside a trusted reported position, and moves the REPORTED position to `<fleet>~feed`
+      // when the entry is distrusted and the estimate takes the plain key. Registering only the first
+      // two left the `~feed` marker falling through to the layer's shape-derived guess, so a selected
+      // tram showed its headboard on one marker and a GTFS variant letter on the other — tram 6078
+      // drawn "86d" against a panel, and an estimate marker, both saying "86".
+      out.set(fleetNumber, entry);
+      out.set(`${fleetNumber}~tt`, entry);
+      out.set(`${fleetNumber}~feed`, entry);
+    }
+    // Then the trams the boards have stopped naming, under the same keys — their last known headboard,
+    // which is still TramTracker's word and still better than guessing a variant off the GTFS shape. Set
+    // second and never over a live entry, so a tram in this sweep always wins over a memory of it.
+    for (const [fleetNumber, tram] of sweptTrams.remembered) {
+      if (out.has(fleetNumber)) continue;
+      const entry = {
+        routeNo: tram.routeNo,
+        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
+        routeId: tram.routeId,
       };
       out.set(fleetNumber, entry);
-      // The "both"-mode estimate marker is keyed separately (see the merge above) and needs the same
-      // headboard, or it would fall through to the layer's variant guess and read differently from the
-      // reported marker beside it.
       out.set(`${fleetNumber}~tt`, entry);
+      out.set(`${fleetNumber}~feed`, entry);
     }
     return out;
   }, [sweptTrams]);
@@ -641,6 +670,7 @@ function Maps() {
       setHiddenIds,
       zoom,
       mainShapeIds,
+      shapelessTripIds,
       activeFeeds,
     }),
     // setHiddenIds is a stable dispatcher — omitted from deps.
@@ -656,6 +686,7 @@ function Maps() {
       getVisibility,
       zoom,
       mainShapeIds,
+      shapelessTripIds,
       activeFeeds,
     ],
   );

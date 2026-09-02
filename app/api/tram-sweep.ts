@@ -341,9 +341,27 @@ export function assignedTramTrip(
   return tripAssignments.get(vehicleNo) ?? null;
 }
 
-/** Fleet number → the headboard the BOARDS showed it running ("6a"). Kept outside the sweep's 30s cache,
- *  like `tracks`, so a lookup between sweeps still has an answer. */
-const sightedHeadboards = new Map<string, string>();
+/** Fleet number → the last thing the BOARDS showed this tram running, and when. Kept outside the sweep's
+ *  30s cache, like `tracks`, so a lookup between sweeps still has an answer — and kept INDEFINITELY,
+ *  overwritten only by a newer sighting. The last word TramTracker said about a tram is better than no
+ *  word: dropping it falls back to guessing a variant off the GTFS shape, which is what had tram 6051
+ *  rendering "96d" in the panel and "96a" on the map at the same moment.
+ *
+ *  Served to the client as `TramSweep.remembered`, so every surface reads the SAME last-known value
+ *  rather than each deciding for itself — the disagreement above was one store having a longer memory
+ *  than the other, not a difference of opinion.
+ *
+ *  Bounded by the fleet: one entry per tram seen since the process started, a few hundred at most. */
+const sightedHeadboards = new Map<
+  string,
+  {
+    headboard: string;
+    routeNo: string;
+    destination: string;
+    routeId: string | null;
+    at: number;
+  }
+>();
 
 /** What the boards say a tram is displaying, or null if the sweep hasn't seen it.
  *
@@ -354,7 +372,7 @@ const sightedHeadboards = new Map<string, string>();
  *  tram between runs. "69" isn't a route, and its numeric base survives the suffix strip, so the panel
  *  rendered a bare "6" while the map — fed the board's value — correctly showed 6a. */
 export function sweptTramHeadboard(vehicleNo: string): string | null {
-  return sightedHeadboards.get(vehicleNo) ?? null;
+  return sightedHeadboards.get(vehicleNo)?.headboard ?? null;
 }
 
 // The tram's own stop list for its current run, fetched ONCE per run and then reused. It's what makes a
@@ -1180,7 +1198,13 @@ function startSweep(): Promise<TramSweep> {
 
     for (const tram of trams.values())
       if (tram.headBoardRouteNo)
-        sightedHeadboards.set(String(tram.vehicleNo), tram.headBoardRouteNo);
+        sightedHeadboards.set(String(tram.vehicleNo), {
+          headboard: tram.headBoardRouteNo,
+          routeNo: tram.routeNo,
+          destination: tram.destination,
+          routeId: tram.routeId,
+          at: Date.now(),
+        });
 
     // Which trams the vehicle-positions merge had to correct. Read here rather than pushed, so the sweep
     // stays the one thing that builds a sighting.
@@ -1197,6 +1221,19 @@ function startSweep(): Promise<TramSweep> {
       // the refresh throttle next came round, up to POSITION_REFRESH_MS later, and the client's own
       // cadence keys off that field.
       positionsAt: new Date().toISOString(),
+      // Trams the boards named EARLIER but not this sweep — their last known identity, so a client keeps
+      // rendering what TramTracker last said instead of falling back to a shape-derived guess. Identity
+      // only: no position, so nothing draws a marker for a tram we can no longer place.
+      remembered: [...sightedHeadboards]
+        .filter(([vehicleNo]) => !trams.has(Number(vehicleNo)))
+        .map(([vehicleNo, entry]) => ({
+          vehicleNo: Number(vehicleNo),
+          routeNo: entry.routeNo,
+          headBoardRouteNo: entry.headboard,
+          destination: entry.destination,
+          routeId: entry.routeId,
+          sightedAt: new Date(entry.at).toISOString(),
+        })),
       durationMs: Date.now() - started,
     };
     cache.put(SWEEP_KEY, sweep, SWEEP_TTL_MS);

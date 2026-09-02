@@ -386,6 +386,7 @@ export function buildVehicleIndex({
   shapeMetaMap,
   tripShapeMap,
   mainShapeIds,
+  shapelessTripIds,
   patternSchedule,
   tramRuns,
   approximateIds,
@@ -397,6 +398,8 @@ export function buildVehicleIndex({
   // The main shape per (route, direction) — so a vehicle on a non-main pattern gets the variant suffix
   // (tram "a"/"d") on its icon, matching the route-variant rows.
   mainShapeIds: Set<string>;
+  // trip_ids resolved to NO shape, as opposed to not resolved yet — see the suffix below.
+  shapelessTripIds: Set<string>;
   // Per-pattern weekly timetable — decides whether a live vehicle's variant is scheduled today (LIVE) or
   // an off-schedule extra (UNSCHEDULED). See liveStatus.
   patternSchedule: PatternSchedule | null;
@@ -406,7 +409,12 @@ export function buildVehicleIndex({
   // the terms are built here.
   tramRuns?: Map<
     string,
-    { destination: string; suffix: string; routeNo: string }
+    {
+      destination: string;
+      suffix: string;
+      routeNo: string;
+      routeId: string | null;
+    }
   >;
   // Fleet numbers the sweep placed rather than the feed — their position is interpolated, so they get the
   // running ring instead of the live dot. See liveStatus.
@@ -420,11 +428,22 @@ export function buildVehicleIndex({
     const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
     const meta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
     const routeId = v.trip?.routeId ?? meta?.route_id;
-    const route = routeId ? routeMap.get(routeId) : undefined;
-    if (!route) continue; // need a route for the badge + route-based fields
+    const feedRoute = routeId ? routeMap.get(routeId) : undefined;
+    if (!feedRoute) continue; // need a route for the badge + route-based fields
+
+    const vehicleId = v.vehicle?.id ?? "";
+    const swept = tramRuns?.get(vehicleId);
+    // TramTracker wins on WHAT THIS TRAM IS RUNNING, exactly as the map marker does: on a disagreement
+    // the row becomes the headboard's route outright — badge, destination and variant together — rather
+    // than staying wholly on a feed still describing the run the tram has finished. Only when that route
+    // resolves; otherwise there's nothing to rebuild the row as and the feed's route stands.
+    const sweptRoute =
+      swept && swept.routeId && swept.routeNo !== getRouteCode(feedRoute)
+        ? routeMap.get(swept.routeId)
+        : undefined;
+    const route = sweptRoute ?? feedRoute;
 
     const code = getRouteCode(route) ?? "";
-    const vehicleId = v.vehicle?.id ?? "";
     // TramTracker's view of this physical tram. It WINS over the trip's, for both the variant and the
     // destination: the headboard states what the tram is displaying, which is what a rider reads and what
     // the map marker, the panel header and the Services rows all show. A tram running a 6a to Holmes &
@@ -441,13 +460,23 @@ export function buildVehicleIndex({
     // suffix from the other produced a route that doesn't exist: tram 5002, feed-tagged route 6 and
     // headboarded "1d", rendered as "6d". Same guard the panel applies (see onSelectedTrip) — on a
     // mismatch the row stays wholly on GTFS, stale but coherent, until the feed catches up.
-    const swept = tramRuns?.get(vehicleId);
+    // `route` is now whichever source won above, so this only rejects a headboard we couldn't rebuild the
+    // row as (an unresolvable route number) — never one that simply disagreed with the feed.
     const tramRun = swept && swept.routeNo === code ? swept : undefined;
+    // Without a shape AND without a sweep entry the variant is unknown, and variantSuffix defaults a
+    // tram to "a" — right for a trip that RESOLVED to no shape, wrong for one still resolving, which is
+    // every vehicle for a moment at startup. `shapelessTripIds` separates the two; anything still in
+    // flight gets no suffix rather than a guessed one.
+    const shapeResolved = !!shapeId || shapelessTripIds.has(tripId);
     const suffix = tramRun
       ? tramRun.suffix
-      : shapeId
-        ? variantSuffix(meta?.kind, route.route_type, mainShapeIds.has(shapeId))
-        : variantSuffix(meta?.kind, route.route_type, false);
+      : shapeResolved
+        ? variantSuffix(
+            meta?.kind,
+            route.route_type,
+            !!shapeId && mainShapeIds.has(shapeId),
+          )
+        : "";
     const rawHeadsign = tramRun?.destination || (meta?.headsign ?? "");
     const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
     const fleet = vehicleId ? getFleet(route.route_type, vehicleId) : undefined;

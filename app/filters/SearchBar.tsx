@@ -116,6 +116,7 @@ export function SearchBar({
     tripShapeMap,
     patternSchedule,
     mainShapeIds,
+    shapelessTripIds,
   } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
@@ -208,7 +209,12 @@ export function SearchBar({
   const tramRuns = React.useMemo(() => {
     const out = new Map<
       string,
-      { destination: string; suffix: string; routeNo: string }
+      {
+        destination: string;
+        suffix: string;
+        routeNo: string;
+        routeId: string | null;
+      }
     >();
     for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
       out.set(fleetNumber, {
@@ -218,7 +224,22 @@ export function SearchBar({
         // ...and its numeric base, so a consumer can check the headboard is about the route it's
         // labelling before borrowing the variant off it.
         routeNo: tram.routeNo,
+        // ...and the GTFS route behind that number, so a row whose FEED route disagrees can be rebuilt
+        // as the route TramTracker says the tram is running, the way the map marker is.
+        routeId: tram.routeId,
       });
+    // Trams the boards have stopped naming keep their last known identity, so a row doesn't fall back to
+    // a shape-derived guess (or an empty destination) the moment a tram drops out of the sweep. Never
+    // over a live entry — a tram in this sweep is the better answer about itself.
+    for (const [fleetNumber, tram] of liveTramsForIndex.remembered) {
+      if (out.has(fleetNumber)) continue;
+      out.set(fleetNumber, {
+        destination: tram.destination,
+        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
+        routeNo: tram.routeNo,
+        routeId: tram.routeId,
+      });
+    }
     return out;
   }, [liveTramsForIndex]);
 
@@ -253,6 +274,7 @@ export function SearchBar({
         shapeMetaMap,
         tripShapeMap,
         mainShapeIds,
+        shapelessTripIds,
         patternSchedule,
         tramRuns,
         approximateIds,
@@ -263,6 +285,7 @@ export function SearchBar({
       shapeMetaMap,
       tripShapeMap,
       mainShapeIds,
+      shapelessTripIds,
       patternSchedule,
       tramRuns,
       approximateIds,

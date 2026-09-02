@@ -191,6 +191,7 @@ export const Information = React.memo(function Information({
     shapeMetaMap,
     tripShapeMap,
     mainShapeIds,
+    shapelessTripIds,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const disruptions = React.useContext(DisruptionsContext);
@@ -416,6 +417,10 @@ export const Information = React.memo(function Information({
           ? routeRepTrip.get(`${routeId}|${repTripDirection}`)
           : undefined) ?? routeRepTrip.get(routeId))
       : undefined);
+  // The timeline is standing in a REPRESENTATIVE trip for the route, because nothing identified the one
+  // this vehicle is actually running. That pattern is worth drawing — it's the route it's on — but it is
+  // not this vehicle's schedule, and must never be timed. See the serviceDate passed to useTimelineStops.
+  const usingRepTrip = !tripId && gtfsTripId != null;
 
   // GetNextPredictedArrivalTimeAtStopsForTramNo follows the physical tram, so once it finishes
   // this run and moves to its next (e.g. the return service), its predictions belong to a
@@ -455,9 +460,16 @@ export const Information = React.memo(function Information({
   // switches off at once, leaving the stale opposite-direction GTFS route rendered as scheduled: exactly
   // the "it stopped using TramTracker" failure. Re-derive the trip instead.
   //
-  // Scoped to `selected.fleet` — a departure the user picked off a stop board IS a specific service, and
-  // for that the overlay should still fall away once the tram moves on.
-  const followFleet = !!selected.fleet;
+  // Scoped to a PHYSICAL-VEHICLE selection: a fleet search, or a marker clicked on the map. Both mean
+  // "this tram", so the panel follows the tram. A departure picked off a stop board IS a specific
+  // service, and for that the overlay should still fall away once the tram moves on.
+  //
+  // The map marker already resolves a headboard/feed disagreement in TramTracker's favour, redrawing
+  // itself as the route the boards say the tram is running. Without the same rule here, clicking that
+  // marker opened a panel still describing the feed's route — the marker saying "1d" over a panel saying
+  // "6" (tram 2122). Following re-derives the trip from TramTracker's route and direction, so the two
+  // agree and the timeline describes the run the tram is actually on.
+  const followFleet = !!selected.fleet || (!!selected.vehicle && !selected.departure);
   React.useEffect(() => {
     if (!followFleet || !ttRun.routeNo || onSelectedTrip) return;
     const hit = findTramRun(ttRun.routeNo, ttRun.up, routeMap, shapeMetaMap);
@@ -920,28 +932,42 @@ export const Information = React.memo(function Information({
   // the guess below would brand every swept tram a variant (they never resolve a shape). Matches the map,
   // which is passed the same headboard-derived suffix.
   const knownTramVariant = onSelectedTrip && ttRun.routeNo !== "";
+  // A trip that RESOLVED to no shape (an absent-trip tram) defaults to the variant suffix ("a" for
+  // trams), not main: the main route's shape almost always resolves, so a run that doesn't is more
+  // likely an off-schedule variant. A trip we haven't resolved YET is a different thing — unknown, not
+  // "not main" — and gets no suffix until it lands, so the header doesn't flash "<route>a" while trip →
+  // shape resolution is still in flight. Same rule as the map marker and the search rows.
+  const shapeResolved =
+    !!shapeId || (!!tripId && !!shapelessTripIds?.has(tripId));
   const iconSuffix = knownTramVariant
     ? tramTrackerSuffix
     : departure?.suffix ||
-      // No shape (an absent-trip tram) → default to the variant suffix ("a" for trams), not main: the
-      // main route's shape almost always resolves, so an unresolvable run is more likely an off-schedule
-      // variant. isMain is false without a shapeId, so variantSuffix yields "a" for trams.
-      variantSuffix(
-        selectedKind,
-        route ? route.route_type : RouteType.Bus,
-        !!shapeId && mainShapeIds.has(shapeId),
-      );
+      (shapeResolved
+        ? variantSuffix(
+            selectedKind,
+            route ? route.route_type : RouteType.Bus,
+            !!shapeId && mainShapeIds.has(shapeId),
+          )
+        : "");
 
   // Debug only: what each source says about this vehicle, before trip_headsign / iconSuffix above pick
   // one. The panel deliberately prefers TramTracker for a tram, so when the two disagree — a short
   // working, or a tram that changed service mid-shift — the value it drops is otherwise invisible.
   const gtfsHeadsign = trip?.trip_headsign ?? vehicleMeta?.headsign ?? null;
+  // Same tri-state as the icon above: only claim a variant when a shape actually resolved. Without the
+  // gate this row read "59a" for a vehicle with NO trip and so no shape at all — the "a" being the
+  // unresolvable-tram default, not a statement about any pattern — while the header beside it showed a
+  // plain "59". A debug row that invents a variant is worse than one that admits GTFS has nothing.
   const gtfsRouteLabel = route
-    ? `${route.route_short_name ?? route.route_id}${variantSuffix(
-        selectedKind,
-        route.route_type,
-        !!shapeId && mainShapeIds.has(shapeId),
-      )}`
+    ? `${route.route_short_name ?? route.route_id}${
+        shapeResolved
+          ? variantSuffix(
+              selectedKind,
+              route.route_type,
+              !!shapeId && mainShapeIds.has(shapeId),
+            )
+          : ""
+      }`
     : null;
   const tramTrackerRouteLabel = ttRun.routeNo
     ? `${ttRun.routeNo}${ttRun.suffix}`
@@ -1104,8 +1130,13 @@ export const Information = React.memo(function Information({
     tramTrackerByStop,
     tramTrackerStops,
     stopMap,
-    serviceDate:
-      departure?.serviceDate ?? startDate ?? matchedServiceDate ?? null,
+    // A representative pattern gets NO date, so its rows stay untimed. The vehicle's own `startDate`
+    // survives a missing trip_id in the GTFS-R feed — route 59 trams 2020 and 2099 were reported with a
+    // start date and time but no trip at all — and anchoring the stand-in trip to it printed that trip's
+    // whole timetable as if it were this tram's run.
+    serviceDate: usingRepTrip
+      ? null
+      : (departure?.serviceDate ?? startDate ?? matchedServiceDate ?? null),
   });
   // Publish the corrected pattern so the MAP's stop layer matches the timeline (see setTramPattern) —
   // it fetches the trip's stop_times itself and would otherwise keep drawing stops TramTracker says the

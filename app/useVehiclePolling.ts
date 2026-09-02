@@ -33,6 +33,22 @@ export function useVehiclePolling({
   const [vehicleMap, setVehicleMap] = React.useState<
     Map<string, transit_realtime.IVehiclePosition>
   >(new Map());
+  // Trips we ASKED about and that came back with no shape (or weren't in the static feed at all), as
+  // opposed to trips we simply haven't resolved yet. `tripShapeMap` can't express the difference — an
+  // absent key means both — and two things need it:
+  //
+  //  - The icon suffix. "No shape" defaults a tram to the "a" variant marker (see variantSuffix), which
+  //    is right for a trip that genuinely doesn't resolve and wrong for one still in flight: at startup
+  //    every vehicle is briefly unresolved, so trams flashed "<route>a" for the round-trip it took this
+  //    resolution to land.
+  //  - This poll. Without it, a trip that can't resolve is re-requested on EVERY poll, forever.
+  const [shapelessTripIds, setShapelessTripIds] = React.useState<Set<string>>(
+    new Set(),
+  );
+  const shapelessTripIdsRef = React.useRef(shapelessTripIds);
+  React.useEffect(() => {
+    shapelessTripIdsRef.current = shapelessTripIds;
+  }, [shapelessTripIds]);
   const markersMapRef = React.useRef(new Map<string, maplibregl.Marker[]>());
 
   // Ref so the poll callback always reads the latest tripShapeMap without being
@@ -69,7 +85,10 @@ export function useVehiclePolling({
           if (!tripId) return;
           const shapeId = tripShapeMapRef.current?.get(tripId);
           if (shapeId) currentShapeIds.add(shapeId);
-          else if (!tripShapeMapRef.current?.has(tripId))
+          else if (
+            !tripShapeMapRef.current?.has(tripId) &&
+            !shapelessTripIdsRef.current.has(tripId)
+          )
             unknownTripIds.push(tripId);
         });
 
@@ -100,6 +119,20 @@ export function useVehiclePolling({
               if (trip.trip_id && trip.shape_id)
                 updates.push([trip.trip_id, trip.shape_id]);
             }
+            // Everything we asked about and didn't get a shape for is ANSWERED, not pending: either the
+            // trip carries no shape_id or it isn't in the static feed (a live-only trip). Recording that
+            // is what lets the icon tell "unresolvable" from "not yet resolved", and stops this asking
+            // again on every poll for the rest of the session.
+            const resolved = new Set(updates.map(([tripId]) => tripId));
+            const shapeless = unknownTripIds.filter(
+              (tripId) => !resolved.has(tripId),
+            );
+            if (shapeless.length > 0)
+              setShapelessTripIds((prev) => {
+                const next = new Set(prev);
+                for (const tripId of shapeless) next.add(tripId);
+                return next;
+              });
             if (updates.length === 0) return;
             setTripShapeMap((prev) => {
               const next = new Map(prev ?? []);
@@ -188,5 +221,5 @@ export function useVehiclePolling({
     wasEmptyRef.current = nowEmpty;
   }, [activeFeeds]);
 
-  return { vehicleMap, markersMapRef };
+  return { vehicleMap, markersMapRef, shapelessTripIds };
 }

@@ -133,8 +133,23 @@ export type TramSighting = {
   sightings: number;
 };
 
+/** A tram the boards named EARLIER in the session but not in this sweep: its last known identity, with
+ *  no position. Kept so every surface can go on showing what TramTracker last said about a tram rather
+ *  than falling back to a variant guessed off its GTFS shape — and so they all show the SAME thing.
+ *  Overwritten whenever the boards name the tram again; never expired. */
+export type RememberedTram = {
+  vehicleNo: number;
+  routeNo: string;
+  headBoardRouteNo: string;
+  destination: string;
+  routeId: string | null;
+  /** When the boards last showed this — the age of the claim, for a caller that wants to weigh it. */
+  sightedAt: string;
+};
+
 export type TramSweep = {
   trams: TramSighting[];
+  remembered: RememberedTram[];
   /** Sweep cost + freshness, so a caller can tell a fresh sweep from a cached one. */
   stopsPolled: number;
   /** When the positions were last re-interpolated. Moves on every GTFS-R poll, unlike `sweptAt`, which
