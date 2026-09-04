@@ -4,6 +4,7 @@ import {
   dropOffOnlyRoutes,
   getPlatformSiblings,
   getStopDepartures,
+  stopTimesForTrip,
   getStopPlatform,
   getStopPtvId,
   getTramRouteIdByNumber,
@@ -252,6 +253,24 @@ async function tramTrackerBoard(
   // captured plans, which run to the end of a tram's journey, so unlike a real TramTracker stop board
   // they do contain terminating trams — see dropOffOnlyRoutes.
   const terminating = dropOffOnlyRoutes(stopId);
+  // ...but that rule is per ROUTE, and it can only fire where a route ONLY terminates here. At a stop a
+  // route both terminates at and runs through — Batman Park/Spencer St #124 takes 2381 route-96
+  // departures and 38 terminations — it can say nothing, so every TramTracker row defaulted to a
+  // departure INCLUDING the ones ending there. The schedule row for the same trip is flagged per trip
+  // (stop_sequence === the last), so it landed in Arrivals and the service listed twice: tram 235's
+  // 12a showed as a 00:34 departure beside its own 00:32 arrival.
+  //
+  // So ask the row's own trip instead: if this stop is the last of it, the row is an arrival whatever the
+  // route does here in general. A plan call carries that trip (PlanCall.tripId) — the tram's assigned
+  // trip for the run it's on, or the matched trip of a later service it has been named for. The latter is
+  // why this can't just read the vehicle's CURRENT trip: trams 255 and 257 were each due here on an
+  // upcoming run that terminates at Batman Park while the run they were on that moment finished at St
+  // Kilda, so their rows kept reading as departures.
+  const endsHere = (tripId: string | null | undefined) => {
+    if (!tripId) return false;
+    const stops = stopTimesForTrip(tripId);
+    return stops.length > 0 && stops[stops.length - 1].stopId === stopId;
+  };
   const rows: StopDeparture[] = [];
   for (const p of preds) {
     if (!p.predicted) continue;
@@ -259,7 +278,9 @@ async function tramTrackerBoard(
     const base = p.routeNo.replace(/[^0-9].*$/, "");
     const suffix = p.routeNo.slice(base.length);
     rows.push({
-      tripId: "", // TramTracker predictions have no GTFS trip; located via vehicleNo
+      // The trip the sweep placed this call on, where it has one — otherwise located via vehicleNo, or
+      // resolved from stop + time later (see resolveUnmatchedTramTrips).
+      tripId: p.tripId ?? "",
       routeId: routeIdByNumber.get(base) ?? "",
       routeType: RouteType.Tram,
       routeNumber: p.routeNo,
@@ -273,8 +294,11 @@ async function tramTrackerBoard(
       estimatedPtv: null,
       vehicleNo: p.vehicleNo || null,
       vehicleRef: p.vehicleNo ? String(p.vehicleNo) : null,
-      // Arrivals, not departures: nothing of this route ever leaves this stop.
-      dropOffOnly: terminating.has(routeIdByNumber.get(base) ?? ""),
+      // Arrivals, not departures: either nothing of this route ever leaves this stop, or this call is the
+      // last stop of its own trip.
+      dropOffOnly:
+        terminating.has(routeIdByNumber.get(base) ?? "") ||
+        endsHere(p.tripId),
     });
   }
   rows.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
@@ -392,10 +416,20 @@ function mergeTramBoard(
     Date.parse(y.estimatedTt ?? y.scheduled);
 
   const mergeKind = (tts: StopDeparture[], ptvs: StopDeparture[]) => {
+    // 0. Same TRIP: the strongest key there is, and the only one that needs no tolerance at all. A plan
+    //    call knows the trip behind it, so where the schedule row names the same one they are the same
+    //    service by definition — however far apart the predicted and scheduled times are. Tram 235's
+    //    terminating 12a sat 3 minutes from its own schedule row, just past the time tolerance below, and
+    //    listed twice for it.
+    for (const tt of tts) {
+      if (!tt.tripId) continue;
+      const match = ptvs.find((p) => !usedPtv.has(p) && p.tripId === tt.tripId);
+      if (match) lend(tt, match);
+    }
     // 1. Fleet number: exact same-tram key. Nearest in time breaks ties on a loop route (City
     //    Circle) where the same vehicle passes twice.
     for (const tt of tts) {
-      if (tt.vehicleNo == null) continue;
+      if (tt.vehicleNo == null || matchedTt.has(tt)) continue;
       const ttT = Date.parse(tt.estimatedTt ?? tt.scheduled);
       let match: StopDeparture | undefined;
       let bestDiff = Infinity;

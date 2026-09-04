@@ -40,28 +40,3 @@ export const TRAM_STOP_INFO_PATH = join(DATA_DIR, "tram-stop-info.json.gz");
 // route_type 3 with regular buses so it gets a synthetic feed key.
 export const BUS_FOLDER = "4";
 export const SKYBUS_FOLDER = "11";
-
-// Depot stop IDs. A shape whose last stop is a depot is classified as a "depot"
-// variant (ingest → shapes.kind) rather than a real route branch.
-export const DEPOT_STOP_IDS = new Set<string>([
-  "18396",
-  "19072",
-  "19264",
-  "19602",
-  "19369",
-  "19721",
-  "19443",
-  "19759",
-  "20532",
-  "20533",
-  "16767",
-  "16747",
-  "16720",
-  "17319",
-  "17318",
-  "18343",
-  "19389",
-  "19742",
-  "4204",
-  "6103",
-]);

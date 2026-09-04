@@ -1,0 +1,681 @@
+"use client";
+
+import React from "react";
+
+// Trip-assignment debug view: a time–space (Marey) chart of one route, BOTH directions, with every tram the
+// sweep placed drawn from TramTracker's own predicted stop times against the trips scheduled today.
+//
+// The point of the layout is that a bad match LOOKS wrong. Each TRAM gets its own colour and its assigned
+// trip is drawn dashed in that same colour, so the pair is unambiguous: the thick line should sit along
+// its own dashed line. Parallel-but-offset is a suspect match, and a run of trams each sitting on their
+// neighbour's dashed line is the displacement chain the fleet-wide greedy settlement can produce (see
+// assignTramTrips).
+//
+// Colouring by variant instead was the first attempt and it failed on the first route tried: all seven
+// route 58 trams were assigned the same variant, so every line and every dashed line came out the same
+// teal and nothing could be paired. The variants are still drawn — every trip of every variant of the
+// direction, faintly, in a per-variant colour — because their SHAPE is what shows a short working
+// terminating early, which is the other thing worth seeing here.
+//
+// The table is the other half: every matched tram, weakest first, so the route worth plotting is obvious
+// before anything is drawn. Click a row to plot that tram's route.
+
+type Point = [number, number];
+
+type FeedView = {
+  present: boolean;
+  tripId: string | null;
+  agrees: boolean | null;
+  fixAgeSec: number | null;
+};
+
+type FleetRow = {
+  feed: FeedView;
+  vehicleNo: number;
+  routeNo: string;
+  headBoardRouteNo: string;
+  destination: string;
+  up: boolean | null;
+  tripId: string | null;
+  atLayover: boolean;
+  planKnown: boolean;
+  feedTripReplaced: boolean;
+  sightings: number;
+  estimates: number;
+  via: string | null;
+  tier: string | null;
+  rank: number | null;
+  candidates: number | null;
+  marginMs: number | null;
+  deltaMs: number | null;
+  planStops: number | null;
+  score: number | null;
+  scoreAhead: number | null;
+  scoreBehind: number | null;
+};
+
+type Variant = {
+  pattern: number;
+  shapeId: string;
+  tripId: string;
+  headsign: string;
+  kind: string;
+  isMain: boolean;
+  patTrips: number;
+};
+
+type Chart = {
+  routeNo: string;
+  axisLength: number;
+  axisSplit: number;
+  axisNames: string[];
+  bothDirections: boolean;
+  offAxis: number;
+  variants: Variant[];
+  trips: { tripId: string; pattern: number; pts: Point[] }[];
+  trams: (FleetRow & {
+    pattern: number | null;
+    pts: Point[];
+    /** Runs this tram is about to pick up, on this axis — see the API. Each is one observed point (where
+     *  and when a board first named that run) plus the trip resolved for it. */
+    upcoming: {
+      tripId: string | null;
+      destination: string;
+      headBoardRouteNo: string;
+      directionId: number | null;
+      at: number;
+      /** Its place on this axis, or null when not even the stop name lands on it — see the API. */
+      index: number | null;
+      sameDirection: boolean;
+      /** The matched trip's own schedule, on this axis. A return leg descends it. */
+      pts: Point[];
+    }[];
+  })[];
+  windowFrom: number;
+  windowTo: number;
+};
+
+type Payload = {
+  now: number;
+  sweptAt: string;
+  fleet: FleetRow[];
+  chart: Chart | null;
+  error?: string;
+};
+
+// Two scales that must not be confused: trams are the subject and get strong colours, variants are the
+// backdrop and get faint ones.
+const TRAM_COLORS = [
+  "#7f77dd", "#1d9e75", "#d85a30", "#d4537e", "#378add", "#ba7517",
+  "#639922", "#a32d2d", "#0f6e56", "#993c1d", "#534ab7", "#3c3489",
+];
+const VARIANT_COLORS = [
+  "#8b8fa8", "#6f9a8d", "#a8887a", "#a8899a", "#7f92ab", "#a8977a",
+  "#8fa07a", "#a88a8a", "#7a9a92", "#a08a7a", "#8a86ab",
+];
+const UNASSIGNED = "#888780";
+
+const W = 1000;
+// Room down both sides for stop names — outbound on the left, inbound on the right — and a row pitch that
+// keeps them legible. The plot grows with the axis instead of squeezing 80 rows into a fixed height.
+const PAD = { left: 210, right: 210, top: 16, bottom: 28 };
+const ROW_PITCH = 11;
+const MIN_PLOT_H = 420;
+
+const hhmm = (ms: number) =>
+  new Date(ms).toLocaleTimeString("en-AU", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "Australia/Melbourne",
+  });
+
+const secs = (ms: number | null) => (ms == null ? "—" : `${Math.round(ms / 1000)}s`);
+
+/** How GTFS-R corroborates the match. Both feeds key a tram by its fleet number, so the same id in each
+ *  can be compared directly — the one provenance question the sighting alone can't answer, because
+ *  `feedTripReplaced` records only a disagreement the merge acted on and can't tell a feed that AGREES
+ *  from one that isn't reporting the tram at all. */
+function feedVerdict(row: FleetRow) {
+  if (!row.feed.present)
+    return { short: "absent", long: "not reported by GTFS-R", notable: true };
+  if (row.feed.tripId == null)
+    return { short: "no trip", long: "reported by GTFS-R with no trip", notable: true };
+  // The sweep matched nothing while the feed names a trip. Not a disagreement — an unused answer, and the
+  // most actionable row on the page: something to check the sweep's own candidates against.
+  if (row.tripId == null)
+    return {
+      short: "feed only",
+      long: `only GTFS-R has a trip (${row.feed.tripId})`,
+      notable: true,
+    };
+  if (row.feed.agrees)
+    return { short: "same trip", long: "GTFS-R names the same trip", notable: false };
+  return {
+    short: "other trip",
+    long: `GTFS-R names a different trip (${row.feed.tripId})`,
+    notable: true,
+  };
+}
+
+export default function TripAssignmentDebug() {
+  const [routeNo, setRouteNo] = React.useState("58");
+  const [data, setData] = React.useState<Payload | null>(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  const load = React.useCallback(async (route: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/debug/trip-assignment?route=${encodeURIComponent(route)}`,
+      );
+      const json = (await res.json()) as Payload;
+      setData(json);
+      if (json.error) setError(json.error);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // One fetch on mount so the page opens with something plotted; the form drives every load after that.
+  // The state it sets lands from an async response, not synchronously during the effect, so it can't
+  // cascade — hence the suppression.
+  React.useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void load(routeNo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const chart = data?.chart ?? null;
+  const colorOf = React.useMemo(() => {
+    const map = new Map<number, string>();
+    chart?.variants.forEach((v, i) =>
+      map.set(v.pattern, VARIANT_COLORS[i % VARIANT_COLORS.length]),
+    );
+    return map;
+  }, [chart]);
+  // A tram whose stops run BACKWARDS along the axis at some point. Worth naming, because it looks like a
+  // bad match and usually isn't: TramTracker and GTFS disagree about the order of a handful of adjacent
+  // stop pairs (see the crossed pairs the tram stop audit tracks), so the line crosses back up the route
+  // while the tram is doing nothing unusual. Flagged rather than smoothed away — it's a real
+  // disagreement, just not the one this view is hunting.
+  const orderConflict = React.useMemo(() => {
+    const out = new Map<number, number>();
+    for (const tram of chart?.trams ?? []) {
+      let worst = 0;
+      tram.pts.forEach((p, i) => {
+        if (i > 0) worst = Math.max(worst, tram.pts[i - 1][1] - p[1]);
+      });
+      // The SIZE of the step back is what separates a shrug from a problem: one or two stops is the two
+      // estimate sources disagreeing by seconds where the route's stop numbering runs backwards, which is
+      // cosmetic. A long jump means the stops themselves are in the wrong order.
+      if (worst > 0) out.set(tram.vehicleNo, worst);
+    }
+    return out;
+  }, [chart]);
+  const tramColor = React.useMemo(() => {
+    const map = new Map<number, string>();
+    chart?.trams.forEach((t, i) =>
+      map.set(t.vehicleNo, TRAM_COLORS[i % TRAM_COLORS.length]),
+    );
+    return map;
+  }, [chart]);
+
+  const geom = React.useMemo(() => {
+    if (!chart || chart.axisLength < 2) return null;
+    const { windowFrom: t0, windowTo: t1, axisLength } = chart;
+    const plotH = Math.max(MIN_PLOT_H, (axisLength - 1) * ROW_PITCH);
+    const x = (ms: number) =>
+      PAD.left + ((ms - t0) / (t1 - t0)) * (W - PAD.left - PAD.right);
+    const y = (index: number) => PAD.top + (index / (axisLength - 1)) * plotH;
+    const inWindow = (p: Point) => p[0] >= t0 && p[0] <= t1;
+    // Every point, not just the in-window ones: dropping them made a line that began before the window
+    // start at the first point INSIDE it, which is why tram 959's City Circle trip looked like it was
+    // missing its first stops — the trip runs 04:39 to 05:34 against a window opening at 04:50. The plot
+    // is clipped instead, so a line crosses the edge the way a Marey chart expects.
+    const poly = (pts: Point[]) =>
+      pts.map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+    const ticks: number[] = [];
+    const step = 10 * 60_000;
+    for (let ms = Math.ceil(t0 / step) * step; ms <= t1; ms += step) ticks.push(ms);
+    return { x, y, poly, ticks, inWindow, plotH };
+  }, [chart]);
+
+  return (
+    <main className="min-h-full bg-white p-6 font-sans text-sm text-black">
+      <h1 className="text-lg font-semibold">Trip assignment</h1>
+      <p className="mt-1 max-w-3xl text-xs text-gray-600">
+        Faint lines are every trip of every variant scheduled today in this direction. Each tram has its
+        own colour, drawn from TramTracker&apos;s predicted stop times, and the dashed line of the same
+        colour is the trip it was assigned — so a tram should run along its own dashed line. Parallel but
+        offset means it is running early or late; sitting on someone else&apos;s line, or crossing back up
+        the route, is a suspect match.
+      </p>
+      <p className="mt-1 max-w-3xl text-xs text-gray-600">
+        The marker at the head of each tram says how the trip was found: a filled circle for a stop-pattern
+        match (its whole TramTracker plan against the route&apos;s variants), a diamond for stop + time
+        (one stop and one minute, used when TramTracker publishes no plan), and a hollow circle when
+        nothing matched. Weaker provenance is spelled out on the line label — catalogue tier, the rank it
+        settled at, and how GTFS-R corroborates it. Both feeds key a tram by its fleet number, so the same
+        id in each can be compared: same trip is the strongest confirmation available, while other trip,
+        no trip and absent all mean the match rests on TramTracker alone.
+      </p>
+      <p className="mt-1 max-w-3xl text-xs text-gray-600">
+        A tram finishing a run appears TWICE: the thick line is what it is driving, and its next run is
+        marked hollow, with that trip&apos;s own schedule finely dotted in the tram&apos;s colour. Nothing
+        joins the two — the gap between where the thick line ends and where the marker sits IS the
+        turnaround, and a marker that lands before the line ends is two accounts that don&apos;t meet. A
+        hollow SQUARE is a next run going the same way, a hollow DIAMOND the return leg.
+      </p>
+
+      <form
+        className="mt-4 flex flex-wrap items-end gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void load(routeNo.trim());
+        }}
+      >
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-gray-600">Route</span>
+          <input
+            value={routeNo}
+            onChange={(e) => setRouteNo(e.target.value)}
+            className="w-24 rounded border border-gray-300 px-2 py-1"
+            aria-label="Route number"
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50"
+          disabled={loading}
+        >
+          {loading ? "Loading…" : "Plot"}
+        </button>
+        {data && (
+          <span className="text-xs text-gray-600">
+            swept {new Date(data.sweptAt).toLocaleTimeString("en-AU", { hour12: false })}
+            {chart
+              ? ` · ${chart.variants.length} variants · ${chart.trips.length} trips · ${chart.trams.length} trams · axis ${chart.axisLength} stops${chart.offAxis ? ` · ${chart.offAxis} off-axis stop calls` : ""}`
+              : ""}
+          </span>
+        )}
+        {error && <span className="text-xs text-red-700">{error}</span>}
+      </form>
+
+      {chart && geom && (
+        <>
+          <svg
+            viewBox={`0 0 ${W} ${geom.plotH + PAD.top + PAD.bottom}`}
+            className="mt-4 w-full"
+            role="img"
+            aria-label={`Route ${chart.routeNo}: trams against scheduled trips, both directions`}
+          >
+            <defs>
+              {/* The plot area. Lines carry their whole trip and are clipped to it rather than having
+                  their out-of-window points dropped — see poly. */}
+              <clipPath id="plot-area">
+                <rect
+                  x={PAD.left}
+                  y={PAD.top - 4}
+                  width={W - PAD.left - PAD.right}
+                  height={geom.plotH + 8}
+                />
+              </clipPath>
+            </defs>
+            <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + geom.plotH} stroke="#d1d5db" />
+            <line
+              x1={PAD.left}
+              y1={PAD.top + geom.plotH}
+              x2={W - PAD.right}
+              y2={PAD.top + geom.plotH}
+              stroke="#d1d5db"
+            />
+            {geom.ticks.map((ms) => (
+              <g key={ms}>
+                <line
+                  x1={geom.x(ms)}
+                  y1={PAD.top}
+                  x2={geom.x(ms)}
+                  y2={PAD.top + geom.plotH}
+                  stroke="#f3f4f6"
+                />
+                <text x={geom.x(ms)} y={PAD.top + geom.plotH + 16} textAnchor="middle" className="fill-gray-500 text-[10px]">
+                  {hhmm(ms)}
+                </text>
+              </g>
+            ))}
+            {/* Where the inbound block starts on a merged axis — everything above it is outbound. */}
+            {chart.axisSplit > 0 && (
+              <line
+                x1={PAD.left}
+                x2={W - PAD.right}
+                y1={geom.y(chart.axisSplit - 0.5)}
+                y2={geom.y(chart.axisSplit - 0.5)}
+                stroke="currentColor"
+                className="text-gray-400"
+                strokeWidth={1}
+                strokeDasharray="4 3"
+              />
+            )}
+            {/* The axis is one list of PLACES, shared by both directions: a tram running outbound goes
+                down it and one running inbound comes back up, so the names are mirrored on both sides
+                rather than split between them. A row IS a stop, so a short working reads as a run of
+                main-route rows. */}
+            {chart.axisNames.map((name, i) => {
+              const label = name.length > 38 ? `${name.slice(0, 37)}…` : name;
+              return (
+                <g key={i}>
+                  <text
+                    x={PAD.left - 6}
+                    y={geom.y(i) + 2.5}
+                    textAnchor="end"
+                    className="fill-gray-500 text-[7px]"
+                  >
+                    {label}
+                  </text>
+                  {/* Mirrored only when the route runs both ways: with one direction — the City Circle
+                      — the second column is the same list twice. */}
+                  {chart.bothDirections && (
+                    <text
+                      x={W - PAD.right + 6}
+                      y={geom.y(i) + 2.5}
+                      className="fill-gray-500 text-[7px]"
+                    >
+                      {label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            <g clipPath="url(#plot-area)">
+            {chart.trips.map((trip) => (
+              <polyline
+                key={trip.tripId}
+                points={geom.poly(trip.pts)}
+                fill="none"
+                stroke={colorOf.get(trip.pattern) ?? UNASSIGNED}
+                strokeWidth={1}
+                opacity={0.3}
+              />
+            ))}
+            {chart.trams.map((tram, index) => {
+              const color = tramColor.get(tram.vehicleNo) ?? UNASSIGNED;
+              const assigned = chart.trips.find((t) => t.tripId === tram.tripId);
+              const head = tram.pts.filter(geom.inWindow)[0];
+              // Labels alternate above and below the head so neighbouring trams don't overwrite them.
+              const labelDy = index % 2 === 0 ? -6 : 13;
+              return (
+                <g key={tram.vehicleNo}>
+                  {assigned && (
+                    <polyline
+                      points={geom.poly(assigned.pts)}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={2}
+                      strokeDasharray="6 4"
+                    />
+                  )}
+                  {/* Split wherever the row goes BACKWARDS. A tram cannot run back up its own trip, so a
+                      backward step means the points either side belong to different runs — a City Circle
+                      lap boundary, most visibly: tram 1010's estimates step from row 26 to row 1, and one
+                      polyline drew a vertical line joining the two laps. Each run gets its own line. */}
+                  {(() => {
+                    const runs: Point[][] = [];
+                    let current: Point[] = [];
+                    for (const point of tram.pts) {
+                      const previous = current[current.length - 1];
+                      if (previous && point[1] < previous[1]) {
+                        runs.push(current);
+                        current = [];
+                      }
+                      current.push(point);
+                    }
+                    if (current.length) runs.push(current);
+                    return runs
+                      .filter((run) => run.length > 1)
+                      .map((run, i) => (
+                        <polyline
+                          key={i}
+                          points={geom.poly(run)}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={2.75}
+                        />
+                      ));
+                  })()}
+                  {/* The SAME tram again, as the run it is about to take: the trip's own schedule line in
+                      the tram's colour and a hollow marker where a board first named it on that run.
+                      Nothing is drawn BETWEEN the two — a connector from one to the other crossed the
+                      whole chart and read as movement the tram doesn't make. The turnaround is the gap. */}
+                  {tram.upcoming.map((next) => {
+                    const tail = tram.pts[tram.pts.length - 1];
+                    // A return-leg run has no place on this axis, so it's pinned to the row the tram's own
+                    // line ends on: the y is where it finishes, the x is when the next run is claimed to
+                    // start, and the gap between them is the turnaround.
+                    const row = next.index ?? tail?.[1];
+                    if (row == null) return null;
+                    return (
+                      <g key={`${tram.vehicleNo}-${next.tripId ?? next.at}`}>
+                        {next.pts.length > 1 && (
+                          <polyline
+                            points={geom.poly(next.pts)}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={1.75}
+                            strokeDasharray="2 3"
+                          />
+                        )}
+                        <rect
+                          x={geom.x(next.at) - 3}
+                          y={geom.y(row) - 3}
+                          width={6}
+                          height={6}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={1.5}
+                          // Rotated into a diamond when the run goes the other way, so a marker that
+                          // can't be placed on the axis doesn't read as one that can.
+                          transform={
+                            next.sameDirection
+                              ? undefined
+                              : `rotate(45 ${geom.x(next.at)} ${geom.y(row)})`
+                          }
+                        />
+                        {/* The number alone. Everything else the label used to carry — the headboard,
+                            the destination, whether a trip resolved — is on the row in the table, and the
+                            glyph already says which kind of run this is. */}
+                        <text
+                          x={geom.x(next.at) + 6}
+                          y={geom.y(row) + 3}
+                          className="text-[10px]"
+                          fill={color}
+                        >
+                          {tram.vehicleNo}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {head && (
+                    <>
+                      {tram.tripId == null ? (
+                        <circle
+                          cx={geom.x(head[0])}
+                          cy={geom.y(head[1])}
+                          r={4}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={1.5}
+                          strokeDasharray="2 2"
+                        />
+                      ) : tram.via === "stop pattern" ? (
+                        <circle cx={geom.x(head[0])} cy={geom.y(head[1])} r={3.5} fill={color} />
+                      ) : (
+                        <rect
+                          x={geom.x(head[0]) - 3.5}
+                          y={geom.y(head[1]) - 3.5}
+                          width={7}
+                          height={7}
+                          fill={color}
+                          transform={`rotate(45 ${geom.x(head[0])} ${geom.y(head[1])})`}
+                        />
+                      )}
+                      <text
+                        x={geom.x(head[0]) + 6}
+                        y={geom.y(head[1]) + labelDy}
+                        className="text-[10px]"
+                        fill={color}
+                      >
+                        {tram.vehicleNo}
+                      </text>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+            </g>
+            <line
+              x1={geom.x(data!.now)}
+              y1={PAD.top}
+              x2={geom.x(data!.now)}
+              y2={PAD.top + geom.plotH}
+              stroke="#b91c1c"
+              strokeWidth={1.5}
+              strokeDasharray="3 3"
+            />
+          </svg>
+
+          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+            {chart.trams.map((t) => (
+              <span key={t.vehicleNo} className="flex items-center gap-1.5">
+                <span
+                  className="inline-block h-1 w-5"
+                  style={{ backgroundColor: tramColor.get(t.vehicleNo) }}
+                />
+                <span>
+                  {t.vehicleNo} · {t.headBoardRouteNo} ·{" "}
+                  {t.tripId == null
+                    ? "no trip matched"
+                    : `matched on ${t.via ?? "?"}${t.via === "stop pattern" && t.planStops != null ? ` (${t.planStops} plan stops)` : ""}${t.tier ? `, ${t.tier}` : ""}`}
+                  {" · rank "}
+                  {t.rank == null ? "—" : `${t.rank}/${t.candidates ?? "?"}`} · margin{" "}
+                  {secs(t.marginMs)} · offset {secs(t.deltaMs)}
+                  {t.pattern != null ? ` · variant ${t.pattern}` : ""}
+                  {" · "}
+                  {feedVerdict(t).long}
+                  {t.feed.fixAgeSec != null ? ` (fix ${t.feed.fixAgeSec}s old)` : ""}
+                  {t.feedTripReplaced ? " · the sweep's trip was used instead" : ""}
+                  {t.atLayover ? " · at layover" : ""}
+                  {orderConflict.has(t.vehicleNo)
+                    ? ` · stops run ${orderConflict.get(t.vehicleNo)} back along the axis`
+                    : ""}
+                </span>
+              </span>
+            ))}
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-600">
+            {chart.variants.map((v) => (
+              <span key={v.pattern} className="flex items-center gap-1.5">
+                <span
+                  className="inline-block h-0.5 w-5"
+                  style={{ backgroundColor: colorOf.get(v.pattern) }}
+                />
+                <span>
+                  {v.pattern} · {v.kind}
+                  {v.isMain ? " (main)" : ""} · {v.patTrips} trips · {v.headsign || "—"}
+                </span>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+
+      <h2 className="mt-8 text-base font-semibold">
+        Fleet matches{data ? ` (${data.fleet.length})` : ""}
+      </h2>
+      <p className="mt-1 text-xs text-gray-600">
+        Weakest first: pushed off its first choice, then the narrowest margin over the runner-up, then the
+        largest gap between the trip&apos;s schedule and TramTracker&apos;s own time. Click a row to plot it.
+      </p>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-gray-300 text-left">
+              {["Tram", "Head", "Destination", "Dir", "Via", "Tier", "Rank", "Margin", "Offset", "Plan", "Score", "Est", "GTFS-R", "Trip", "Flags"].map(
+                (h) => (
+                  <th key={h} className="py-1 pr-3 font-medium text-gray-600">
+                    {h}
+                  </th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {(data?.fleet ?? []).map((row) => {
+              const weak = (row.rank ?? 1) > 1 || (row.marginMs != null && row.marginMs < 60_000);
+              return (
+                <tr
+                  key={row.vehicleNo}
+                  className={`cursor-pointer border-b border-gray-100 hover:bg-gray-50 ${weak ? "bg-amber-50" : ""}`}
+                  onClick={() => {
+                    setRouteNo(row.routeNo);
+                    void load(row.routeNo);
+                  }}
+                >
+                  <td className="py-1 pr-3 font-medium">{row.vehicleNo}</td>
+                  <td className="py-1 pr-3">{row.headBoardRouteNo}</td>
+                  <td className="py-1 pr-3">{row.destination}</td>
+                  <td className="py-1 pr-3">{row.up == null ? "—" : row.up ? "1" : "0"}</td>
+                  <td className="py-1 pr-3">{row.via ?? "—"}</td>
+                  <td className="py-1 pr-3">{row.tier ?? "—"}</td>
+                  <td className="py-1 pr-3">
+                    {row.rank == null ? "—" : `${row.rank}/${row.candidates ?? "?"}`}
+                  </td>
+                  <td className="py-1 pr-3">{secs(row.marginMs)}</td>
+                  <td className="py-1 pr-3">{secs(row.deltaMs)}</td>
+                  <td className="py-1 pr-3">{row.planStops ?? "—"}</td>
+                  {/* total, then the two halves it's made of: ahead of the tram (complete, so a
+                      negative disqualifies the pattern) and behind it (only as complete as our watching).
+                      No score at all means every pattern was disqualified and the line under this tram is
+                      its GTFS trip's or the route's main — flagged, because the shape then disagrees with
+                      the pattern the row's trip belongs to. */}
+                  <td
+                    className={`py-1 pr-3 ${row.via === "stop pattern" && row.score == null ? "text-amber-800" : ""}`}
+                  >
+                    {row.via !== "stop pattern"
+                      ? "—"
+                      : row.score == null
+                        ? "none · fell back"
+                        : `${row.score} (${row.scoreAhead} ahead / ${row.scoreBehind} behind)`}
+                  </td>
+                  <td className="py-1 pr-3">{row.estimates}</td>
+                  <td
+                    className={`py-1 pr-3 ${feedVerdict(row).notable ? "text-amber-800" : "text-gray-600"}`}
+                  >
+                    {feedVerdict(row).short}
+                  </td>
+                  <td className="py-1 pr-3 font-mono text-[10px]">{row.tripId ?? "none"}</td>
+                  <td className="py-1 pr-3">
+                    {/* "boards only" = TramTracker publishes no plan for this tram, so its stops are a
+                        sample and may only time the pattern, never shape it (see TramSighting.planKnown).
+                        The City Circle is permanently in this state. */}
+                    {[
+                      row.feedTripReplaced ? "feed trip replaced" : null,
+                      row.atLayover ? "layover" : null,
+                      row.planKnown ? null : "boards only",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </main>
+  );
+}

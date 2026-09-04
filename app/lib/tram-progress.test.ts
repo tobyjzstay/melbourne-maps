@@ -3,6 +3,7 @@ import { describe, test } from "node:test";
 import {
   advanceProgress,
   currentLeg,
+  currentRunEstimates,
   ETA_PADDING_MS,
   interpolate,
   planOffset,
@@ -158,5 +159,70 @@ describe("ETA quantisation padding", () => {
     // Padded it crosses a 30s leg at a steady rate: half way after 15s.
     assert.equal(Number(padded.toFixed(2)), 0.5);
     assert.ok(padded < unpadded);
+  });
+});
+
+describe("currentRunEstimates", () => {
+  const due = (stopId: string, minute: number) => ({
+    stopId,
+    estimated: `2026-09-04T05:${String(minute).padStart(2, "0")}:00Z`,
+  });
+  // stopId → its position on the assigned trip.
+  const on = (positions: Record<string, number>) => (stopId: string) =>
+    positions[stopId];
+
+  test("1010: drops the next lap's stops and keeps this lap's second visit", () => {
+    // The City Circle gives New Quay Prom two records: 18037 is seq 26 of the lap ending, 18039 is seq 2
+    // of the next. Both 05:52 entries are the same minute, so only the trip's order separates them.
+    const estimates = [
+      due("18183", 50), // seq 25, this lap
+      due("18038", 52), // seq 1, next lap
+      due("18037", 52), // seq 26, this lap
+      due("18039", 53), // seq 2, next lap
+    ];
+    const kept = currentRunEstimates(
+      estimates,
+      on({ "18183": 25, "18038": 1, "18037": 26, "18039": 2 }),
+    );
+    assert.deepEqual(
+      kept.map((estimate) => estimate.stopId),
+      ["18183", "18037"],
+    );
+  });
+
+  test("2118: drops a stale entry that came FIRST rather than the fresh ones", () => {
+    // Queen Victoria Market #9 is further along the trip than the two stops predicted after it, so a
+    // greedy walk from the earliest entry would have kept the leftover and dropped the live pair.
+    const estimates = [due("qvm", 30), due("queensberry", 32), due("victoria", 33)];
+    const kept = currentRunEstimates(
+      estimates,
+      on({ qvm: 27, queensberry: 25, victoria: 26 }),
+    );
+    assert.deepEqual(
+      kept.map((estimate) => estimate.stopId),
+      ["queensberry", "victoria"],
+    );
+  });
+
+  test("keeps a run that only ever goes forward", () => {
+    const estimates = [due("a", 10), due("b", 12), due("c", 15)];
+    assert.equal(
+      currentRunEstimates(estimates, on({ a: 3, b: 4, c: 9 })).length,
+      3,
+    );
+  });
+
+  test("keeps a stop the trip doesn't have — it contradicts nothing", () => {
+    const estimates = [due("a", 10), due("x", 11), due("b", 12)];
+    const kept = currentRunEstimates(estimates, on({ a: 3, b: 4 }));
+    assert.deepEqual(
+      kept.map((estimate) => estimate.stopId),
+      ["a", "x", "b"],
+    );
+  });
+
+  test("leaves a list of one alone", () => {
+    const estimates = [due("a", 10)];
+    assert.equal(currentRunEstimates(estimates, on({ a: 3 })).length, 1);
   });
 });

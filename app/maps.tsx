@@ -440,24 +440,33 @@ function Maps() {
       const reported = merged.get(fleetNumber);
       if (reported) {
         const fixAge = nowSeconds - Number(reported.timestamp ?? 0);
-        // Four reasons to stop believing the reported position — TramTracker's stop pattern outranks a
-        // reported lat/long, so any of them moves the marker to the estimate.
+        // Three reasons to stop believing the reported POSITION — all of them about the position itself,
+        // since that is what this decides. Any one moves the marker to the estimate.
         //
-        // STALE — the fix is older than a marker is allowed to be, so it says where the tram WAS.
+        // STALE — the fix is older than a marker is allowed to be (VEHICLES.staleSeconds, set at 3
+        //   minutes because the tram feed itself runs ~100s behind), so it says where the tram WAS.
         //
-        // WRONG TRIP — the feed named a different trip than the sweep, and the sweep's was used instead
-        //   (see TramSighting.feedTripReplaced). Every such disagreement the stopping pattern could judge
-        //   was the feed placing the tram on the OPPOSITE leg of its route, so its position is on the
-        //   wrong side of the road at best. An entry that has the tram's trip wrong has the tram wrong.
+        // (A disagreement about the TRIP is deliberately NOT one of them. The sweep's trip already wins
+        //   server-side, and a feed entry can be late onto the next run while its GPS is perfectly
+        //   current — which is the normal state of affairs at a turnaround. Discarding the position for
+        //   it made a tram bounce onto the estimate and back as the flag armed and lapsed on its 2-minute
+        //   TTL: tram 2088 was thrown away with its fix 106s old, 154m from the estimate and its heading
+        //   agreeing to 20°. Live, 11 trams carried the flag; 7 were caught by the position tests below
+        //   anyway, and the other 4 all had sound positions. Where the feed really is on the opposite
+        //   leg — the case this was written for — the heading test catches it directly.)
         //
-        // IRRECONCILABLE — the two positions are further apart than the age of the fix can explain. A fix
-        //   is allowed to be OLD, and an old one is simply behind: Melbourne trams average ~16 km/h
-        //   door-to-door, so a 100-second-old fix sits ~440m back, and 75% of the fleet's gaps fall
-        //   inside that. Past it the feed is not late, it is wrong — a route 30 tram reports on the
-        //   opposite leg of a street both directions share, so its point is metres from the line and five
-        //   stops adrift while its trip id agrees perfectly. Neither the trip nor the timestamp catches
-        //   that. The distance does.
-        const reachMetres = Math.max(fixAge, 0) * (16_000 / 3600);
+        // IRRECONCILABLE — the two positions are further apart than the estimate's own error plus the
+        //   distance the tram could have covered since the fix. Melbourne trams average ~16 km/h
+        //   door-to-door, so a 100-second-old fix sits ~440m back; the slack on top of that is what the
+        //   estimate itself is worth, since it interpolates along a leg rather than measuring (see
+        //   VEHICLES.estimateSlackMetres). Past the two combined the feed is not late, it is wrong.
+        //
+        //   The slack is the whole reason this test isn't backwards. Age-proportional alone, a FRESH fix
+        //   got almost no allowance, so every GTFS-R update was immediately overridden by the estimate
+        //   and then handed back as the fix aged — the flicker you get when the marker is redrawn every
+        //   five seconds by one source and every fifteen by the other.
+        const reachMetres =
+          VEHICLES.estimateSlackMetres + Math.max(fixAge, 0) * (16_000 / 3600);
         const reportedLat = reported.position?.latitude;
         const reportedLon = reported.position?.longitude;
         const diverged =
@@ -484,11 +493,7 @@ function Maps() {
           reportedBearing != null &&
           angleBetween(reportedBearing, tram.bearing) >
             VEHICLES.reversedBearingDegrees;
-        const distrusted =
-          fixAge > VEHICLES.staleSeconds ||
-          tram.feedTripReplaced ||
-          diverged ||
-          wrongLeg;
+        const distrusted = fixAge > VEHICLES.staleSeconds || diverged || wrongLeg;
         if (distrusted) {
           merged.set(fleetNumber, {
             ...reported,
@@ -556,7 +561,15 @@ function Maps() {
   const sweptSuffixes = React.useMemo(() => {
     const out = new Map<
       string,
-      { routeNo: string; suffix: string; routeId: string | null }
+      {
+        routeNo: string;
+        suffix: string;
+        routeId: string | null;
+        // True when this came from the REMEMBERED set rather than the current sweep — good enough to
+        // label a marker, not evidence that the tram is running right now. See the Vehicles layer, which
+        // hides a vehicle nothing can describe.
+        fromMemory: boolean;
+      }
     >();
     for (const [fleetNumber, tram] of sweptTrams.byFleet) {
       const entry = {
@@ -565,6 +578,7 @@ function Maps() {
         // The GTFS route behind the headboard number, so a marker whose feed route DISAGREES with the
         // boards can be redrawn as the route TramTracker says it's running (see Vehicles).
         routeId: tram.routeId,
+        fromMemory: false,
       };
       // EVERY key this tram can be drawn under, because they are all the same physical tram and must
       // read identically. The merge above draws it as `<fleet>` normally, adds `<fleet>~tt` for the
@@ -586,6 +600,7 @@ function Maps() {
         routeNo: tram.routeNo,
         suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
         routeId: tram.routeId,
+        fromMemory: true,
       };
       out.set(fleetNumber, entry);
       out.set(`${fleetNumber}~tt`, entry);

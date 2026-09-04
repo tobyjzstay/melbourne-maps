@@ -1,5 +1,5 @@
 // Offline builder for per-stop TramTracker detail. For every TramTracker StopNo in the
-// hand-maintained bridge (app/lib/tram-stop-map.ts) it calls GetStopInformation and
+// hand-maintained bridge (app/lib/tram-stops.ts) it calls GetStopInformation and
 // collects the stop's accessibility, fare zone, shelter, stop length and connecting
 // tram/train/bus services. The result is a gzipped blob keyed by StopNo so the runtime
 // can enrich the stop panel without hitting TramTracker per request.
@@ -10,7 +10,7 @@ import {
   getTramTrackerStopInformation,
   TramStopInfo,
 } from "@/app/api/tramtracker";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import zlib from "node:zlib";

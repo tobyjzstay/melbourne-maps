@@ -1,6 +1,7 @@
 import { Direction, Route, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { useLiveTrams } from "./lib/live-trams";
 import { COLORS } from "./constants";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
@@ -227,17 +228,29 @@ export function useSelection({
   // Gated on there being no tripId: a vehicle that HAS one whose shape simply isn't in tripShapeMap yet
   // must stay unresolved here, or the effect below would draw the route's main line and never fetch the
   // trip to find the real one.
+  //
+  // The SWEEP's shape comes first for a tram, ahead of the one its GTFS trip implies. The sweep scores the
+  // route's variants against the tram's own stops (see matchTramTrip), so its answer is the one that
+  // distinguishes a truncated working from the full-length pattern — and it is already in this store, no
+  // fetch required. Reading the trip's shape first meant drawing the full route and then swapping to the
+  // scored one a round trip later, once the panel had injected it: two renders, and the first one wrong.
+  const liveTrams = useLiveTrams(false);
   const selectedShapeId = React.useMemo(() => {
     const vehicleTripId = selected.vehicle?.trip?.tripId;
     const feedRouteId = selected.vehicle?.trip?.routeId;
+    const fleetNumber = selected.vehicle?.vehicle?.id;
+    const swept = fleetNumber
+      ? liveTrams.byFleet.get(String(fleetNumber))?.shapeId
+      : null;
     return (
       selected.trip?.shape_id ??
+      swept ??
       (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ??
       (!vehicleTripId && feedRouteId
         ? routeRepShape.get(feedRouteId)
         : undefined)
     );
-  }, [selected, tripShapeMap, routeRepShape]);
+  }, [selected, tripShapeMap, routeRepShape, liveTrams]);
   const selectedRouteId =
     selected.trip?.route_id ??
     (selectedShapeId

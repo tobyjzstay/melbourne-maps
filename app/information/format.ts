@@ -103,19 +103,27 @@ export function melbTodayStr(now: Date = new Date()): string {
 }
 
 // Classify a service validity window (YYYYMMDD start/end) against today for the panel's period chip:
-//   • expired  (end before today)      → null (chip hidden)
-//   • upcoming (start after today)     → { starting: true,  date } — show the start date
-//   • active   (running now)           → { starting: false, date } — show the expiry (end) date
+//   • expired  (end before today)      → { ended: true,  date } — show the date it stopped running
+//   • upcoming (start after today)     → { starting: true, date } — show the start date
+//   • active   (running now)           → { starting: false, ended: false, date } — show the expiry
 // Dates render DD/MM (no year). null when there's no window, or nothing useful to show.
+//
+// An expired window used to return null, hiding the chip — which left the panel asserting the variant's
+// weekday footprint with nothing to say that footprint is historical. Route 19a's Brunswick Rd → Flinders
+// Street pattern read "Daily" beside an empty Services board: it holds seven one-day timetables (13, 21,
+// 22, 23, 24, 25 and 26 August), one per weekday, so its all-time mask covers all seven days while
+// nothing has run on it since 26 August. The days chip is true about the past; only this chip can say so.
 export function servicePeriodStatus(
   from: string | null | undefined,
   to: string | null | undefined,
   today: string,
-): { starting: boolean; date: string } | null {
+): { starting: boolean; ended: boolean; date: string } | null {
   const dm = (d: string) => `${d.slice(6, 8)}/${d.slice(4, 6)}`;
-  if (to && to < today) return null; // already expired → hide
-  if (from && from > today) return { starting: true, date: dm(from) }; // upcoming
-  if (to) return { starting: false, date: dm(to) }; // active → show expiry
+  if (to && to < today)
+    return { starting: false, ended: true, date: dm(to) }; // expired
+  if (from && from > today)
+    return { starting: true, ended: false, date: dm(from) }; // upcoming
+  if (to) return { starting: false, ended: false, date: dm(to) }; // active
   return null;
 }
 

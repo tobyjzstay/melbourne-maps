@@ -46,42 +46,59 @@ describe("applyTramTrackerPattern", () => {
     assert.equal(applyTramTrackerPattern(rows, tt("y", "z"), stopMap), rows);
   });
 
-  test("leaves stops BEHIND the tram alone — the run only knows what's ahead", () => {
+  test("drops the head of a run watched from its start — it begins where TramTracker does", () => {
+    // The sweep saw this run BEGIN, so its stop list is the whole of it: the pattern's earlier rows are a
+    // leg this tram never made, exactly like the ones past its last prediction.
     const rows = [row("a"), row("b"), row("c"), row("d")];
-    // The tram is at c; TramTracker says c then d. `a` and `b` are behind it and must not be touched.
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopMap, true)),
+      "c d",
+    );
+  });
+
+  test("keeps the head of a run picked up mid-journey", () => {
+    // Same input, but the sweep found the tram already running: TramTracker's silence about a and b is
+    // our gap, not the tram skipping them. Tram 6067 was this case — seven named stops from Collins St
+    // against a thirty-stop pattern from Toorak.
+    const rows = [row("a"), row("b"), row("c"), row("d")];
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopMap, false)),
       "a b c d",
     );
   });
 
-  test("marks a GTFS stop BETWEEN two confirmed stops as skipped", () => {
-    const rows = [row("a"), row("b"), row("c")];
+  test("keeps the head but still drops what the run skips and never reaches", () => {
+    // The head exception is only the head: b sits between two named stops and goes, e is past the last.
+    const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)),
-      "a b! c",
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "d"), stopMap, false)),
+      "a c d",
     );
   });
 
-  test("keeps a skipped stop in sequence, not bunched at the end", () => {
+  test("drops a GTFS stop BETWEEN two named stops rather than muting it", () => {
+    const rows = [row("a"), row("b"), row("c")];
+    assert.equal(ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)), "a c");
+  });
+
+  test("keeps the named stops in the pattern's order", () => {
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
       ids(applyTramTrackerPattern(rows, tt("a", "c", "e"), stopMap)),
-      "a b! c d! e",
+      "a c e",
     );
   });
 
-  test("clears times on a stop it marks skipped", () => {
+  test("keeps the scheduled time of a named stop", () => {
+    // The pattern's row is reused as-is, so its schedule, platform and position survive the filter.
     const out = applyTramTrackerPattern(
       [row("a"), row("b"), row("c")],
       tt("a", "c"),
       stopMap,
     );
-    const b = out.find((r) => r.stopId === "b")!;
-    assert.equal(b.skipped, true);
-    assert.equal(b.estimated, null);
-    assert.equal(b.scheduled, null);
-    assert.equal(b.utcAnchor, null);
+    const c = out.find((r) => r.stopId === "c")!;
+    assert.equal(c.scheduled, "2026-08-29T10:00:00Z");
+    assert.equal(c.position?.lat, -37.8);
   });
 
   test("inserts a stop TramTracker serves that GTFS lacks, in TramTracker's order", () => {
@@ -110,20 +127,22 @@ describe("applyTramTrackerPattern", () => {
     );
   });
 
-  test("truncates the tail of a run the tram is most of the way through", () => {
-    // Tram 6063: route 70 booked to Docklands, actually short-working to Elizabeth St/Flinders St, so
-    // TramTracker knows only the stops ahead of it and everything past them is never reached. The rows
-    // BEHIND the tram stay — those it has already served.
+  test("ends at the only named stop on a run the tram is most of the way through", () => {
+    // Tram 6063: route 70 booked to Docklands, actually short-working to Elizabeth St/Flinders St. "c" is
+    // the only named stop, so d and e — never reached — go, while a and b stay as the leg we didn't watch.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopMap)), "a b c");
+    // Watched from the start, the same input is just "c".
+    assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopMap, true)), "c");
   });
 
-  test("keeps rule 2's skipped stops while dropping the tail — they mean different things", () => {
-    // "b" is passed without stopping (still shown, muted); "d"/"e" are never reached (gone).
+  test("drops the passed-through stop and the tail alike", () => {
+    // "b" is passed without stopping and "d"/"e" are never reached: TramTracker named none of them, and
+    // the timeline no longer distinguishes the two cases.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
       ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)),
-      "a b! c",
+      "a c",
     );
   });
 
@@ -153,5 +172,20 @@ describe("applyTramTrackerPattern", () => {
       ids(applyTramTrackerPattern(rows, tt("a", "b", "x"), stopMap)),
       "a b x",
     );
+  });
+
+  test("still inserts a TramTracker-only stop among the named ones", () => {
+    // The filter must not cost the insertion: b is unnamed and goes, x is TramTracker's own and stays.
+    const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "x", "d"), stopMap)),
+      "a c x d",
+    );
+  });
+
+  test("returns the pattern untouched when the caller passes no stops (a W8)", () => {
+    // How the W8 exemption is enforced: no stops means no claim, so the scheduled pattern stands whole.
+    const rows = [row("a"), row("b"), row("c")];
+    assert.equal(applyTramTrackerPattern(rows, [], stopMap), rows);
   });
 });

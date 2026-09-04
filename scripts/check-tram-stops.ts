@@ -1,4 +1,4 @@
-// Audits the hand-maintained TramTracker ↔ GTFS bridge (app/lib/tram-stop-map.ts) for drift.
+// Audits the hand-maintained TramTracker ↔ GTFS bridge (app/lib/tram-stops.ts) for drift.
 //
 // Offline checks (always run — DB + map only, no network):
 //   • GTFS tram stops served by tram trips but mapped to no StopNo (coverage gaps).
@@ -20,7 +20,7 @@
 // verified this way.
 import { DB_PATH } from "@/app/api/gtfs-data";
 import { getTramTrackerRouteStops } from "@/app/api/tramtracker";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { DatabaseSync } from "node:sqlite";
 
 // GTFS tram stops that legitimately have no TramTracker StopNo — excluded from the coverage gap so
@@ -230,7 +230,7 @@ async function main() {
 
 function printReport(r: Report) {
   const dir = (d: number) => (d === 1 ? "1 (citybound)" : "0 (outbound)");
-  console.log("\n================ tram-stop-map audit ================");
+  console.log("\n================ tram-stop bridge audit ================");
 
   console.log(`\nDirection mismatches (swaps): ${r.directionMismatches.length}`);
   for (const m of r.directionMismatches)

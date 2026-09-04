@@ -12,7 +12,7 @@
 // explicitly rather than resolved at render time, and the debug overlay draws them in a colour that says
 // "this one is a question, not an answer".
 import { getTramDirectory, getTramRouteDirections } from "@/app/api/tram-sweep";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import fs from "node:fs";
 

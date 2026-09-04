@@ -28,23 +28,39 @@ const ptvIdOfStop = (s: Stop | undefined): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-// Reconcile the GTFS stop pattern against TramTracker's, for a tram whose run we've confirmed IS this trip.
-// TramTracker knows what the tram is actually doing; the static pattern can be a stale or wrong variant.
+// Reduce the GTFS stop pattern to the stops TramTracker names for THIS tram, for a run we've confirmed
+// IS this trip. TramTracker knows what the tram is actually doing; the static pattern can be a stale or
+// wrong variant, and it lists every stop on the line rather than the ones this run serves.
 //
-// Three properties of the source shape the rules, and each one narrows what we're willing to assert:
-//   1. It returns the stops AHEAD of the tram, so it says nothing about the ones behind. The override
-//      starts at the first GTFS stop TramTracker also lists and leaves everything before it untouched.
-//   2. A GTFS stop sitting BETWEEN two TramTracker-confirmed stops is one the tram demonstrably passes
-//      without serving → mark it skipped (the muted "does not stop here" row express runs already use)
-//      rather than dropping it, so the difference stays visible.
-//   3. GTFS stops after TramTracker's LAST prediction are DROPPED. TramTracker lists every remaining stop
-//      of a run, so its last entry is the tram's actual destination, not the edge of a prediction window
-//      — sampled across in-service trams, six of seven ended exactly on their GTFS terminus and the
-//      seventh was a genuine short working. Dropped rather than skipped (rule 2's treatment) because the
-//      two say different things: a skipped stop is one the tram passes without serving, which is worth
-//      showing, while these are stops it never reaches at all. A tram short-working to Elizabeth
-//      St/Flinders St on a route 70 trip booked through to Docklands ends its timeline there.
-// A stop TramTracker lists that GTFS lacks is inserted at TramTracker's position for it.
+// The rule is flat: a stop TramTracker has not named for this tram is not shown. That covers
+//   · stops BETWEEN two named ones, previously kept as muted "does not stop here" rows. TramTracker
+//     naming its neighbours and not it is enough to leave it out;
+//   · stops PAST the last one named, which the run never reaches — a tram short-working to Elizabeth
+//     St/Flinders St on a route 70 trip booked through to Docklands ends its timeline there.
+//
+// The HEAD is the exception, and `knownFromStart` decides it. When the sweep watched the run begin, its
+// stop list is the whole run and the pattern's earlier rows are a leg this tram never made, so they go
+// the same way as the tail. When the sweep picked the tram up mid-journey, TramTracker's silence about
+// those stops is OUR gap and not a statement about the tram, so the scheduled pattern still accounts for
+// where it came from — which also keeps the stop list the same length as the line the map draws from the
+// matched shape. Tram 6067 was the case for it: seven named stops from Collins St against a thirty-stop
+// pattern from Toorak, so the map drew the whole run and the timeline started in the city.
+//
+// "Named" means named by either TramTracker source: the per-tram NextPredictedStopsDetails array, which
+// is the whole of the run ahead, or a stop board that reported the tram, which is the only record of the
+// stops behind it once the array has moved on. Both are the same claim — TramTracker says this tram calls
+// here — and the sweep accumulates them into one list per run (see TramSighting.estimates).
+//
+// W8 trams are exempt, and the caller enforces that by passing no stops at all: TramTracker publishes no
+// array for them (the City Circle's per-tram endpoint returns nothing), so for a W8 the only thing this
+// rule could do is cut the run down to the handful of stops whose boards happened to catch it.
+//
+// Stops are emitted in the PATTERN's order, not TramTracker's. On four pairs network-wide its stop names
+// are transposed against its own coordinates (2071/2072 St Kilda Town Hall and Chapel St, routes 3 and
+// 16) and its sequence follows the names, so it reports them in the opposite order to GTFS; it also
+// asserts no order at all between stops it predicts for the same minute, which is exactly the case those
+// pairs are in. A stop TramTracker names that the pattern lacks has no position in that order, so it goes
+// in at TramTracker's own place for it.
 //
 // Deliberately does NOT touch the drawn shape — the polyline still follows GTFS, so a real divergence
 // between the two shows up on the map rather than being silently papered over.
@@ -52,62 +68,41 @@ export function applyTramTrackerPattern(
   rows: TimelineStop[],
   ttStops: { stopId: string; estimated: string }[],
   stopMap: Map<string, Stop> | null | undefined,
+  // True when the sweep watched this run BEGIN, so `ttStops` covers it from its first stop rather than
+  // from wherever we happened to find the tram — see TramSighting.runStartKnown.
+  knownFromStart = false,
 ): TimelineStop[] {
   if (ttStops.length === 0 || rows.length === 0) return rows;
-  const ttIds = new Set(ttStops.map((t) => t.stopId));
+  const ttIds = new Set(ttStops.map((stop) => stop.stopId));
 
-  // Where TramTracker's knowledge starts. No overlap at all means the run isn't this trip after all —
-  // leave GTFS alone rather than rewriting the whole pattern off a bad match.
-  const anchor = rows.findIndex((r) => ttIds.has(r.stopId ?? ""));
-  if (anchor < 0) return rows;
+  // The pattern, reduced to what TramTracker names — and the order everything is emitted in.
+  const named = rows.filter((row) => ttIds.has(row.stopId ?? ""));
+  // No overlap at all means the run isn't this trip after all: leave GTFS alone rather than rewriting the
+  // whole pattern off a bad match.
+  if (named.length === 0) return rows;
 
-  const skip = (row: TimelineStop): TimelineStop => ({
-    ...row,
-    skipped: true,
-    scheduled: null,
-    estimated: null,
-    estimatedTt: null,
-    estimatedPtv: null,
-    utcAnchor: null,
-  });
-
-  const out: TimelineStop[] = rows.slice(0, anchor);
-  // Rows emitted as skipped, and where, so a later out-of-order TramTracker entry can undo one.
-  const skipped = new Map<string, { at: number; row: TimelineStop }>();
-  let cursor = anchor; // next unconsumed GTFS row
+  // Everything the pattern puts before the first named stop: the leg we didn't watch, kept unless the
+  // sweep saw the run start.
+  const anchor = rows.findIndex((row) => ttIds.has(row.stopId ?? ""));
+  const out: TimelineStop[] = knownFromStart ? [] : rows.slice(0, anchor);
+  const emitted = new Set<string>();
+  let cursor = 0; // next unemitted row of `named`
   for (const { stopId, estimated } of ttStops) {
-    let found = -1;
-    for (let i = cursor; i < rows.length; i++)
-      if (rows[i].stopId === stopId) {
-        found = i;
-        break;
+    if (emitted.has(stopId)) continue; // already placed, in the pattern's order
+    const at = named.findIndex(
+      (row, index) => index >= cursor && row.stopId === stopId,
+    );
+    if (at >= 0) {
+      // Anything the pattern puts BEFORE this stop that TramTracker also names comes first, which is what
+      // keeps a transposed pair in GTFS's order rather than TramTracker's.
+      for (let index = cursor; index <= at; index++) {
+        out.push(named[index]);
+        emitted.add(named[index].stopId ?? "");
       }
-    if (found >= 0) {
-      // Everything the run stepped over on its way here is a stop it doesn't serve.
-      for (let i = cursor; i < found; i++) {
-        skipped.set(rows[i].stopId ?? "", { at: out.length, row: rows[i] });
-        out.push(skip(rows[i]));
-      }
-      out.push(rows[found]);
-      cursor = found + 1;
+      cursor = at + 1;
       continue;
     }
-    // Not ahead of the cursor but already emitted, so TramTracker has listed two stops out of order
-    // rather than found a new one. That happens: on four pairs network-wide its stop NAMES are transposed
-    // against its own coordinates (2071/2072 St Kilda Town Hall and Chapel St, routes 3 and 16) and its
-    // sequence follows the names, so it serves them in the opposite order to GTFS. Both readings of that
-    // are wrong — inserting shows the stop twice, and the pass above has already marked it skipped, i.e.
-    // "does not stop here" for a stop TramTracker is predicting. So undo the skip and keep GTFS's order;
-    // TramTracker asserts no order between stops it predicts for the same minute, which is exactly the
-    // case these pairs are in. matchTramTrip groups them for the same reason.
-    const wrongOrder = skipped.get(stopId);
-    if (wrongOrder) {
-      out[wrongOrder.at] = wrongOrder.row;
-      skipped.delete(stopId);
-      continue;
-    }
-    if (out.some((row) => row.stopId === stopId)) continue; // served already; don't duplicate it
-    // TramTracker serves a stop the static pattern doesn't have — insert it here, in its order.
+    // A stop TramTracker serves that the pattern doesn't have — insert it at TramTracker's position.
     const stop = stopMap?.get(stopId);
     if (!stop) continue; // not a stop we know at all; nothing to place or draw
     out.push({
@@ -122,9 +117,8 @@ export function applyTramTrackerPattern(
       position: stopPosition(stop),
       wheelchairBoarding: stop.wheelchair_boarding ?? null,
     });
+    emitted.add(stopId);
   }
-  // Rule 3: the run ends at TramTracker's last prediction, so the scheduled trip's remaining rows describe
-  // a journey this tram doesn't make — drop them and let the timeline end where the tram does.
   return out;
 }
 
@@ -139,6 +133,8 @@ export function useTimelineStops({
   tripStopDelays,
   tramTrackerByStop,
   tramTrackerStops = EMPTY_TT_STOPS,
+  tramTrackerFromStart = false,
+  patternShapeId,
   stopMap,
   serviceDate,
 }: {
@@ -152,6 +148,15 @@ export function useTimelineStops({
   // TramTracker's own view of the run, in order — see applyTramTrackerPattern. Only pass it when the run
   // has been confirmed to BE this trip (route + direction agree); an empty list disables the override.
   tramTrackerStops?: { stopId: string; estimated: string }[];
+  // Whether that list covers the run from its first stop, which is what lets the timeline drop the
+  // scheduled pattern's earlier rows as well as its later ones. See applyTramTrackerPattern.
+  tramTrackerFromStart?: boolean;
+  // The pattern to lay out, when it isn't the trip's own: the shape matched from the tram's TramTracker
+  // stops (see matchTramTrip). The two disagree for a catalogue-tier match — the shape is the pattern the
+  // tram is DRIVING, while the trip is borrowed from today's timetable for its times — and the map draws
+  // the shape, so a timeline built on the trip listed stops the line beside it didn't show. Stops come
+  // from this shape; scheduled times are still the trip's, joined by stop_id.
+  patternShapeId?: string | null;
   stopMap: Map<string, Stop> | null | undefined;
   // Only live vehicles supply a service date; without one, GTFS times aren't anchored to a
   // day, so static route/variant selections get no past/current/next highlighting.
@@ -165,13 +170,14 @@ export function useTimelineStops({
   const inputKey = variantKey
     ? `v:${variantKey}`
     : gtfsTripId
-      ? `t:${gtfsTripId}`
+      ? `t:${gtfsTripId}${patternShapeId ? `|p:${patternShapeId}` : ""}`
       : "";
   const [fetched, setFetched] = React.useState<{
     key: string;
     gtfsData: StopTime[] | null;
+    patternData: StopTime[] | null;
     skips: TripSkip[];
-  }>({ key: "", gtfsData: null, skips: EMPTY_SKIPS });
+  }>({ key: "", gtfsData: null, patternData: null, skips: EMPTY_SKIPS });
   React.useEffect(() => {
     if (!inputKey) return;
     let cancelled = false;
@@ -180,11 +186,21 @@ export function useTimelineStops({
       getVariantStops(variantKey.split(","))
         .then((d) => {
           if (!cancelled)
-            setFetched({ key: inputKey, gtfsData: d, skips: EMPTY_SKIPS });
+            setFetched({
+              key: inputKey,
+              gtfsData: d,
+              patternData: null,
+              skips: EMPTY_SKIPS,
+            });
         })
         .catch(() => {
           if (!cancelled)
-            setFetched({ key: inputKey, gtfsData: null, skips: EMPTY_SKIPS });
+            setFetched({
+              key: inputKey,
+              gtfsData: null,
+              patternData: null,
+              skips: EMPTY_SKIPS,
+            });
         });
       return () => {
         cancelled = true;
@@ -199,22 +215,26 @@ export function useTimelineStops({
     Promise.allSettled([
       getStopTimesForTrip(gtfsTripId),
       getSkipsForTrip(gtfsTripId),
-    ]).then(([dRes, sRes]) => {
+      // One shape id through the merged-variant endpoint = that pattern's own stops, in order.
+      patternShapeId ? getVariantStops([patternShapeId]) : Promise.resolve(null),
+    ]).then(([dRes, sRes, pRes]) => {
       if (cancelled) return;
       setFetched({
         key: inputKey,
         gtfsData: dRes.status === "fulfilled" ? dRes.value : null,
+        patternData: pRes.status === "fulfilled" ? pRes.value : null,
         skips: sRes.status === "fulfilled" ? sRes.value : EMPTY_SKIPS,
       });
     });
     return () => {
       cancelled = true;
     };
-  }, [inputKey, variantKey, gtfsTripId]);
+  }, [inputKey, variantKey, gtfsTripId, patternShapeId]);
 
   // Derived (no reset setState): empty until this input's fetch lands; `loading` = have input, no data yet.
   const loading = inputKey !== "" && fetched.key !== inputKey;
   const gtfsData = fetched.key === inputKey ? fetched.gtfsData : null;
+  const patternData = fetched.key === inputKey ? fetched.patternData : null;
   const skips = fetched.key === inputKey ? fetched.skips : EMPTY_SKIPS;
 
   // "now" (ticked) so the estimate gate below re-evaluates as time passes without a Date.now() in render.
@@ -231,9 +251,38 @@ export function useTimelineStops({
   );
 
   const timelineStops: TimelineStop[] = React.useMemo(() => {
-    const gtfsSorted: StopTime[] = [...(gtfsData ?? [])].sort(
+    const tripSorted: StopTime[] = [...(gtfsData ?? [])].sort(
       (a, b) => a.stop_sequence - b.stop_sequence,
     );
+    // Lay the run out along the MATCHED SHAPE's pattern when one was passed, keeping the trip only as a
+    // source of times. A stop the two patterns share keeps its scheduled time; one only the shape has
+    // gets none, which is the truth — no trip we can name is scheduled to call there. Ambiguous stops
+    // (served twice by the trip, as on an out-and-back working) are left untimed rather than joined to
+    // the wrong occurrence.
+    const gtfsSorted: StopTime[] = patternData?.length
+      ? (() => {
+          const occurrences = new Map<string, number>();
+          const firstCall = new Map<string, StopTime>();
+          for (const st of tripSorted) {
+            const id = st.stop_id ?? "";
+            occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
+            if (!firstCall.has(id)) firstCall.set(id, st);
+          }
+          return [...patternData]
+            .sort((a, b) => a.stop_sequence - b.stop_sequence)
+            .map((st, index) => {
+              const id = st.stop_id ?? "";
+              const timed =
+                occurrences.get(id) === 1 ? firstCall.get(id) : undefined;
+              return {
+                ...st,
+                stop_sequence: index + 1,
+                arrival_time: timed?.arrival_time,
+                departure_time: timed?.departure_time,
+              };
+            });
+        })()
+      : tripSorted;
     let rows: TimelineStop[];
     if (gtfsSorted.length === 0) {
       // GTFS not loaded yet — show PTV-only stops so something appears immediately.
@@ -351,8 +400,16 @@ export function useTimelineStops({
 
     // Interleave skipped stations (express runs) after the served stop they follow. Only in the GTFS
     // branch, where `gated` aligns 1:1 with `gtfsSorted` so `afterStopSequence` resolves by index.
-    if (skips.length === 0 || gtfsSorted.length === 0)
-      return applyTramTrackerPattern(gated, tramTrackerStops, stopMap);
+    // The skip list is keyed to the TRIP's stop_sequences, so it can only be interleaved into the trip's
+    // own rows — a shape-pattern layout has been renumbered. Express runs are a rail thing and a tram
+    // never has skips, which is the only case that supplies a pattern.
+    if (skips.length === 0 || gtfsSorted.length === 0 || patternData?.length)
+      return applyTramTrackerPattern(
+        gated,
+        tramTrackerStops,
+        stopMap,
+        tramTrackerFromStart,
+      );
     const skipsBySeq = new Map(
       skips.map((s) => [s.afterStopSequence, s.stops]),
     );
@@ -379,15 +436,22 @@ export function useTimelineStops({
             skipped: true,
           });
     }
-    return applyTramTrackerPattern(merged, tramTrackerStops, stopMap);
+    return applyTramTrackerPattern(
+      merged,
+      tramTrackerStops,
+      stopMap,
+      tramTrackerFromStart,
+    );
   }, [
     gtfsData,
+    patternData,
     ptvSorted,
     stopMap,
     serviceDate,
     tripStopDelays,
     tramTrackerByStop,
     tramTrackerStops,
+    tramTrackerFromStart,
     skips,
     now,
   ]);

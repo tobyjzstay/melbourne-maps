@@ -39,15 +39,16 @@ const EMPTY: LiveTrams = {
 // identical ~160KB payload (~400KB in peak).
 //
 // Measured against the SERVER's `positionsAt`, not against when this client last asked. Two independent
-// 15s clocks beat against each other: out of phase, the client asks, gets a batch the server won't
-// refresh yet, and then waits another full interval — observed drifting to 25s between updates, with
-// responses arriving 9s stale. Keyed off the server's own clock there is only one interval, and every
-// response is a batch computed for that request.
+// clocks beat against each other: out of phase, the client asks, gets a batch the server won't refresh
+// yet, and then waits another full interval — observed drifting to 25s between updates on a 15s
+// interval, with responses arriving 9s stale. Keyed off the server's own clock there is only one
+// interval, and every response is a batch computed for that request.
 //
 // Kept in step with POSITION_REFRESH_MS on the server rather than imported, because this module is
 // client-side and importing the sweep would drag node:sqlite into the browser bundle.
-const REFRESH_MS = 15_000;
-// Fallback cadence for the very first fetch and for a store that has never seen a batch.
+const REFRESH_MS = 30_000;
+// Fallback cadence for the very first fetch and for a store that has never seen a batch. Matches
+// REFRESH_MS, so a store with no batch to measure against still asks on the same beat.
 const WATCHDOG_MS = 30_000;
 
 let state: LiveTrams = EMPTY;
@@ -107,8 +108,13 @@ function scheduleNext() {
     : null;
   // A little PAST expiry, not exactly on it: landing on the boundary loses a race against the server's
   // own window often enough to show up as an occasional double-length gap (15s, 20s, 15s, 20s).
+  //
+  // The margin has to cover the round trip AND any skew between this clock and the server's, since `age`
+  // compares the server's `positionsAt` against Date.now() here. At 400ms it didn't: the client asked
+  // marginally early, got the batch it already had, and re-asked seconds later — requests arriving in
+  // pairs (30s, 3s, 31s, 3s…), i.e. 3.1/min instead of 2, each one a ~560KB response.
   const wait =
-    age == null ? WATCHDOG_MS : Math.max(250, REFRESH_MS - age + 400);
+    age == null ? WATCHDOG_MS : Math.max(250, REFRESH_MS - age + 2_000);
   timer = setTimeout(() => void refresh(), wait);
 }
 

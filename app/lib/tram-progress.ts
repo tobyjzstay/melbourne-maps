@@ -94,6 +94,63 @@ export function planOffset(
   return planned ? observedEta - planned.eta : null;
 }
 
+/** Reduce a tram's accumulated stop estimates to the ONE run they can all belong to.
+ *
+ *  The estimates are kept per run and ordered by the time TramTracker gave each stop, which is enough
+ *  until a tram's runs share a route, a direction and a pattern — a loop. Then the history spans a lap
+ *  boundary and the next lap's stops sit among the current lap's, because nothing about them differs
+ *  except which trip they're on. City Circle tram 1010 held both of these at 05:52:
+ *
+ *      05:50  seq 25  Central Pier #D2      this lap
+ *      05:52  seq  1  Waterfront City #D11  the NEXT lap
+ *      05:52  seq 26  New Quay Prom #D10    this lap
+ *      05:53  seq  2  NewQuay Prom #D10     the next lap
+ *
+ *  TramTracker quantises to the minute, so the two 05:52 entries can't be separated by time at all, and
+ *  New Quay Prom appears twice under the two records the loop gives it (18037 at seq 26, 18039 at seq 2).
+ *
+ *  A run is a walk FORWARD along its trip, so the run is the longest such walk in the list: the longest
+ *  subsequence whose positions never decrease. That keeps this lap's seq 26 while dropping the next lap's
+ *  seq 1 and 2, and it does so without a rule about time, which the tie makes useless.
+ *
+ *  It also fixes the reverse case, where the stale entry comes FIRST. Route 58's tram 2118 held a leftover
+ *  Queen Victoria Market #9 (seq 27) two minutes BEFORE its live Queensberry #11 and Victoria St #10 (seq
+ *  25, 26) — greedily keeping the earliest would have thrown away the two fresh stops and kept the stale
+ *  one. The longest walk keeps 25 and 26.
+ *
+ *  Stops with no position on the trip are kept as they are: they contradict nothing, and dropping them
+ *  would discard the stops TramTracker serves that the pattern doesn't have.
+ */
+export function currentRunEstimates<T extends { stopId: string }>(
+  estimates: T[],
+  positionOf: (stopId: string) => number | undefined,
+): T[] {
+  const placed = estimates.flatMap((estimate, index) => {
+    const position = positionOf(estimate.stopId);
+    return position == null ? [] : [{ index, position }];
+  });
+  if (placed.length < 2) return estimates;
+  // Longest non-decreasing run by position, over the list's own order. Quadratic, over a list that is one
+  // tram's stops for one run — tens of entries, and only when a trip is assigned.
+  const best = placed.map(() => 1);
+  const from = placed.map(() => -1);
+  let endAt = 0;
+  for (let i = 0; i < placed.length; i++) {
+    for (let j = 0; j < i; j++)
+      if (placed[j].position <= placed[i].position && best[j] + 1 > best[i]) {
+        best[i] = best[j] + 1;
+        from[i] = j;
+      }
+    if (best[i] > best[endAt]) endAt = i;
+  }
+  const keep = new Set<number>();
+  for (let at = endAt; at >= 0; at = from[at]) keep.add(placed[at].index);
+  return estimates.filter(
+    (estimate, index) =>
+      keep.has(index) || positionOf(estimate.stopId) == null,
+  );
+}
+
 export type TramTrack = {
   /** The tram's own stops when first seen on this run, in order, each with the arrival predicted for it at
    *  capture. Kept because the previous stop must come from the stops this tram actually serves, not the

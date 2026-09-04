@@ -51,6 +51,13 @@ export type PlanCall = {
   destination: string;
   /** ISO UTC. */
   predicted: string;
+  /** The GTFS trip behind the call — the tram's assigned trip for a "run" call, the matched trip of the
+   *  later service for an "upcoming" one. Null when the sweep couldn't place the run.
+   *
+   *  Carried because it answers two questions no time comparison can. Whether the call TERMINATES here
+   *  (this stop is the trip's last), so the row belongs under Arrivals; and WHICH schedule row it is, so
+   *  the two pair exactly instead of by proximity. */
+  tripId: string | null;
   isLowFloor: boolean;
   airConditioned: boolean;
   /** Where the time came from, because the two are not equally strong.

@@ -14,7 +14,7 @@ import {
   TRAM_SWEEP_STOPS,
   TRAM_SWEEP_TARGETED,
   TRAM_SWEEP_TERMINI,
-} from "@/app/lib/tram-sweep-stops";
+} from "@/app/lib/tram-stops";
 import fs from "node:fs";
 import { promisify } from "node:util";
 import { gunzip as gunzipCb } from "node:zlib";

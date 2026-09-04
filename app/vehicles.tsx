@@ -150,7 +150,14 @@ export const Vehicles = React.memo(function Vehicles({
   // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
   vehicleSuffixes?: Map<
     string,
-    { routeNo: string; suffix: string; routeId: string | null }
+    {
+      routeNo: string;
+      suffix: string;
+      routeId: string | null;
+      /** From the remembered set rather than this sweep — labels the marker, but doesn't attest that the
+       *  tram is running (see the identified test below). */
+      fromMemory: boolean;
+    }
   >;
   // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
   // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
@@ -294,8 +301,14 @@ export const Vehicles = React.memo(function Vehicles({
         //
         // Hidden from the browse view only, like the layover rule above: search indexes the vehicle map
         // rather than what the layer drew, so the tram stays findable and selecting it reveals it.
+        // A LIVE sighting, not a remembered one: the memory exists to keep labelling a tram TramTracker
+        // has stopped describing, which is not the same as evidence that it's running. Counting it here
+        // resurrected exactly the markers this rule was written to hide — vehicles 176 and 2009, with no
+        // trip and absent from the sweep, drew again purely because the boards had named them earlier.
+        const sweptEntry = vehicleSuffixes?.get(vehicleId);
         const identified =
-          !!vehicle.trip?.tripId || !!vehicleSuffixes?.has(vehicleId);
+          !!vehicle.trip?.tripId ||
+          !!(sweptEntry && !sweptEntry.fromMemory);
         if (!isSelected && !identified) return null;
         // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
         // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
@@ -360,7 +373,6 @@ export const Vehicles = React.memo(function Vehicles({
         //
         // Only when the headboard's route resolves to a real GTFS route; otherwise there's nothing to
         // draw it as, and the feed's route stands.
-        const sweptEntry = vehicleSuffixes?.get(vehicleId);
         const sweptRoute =
           sweptEntry &&
           sweptEntry.routeId &&

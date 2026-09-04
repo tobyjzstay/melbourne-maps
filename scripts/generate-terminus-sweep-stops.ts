@@ -1,4 +1,4 @@
-// Repopulate TRAM_SWEEP_TERMINI in app/lib/tram-sweep-stops.ts.
+// Repopulate TRAM_SWEEP_TERMINI in app/lib/tram-stops.ts.
 //
 //   pnpm generate:terminus-sweep-stops
 //
@@ -16,12 +16,12 @@
 //
 // ONLY the TRAM_SWEEP_TERMINI array is rewritten; the hand-curated groups around it are left alone. Any
 // manual edits to THIS array will be overwritten, so curate by editing the rule here, not the output.
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 
-const OUT = "app/lib/tram-sweep-stops.ts";
+const OUT = "app/lib/tram-stops.ts";
 const MARKER = "export const TRAM_SWEEP_TERMINI: number[] = [";
 
 function main() {

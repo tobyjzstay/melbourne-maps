@@ -23,6 +23,7 @@
     "generate:future-rail": "tsx scripts/build-future-rail-gtfs.ts",
     "check:tram-stops": "tsx scripts/check-tram-stops.ts",
     "scan:tram-stops": "tsx scripts/scan-tram-stops.ts",
+    "scan:tram-fleet": "tsx scripts/scan-tram-fleet.ts",
     "compare:tram-stops": "tsx scripts/compare-tram-stops.ts",
     "check:tramtracker-types": "tsx scripts/check-tramtracker-types.ts",
     "format": "prettier --write .",

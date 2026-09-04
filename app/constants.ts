@@ -83,7 +83,16 @@ export const MAP = {
 
 export const VEHICLES = {
   pollIntervalMs: 5000,
-  staleSeconds: 120,
+  // How old a reported position may be before it's treated as stale — the marker's age badge greys, and
+  // the tram merge stops believing the fix and draws the TramTracker estimate instead.
+  //
+  // 3 minutes, not 2, because of how far behind the tram feed runs: measured live, its fixes are a median
+  // 98s and a p75 104s old, against 25s for every other mode. At 120s that put 93% of trams within ±30s
+  // of the line, so a perfectly healthy tram crossed it every time a fix aged — the marker flicking
+  // between its reported and its estimated position while nothing was actually wrong. At 180s the
+  // ordinary fleet sits comfortably inside (7% stale against 15%) and an entry that has genuinely stopped
+  // updating still falls out.
+  staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
   // How far a reported heading may differ from the direction a tram's matched stop pattern has it going
@@ -93,6 +102,22 @@ export const VEHICLES = {
   // gap. Well clear of the ~90° a tram can legitimately show mid-corner, or on a leg whose bearing is
   // taken across a curve.
   reversedBearingDegrees: 120,
+  // How far a TramTracker estimate may sit from a reported position before distance alone condemns the
+  // feed entry — on top of however far the tram could have moved since the fix (see the divergence test
+  // in maps.tsx).
+  //
+  // This floor exists because the estimate has its OWN error: it interpolates along the leg between two
+  // stops, so even a perfect fix lands a few hundred metres from it. Without a floor the allowance is
+  // proportional to the age of the fix, which makes the test BACKWARDS — a fresh fix gets almost no
+  // allowance and is condemned, and the feed is only believed once it is nearly stale. Measured live:
+  // otherwise-healthy trams sit a median 286m and a p75 524m from their estimate, while the allowance
+  // reaches 455m only at a fix age of ~102s. So every fresh update flipped the marker onto the estimate
+  // and it flipped back as the fix aged.
+  //
+  // 800m sits above that p75 and well under the p50 gap of trams the wrong-leg and wrong-trip tests
+  // catch (1441m), which are the entries this is really meant to reject — and those two tests judge them
+  // on direction and identity rather than distance, so they don't need this one to be tight.
+  estimateSlackMetres: 800,
 } as const;
 
 // Blend a hex colour toward white by a print-style tint fraction (1 = full colour, 0 = white). PTV

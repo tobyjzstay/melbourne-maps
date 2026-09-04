@@ -204,6 +204,9 @@ export const Information = React.memo(function Information({
   const approximateIds = React.useContext(ApproximateVehiclesContext);
   const { setSelected, setAutoFocus, refocus } =
     React.useContext(SelectedContext);
+  // Subscribe only — the map drives the polling. Read here for the scored shape below; `sweptTram` further
+  // down is the same store, kept separate because it also gates on the selection being a tram.
+  const sweptShapes = useLiveTrams(false);
   const { stop, trip, vehicle, departure } = selected;
 
   const { stop_id: _stopId, stop_url } = stop ?? {};
@@ -224,7 +227,17 @@ export const Information = React.memo(function Information({
     departure?.vehicleRef ??
     (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
 
-  const shapeId = _shapeId || (tripId ? tripShapeMap?.get(tripId) : undefined);
+  // Same order as the map's selectedShapeId, and for the same reason: the sweep has already scored this
+  // tram's variants against its own stops, so its shape beats the one the GTFS trip implies. Taking the
+  // trip's first meant the panel derived its variant letter, stop list and route line from the
+  // full-length pattern until the per-tram run endpoint answered, then re-derived them.
+  const sweptShapeId = _vehicle?.id
+    ? sweptShapes.byFleet.get(String(_vehicle.id))?.shapeId
+    : null;
+  const shapeId =
+    _shapeId ||
+    sweptShapeId ||
+    (tripId ? tripShapeMap?.get(tripId) : undefined);
   const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
 
   const routeId =
@@ -429,17 +442,30 @@ export const Information = React.memo(function Information({
   // true↔1), so only overlay while both still match the selected trip. This reads the tram
   // directly, so it holds even when the GTFS-R feed lags on the trip_id. Suppress only on a
   // positive mismatch — missing route/direction data leaves the overlay on.
+  // `up` is only evidence when the run HAS stops. The endpoint reports it as a plain boolean, so a tram
+  // it knows nothing about — no stops, no board, the "no run" population — comes back `up: false`, which
+  // means unknown and reads as "down". Tram 6063 was running its 22:23 Toorak trip (direction_id 1,
+  // scheduled today) with an empty run behind it, so this test failed on a direction TramTracker never
+  // stated, and the follow-the-tram effect below re-anchored the panel onto a down-direction
+  // representative trip. That trip is in no Services row, so no service date resolved and the whole stop
+  // list rendered untimed until a service was clicked.
+  const ttRunHasStops = ttRun.stops.length > 0;
   const onSelectedTrip =
     ttRun.routeNo === "" ||
     ((route?.route_short_name == null ||
       routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
-      (direction_id == null || ttRun.up === (Number(direction_id) === 1)));
+      (direction_id == null ||
+        !ttRunHasStops ||
+        ttRun.up === (Number(direction_id) === 1)));
   // The tram's run as an ordered list, which makes TramTracker authoritative for the STOP
   // PATTERN, not just the times: it can mark a GTFS stop the tram skips, and add one GTFS is missing.
   // Gated on the same `onSelectedTrip` match — a tram that has moved on to another service must not
   // rewrite this trip's stops — and on the merged-variant case being off, where the timeline is a union
   // of several patterns and a single run says nothing about it. See applyTramTrackerPattern.
-  const tramTrackerStops =
+  //
+  // This is the half of the run still AHEAD of the tram; the stops behind it are merged in below, once
+  // the sweep's accumulated estimates are in scope.
+  const tramTrackerRunStops =
     onSelectedTrip && !isMergedVariant ? ttRun.stops : EMPTY_TT_STOPS;
   const tramTrackerSuffix = onSelectedTrip ? ttRun.suffix : "";
   // Live TramTracker special-event flag for the selected tram — only while its run still matches this trip
@@ -469,9 +495,13 @@ export const Information = React.memo(function Information({
   // marker opened a panel still describing the feed's route — the marker saying "1d" over a panel saying
   // "6" (tram 2122). Following re-derives the trip from TramTracker's route and direction, so the two
   // agree and the timeline describes the run the tram is actually on.
-  const followFleet = !!selected.fleet || (!!selected.vehicle && !selected.departure);
+  const followFleet =
+    !!selected.fleet || (!!selected.vehicle && !selected.departure);
   React.useEffect(() => {
-    if (!followFleet || !ttRun.routeNo || onSelectedTrip) return;
+    // Needs a real run to follow: `ttRun.up` is what picks the direction here, and an empty run's `up` is
+    // a default rather than a statement (see ttRunHasStops above).
+    if (!followFleet || !ttRun.routeNo || onSelectedTrip || !ttRunHasStops)
+      return;
     const hit = findTramRun(ttRun.routeNo, ttRun.up, routeMap, shapeMetaMap);
     if (!hit) return;
     const { routeId: nextRouteId, shapeId: nextShapeId, meta } = hit;
@@ -504,6 +534,7 @@ export const Information = React.memo(function Information({
   }, [
     followFleet,
     onSelectedTrip,
+    ttRunHasStops,
     ttRun.routeNo,
     ttRun.up,
     routeMap,
@@ -616,6 +647,54 @@ export const Information = React.memo(function Information({
       merged.set(stopId, estimated);
     return merged;
   }, [onSelectedTrip, ttRun.byStop, sweptByStop]);
+  // The run's stop list, BOTH halves of it. The run endpoint only looks forward, so on its own it made
+  // the timeline claim the tram serves precisely the stops it has left — everything behind it came from
+  // the scheduled pattern instead, which on a short working is the wrong route entirely. The sweep's
+  // accumulated estimates are the record of where it has BEEN (the last thing TramTracker said about each
+  // stop, kept after the tram passed it), so a stop we have an estimate for is rendered whichever half of
+  // the run it's in.
+  //
+  // Order: the stops behind by the time TramTracker last gave them, then the live run in its own stated
+  // order. The live half wins on a stop in both, being the fresher word. With no run at all — the City
+  // Circle, whose trams the per-tram endpoint won't describe — the accumulated list stands alone.
+  // The stop list is TramTracker's only when TramTracker DESCRIBES the run — when it publishes a
+  // NextPredictedStopsDetails array for the tram. Without one, the stops we hold are the few whose boards
+  // happened to catch it: a sample of the run, not an account of it, and cutting the timeline down to a
+  // sample is worse than showing the timetable. Those trams get the scheduled pattern instead, with
+  // TramTracker's times still overlaid — the times come through tramTrackerByStop, which this doesn't
+  // touch.
+  //
+  // W8s are the permanent case: the per-tram endpoint returns nothing for one at all, verified on 959,
+  // 983 and 1010, which left 959 ending at New Quay Prom one stop short of Waterfront City and 1010
+  // starting a lap drawn as a three-stop stub of a twenty-seven-stop loop. But it isn't only them, which
+  // is why this asks about the PLAN rather than the class: route 30's tram 247 is an A1 with no plan and
+  // four board sightings, and the strict rule cut its timeline to those four rows.
+  const tramTrackerPlanKnown =
+    tramTrackerRunStops.length > 0 || !!sweptTram?.planKnown;
+  const tramTrackerStops = React.useMemo(() => {
+    if (!tramTrackerPlanKnown) return EMPTY_TT_STOPS;
+    if (sweptByStop.size === 0 || !onSelectedTrip || isMergedVariant)
+      return tramTrackerRunStops;
+    const ahead = new Set(tramTrackerRunStops.map((stop) => stop.stopId));
+    const behind = [...sweptByStop]
+      .filter(([stopId]) => !ahead.has(stopId))
+      .map(([stopId, estimated]) => ({ stopId, estimated }))
+      .sort((a, b) => a.estimated.localeCompare(b.estimated));
+    if (behind.length === 0) return tramTrackerRunStops;
+    return [...behind, ...tramTrackerRunStops];
+  }, [
+    tramTrackerPlanKnown,
+    sweptByStop,
+    onSelectedTrip,
+    isMergedVariant,
+    tramTrackerRunStops,
+  ]);
+  // Whether that list begins at the run's FIRST stop or merely where we picked the tram up — the sweep
+  // knows, because it watched the run change (see TramSighting.runStartKnown). When it did, the timeline
+  // ends the run at TramTracker's first named stop as well as its last; when it didn't, the scheduled
+  // pattern still supplies the leg behind the tram, so the stop list covers the same ground as the line
+  // the map draws.
+  const tramTrackerFromStart = onSelectedTrip && !!sweptTram?.runStartKnown;
   const tramTrackerDestination = onSelectedTrip
     ? (ttRun.destination ?? sweptTram?.destination ?? null)
     : null;
@@ -939,16 +1018,23 @@ export const Information = React.memo(function Information({
   // shape resolution is still in flight. Same rule as the map marker and the search rows.
   const shapeResolved =
     !!shapeId || (!!tripId && !!shapelessTripIds?.has(tripId));
+  // `??`, not `||`: a departure's `suffix` is only set when the source stated one, and TramTracker
+  // stating NO variant ("86" rather than "86d") is an answer, not a gap. With `||` that empty string
+  // fell through to the GTFS guess, so an upcoming service listed as "86" from a board sighting opened
+  // as "86d" the moment it was clicked — tram 6038's 23:24 run to Dundas St & High St, which the boards
+  // named at McKimmies Rd & Plenty Rd with headboard "86" while its GTFS shape is a depot variant.
+  // Rows with no TramTracker behind them leave `suffix` undefined and still fall through, which is the
+  // GTFS fallback. Matches DeparturesBoard, which already reads it this way.
   const iconSuffix = knownTramVariant
     ? tramTrackerSuffix
-    : departure?.suffix ||
+    : (departure?.suffix ??
       (shapeResolved
         ? variantSuffix(
             selectedKind,
             route ? route.route_type : RouteType.Bus,
             !!shapeId && mainShapeIds.has(shapeId),
           )
-        : "");
+        : ""));
 
   // Debug only: what each source says about this vehicle, before trip_headsign / iconSuffix above pick
   // one. The panel deliberately prefers TramTracker for a tram, so when the two disagree — a short
@@ -1117,6 +1203,27 @@ export const Information = React.memo(function Information({
   const matchedServiceDate = serviceRows.find(
     (row) => row.tripId === gtfsTripId && !row.unscheduled,
   )?.serviceDate;
+  // A TRAM's schedule is only rendered when the SWEEP matched the trip being shown.
+  //
+  // The GTFS-R feed naming a trip isn't enough on its own. It is an unvalidated binding — the feed has
+  // put trams on the reverse leg of their route (30, 58, 59, 70, 82, 12, 1 and 109 all did it) and tagged
+  // them with trips that had already expired — and printing a timetable off it states, to the minute, when
+  // a tram will reach stops it may not be going to. The sweep's claim is the corroborated one: a whole
+  // TramTracker stop pattern matched against the route's variants and then settled across the fleet.
+  //
+  // Without it the rows keep TramTracker's own estimates, which never depended on a service date, and
+  // lose only the scheduled column. A tram the sweep doesn't know about at all therefore shows its stops
+  // untimed — which is the honest state, since nothing has corroborated that it is on that trip.
+  //
+  // Trams only: no other mode has a sweep to corroborate anything, so their feed trip stands as before.
+  // An explicitly chosen service is also unaffected — a clicked departure carries its own service date
+  // ahead of this, and a trip selected from the map or the Services board isn't a vehicle selection.
+  const sweepMatchedTrip =
+    !!sweptTram?.tripId && gtfsTripId === sweptTram.tripId;
+  const vehicleServiceDate =
+    isTram && !!vehicleId && !sweepMatchedTrip
+      ? null
+      : (startDate ?? matchedServiceDate ?? null);
 
   const {
     timelineStops,
@@ -1129,14 +1236,24 @@ export const Information = React.memo(function Information({
     tripStopDelays,
     tramTrackerByStop,
     tramTrackerStops,
+    tramTrackerFromStart,
+    // With no estimates behind the tram, the leg it has already run is drawn from the pattern the
+    // MAP is drawing — the shape scored against its TramTracker stops — and not from the trip's, which
+    // for a catalogue-tier match is a different pattern borrowed for its times. Measured live, 55 of 346
+    // trams were in that state: the line showed one route and the stop list another.
+    patternShapeId:
+      isTram && shapeId && gtfsTripId && tripShapeMap?.get(gtfsTripId) !== shapeId
+        ? shapeId
+        : null,
     stopMap,
     // A representative pattern gets NO date, so its rows stay untimed. The vehicle's own `startDate`
     // survives a missing trip_id in the GTFS-R feed — route 59 trams 2020 and 2099 were reported with a
     // start date and time but no trip at all — and anchoring the stand-in trip to it printed that trip's
-    // whole timetable as if it were this tram's run.
+    // whole timetable as if it were this tram's run. For a tram the vehicle's own sources are gated on
+    // the sweep having matched the trip (see vehicleServiceDate).
     serviceDate: usingRepTrip
       ? null
-      : (departure?.serviceDate ?? startDate ?? matchedServiceDate ?? null),
+      : (departure?.serviceDate ?? vehicleServiceDate),
   });
   // Publish the corrected pattern so the MAP's stop layer matches the timeline (see setTramPattern) —
   // it fetches the trip's stop_times itself and would otherwise keep drawing stops TramTracker says the
@@ -1355,14 +1472,25 @@ export const Information = React.memo(function Information({
             </InfoChip>
           )}
           {variantDays && (
-            <InfoChip icon={CalendarRange} title="Trip days">
+            <InfoChip
+              icon={CalendarRange}
+              // "Ran on" once the window has closed: the mask is the pattern's all-time footprint, so on
+              // an expired variant it describes days it USED to run — see servicePeriodStatus.
+              title={variantPeriod?.ended ? "Ran on" : "Trip days"}
+            >
               {variantDays}
             </InfoChip>
           )}
           {variantPeriod && (
             <InfoChip
               icon={variantPeriod.starting ? CalendarCheck : CalendarX}
-              title={variantPeriod.starting ? "Starts" : "Until"}
+              title={
+                variantPeriod.starting
+                  ? "Starts"
+                  : variantPeriod.ended
+                    ? "Ended"
+                    : "Until"
+              }
             >
               {variantPeriod.date}
             </InfoChip>

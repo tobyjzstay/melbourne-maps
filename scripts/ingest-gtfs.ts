@@ -21,7 +21,6 @@ import {
   BUS_FOLDER,
   DATA_DIR,
   DB_PATH,
-  DEPOT_STOP_IDS,
   FUTURE_ZIP,
   SKYBUS_FOLDER,
   SOURCE_ZIP,
@@ -34,7 +33,7 @@ import {
   replaceFlaggedSegments,
   ROGUE_JUMP_METERS,
 } from "@/app/lib/shape-fixes";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { depotStopIds, TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { Feed } from "@/types/feed";
 import type {
   Agency,
@@ -928,6 +927,8 @@ function classifyShapes(
     return id;
   };
 
+  // Resolved once: the depot list is kept as TramTracker StopNos and crosses the bridge here.
+  const depotStops = depotStopIds();
   const meta = new Map<string, ShapeMeta>();
   for (const r of reps) {
     const mainShapeId = mainByRouteDir.get(`${r.route_id}:${r.dir}`);
@@ -935,7 +936,7 @@ function classifyShapes(
     const lastStop = stops[stops.length - 1];
     let kind: ShapeKind;
     if (r.shape_id === mainShapeId) kind = "main";
-    else if (lastStop && DEPOT_STOP_IDS.has(lastStop)) kind = "depot";
+    else if (lastStop && depotStops.has(lastStop)) kind = "depot";
     else if (mainShapeId)
       kind = isTail(stops, shapeStops[mainShapeId] ?? []) ? "main" : "other";
     else kind = "other";

@@ -80,6 +80,21 @@ export type TramSighting = {
      *  near zero means two trips fitted almost equally and the winner was near-arbitrary. Null when there
      *  was only one candidate. */
     marginMs: number | null;
+    /** How well the tram's own stops fitted the pattern that won: +1 for each of the pattern's stops
+     *  TramTracker named, −1 for each it didn't — split at the stop the tram is heading for, because the
+     *  two halves are different qualities of evidence (see matchTramTrip).
+     *
+     *  `scoreAhead` covers the stops still in front of the tram, where TramTracker's list is complete, so
+     *  a negative score there disqualifies the pattern outright and is never seen here. `scoreBehind`
+     *  covers the stops it has passed and goes negative for a run we didn't watch from its start, which
+     *  is why it only ranks. `score` is their sum and may be negative.
+     *
+     *  All three are null for a `stop + time` match, which scores no patterns at all. When every pattern
+     *  was disqualified there is no score and `shapeId` is null: the line drawn for the tram is then the
+     *  GTFS trip's, or the route's main pattern. */
+    score: number | null;
+    scoreAhead: number | null;
+    scoreBehind: number | null;
   } | null;
   /** TramTracker's predicted arrival for THIS tram at each stop of its current run, bridged to GTFS stop
    *  ids, ACCUMULATED over the life of the run.
@@ -129,6 +144,26 @@ export type TramSighting = {
    *
    *  Goes false as soon as the plan puts a stop behind the tram (see TramTrack.atLayover). */
   atLayover: boolean;
+  /** True when the accumulated estimates begin at the START of this run — i.e. the sweep watched the tram
+   *  change runs rather than finding it mid-journey. Only then can the stop-pattern match anchor where the
+   *  run began, which is what tells a truncated working from the full-length pattern that contains it
+   *  (see matchTramTrip's `startsAt`). */
+  runStartKnown: boolean;
+  /** Whether TramTracker publishes a per-tram PLAN for this tram — the endpoint that returns every stop
+   *  left in its run. False leaves `estimates` board-derived: the stops that happened to name it, which is
+   *  a SAMPLE of the run and not a description of it.
+   *
+   *  The distinction decides whether those stops may shape the pattern or only time it. Two things a
+   *  sample can never show. Its last entry is not the end of the run — TramTracker's boards are DEPARTURE
+   *  boards, and a terminating stop record has none, so no board can ever name a run's final stop
+   *  (Waterfront City #D11 is GTFS 46874 / StopNo 8008 and returns an empty board, while its origin twin
+   *  18038 returns rows). And a gap in it is not a stop being skipped, only one no board has mentioned
+   *  yet — City Circle trams starting a lap are known three stops ahead, not twenty-seven.
+   *
+   *  Measured live: all 5 trams whose estimates lacked their pattern's final stop were board-only, and no
+   *  tram with a plan was missing it — for those the terminus anchor in matchTramTrip makes it structural.
+   *  So the trams this flag marks are exactly the ones whose stops must not be read as a pattern. */
+  planKnown: boolean;
   /** How many sweep stops saw it. 1 means a single sighting, so treat the direction as weaker evidence. */
   sightings: number;
 };

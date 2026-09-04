@@ -9,7 +9,7 @@ import { refreshTramPositions, sweepLiveTrams } from "@/app/api/tram-sweep";
 // Lower-case path so it can't collide with a TramTracker web method, which the sibling
 // [...method] proxy dispatches by exact PascalCase name.
 //
-// The stop set is the hand-maintained list in app/lib/tram-sweep-stops.ts, not a rule. Measured against
+// The stop set is the hand-maintained list in app/lib/tram-stops.ts, not a rule. Measured against
 // five full-network scans it sees every running tram on four of them and all but one on the fifth, from
 // 381 boards of the network's 1658; `pnpm compare:tram-stops` re-checks that against any stored scan
 // after the list is edited.

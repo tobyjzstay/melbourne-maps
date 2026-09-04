@@ -1928,8 +1928,14 @@ export function getBlockTrips(
 
   // The vehicle's CURRENT trip, surfaced even when the block chain doesn't cover it: an unscheduled /
   // added run (its service isn't active today, so the frame filter above dropped it), or a mode with no
-  // block at all (trams/buses). The vehicle is running it now, so time it to today regardless of the
-  // calendar. Skipped when the block already produced it (a normal scheduled train) to avoid a dupe.
+  // block at all (trams/buses). Skipped when the block already produced it (a normal scheduled train) to
+  // avoid a dupe.
+  //
+  // Anchored to whichever SERVICE DAY actually contains the run, not to "today". The vehicle is running
+  // it now, but after midnight "now" is already the next date while the run began on the previous
+  // service day — so stamping it with today's date threw it a full day forward. At 00:09 tram 6016's
+  // current 23:43 run came back as 2026-09-03T13:43Z, 23½ hours in the FUTURE, which sorted it below its
+  // own 00:35 next run in the Services list. The block path above already picks its frame this way.
   if (!out.some((t) => t.tripId === tripId)) {
     const cur = getDb()
       .prepare(
@@ -1964,16 +1970,32 @@ export function getBlockTrips(
       const scheduled =
         cur.service_id != null &&
         frames.some((f) => f.services.has(`${cur.feed}|${cur.service_id}`));
+      // Which frame to time it against: the one whose window contains now, else the nearest start. A
+      // frame's `offsetSec` is how far back its service day began, so subtracting it from the clock puts
+      // "now" on that day's own timeline.
+      const nowSec = today.sec;
+      const frame =
+        frames.find((f) => {
+          const start = sec - f.offsetSec;
+          const end = (endSec ?? sec) - f.offsetSec;
+          return nowSec >= start && nowSec <= end;
+        }) ??
+        frames.reduce((best, f) =>
+          Math.abs(nowSec - (sec - f.offsetSec)) <
+          Math.abs(nowSec - (sec - best.offsetSec))
+            ? f
+            : best,
+        );
       out.push({
         tripId: cur.trip_id,
         destination: (cur.th ?? "").trim(),
         directionId: cur.direction_id ?? null,
-        scheduled: melbServiceTimeToUtc(today.dateStr, sec),
+        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
         end:
           endSec != null
-            ? melbServiceTimeToUtc(today.dateStr, endSec)
+            ? melbServiceTimeToUtc(frame.dateStr, endSec)
             : undefined,
-        serviceDate: today.dateStr,
+        serviceDate: frame.dateStr,
         shapeId: cur.shape_id,
         routeId: cur.route_id,
         unscheduled: !scheduled,
@@ -2376,6 +2398,32 @@ function containsInOrder(hay: string[], needle: string[][]): boolean {
   return false;
 }
 
+// Every stop ANY variant of a route+direction serves, today's timetable and the catalogue together.
+//
+// The question it answers is "could this tram's run call here at all", and it is a TIMETABLE question, not
+// a geometric one. Melbourne's turnbacks and terminus loops carry a separate GTFS stop record per
+// direction — route 19's Brunswick Rd/Sydney Rd #19 is stop 16728 (TramTracker StopNo 2419, the outbound
+// side) and stop 17327 (StopNo 1419, inbound) — and TramTracker publishes a board for each, so both name
+// the tram sitting at the turnback. Only one of the two is on the run, and this set is what says which:
+// the outbound record is served by no inbound variant.
+//
+// `direction` null unions both, for a tram whose direction TramTracker doesn't state (the City Circle).
+export function tramRouteStops(
+  routeId: string,
+  direction: number | null,
+): Set<string> {
+  const key = `tram-route-stops:v1:${melbParts(new Date()).dateStr}:${routeId}|${direction ?? "both"}`;
+  const hit = cache.get(key) as Set<string> | null;
+  if (hit) return hit;
+  const out = new Set<string>();
+  for (const index of [tramVariantIndex(), tramVariantIndex(false)])
+    for (const variant of index.get(routeId) ?? [])
+      if (direction == null || variant.direction === direction)
+        for (const stop of variant.stops) out.add(stop);
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 // Resolve a tram's scheduled variant AND a trip to read times from, from its live TramTracker stops (each
 // with a predicted arrival).
 //
@@ -2394,10 +2442,10 @@ export function matchVariantByTramRun(
   up: boolean,
   ttStops: { stopId: string; estimated: string }[],
   minStops = 3,
-): { tripId: string; shapeId: string } | null {
-  const match = matchTramTrip(routeId, up, ttStops, minStops);
+): { tripId: string; shapeId: string | null } | null {
+  const match = matchTramTrip(routeId, up, ttStops, { minStops });
   const best = match?.candidates[0];
-  return best ? { tripId: best.tripId, shapeId: match.shapeId } : null;
+  return best ? { tripId: best.tripId, shapeId: match!.shapeId } : null;
 }
 
 /** The same match, but with the trip candidates RANKED rather than reduced to the best one.
@@ -2411,9 +2459,24 @@ export function matchTramTrip(
   routeId: string | null | undefined,
   up: boolean,
   ttStops: { stopId: string; estimated: string }[],
-  minStops = 3,
+  opts: {
+    minStops?: number;
+  } = {},
 ): {
-  shapeId: string;
+  /** The variant the tram's own stops scored highest — the shape to DRAW. Null when no variant survived
+   *  scoring, i.e. every one of them carries stops AHEAD of the tram that TramTracker says it won't call
+   *  at; callers fall back to the GTFS trip's shape and then the route's main pattern. */
+  shapeId: string | null;
+  /** The winning variant's score, `scoreAhead + scoreBehind`. May be negative: only the ahead half
+   *  rejects. Null when no variant was scored at all (nothing contained the tram's stops in order, or
+   *  nothing survived). */
+  score: number | null;
+  /** The winning variant's score over the stops from the tram's next one onward: +1 for each TramTracker
+   *  predicts, −1 for each it doesn't. Never negative — that's the rejection rule. */
+  scoreAhead: number | null;
+  /** The same over the stops behind the tram, from the last prediction TramTracker gave for each. Goes
+   *  negative for a run we didn't watch from its start, and only ranks. */
+  scoreBehind: number | null;
   candidates: { tripId: string; deltaMs: number }[];
   // Which index the stop pattern was found in — today's timetable, or the whole catalogue (a variant that
   // exists but isn't scheduled today, whose trips are therefore from an expired service day). Surfaced so
@@ -2422,9 +2485,32 @@ export function matchTramTrip(
   // How many of the tram's stops the pattern had to contain, i.e. the evidence the match rests on.
   planStops: number;
 } | null {
-  const stopIds = ttStops.map((s) => s.stopId);
-  if (!routeId || stopIds.length < minStops) return null;
+  const { minStops = 3 } = opts;
+  if (!routeId || ttStops.length < minStops) return null;
   const dir = up ? 1 : 0;
+
+  // Stops no variant of this route+direction serves are DROPPED before anything else looks at them.
+  //
+  // They exist because Melbourne's turnbacks and terminus loops carry a separate GTFS stop record per
+  // direction, metres apart and identically named — route 19's Brunswick Rd/Sydney Rd #19 is stop 16728
+  // AND stop 17327, nine metres apart — and each record has its own TramTracker StopNo, so the sweep
+  // reads both boards and accumulates a prediction against each id. Only one of the pair is on the
+  // pattern the tram is running.
+  //
+  // The cost was the match itself, not a cosmetic duplicate: containsInOrder requires EVERY group to be
+  // consumed, so one stop the variant cannot contain rejects the variant the tram is plainly running.
+  // Measured live, 35 trams carried such a stop, 22 of them entirely same-named twins, and 16 had fallen
+  // back to the weaker stop+time match because of it. Dropping them loses nothing — a stop no variant
+  // serves can never help containment, and the score only ever counts the variant's own stops.
+  const servedByRoute = tramRouteStops(routeId, dir);
+  if (servedByRoute.size > 0) {
+    const served = ttStops.filter((stop) => servedByRoute.has(stop.stopId));
+    // Only when something survives: a route whose variants we can't see at all (no served set) or a run
+    // genuinely off-pattern keeps its original stops, so this can't turn a match into nothing.
+    if (served.length >= minStops) ttStops = served;
+  }
+  const stopIds = ttStops.map((s) => s.stopId);
+
   // TramTracker predicts to the minute, so consecutive stops sharing a time carry no order at all — and
   // on four pairs network-wide the order it happens to list them in is WRONG, because its stop names are
   // transposed against its own coordinates (StopNo 2071 "St Kilda Town Hall" sits 6 m from GTFS's Chapel
@@ -2449,13 +2535,19 @@ export function matchTramTrip(
 
   // The variant whose stop pattern the tram is running: it must contain every TramTracker stop in order
   // AND end where the tram ends, so a short working can't match the full-length pattern it's a subset of.
+  // Every variant of this route+direction the tram's stops fit: contained in order, and ending where the
+  // tram ends. The two callers differ only in what they do with more than one hit.
+  const hitsFor = (index: Map<string, TramVariant[]>): TramVariant[] =>
+    (index.get(routeId) ?? [])
+      .filter((v) => v.direction === dir)
+      .filter(
+        (v) =>
+          containsInOrder(v.stops, groups) &&
+          lastGroup.has(v.stops[v.stops.length - 1]),
+      );
+
   const choose = (index: Map<string, TramVariant[]>): TramVariant | null => {
-    const cands = (index.get(routeId) ?? []).filter((v) => v.direction === dir);
-    const hits = cands.filter(
-      (v) =>
-        containsInOrder(v.stops, groups) &&
-        lastGroup.has(v.stops[v.stops.length - 1]),
-    );
+    const hits = hitsFor(index);
     if (hits.length === 0) return null;
     if (hits.length === 1) return hits[0];
     const mains = hits.filter((h) => h.isMain);
@@ -2470,8 +2562,85 @@ export function matchTramTrip(
   // Today's services first — a variant actually running now is the better answer, and its trip carries
   // usable scheduled times. Only when nothing scheduled fits does the whole catalogue get a look, which
   // is what recovers an unscheduled short working (see tramVariantIndex).
-  const scheduledPick = choose(tramVariantIndex());
-  const pick = scheduledPick ?? choose(tramVariantIndex(false));
+  //
+  // One exception, and only when the run's start is known: a variant that begins EXACTLY where the tram
+  // began beats a scheduled one that merely contains it. Works patterns are why. During the Peel St
+  // closure route 58's inbound trams run a pattern GTFS holds only in expired service periods (1823,
+  // Flemington Rd/Peel St → Glenferrie Rd), so today's index offers nothing better than a full-length
+  // pattern from West Coburg — and drawing that puts the tram over 20 stops of route it isn't running.
+  // A catalogue pick keeps the right shape and takes its times from a trip that runs today, which is
+  // exactly the trade this needs.
+  //
+  // The variants are SCORED: +1 for each of the variant's stops TramTracker mentioned, −1 for each it
+  // didn't. Containment alone can't separate a truncated working from the full-length pattern that
+  // contains it — every stop of the short one is on the long one and both end in the same place — but the
+  // penalty can, because the long one carries stops the tram never calls at. Route 58's inbound works
+  // pattern scores 30 (30 hit, 0 unmentioned) against 7 for the full route (30 hit, 23 unmentioned).
+  //
+  // Scored across today AND the catalogue together, since a works pattern often exists only in an expired
+  // service period; a catalogue winner keeps its shape and takes its times from a trip running today.
+  //
+  // The two halves of the run are NOT equally good evidence, so they're scored apart, split at the stop
+  // the tram is heading for:
+  //
+  //  · AHEAD — the stops TramTracker still has predictions for. This is a complete list: the per-tram
+  //    endpoint returns every stop left in the run, so a stop the variant has ahead of the tram and
+  //    TramTracker doesn't is a stop the tram is NOT going to call at. Being complete, it can disqualify:
+  //    a variant scoring below zero ahead carries more unserved stops in front of the tram than served
+  //    ones, and cannot be the pattern it's running.
+  //  · BEHIND — the stops we watched it pass, kept from the last prediction TramTracker gave for each.
+  //    This is only as complete as our own watching. A tram we picked up mid-journey has nothing here,
+  //    so its correct pattern looks full of stops it "skipped" — which is why this half only ranks and
+  //    never rejects. Tram 6093 during the Peel St works was drawn over 23 stops from West Coburg it
+  //    could not have run, and no rule keyed on the stops behind it could tell that from a genuine short
+  //    working. `TramSighting.runStartKnown` reports which case a tram is in.
+  //
+  // The TOTAL is what ranks the survivors, and it is allowed to go negative — for a tram picked up near
+  // the end of its run every variant scores badly behind, and the least-bad of them is still the answer.
+  // Containment alone can't separate a truncated working from the full-length pattern that contains it —
+  // every stop of the short one is on the long one and both end in the same place — but the penalty can,
+  // because the long one carries stops the tram never calls at. Route 58's inbound works pattern scores
+  // 30 (30 hit, 0 unmentioned) against 7 for the full route (30 hit, 23 unmentioned).
+  //
+  // Scored across today AND the catalogue together, since a works pattern often exists only in an expired
+  // service period; a catalogue winner keeps its shape and takes its times from a trip running today.
+  const nowMs = Date.now();
+  const ahead = new Set(
+    ttStops
+      .filter((stop) => Date.parse(stop.estimated) >= nowMs)
+      .map((stop) => stop.stopId),
+  );
+  const scoreOf = (variant: TramVariant) => {
+    const mentioned = new Set(stopIds);
+    // Where the tram is on THIS variant: its first stop TramTracker still predicts for. Everything from
+    // there on is the ahead half. A variant with none of the tram's remaining stops (or a tram with no
+    // remaining stops at all) is scored entirely as behind, and so can't be rejected on nothing.
+    let boundary = variant.stops.findIndex((stop) => ahead.has(stop));
+    if (boundary < 0) boundary = variant.stops.length;
+    let scoreAhead = 0;
+    let scoreBehind = 0;
+    variant.stops.forEach((stop, index) => {
+      const delta = mentioned.has(stop) ? 1 : -1;
+      if (index >= boundary) scoreAhead += delta;
+      else scoreBehind += delta;
+    });
+    return { scoreAhead, scoreBehind, total: scoreAhead + scoreBehind };
+  };
+  const scored = [
+    ...hitsFor(tramVariantIndex()).map((v) => ({ v, today: true })),
+    ...hitsFor(tramVariantIndex(false)).map((v) => ({ v, today: false })),
+  ]
+    .map((hit) => ({ ...hit, ...scoreOf(hit.v) }))
+    .filter((hit) => hit.scoreAhead >= 0)
+    .sort(
+      (a, b) =>
+        b.total - a.total ||
+        Number(b.today) - Number(a.today) ||
+        Number(b.v.isMain) - Number(a.v.isMain) ||
+        b.v.trips - a.v.trips,
+    )[0];
+  const scheduledPick = scored ? (scored.today ? scored.v : null) : choose(tramVariantIndex());
+  const pick = scored?.v ?? scheduledPick ?? choose(tramVariantIndex(false));
   if (!pick) return null;
   // A catalogue pick describes the right STOPS but is, by definition, not running today — none of its
   // trips are. Its times are therefore from whatever service day it last ran (one route 58 tram matched a
@@ -2479,7 +2648,13 @@ export function matchTramTrip(
   // those, widen the trip search past the matched pattern to anything on this route+direction that runs
   // TODAY: the shape stays the one the tram is actually driving, while the times come from a service that
   // exists. Trip and shape then deliberately describe different patterns.
-  const fromCatalogue = !scheduledPick;
+  const fromCatalogue = scored ? !scored.today : !scheduledPick;
+  // No variant survived the ahead half — every one of them has more stops in front of the tram that
+  // TramTracker says it won't serve than stops it will. None of them is the pattern being run, so rather
+  // than draw the least-wrong of a set we've just ruled out, no shape is returned and the caller falls
+  // back: the GTFS trip's own shape, then the route's main pattern. The TRIP still stands — it's matched
+  // on times at a stop we're sure of, and having no shape doesn't weaken that.
+  const shapeId = scored ? pick.shapeId : null;
 
   // Pick the variant's active trip whose scheduled arrival at the tram's NEXT stop is closest — in
   // ABSOLUTE time — to the tram's prediction there. Absolute (not minute-of-day) is essential: the
@@ -2511,6 +2686,7 @@ export function matchTramTrip(
       // Joined, not a correlated subquery: as a subquery SQLite seeks stop_times by STOP — thousands of
       // rows at a busy stop — once per trip in the pattern, which cost seconds on the busier routes. As a
       // join it seeks by trip_id instead (idx_stop_times_trip), one row each.
+      //
       `SELECT t.trip_id AS tid, t.feed AS feed, t.service_id AS svc,
               COALESCE(s.departure_time, s.arrival_time) AS sched
        FROM trips t
@@ -2551,7 +2727,10 @@ export function matchTramTrip(
   if (candidates.length === 0)
     candidates.push({ tripId: pick.tripId, deltaMs: Infinity });
   return {
-    shapeId: pick.shapeId,
+    shapeId,
+    score: scored?.total ?? null,
+    scoreAhead: scored?.scoreAhead ?? null,
+    scoreBehind: scored?.scoreBehind ?? null,
     candidates,
     tier: fromCatalogue ? "catalogue" : "today",
     planStops: stopIds.length,
@@ -2654,6 +2833,81 @@ export function getMainTramShapes(): {
   return rows;
 }
 
+/** Every stopping pattern a route runs in one direction, one row per pattern with the shape that has the
+ *  most trips standing for it. The variant list the filters show, plus the classification behind the
+ *  letter on the icon — for the debug view that plots trams against the trips they were assigned.
+ *
+ *  Cached for the day: it's a fact about the timetable. */
+export function getRouteVariants(
+  routeId: string,
+  direction: number,
+): {
+  pattern: number;
+  shapeId: string;
+  tripId: string;
+  headsign: string;
+  kind: string;
+  isMain: boolean;
+  patTrips: number;
+}[] {
+  const key = `route-variants:v1:${melbParts(new Date()).dateStr}:${routeId}|${direction}`;
+  const hit = cache.get(key) as ReturnType<typeof getRouteVariants> | null;
+  if (hit) return hit;
+  const rows = getDb()
+    .prepare(
+      `SELECT pattern, shape_id AS shapeId, trip_id AS tripId, headsign, kind,
+              is_main AS isMain, pat_trips AS patTrips
+         FROM shapes
+        WHERE route_id = ? AND direction = ? AND pattern >= 0
+        ORDER BY pattern, pat_trips DESC`,
+    )
+    .all(routeId, direction) as {
+    pattern: number;
+    shapeId: string;
+    tripId: string;
+    headsign: string | null;
+    kind: string | null;
+    isMain: number;
+    patTrips: number;
+  }[];
+  // One entry per pattern — the reissues share a stopping pattern, so the busiest stands for the rest.
+  //
+  // `isMain` is ORed across the pattern's reissues, not taken from whichever one stood for it. The flag
+  // sits on a single shape (the current period's), while `pat_trips` is a per-PATTERN total and so is
+  // equal for every reissue — which left the ORDER BY to pick arbitrarily among them and the dedupe to
+  // read the flag off a row that didn't carry it. Route 86 came back with NO main variant at all that
+  // way, though its main pattern is the full 69-stop route, and anything asking "which is the main one"
+  // fell back to whatever sorted first: a 28-stop short working.
+  const out: ReturnType<typeof getRouteVariants> = [];
+  const index = new Map<number, number>();
+  for (const row of rows) {
+    const at = index.get(row.pattern);
+    if (at != null) {
+      // The main reissue also becomes the pattern's representative, so callers reading its shape or trip
+      // get the CURRENT period's rather than whichever reissue happened to sort first.
+      if (row.isMain && !out[at].isMain) {
+        out[at].isMain = true;
+        out[at].shapeId = row.shapeId;
+        out[at].tripId = row.tripId;
+        out[at].headsign = (row.headsign ?? "").trim();
+      }
+      continue;
+    }
+    index.set(row.pattern, out.length);
+    out.push({
+      pattern: row.pattern,
+      shapeId: row.shapeId,
+      tripId: row.tripId,
+      headsign: (row.headsign ?? "").trim(),
+      kind: row.kind ?? "other",
+      isMain: !!row.isMain,
+      patTrips: row.patTrips,
+    });
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 /** A trip's stops in order with their GTFS local departure times ("HH:MM:SS", which can exceed 24h).
  *  Static, cached for the day — the sweep asks it of every upcoming run it has resolved to a trip.
  *
@@ -2701,6 +2955,27 @@ export function stopOrderForTrip(tripId: string): Map<string, number> {
 
 /** Every GTFS stop's coordinates, by stop_id. Cached for the day — static data, and the tram sweep asks
  *  for the whole map once per directory build. */
+/** stop_id → stop_name for every stop, day-cached. Used where two stop RECORDS have to be recognised as
+ *  one place — the debug chart's axis, where a route's two directions carry different ids for the same
+ *  stop and a return leg would otherwise have nothing to plot against. */
+export function getStopNames(): Map<string, string> {
+  const key = `stop-names:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<string, string> | null;
+  if (hit) return hit;
+  const out = new Map<string, string>();
+  for (const row of getDb()
+    .prepare("SELECT stop_id, stop_name FROM stops")
+    .iterate()) {
+    const { stop_id, stop_name } = row as {
+      stop_id: string;
+      stop_name: string | null;
+    };
+    if (stop_name) out.set(stop_id, stop_name);
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 export function getStopCoords(): Map<string, { lat: number; lon: number }> {
   const key = `stop-coords:v1:${melbParts(new Date()).dateStr}`;
   const hit = cache.get(key) as Map<

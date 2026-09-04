@@ -1,5 +1,5 @@
 import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import {
   TRAIN_STATION_IDS,
@@ -139,7 +139,11 @@ export function parseDotNetDate(
  *  Safe to correct because no legitimate value is anywhere near: TramTracker predicts about 40 minutes
  *  ahead at most, so anything half a day out is this defect and nothing else. Whole days only, so a
  *  correct timestamp is never touched. */
-function sameDayAs(iso: string | null, now: number): string | null {
+/** How far ahead a per-tram run may START and still be the run the tram is on now. Beyond this the
+ *  endpoint is describing a later shift — see the check in getTramTrackerRun. */
+const RUN_HORIZON_MS = 90 * 60_000;
+
+export function sameDayAs(iso: string | null, now: number): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
@@ -201,6 +205,9 @@ export type TtStopPrediction = {
   destination: string;
   predicted: string | null; // ISO UTC
   vehicleNo: number;
+  /** The GTFS trip behind the prediction, when it came from a plan call (see PlanCall.tripId). Null for a
+   *  row read off TramTracker's own board, which names no trip. */
+  tripId: string | null;
   isLowFloor: boolean;
   airConditioned: boolean;
 };
@@ -237,6 +244,7 @@ async function fetchStopPredictions(
     destination: String(x.Destination ?? ""),
     predicted: parseDotNetDate(x.PredictedArrivalDateTime as string),
     vehicleNo: Number(x.VehicleNo ?? 0),
+    tripId: null, // TramTracker's own board names no trip
     isLowFloor: Boolean(x.IsLowFloorTram),
     airConditioned: Boolean(x.AirConditioned),
   }));
@@ -249,6 +257,7 @@ async function fetchStopPredictions(
       destination: call.destination,
       predicted: call.predicted,
       vehicleNo: call.vehicleNo,
+      tripId: call.tripId,
       isLowFloor: call.isLowFloor,
       airConditioned: call.airConditioned,
     }));
@@ -371,6 +380,22 @@ export async function getTramTrackerRun(
       );
       if (stopId && estimated) stops.push({ stopId, estimated });
     }
+    // A run this far ahead is not the tram's CURRENT one, so this endpoint is answering about a tram that
+    // isn't in service. Asked about tram 6030 at 09:06 it returned a route 11 run to West Preston whose
+    // first stop was 534 minutes away — its evening shift — and the panel drew those 18:00 times as live
+    // green estimates on a tram sitting in a depot. Nothing else knew any better: the sweep hadn't seen
+    // it (no board names a tram nine hours out) and GTFS-R wasn't reporting it either.
+    //
+    // Treated as no run at all rather than trimmed, because the headboard and direction on the response
+    // describe that future run too — keeping them would title the panel with a service the tram is not
+    // running. The caller then falls back exactly as it does for any tram TramTracker can't describe.
+    //
+    // The threshold is loose on purpose: TramTracker predicts about 40 minutes ahead at most (see
+    // sameDayAs), and a tram waiting at a layover legitimately has its departure some way off.
+    const soonest = stops.length
+      ? Math.min(...stops.map((stop) => Date.parse(stop.estimated)))
+      : null;
+    if (soonest != null && soonest - now > RUN_HORIZON_MS) return null;
     const up = Boolean(obj?.Up);
 
     // Live low-floor / air-con for this physical tram. The run endpoint omits them, but the stop board

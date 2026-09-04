@@ -17,7 +17,7 @@ import { once } from "../lib/once";
 import { buildRailStations, stationCode } from "../lib/rail-stations";
 import { getRouteCode } from "../lib/routes";
 import { busStopNumber, formatStopName } from "../lib/stop-name";
-import { TRAM_STOP_MAP } from "../lib/tram-stop-map";
+import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
