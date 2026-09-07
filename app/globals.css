@@ -33,31 +33,6 @@
   --color-srl: #008746;
   --color-mar: #f05123;
 
-  --color-tram-1: #b5bd00;
-  --color-tram-3: #8dc8e8;
-  --color-tram-5: #d50032;
-  --color-tram-6: #01426a;
-  --color-tram-11: #6eceb2;
-  --color-tram-12: #007e92;
-  --color-tram-16: #fbd872;
-  --color-tram-19: #8a1b61;
-  --color-tram-30: #534f96;
-  --color-tram-35: #6b3529;
-  --color-tram-48: #333434;
-  --color-tram-57: #00c1d5;
-  --color-tram-58: #969696;
-  --color-tram-59: #00653a;
-  --color-tram-64: #00ab8e;
-  --color-tram-67: #956c58;
-  --color-tram-70: #f59bbb;
-  --color-tram-72: #9abeaa;
-  --color-tram-75: #00a9e0;
-  --color-tram-78: #a0a0d6;
-  --color-tram-82: #d2d755;
-  --color-tram-86: #ffb500;
-  --color-tram-96: #c6007e;
-  --color-tram-109: #e87722;
-
   --color-train-sandringham: #f178af;
   --color-train-cross-city: #028430;
   --color-train-dandenong: #279fd5;
@@ -183,6 +158,46 @@
      same geometry in px, for the JS-side pane maths. --list-row-h is overridden at md below. */
   --list-row-h: calc(var(--spacing) * 8);
   --list-rows: 5;
+}
+
+/* The tram route and tram pattern colours, kept STATIC because they are the only theme colours read by
+   NAME at runtime: /debug/matching hands them out as a palette through `var(--color-tram-N)`. Tailwind
+   drops theme variables it can't see used, and a variable named by a template string is not something it
+   can see — so in the plain @theme block above these compiled to nothing and every line on the chart came
+   out unstroked. `static` emits them whether or not a utility references them. */
+@theme static {
+  --color-tram-1: #b5bd00;
+  --color-tram-3: #8dc8e8;
+  --color-tram-5: #d50032;
+  --color-tram-6: #01426a;
+  --color-tram-11: #6eceb2;
+  --color-tram-12: #007e92;
+  --color-tram-16: #fbd872;
+  --color-tram-19: #8a1b61;
+  --color-tram-30: #534f96;
+  --color-tram-35: #6b3529;
+  --color-tram-48: #333434;
+  --color-tram-57: #00c1d5;
+  --color-tram-58: #969696;
+  --color-tram-59: #00653a;
+  --color-tram-64: #00ab8e;
+  --color-tram-67: #956c58;
+  --color-tram-70: #f59bbb;
+  --color-tram-72: #9abeaa;
+  --color-tram-75: #00a9e0;
+  --color-tram-78: #a0a0d6;
+  --color-tram-82: #d2d755;
+  --color-tram-86: #ffb500;
+  --color-tram-96: #c6007e;
+  --color-tram-109: #e87722;
+
+  --color-tram-pattern-1: #286140;
+  --color-tram-pattern-2: #4a773c;
+  --color-tram-pattern-3: #4c8c2b;
+  --color-tram-pattern-4: #43b02a;
+  --color-tram-pattern-5: #78be20;
+  --color-tram-pattern-6: #84bd00;
+  --color-tram-pattern-7: #a4d65e;
 }
 
 /* Desktop rows are md:min-h-6. Matches the `md` breakpoint (48rem). */

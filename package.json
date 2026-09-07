@@ -24,6 +24,8 @@
     "check:tram-stops": "tsx scripts/check-tram-stops.ts",
     "scan:tram-stops": "tsx scripts/scan-tram-stops.ts",
     "scan:tram-fleet": "tsx scripts/scan-tram-fleet.ts",
+    "archive:trams": "tsx --env-file=.env.local scripts/archive-trams.ts",
+    "replay:trams": "tsx scripts/replay-trams.ts",
     "compare:tram-stops": "tsx scripts/compare-tram-stops.ts",
     "check:tramtracker-types": "tsx scripts/check-tramtracker-types.ts",
     "format": "prettier --write .",
@@ -33,7 +35,10 @@
     "migrate:stop-index": "tsx scripts/add-stop-index.ts",
     "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts",
     "migrate:stop-platforms": "tsx scripts/patch-stop-platforms.ts",
-    "migrate:block-id": "tsx scripts/add-block-id.ts"
+    "migrate:block-id": "tsx scripts/add-block-id.ts",
+    "index:trams": "tsx scripts/index-trams.ts",
+    "check:tram-store": "tsx scripts/check-tram-store.ts",
+    "build:tram-runs": "tsx scripts/build-tram-runs.ts"
   },
   "dependencies": {
     "gtfs-realtime-bindings": "^1.1.1",

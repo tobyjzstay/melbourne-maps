@@ -10,6 +10,14 @@ import {
 import { sweepLiveTrams } from "@/app/api/tram-sweep";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { gtfsStopIdsForStopNos } from "@/app/api/tramtracker";
+import { hasTramHistory, type TramHistory } from "@/app/api/tram-history";
+import { readTramHistory } from "@/app/api/tram-index";
+import {
+  mainPatternPositions,
+  matchRecordedRun,
+  splitRecordedRuns,
+  type StopPositions,
+} from "@/app/api/tram-runs";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { TramSighting } from "@/types/tram-sweep";
 
@@ -59,8 +67,10 @@ function feedViews(now: number): Map<string, FeedView> {
   return out;
 }
 
-const WINDOW_BEFORE_MS = 20 * 60_000;
+const WINDOW_BEFORE_DEFAULT_MIN = 20;
 const WINDOW_AFTER_MS = 60 * 60_000;
+/** How far back `?before=` may reach: a whole service day, which is the point of archiving one. */
+const WINDOW_BEFORE_MAX_MIN = 24 * 60;
 
 function tramMatch(tram: TramSighting, feed: Map<string, FeedView>) {
   const view = feed.get(String(tram.vehicleNo));
@@ -100,6 +110,13 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const routeNo = params.get("route");
   const directionRaw = params.get("direction");
+  // How far back to look. The default keeps the live chart tight; a longer one is for reviewing what was
+  // RECORDED, which is only bounded by how much has been archived.
+  const beforeMin = Math.min(
+    WINDOW_BEFORE_MAX_MIN,
+    Math.max(1, Number(params.get("before")) || WINDOW_BEFORE_DEFAULT_MIN),
+  );
+  const WINDOW_BEFORE_MS = beforeMin * 60_000;
   const sweep = await sweepLiveTrams();
   const now = Date.now();
   const feed = feedViews(now);
@@ -207,28 +224,47 @@ export async function GET(request: Request) {
     pts: Point[];
   }[] = [];
   let offAxis = 0;
+  // Gathered at BOTH ends of the window, because getShapeTrips answers "this service day" and a window
+  // reaching back over midnight straddles two of them. Read at `now` alone the chart had no scheduled
+  // line anywhere left of the marker after midnight: at 00:06 with a three-hour lookback the 21:06–23:59
+  // trips belong to the PREVIOUS service day, and that frame contributes only its ≥24:00 tail — so all
+  // six trips returned started after now and the recorded half of the chart had nothing to be read
+  // against. One anchor per end, unioned by trip and service date; the window clip below discards
+  // whatever neither end needed. Two is enough for any window: each anchor covers a whole service day,
+  // and `before` is capped at one.
+  const anchors = [now - WINDOW_BEFORE_MS, now];
   for (const variant of variants) {
     const variantDirection = variant.dir;
-    for (const trip of getShapeTrips(variant.shapeId, { limit: 400 })) {
-      const times = stopTimesForTrip(trip.tripId);
-      const pts: Point[] = [];
-      for (const stop of times) {
-        const index = rowOf(stop.stopId, variantDirection);
-        if (index == null) {
-          offAxis++;
-          continue;
+    const seen = new Set<string>();
+    for (const anchor of anchors)
+      for (const trip of getShapeTrips(variant.shapeId, {
+        now: new Date(anchor),
+        limit: 400,
+      })) {
+        // Keyed by service date as well as trip: the same trip_id runs again tomorrow, and after midnight
+        // both instances are in range.
+        const key = `${trip.serviceDate}|${trip.tripId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const times = stopTimesForTrip(trip.tripId);
+        const pts: Point[] = [];
+        for (const stop of times) {
+          const index = rowOf(stop.stopId, variantDirection);
+          if (index == null) {
+            offAxis++;
+            continue;
+          }
+          const iso = gtfsLocalToUtcIso(trip.serviceDate, stop.time);
+          if (iso) pts.push([Date.parse(iso), index]);
         }
-        const iso = gtfsLocalToUtcIso(trip.serviceDate, stop.time);
-        if (iso) pts.push([Date.parse(iso), index]);
+        if (pts.length < 2) continue;
+        if (
+          pts[pts.length - 1][0] < now - WINDOW_BEFORE_MS ||
+          pts[0][0] > now + WINDOW_AFTER_MS
+        )
+          continue;
+        trips.push({ tripId: trip.tripId, pattern: variant.pattern, pts });
       }
-      if (pts.length < 2) continue;
-      if (
-        pts[pts.length - 1][0] < now - WINDOW_BEFORE_MS ||
-        pts[0][0] > now + WINDOW_AFTER_MS
-      )
-        continue;
-      trips.push({ tripId: trip.tripId, pattern: variant.pattern, pts });
-    }
   }
 
   // The trams, on the same axis, from TramTracker's own predicted times.
@@ -249,6 +285,63 @@ export async function GET(request: Request) {
     const gtfsStopId = upcomingGtfs[index];
     if (gtfsStopId) gtfsOfStopNo.set(stopNo, gtfsStopId);
   });
+  // What the ARCHIVE saw before now. The sweep's own estimates only reach back to the current run and the
+  // process's uptime; the archive holds every board and plan as received, so the part of the window that
+  // has already happened can be drawn from what was actually recorded rather than from what a live
+  // process happens to remember. Read once for the whole chart — it is keyed by tram, not by route.
+  const recordedFrom = now - WINDOW_BEFORE_MS;
+  const history = readTramHistory(recordedFrom, now);
+  const positions = new Map<string, StopPositions>();
+  const positionsOf = (route: string) => {
+    if (!positions.has(route)) positions.set(route, mainPatternPositions(route));
+    return positions.get(route)!;
+  };
+  // Recorded RUNS for one tram, on THIS route only, each matched against the timetable.
+  //
+  // Split before filtering by route, not after: a route change is the clearest run boundary there is, and
+  // dropping the other routes first would hide it — a tram that ran 58, then 59, then 58 again would come
+  // back as one 58 run with a gap in the middle.
+  //
+  // The match is the point of drawing history at all. A live tram is judged on a partial pattern; a
+  // finished run is the whole one, so what the matcher makes of it is what the logic is actually worth.
+  // Each run therefore carries its own trip — read against the scheduled lines the window now includes —
+  // rather than inheriting whatever the tram is assigned right now, which is a different run.
+  //
+  // `skip` drops stops the live list already carries, so the two lines don't draw over each other. Only
+  // the DRAWING is skipped: the match still sees the whole run, since a partial pattern matches worse.
+  const recordedRunsFor = (tram: TramHistory | undefined, skip: Set<string>) =>
+    splitRecordedRuns(tram?.stops ?? [], positionsOf)
+      .filter((run) => run.routeNo === routeNo)
+      .map((run) => {
+        const match = matchRecordedRun(run);
+        // The direction the match earned, defaulting to outbound only for drawing — rowOf shares one row
+        // per place, so this changes nothing about where the points land.
+        const dir = match?.up ? 1 : 0;
+        const pts: Point[] = [];
+        for (const stop of run.stops) {
+          if (skip.has(stop.stopId)) continue;
+          const index = rowOf(stop.stopId, dir);
+          if (index != null) pts.push([stop.at, index]);
+        }
+        pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        return {
+          from: run.from,
+          to: run.to,
+          stops: run.stops.length,
+          up: match?.up ?? null,
+          via: match?.via ?? null,
+          tripId: match?.tripId ?? null,
+          shapeId: match?.shapeId ?? null,
+          tier: match?.tier ?? null,
+          score: match?.score ?? null,
+          scoreAhead: match?.scoreAhead ?? null,
+          scoreBehind: match?.scoreBehind ?? null,
+          planStops: match?.planStops ?? null,
+          deltaMs: match?.deltaMs ?? null,
+          pts,
+        };
+      })
+      .filter((run) => run.pts.length > 0);
   const trams = onChart
     .map((tram) => {
       const tramDirection = tram.up ? 1 : 0;
@@ -297,15 +390,69 @@ export async function GET(request: Request) {
           pts,
         };
       });
+      // The same tram, as recorded. Only stops the live list doesn't already carry, so the two don't draw
+      // over each other: the live estimates are the current run, the archive is everything before it.
+      const live = new Set(tram.estimates.map((estimate) => estimate.stopId));
+      const recordedRuns = recordedRunsFor(history.get(tram.vehicleNo), live);
       return {
         ...tramMatch(tram, feed),
         pattern: tram.tripId ? (patternOfTrip.get(tram.tripId) ?? null) : null,
         pts,
+        recordedRuns,
         upcoming,
       };
     })
-    .filter((tram) => tram.pts.length > 0)
-    .sort((a, b) => a.pts[0][0] - b.pts[0][0]);
+    .filter((tram) => tram.pts.length > 0 || tram.recordedRuns.length > 0);
+
+  // Trams the ARCHIVE saw on this route that the live sweep has no row for — a run that has since
+  // finished, or one from before this process started. Measured at one instant, 75 of 269 archived trams
+  // (28%) were in that state, and building the chart from the sweep alone dropped every one of them: a
+  // day's history is unusable for scoring if the trams disappear the moment they stop running.
+  //
+  // These rows carry recorded runs and nothing else: no live line, and no CURRENT trip, because the tram
+  // isn't running one. Their runs are matched like everyone else's — that match is about a finished run
+  // and stands on its own — but the row-level fields stay null, since the sweep has no opinion to report.
+  // `sightings: 0` and a null trip are what the page reads to draw them as history.
+  const known = new Set(onChart.map((tram) => tram.vehicleNo));
+  for (const [vehicleNo, tram] of history) {
+    if (known.has(vehicleNo)) continue;
+    const recordedRuns = recordedRunsFor(tram, new Set());
+    if (recordedRuns.length === 0) continue;
+    trams.push({
+      feed: { present: false, tripId: null, agrees: null, fixAgeSec: null },
+      vehicleNo,
+      routeNo,
+      headBoardRouteNo: "",
+      destination: "",
+      up: null,
+      tripId: null,
+      shapeId: null,
+      atLayover: false,
+      planKnown: false,
+      feedTripReplaced: false,
+      sightings: 0,
+      estimates: 0,
+      via: null,
+      tier: null,
+      rank: null,
+      candidates: null,
+      marginMs: null,
+      deltaMs: null,
+      planStops: null,
+      score: null,
+      scoreAhead: null,
+      scoreBehind: null,
+      pattern: null,
+      pts: [],
+      recordedRuns,
+      upcoming: [],
+    });
+  }
+  trams.sort(
+    (a, b) =>
+      (a.pts[0]?.[0] ?? a.recordedRuns[0].from) -
+      (b.pts[0]?.[0] ?? b.recordedRuns[0].from),
+  );
 
   return Response.json({
     now,
@@ -323,6 +470,8 @@ export async function GET(request: Request) {
       // down the right.
       axisNames: axisStops.map((stopId) => stopNames.get(stopId) ?? stopId),
       offAxis,
+      // Whether anything is archived at all, so the chart can say "no history" rather than "no trams".
+      archived: hasTramHistory(),
       variants,
       trips,
       trams,
