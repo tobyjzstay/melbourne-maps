@@ -405,7 +405,9 @@ export function BottomSheet({
         sheet
           ? // absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it
             // when the viewport is below the min width, instead of pinning to a narrower viewport. The
-            // container is h-screen at top:0, so bottom-0 is the same visual position as fixed otherwise.
+            // container is h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise —
+            // and being dvh rather than vh, that position is the visible bottom edge on mobile, not one
+            // address-bar's height below it.
             "absolute inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
           : "absolute bottom-(--panel-gap) left-(--panel-gap) top-(--panel-gap) z-10 w-(--panel-width) rounded-xl bg-ptv-black-10/80 backdrop-blur"
       } flex select-none flex-col overflow-hidden text-text shadow-2xl`}

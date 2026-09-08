@@ -493,7 +493,8 @@ function Maps() {
           reportedBearing != null &&
           angleBetween(reportedBearing, tram.bearing) >
             VEHICLES.reversedBearingDegrees;
-        const distrusted = fixAge > VEHICLES.staleSeconds || diverged || wrongLeg;
+        const distrusted =
+          fixAge > VEHICLES.staleSeconds || diverged || wrongLeg;
         if (distrusted) {
           merged.set(fleetNumber, {
             ...reported,
@@ -737,7 +738,18 @@ function Maps() {
     // min-w-[320px]: the smallest width the layout is designed for (the standard mobile floor). Narrower
     // than that, the app holds 320px and the page scrolls horizontally (body overflow) instead of the UI
     // squishing below what it's built for.
-    <div className="relative h-screen w-screen min-w-[320px] overflow-hidden">
+    //
+    // h-dvh, not h-screen. `100vh` on mobile is the LARGE viewport — the height the page would have if
+    // the browser's own address bar were hidden — so with the bar showing, a 100vh box is taller than
+    // what you can actually see and the page scrolls by exactly that much. It reads as the app not
+    // knowing it is full height. `100dvh` tracks the visible area instead, so there is nothing to scroll.
+    //
+    // w-full, not w-screen. `100vw` is the viewport width INCLUDING the vertical scrollbar, so the moment
+    // anything makes the page scroll vertically, a 100vw box is wider than the space left for it and a
+    // horizontal scrollbar appears just to accommodate the vertical one. Measured at 1280px viewport with
+    // a classic scrollbar: 100vw = 1280px against a 1270px content box. `100%` resolves against the body,
+    // which already excludes the scrollbar, and still lets min-w-[320px] overflow deliberately.
+    <div className="relative h-dvh w-full min-w-[320px] overflow-hidden">
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>

@@ -141,7 +141,7 @@
 
   /* The gap every floating panel keeps from the viewport edge — the `3` in the inset-3 / top-3 / bottom-3
      the panel containers use. Named so the panels' height cap can be DERIVED from it
-     (Panel's max-h is 100vh minus one of these at the top and one at the bottom) instead of hardcoding
+     (Panel's max-h is 100dvh minus one of these at the top and one at the bottom) instead of hardcoding
      the doubled value; change it here and both the insets and the cap follow. */
   --panel-gap: calc(var(--spacing) * 3);
   /* Width of a side panel (the old `w-80`). Paired with --panel-gap so anything that has to clear a side

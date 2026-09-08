@@ -330,10 +330,29 @@ async function gzippedTable(table: string): Promise<Buffer> {
   return buf;
 }
 
+/** A stored geometry as it goes on the wire: the flat [lat, lon, lat, lon, …] array at COORD_DP.
+ *
+ *  The store keeps coordinates exactly as the feed gave them — full float64s, eight decimal places,
+ *  about a millimetre. Those trailing digits are finer than GPS, never reach a pixel at any zoom the map
+ *  offers, and being effectively random they are the LEAST compressible part of the payload. geo.ts
+ *  already declares 6 dp as the precision for everything on the wire (see COORD_DP); the shapes payload
+ *  is by far the largest thing on it and was the one place that never applied it.
+ *
+ *  It mattered off-LAN. main_only carries 2.17 million coordinates: 8.0 MB gzipped / 33.8 MB of JSON
+ *  before, 6.0 MB / 29.4 MB after. Over a VPN on mobile data the old payload took 20–56 s (measured) and
+ *  the phone aborted partway, so the map drew no lines at all.
+ *
+ *  Used where geometry is put on the wire, NOT where it is read for computation — getRouteTicks keeps
+ *  working from the unrounded coordinates its bearing maths has always used. */
+function wireGeometry(coords: string): number[] {
+  return (JSON.parse(coords) as number[]).map(roundCoord);
+}
+
 // Full deduped shapes payload { g: geometries, s: shape_id→index }, assembled
 // from the geometries + shapes tables. Cached after first build.
 export async function getAllShapesData(): Promise<Response> {
-  const key = "shapes:all";
+  // v2: geometry is serialised at COORD_DP (see wireGeometry), so a cached v1 buffer is stale.
+  const key = "shapes:all:v2";
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
@@ -342,7 +361,7 @@ export async function getAllShapesData(): Promise<Response> {
     .prepare("SELECT idx, coords FROM geometries ORDER BY idx")
     .iterate()) {
     const r = row as { idx: number; coords: string };
-    g[r.idx] = JSON.parse(r.coords);
+    g[r.idx] = wireGeometry(r.coords);
   }
   const s: Record<string, number> = {};
   for (const row of db
@@ -388,6 +407,7 @@ async function getDrawableShapeIds(): Promise<Set<string>> {
 // Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
 // metadata for every classified shape. Assembled from the shape tables; cached.
 export async function getMainShapesData(): Promise<Response> {
+  // v15: `m` gained `geom` (geom_idx) for tick matching.
   // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
   // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
   // route_ids collapse to one variant everywhere (filter list + map canonical). v12: buses additionally
@@ -398,17 +418,19 @@ export async function getMainShapesData(): Promise<Response> {
   // per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
   // service-day minutes (24:00+ kept whole), so the key carries the Melbourne date — a new day rebuilds
   // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
-  const key = `shapes:main:v15:${melbParts(new Date()).dateStr}`; // v15: m gained `geom` (geom_idx) for tick matching
+  const key = `shapes:main:v16:${melbParts(new Date()).dateStr}`; // v16: geometry serialised at COORD_DP (see wireGeometry)
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
 
+  // Rounded on the way in rather than at the g.push that consumes this: that push is the map's only
+  // reader, so there is no second consumer needing full precision.
   const geomByIdx = new Map<number, number[]>();
   for (const row of db
     .prepare("SELECT idx, coords FROM geometries")
     .iterate()) {
     const r = row as { idx: number; coords: string };
-    geomByIdx.set(r.idx, JSON.parse(r.coords));
+    geomByIdx.set(r.idx, wireGeometry(r.coords));
   }
 
   // Parent-station variant grouping AND express-skip detection — both derived from each pattern's
@@ -1091,7 +1113,7 @@ export async function getShapeByIdData(shapeId: string): Promise<Response> {
     )
     .get(shapeId) as { coords: string } | undefined;
   if (!row) return notFound();
-  const coords = JSON.parse(row.coords) as number[];
+  const coords = wireGeometry(row.coords);
   return gzipResponse(
     await gzip(JSON.stringify({ g: [coords], s: { [shapeId]: 0 } })),
   );
@@ -1123,7 +1145,7 @@ export async function getShapesByIdsData(
     let pos = posByGeom.get(r.geom_idx);
     if (pos === undefined) {
       pos = g.length;
-      g.push(JSON.parse(r.coords));
+      g.push(wireGeometry(r.coords));
       posByGeom.set(r.geom_idx, pos);
     }
     s[r.shape_id] = pos;
@@ -2639,7 +2661,11 @@ export function matchTramTrip(
         Number(b.v.isMain) - Number(a.v.isMain) ||
         b.v.trips - a.v.trips,
     )[0];
-  const scheduledPick = scored ? (scored.today ? scored.v : null) : choose(tramVariantIndex());
+  const scheduledPick = scored
+    ? scored.today
+      ? scored.v
+      : null
+    : choose(tramVariantIndex());
   const pick = scored?.v ?? scheduledPick ?? choose(tramVariantIndex(false));
   if (!pick) return null;
   // A catalogue pick describes the right STOPS but is, by definition, not running today — none of its
