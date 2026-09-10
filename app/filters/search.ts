@@ -18,6 +18,7 @@ import { buildRailStations, stationCode } from "../lib/rail-stations";
 import { getRouteCode } from "../lib/routes";
 import { busStopNumber, formatStopName } from "../lib/stop-name";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
+import { pickRepresentative } from "../lib/route-group";
 import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
@@ -256,11 +257,23 @@ export function buildSearchIndex({
     // dot. This is grouping the SAME route's ids, not de-duping distinct entries.
     const tripsByGroup = new Map<string, Trip[]>();
     const routeByGroup = new Map<string, Route>();
+    const routeGroupMembers = new Map<string, Route[]>();
     for (const [shapeId, meta] of shapeMetaMap) {
       const route = routeMap.get(meta.route_id);
       if (!route) continue;
-      const gkey = groupKey(route);
-      if (!routeByGroup.has(gkey)) routeByGroup.set(gkey, route);
+      const gkey = groupKey(route, routeMap);
+      // Same rule as the filter list: the group's name is the one most of its partitions agree on, so
+      // the two never disagree about what a merged route is called.
+      const known = routeByGroup.get(gkey);
+      const members = routeGroupMembers.get(gkey) ?? [];
+      if (!known || !members.includes(route)) {
+        members.push(route);
+        routeGroupMembers.set(gkey, members);
+        routeByGroup.set(
+          gkey,
+          pickRepresentative(members, (member) => member.route_long_name ?? ""),
+        );
+      }
       const trip: Trip = {
         trip_id: meta.trip_id,
         route_id: meta.route_id as Trip["route_id"],

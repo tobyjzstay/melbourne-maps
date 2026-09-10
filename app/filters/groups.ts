@@ -1,5 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Route, RouteType } from "@/types/gtfs";
+import { routeGroupKeys } from "../lib/route-group";
 
 export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
   Feed.Bus,
@@ -18,10 +19,34 @@ export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
 export const isReplacementBus = (route: Route): boolean =>
   route.route_type === RouteType.ReplacementBus;
 
-export function groupKey(route: Route): string {
-  const feed = route.feed ?? String(route.route_type);
-  return [feed, route.route_short_name ?? "", route.route_long_name ?? ""].join(
-    "\x1f",
+/** The identity route_ids are grouped by — see app/lib/route-group.ts for the rule (name OR route_id
+ *  body) and the evidence for it. Must stay in step with routeGroupKey in app/api/util.ts, which computes
+ *  the same keys server-side for the variant grouping.
+ *
+ *  Takes the WHOLE route map, not just the route, because the grouping is a union: two routes can be
+ *  joined through a third, so no answer exists for one route in isolation. Every caller passes the same
+ *  full map and the result is memoised on it, so the keys agree everywhere and are computed once. */
+const keyCache = new WeakMap<Map<string, Route>, Map<string, string>>();
+export function groupKey(
+  route: Route,
+  routeMap: Map<string, Route> | null | undefined,
+): string {
+  let keys = routeMap ? keyCache.get(routeMap) : undefined;
+  if (routeMap && !keys) {
+    keys = routeGroupKeys(
+      [...routeMap.values()].map((r) => ({
+        routeId: r.route_id,
+        feed: r.feed ?? String(r.route_type),
+        shortName: r.route_short_name ?? "",
+        longName: r.route_long_name ?? "",
+      })),
+    );
+    keyCache.set(routeMap, keys);
+  }
+  // No map, or a route it doesn't hold: still keyed, it just groups alone.
+  return (
+    keys?.get(route.route_id) ??
+    `n\x1f${route.feed ?? String(route.route_type)}\x1f${route.route_short_name ?? ""}\x1f${route.route_long_name ?? ""}`
   );
 }
 

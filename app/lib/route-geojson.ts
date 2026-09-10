@@ -61,7 +61,7 @@ export function buildRoutesGeoJSON(
     const route = routeMap.get(meta.route_id);
     if (!route) continue;
 
-    const gk = groupKey(route);
+    const gk = groupKey(route, routeMap);
     let seen = seenGeom.get(gk);
     if (!seen) seenGeom.set(gk, (seen = new Set()));
     if (seen.has(shapes)) continue;

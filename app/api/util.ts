@@ -14,6 +14,7 @@ import {
   toCardinal,
 } from "../lib/geo";
 import { MODES } from "../lib/modes";
+import { routeGroupKeys } from "../lib/route-group";
 import { getTimestamp } from "../lib/timestamp";
 import { DB_PATH } from "./gtfs-data";
 
@@ -438,38 +439,42 @@ export async function getMainShapesData(): Promise<Response> {
   // pattern. groupByPattern is the variant-merge key (platform-only variants collapse; trams/buses have
   // no parents so stay per-pattern). skipsByPattern flags express/limited patterns and drives BOTH the
   // metro geometry selection below and each shape's `skips` metadata.
-  // Route "group key" (feed + short + long name) — the identity the filter groups route_ids by. Victorian
-  // GTFS splits one route across several operator/contract route_ids ("1 Moe - Traralgon" under 64/65/66-
-  // L01); parentGroup below is keyed by THIS, not route_id, so a route's duplicate route_ids sharing a
-  // stop sequence collapse to one variant everywhere (filter list + map). Different routes keep distinct
-  // keys, so they never merge.
-  const routeGroupKey = new Map<string, string>();
-  for (const row of db
-    .prepare("SELECT route_id, route_type, short_name, json FROM routes")
-    .iterate()) {
-    const r = row as {
-      route_id: string;
-      route_type: number;
-      short_name: string | null;
-      json: string;
-    };
-    let feed = String(r.route_type);
-    let longName = "";
-    try {
-      const j = JSON.parse(r.json) as {
-        feed?: string;
-        route_long_name?: string;
+  // Route "group key" — the identity the filter groups route_ids by. Victorian GTFS splits one route
+  // across several operator/contract route_ids ("1 Moe - Traralgon" under 64/65/66-L01); parentGroup
+  // below is keyed by THIS, not route_id, so a route's duplicate route_ids sharing a stop sequence
+  // collapse to one variant everywhere (filter list + map). Different routes keep distinct keys, so they
+  // never merge. The rule lives in app/lib/route-group.ts, shared with the client's groupKey.
+  const routeGroupKey = routeGroupKeys(
+    (
+      db
+        .prepare("SELECT route_id, route_type, short_name, json FROM routes")
+        .all() as {
+        route_id: string;
+        route_type: number;
+        short_name: string | null;
+        json: string;
+      }[]
+    ).map((r) => {
+      let feed = String(r.route_type);
+      let longName = "";
+      try {
+        const j = JSON.parse(r.json) as {
+          feed?: string;
+          route_long_name?: string;
+        };
+        feed = j.feed ?? feed;
+        longName = j.route_long_name ?? "";
+      } catch {
+        /* keep defaults */
+      }
+      return {
+        routeId: r.route_id,
+        feed,
+        shortName: r.short_name ?? "",
+        longName,
       };
-      feed = j.feed ?? feed;
-      longName = j.route_long_name ?? "";
-    } catch {
-      /* keep defaults */
-    }
-    routeGroupKey.set(
-      r.route_id,
-      `${feed}\x1f${r.short_name ?? ""}\x1f${longName}`,
-    );
-  }
+    }),
+  );
   const gkOf = (routeId: string) => routeGroupKey.get(routeId) ?? routeId;
 
   const patternRep = db

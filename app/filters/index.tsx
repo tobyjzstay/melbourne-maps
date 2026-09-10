@@ -22,6 +22,7 @@ import { MapSettingsContext } from "../useMapSettings";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText, getName } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
+import { pickRepresentative } from "../lib/route-group";
 import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
@@ -125,7 +126,7 @@ export function Filters({
     const byKey = new Map<string, RouteGroup>();
     for (const route of routes) {
       const feed = route.feed ?? String(route.route_type);
-      const key = groupKey(route);
+      const key = groupKey(route, routeMap);
       let group = byKey.get(key);
       if (!group) {
         byKey.set(key, (group = { key, route, memberIds: [] }));
@@ -134,9 +135,16 @@ export function Filters({
         list.push(group);
       }
       group.memberIds.push(route.route_id);
+      // The group's name comes from the member most partitions agree with, not whichever sorted first.
+      group.route = pickRepresentative(
+        group.memberIds.map((id) => routeMap?.get(id) ?? route),
+        (member) => member.route_long_name ?? "",
+      );
     }
     return m;
-  }, [routes]);
+    // routeMap as well as routes: groupKey unions over the WHOLE map (see app/lib/route-group.ts), so
+    // the grouping is a function of both. `routes` is derived from routeMap, so this adds no renders.
+  }, [routes, routeMap]);
 
   // Wall-clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
   // passes (and rolls over midnight) without a reload. One value drives every row.

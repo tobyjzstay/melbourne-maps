@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { mergeGroupShapeIds, variantKeyOf, variantKeys } from "./variants";
+
+type Meta =
+  Parameters<typeof variantKeys>[0] extends Map<string, infer V> ? V : never;
+
+const meta = (over: Partial<Meta> & { pattern: number }): Meta => ({
+  route_id: "R",
+  direction: 0,
+  mergeGroup: null,
+  parentGroup: null,
+  ...over,
+});
+
+/** A metadata map from `shapeId: [pattern, mergeGroup, parentGroup]` triples. */
+const mapOf = (
+  shapes: Record<string, [number, number | null, number | null]>,
+) =>
+  new Map(
+    Object.entries(shapes).map(
+      ([shapeId, [pattern, mergeGroup, parentGroup]]) => [
+        shapeId,
+        meta({ pattern, mergeGroup, parentGroup }),
+      ],
+    ),
+  );
+
+/** Which shapes end up in the same variant, as sorted groups. */
+const grouping = (map: Parameters<typeof variantKeys>[0]) => {
+  const byKey = new Map<string, string[]>();
+  for (const [shapeId, key] of variantKeys(map))
+    (byKey.get(key) ?? byKey.set(key, []).get(key)!).push(shapeId);
+  return [...byKey.values()]
+    .map((group) => group.sort())
+    .sort((a, b) => a[0].localeCompare(b[0]));
+};
+
+describe("variantKeys", () => {
+  // The bug this exists for: route 59 to Airport West rendered TWO entries with no variant suffix,
+  // because the express pattern won the busiest-pattern rule while its all-stops twin carried PTV's
+  // is_main flag. Ingest had already grouped them (merge_group), and nothing read it.
+  test("59: merges an express onto the all-stops variant it shares a merge group with", () => {
+    // express (pattern 1828) and all-stops (1837), both merge_group 1837, different stop sequences
+    // and therefore different parent groups.
+    const groups = grouping(
+      mapOf({ express: [1828, 1837, 3086], allStops: [1837, 1837, 3091] }),
+    );
+    assert.deepEqual(groups, [["allStops", "express"]]);
+  });
+
+  test("leaves patterns with no merge group apart", () => {
+    const groups = grouping(
+      mapOf({ full: [1741, null, 3091], shortWorking: [1739, null, 3080] }),
+    );
+    assert.deepEqual(groups, [["full"], ["shortWorking"]]);
+  });
+
+  test("still collapses a parent-station group on its own", () => {
+    const groups = grouping(
+      mapOf({ platform1: [10, null, 42], platform2: [11, null, 42] }),
+    );
+    assert.deepEqual(groups, [["platform1", "platform2"]]);
+  });
+
+  // Union, not precedence. Keying on the merge group alone would have split these two apart again,
+  // since only one of them carries it.
+  test("a merge group never splits what a parent group joined", () => {
+    const groups = grouping(
+      mapOf({ a: [10, null, 42], b: [11, 99, 42], c: [99, 99, 77] }),
+    );
+    assert.deepEqual(groups, [["a", "b", "c"]], "all three are one variant");
+  });
+
+  // A merge group's value is a global pattern id, so the ones spanning several route_ids are one
+  // service split across contracts (routes 903, 679, 742) — which is exactly what should collapse.
+  test("903: merges a service split across route_ids", () => {
+    const split = new Map([
+      [
+        "a",
+        meta({
+          route_id: "17-903",
+          pattern: 316,
+          mergeGroup: 316,
+          parentGroup: 1,
+        }),
+      ],
+      [
+        "b",
+        meta({
+          route_id: "35-903",
+          pattern: 320,
+          mergeGroup: 316,
+          parentGroup: 2,
+        }),
+      ],
+    ]);
+    assert.deepEqual(grouping(split), [["a", "b"]]);
+  });
+
+  test("a shape with no usable pattern gets no key", () => {
+    const map = mapOf({ nameless: [-1, null, null] });
+    assert.equal(variantKeys(map).get("nameless"), undefined);
+    assert.equal(variantKeyOf("nameless", map), null);
+  });
+
+  test("chains a merge group through more than two patterns", () => {
+    const groups = grouping(
+      mapOf({ a: [1, 3, 10], b: [2, 3, 11], c: [3, 3, 12] }),
+    );
+    assert.deepEqual(groups, [["a", "b", "c"]]);
+  });
+
+  test("memoises on the map it was given", () => {
+    const map = mapOf({ a: [1, null, 1] });
+    assert.equal(variantKeys(map), variantKeys(map));
+  });
+});
+
+describe("mergeGroupShapeIds", () => {
+  test("fans a selection out to every shape in the merged variant", () => {
+    const map = mapOf({
+      express: [1828, 1837, 3086],
+      allStops: [1837, 1837, 3091],
+      reissue: [1837, 1837, 3091],
+      other: [1832, null, 3088],
+    });
+    assert.deepEqual(mergeGroupShapeIds("express", map).sort(), [
+      "allStops",
+      "express",
+      "reissue",
+    ]);
+    assert.deepEqual(mergeGroupShapeIds("other", map), ["other"]);
+  });
+
+  test("falls back to the shape alone when it has no pattern", () => {
+    assert.deepEqual(
+      mergeGroupShapeIds("nameless", mapOf({ nameless: [-1, null, null] })),
+      ["nameless"],
+    );
+  });
+
+  test("returns nothing for no shape", () => {
+    assert.deepEqual(mergeGroupShapeIds(null, mapOf({})), []);
+  });
+});

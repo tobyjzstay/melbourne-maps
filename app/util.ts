@@ -279,16 +279,21 @@ export type ShapeMeta = {
   // Geometry id (DB geom_idx) — the stable key shared with route-ticks' `geom` property. Shapes that are
   // reissues of the same physical path share it; used to match a selection's drawn shapes to their ticks.
   geom?: number;
-  // Variant-merge group (from build-skips): the lowest pattern id of the patterns that share this
-  // one's full physical path (stops with skips reinserted) AND headsign — express/all-stops and
-  // reissued-per-service-period variants collapse to one. null when it merges with nothing (the
-  // client then groups by `pattern`). See [[variant-merge-feature]]. (Superseded as the grouping key
-  // by parentGroup; kept for reference.)
+  // Variant-merge group (from build-skips): the pattern id of the ALL-STOPS member among the patterns
+  // that share this one's full physical path (stops with skips reinserted) AND headsign — so an express
+  // and the all-stops variant it runs past collapse to one. null when it merges with nothing. Doubles as
+  // the group's canonical representative: a shape whose own `pattern` equals this is the member whose
+  // stop_times cover every stop in the merged variant. See [[variant-merge-feature]].
   mergeGroup?: number | null;
   // Parent-station variant group: an id shared by every pattern with the same (route, direction,
-  // PARENT-station sequence). This is the grouping key the filter/selection use — it collapses trains'
-  // platform-only variants (metro stops have parent stations) while leaving trams/buses per-pattern
-  // (no parents → parent sequence == stop sequence). Computed in getShapes.
+  // PARENT-station sequence). It collapses trains' platform-only variants (metro stops have parent
+  // stations) while leaving trams/buses per-pattern (no parents → parent sequence == stop sequence).
+  // Computed in getShapes.
+  //
+  // NOT a replacement for mergeGroup, though it was once described as one — and that is exactly how
+  // route 59 came to show two "main" entries to Airport West. A parent group is built from the stop
+  // sequence, so an express and its all-stops twin land in DIFFERENT parent groups by definition. The
+  // two are unioned; see variantKeys in app/lib/variants.ts.
   parentGroup?: number | null;
 };
 

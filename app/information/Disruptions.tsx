@@ -167,7 +167,7 @@ function DisruptionCard({
     .map((id) => routeMap?.get(id))
     .filter((route): route is Route => !!route)
     .filter((route) => {
-      const key = groupKey(route);
+      const key = groupKey(route, routeMap);
       if (seenGroups.has(key)) return false;
       seenGroups.add(key);
       return true;

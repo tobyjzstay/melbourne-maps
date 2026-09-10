@@ -85,31 +85,112 @@ type VariantMeta = {
   parentGroup?: number | null;
 };
 
-/** Stable key for the variant a shape belongs to AFTER grouping: its PARENT-station group when it has
- *  one (patterns sharing the same route+direction+parent-station sequence collapse — this merges trains'
- *  platform-only variants but leaves trams/buses per-pattern, since they have no parent stations),
- *  otherwise its stop-pattern. null when the shape has no usable pattern (then it groups by exact shape
- *  id only). This is the single key the filter list, map highlight, vehicle filter and services all
- *  group by, so a grouped variant behaves as one everywhere. */
-export function variantKeyOf(m: VariantMeta | undefined): string | null {
+/** A shape's key BEFORE express/all-stops merging: its PARENT-station group when it has one (patterns
+ *  sharing the same route+direction+parent-station sequence collapse — this merges trains' platform-only
+ *  variants but leaves trams/buses per-pattern, since they have no parent stations), otherwise its
+ *  stop-pattern. null when the shape has no usable pattern (then it groups by exact shape id only). */
+function baseKeyOf(m: VariantMeta | undefined): string | null {
   if (!m) return null;
   if (m.parentGroup != null) return `pg:${m.parentGroup}`;
   return m.pattern >= 0 ? `p:${m.pattern}` : null;
 }
 
+/**
+ * shape_id → the key of the variant it belongs to after grouping. The single key the filter list, map
+ * highlight, vehicle filter and services all group by, so a grouped variant behaves as one everywhere.
+ *
+ * Two things are unioned, and it has to be a union rather than a precedence order because neither
+ * subsumes the other:
+ *
+ *  · the PARENT-STATION group, which collapses a train's platform-only variants and the several
+ *    route_ids Victorian GTFS splits one service across;
+ *  · the MERGE GROUP, which collapses an express onto the all-stops variant it shares a physical path
+ *    and headsign with (ingest decides this — see merge_group in scripts/build-skips.ts, where a
+ *    pattern's skipped stops are reinserted before the paths are compared).
+ *
+ * The second was computed, stored and delivered but never read, which is why route 59 to Airport West
+ * showed TWO entries with no variant suffix: the express pattern won the busiest-pattern rule while its
+ * all-stops twin carried PTV's is_main flag, so both rendered as the main route. Union-find rather than
+ * "merge group wins", because keying on the merge group alone would SPLIT patterns a parent group had
+ * already brought together. Unioning can only ever merge more, never less.
+ *
+ * Merge groups are matched globally, not per route_id: a merge group's value is a global pattern id, so
+ * the nine that span several route_ids are one service split across contracts (routes 903, 679, 742) —
+ * exactly the case the parent group already collapses from the other side.
+ *
+ * Memoised on the map's identity: it is rebuilt only when the metadata is refetched, and every caller
+ * asks per shape, per render.
+ */
+const variantKeyCache = new WeakMap<
+  Map<string, VariantMeta>,
+  Map<string, string>
+>();
+export function variantKeys(
+  meta: Map<string, VariantMeta>,
+): Map<string, string> {
+  const cached = variantKeyCache.get(meta);
+  if (cached) return cached;
+
+  const parent = new Map<string, string>();
+  const find = (key: string): string => {
+    let root = key;
+    while (parent.get(root) !== root) {
+      parent.set(root, parent.get(parent.get(root)!)!); // halve the path as we climb
+      root = parent.get(root)!;
+    }
+    return root;
+  };
+  const seed = (key: string) => {
+    if (!parent.has(key)) parent.set(key, key);
+    return key;
+  };
+  const union = (a: string, b: string) => {
+    const rootA = find(seed(a));
+    const rootB = find(seed(b));
+    if (rootA !== rootB) parent.set(rootA, rootB);
+  };
+
+  const firstOfMergeGroup = new Map<number, string>();
+  for (const m of meta.values()) {
+    const base = baseKeyOf(m);
+    if (base == null) continue;
+    seed(base);
+    if (m.mergeGroup == null) continue;
+    const first = firstOfMergeGroup.get(m.mergeGroup);
+    if (first === undefined) firstOfMergeGroup.set(m.mergeGroup, base);
+    else union(first, base);
+  }
+
+  const out = new Map<string, string>();
+  for (const [shapeId, m] of meta) {
+    const base = baseKeyOf(m);
+    if (base != null) out.set(shapeId, find(base));
+  }
+  variantKeyCache.set(meta, out);
+  return out;
+}
+
+/** The variant key for one shape. null when it has no groupable pattern — it then stands alone. */
+export function variantKeyOf(
+  shapeId: string | null | undefined,
+  meta: Map<string, VariantMeta>,
+): string | null {
+  return (shapeId && variantKeys(meta).get(shapeId)) ?? null;
+}
+
 /** Every shape_id in the same merged variant as `shapeId` (itself included) — one selection fans out
  *  to all its shapes' geometry, vehicles and services. Falls back to just `[shapeId]` when it has no
- *  groupable pattern. Matched globally (not route-scoped) so PTV's split-across-route_id variants
- *  still collapse, mirroring the existing pattern match. */
+ *  groupable pattern. */
 export function mergeGroupShapeIds(
   shapeId: string | null | undefined,
   meta: Map<string, VariantMeta>,
 ): string[] {
   if (!shapeId) return [];
-  const key = variantKeyOf(meta.get(shapeId));
+  const keys = variantKeys(meta);
+  const key = keys.get(shapeId);
   if (key == null) return [shapeId];
   const out: string[] = [];
-  for (const [sid, m] of meta) if (variantKeyOf(m) === key) out.push(sid);
+  for (const [sid] of meta) if (keys.get(sid) === key) out.push(sid);
   return out.length ? out : [shapeId];
 }
 

@@ -250,7 +250,7 @@ export const Vehicles = React.memo(function Vehicles({
   // its vehicles show — across service-period reissues AND the express/all-stops shapes we merged.
   const selectedVariantKey =
     selectedShapeId != null && shapeMetaMap
-      ? variantKeyOf(shapeMetaMap.get(selectedShapeId))
+      ? variantKeyOf(selectedShapeId, shapeMetaMap)
       : null;
 
   return (
@@ -475,8 +475,7 @@ export const Vehicles = React.memo(function Vehicles({
             : selectedShapeId != null
               ? shapeId === selectedShapeId ||
                 (selectedVariantKey != null &&
-                  variantKeyOf(shapeMetaMap.get(shapeId ?? "")) ===
-                    selectedVariantKey)
+                  variantKeyOf(shapeId, shapeMetaMap) === selectedVariantKey)
               : getVisibility(route.route_id);
         // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
         // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so
