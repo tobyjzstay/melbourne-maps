@@ -38,17 +38,16 @@ function findHScroller(
   return null;
 }
 
-// The merged-layout container for tablet + mobile — ONE component so the content instance is reused
-// (not remounted) when resizing across the two: only `variant` and the child props change.
-//   variant="panel" (tablet) — a static full-height side panel; the snap machinery is inert.
-//   variant="sheet" (mobile) — a drag-up bottom sheet whose snap heights are MEASURED from the content:
+// The MOBILE drag-up sheet. Its snap heights are MEASURED from the content:
 //     peek — everything up to its [data-snap="peek"] marker (the header)
 //     half — peek + `halfExtra` px (the caller's "at least this much of the sections" allowance)
 //     full — the whole content (capped at MAX_FRACTION of the viewport, after which the lists scroll)
-// In both, the content fills the container and its lists scroll internally. The drag handle and height
-// management exist only in sheet mode; the body sits at a stable position in both so it survives the swap.
+// The content fills the container and its lists scroll internally.
+//
+// This used to double as the TABLET side panel under `variant="panel"`, with every drag and measurement
+// path guarded by an `if (!sheet)`. Tablet now builds its panel from <Panel>, the same component the
+// desktop cards use, so all of that is gone — see ResponsiveLayout.
 export function BottomSheet({
-  variant = "sheet",
   snap,
   onSnapChange,
   halfExtra = 180,
@@ -56,7 +55,6 @@ export function BottomSheet({
   growNonce = 0,
   children,
 }: {
-  variant?: "sheet" | "panel";
   snap: Snap;
   onSnapChange: (s: Snap) => void;
   halfExtra?: number;
@@ -69,7 +67,6 @@ export function BottomSheet({
   growNonce?: number;
   children: React.ReactNode;
 }) {
-  const sheet = variant === "sheet";
   const sheetRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
@@ -83,6 +80,10 @@ export function BottomSheet({
     // active = vertical drag/scroll chain; hscroll = horizontal scroll of `hScroller`; dead = horizontal
     // with nothing to scroll sideways, ignore the rest of the gesture.
     mode: "undecided" | "active" | "hscroll" | "dead";
+    // Was the sheet at its smallest snap when the finger went down? Decided once per gesture, not per
+    // move: an upward drag from peek grows the sheet, and re-deciding as it grows would hand the rest of
+    // the same drag to the list a few pixels in.
+    fromPeek: boolean;
   } | null>(null);
   const animate = React.useRef(false);
   const [heights, setHeights] = React.useState({
@@ -113,7 +114,7 @@ export function BottomSheet({
     // Full is a fixed height (the viewport max) regardless of content, so "fully expanded" is consistent
     // across selections and tabs; longer content just scrolls within it. peek ≤ half ≤ full.
     const full = Math.round(maxH);
-    // Half = the first list's top + a FIXED `halfExtra` (~5 rows, see ResponsivePanels), so the mid snap
+    // Half = the first list's top + a FIXED `halfExtra` (~5 rows, see ResponsiveLayout), so the mid snap
     // always shows a whole number of rows and never resizes on a tab switch. Both parts are now constant
     // across tabs: the [data-snap="sections"] marker's top sits below the Hatch banners, and the chrome
     // between it and the first [data-snap-list] is the tab bar, which is a fixed single line (SegmentTabs
@@ -154,10 +155,19 @@ export function BottomSheet({
     );
   }, [computeHeights]);
 
+  // When the mid snap has clamped to the max, "half" and "full" are the same sheet — so say `full`.
+  //
+  // `half` is capped at `full` (see computeHeights), and a tall header can push it there: on a 440px
+  // phone with a vehicle selected — image, attribute chips, a disruption banner — the mid base plus its
+  // five-row allowance came to 406px against a 405px maximum. The sheet was then visually fully expanded
+  // while the state still said "half", so dragging up did nothing, and every focus re-raised it to a snap
+  // it was already at.
+  React.useEffect(() => {
+    if (snap === "half" && heights.half >= heights.full) onSnapChange("full");
+  }, [snap, heights.half, heights.full, onSnapChange]);
+
   // Re-measure when the content changes (selection, tab switch) or the header reflows (font load).
-  // Sheet variant only — the panel variant is CSS-sized, so there are no snap heights to measure.
   React.useLayoutEffect(() => {
-    if (!sheet) return;
     const body = bodyRef.current;
     if (!body) return;
     measure();
@@ -167,33 +177,28 @@ export function BottomSheet({
     const ro = new ResizeObserver(() => measure());
     ro.observe(body);
     return () => ro.disconnect();
-  }, [measure, children, sheet]);
+  }, [measure, children]);
 
-  // The half height is published from measure() (above). Clear it when this sheet goes away — the tablet
-  // panel variant is CSS-sized and doesn't drive the mobile bottom padding, and on unmount (→ desktop)
-  // there's no sheet to clear for.
+  // The half height is published from measure() (above). Clear it when this sheet goes away: off mobile
+  // there is no sheet, and a stale value would keep reserving room at the bottom of every map fit.
   React.useEffect(() => {
-    if (!sheet) {
-      setSheetHalfHeight(null);
-      setSheetHeight(null);
-    }
     return () => {
       setSheetHalfHeight(null);
       setSheetHeight(null);
     };
-  }, [sheet]);
+  }, []);
 
-  // Block text selection inside the sheet body (sheet variant only). The header is `select-text`, and on
+  // Block text selection inside the sheet body. The header is `select-text`, and on
   // touch a press-drag over selectable text starts a native selection that fires pointercancel and kills the
   // drag (verified). Preventing `selectstart` stops that at the source without touching pointerdown's default,
-  // so tap→click on rows/checkboxes still fires. The tablet panel keeps selection (it isn't draggable).
+  // so tap→click on rows/checkboxes still fires.
   React.useEffect(() => {
     const body = bodyRef.current;
-    if (!sheet || !body) return;
+    if (!body) return;
     const block = (e: Event) => e.preventDefault();
     body.addEventListener("selectstart", block);
     return () => body.removeEventListener("selectstart", block);
-  }, [sheet]);
+  }, []);
 
   const appliedH = React.useRef<number | null>(null);
   const apply = React.useCallback((h: number, withAnim: boolean) => {
@@ -214,20 +219,6 @@ export function BottomSheet({
   const prevSnap = React.useRef(snap);
   const prevContentKey = React.useRef(contentKey);
   React.useLayoutEffect(() => {
-    const el = sheetRef.current;
-    if (!sheet) {
-      // Panel variant (tablet): CSS sizes it (top-3/bottom-3). Clear any inline height left from sheet
-      // mode so a mobile→tablet resize doesn't keep a stale fixed height on the shared element.
-      if (el) {
-        el.style.height = "";
-        el.style.transition = "";
-      }
-      appliedH.current = null;
-      prevSnap.current = snap;
-      prevContentKey.current = contentKey;
-      animate.current = true;
-      return;
-    }
     if (!drag.current) {
       const snapChanged = prevSnap.current !== snap;
       const viewChanged = prevContentKey.current !== contentKey;
@@ -253,7 +244,7 @@ export function BottomSheet({
     }
     prevSnap.current = snap;
     animate.current = true;
-  }, [snap, heights, apply, computeHeights, sheet, contentKey]);
+  }, [snap, heights, apply, computeHeights, contentKey]);
 
   // The header is mid-animation (Filters toggle row opening/closing). The ResizeObserver won't catch it —
   // the body box is pinned to the sheet height, so the growing content just overflows. Instead, re-track
@@ -261,7 +252,7 @@ export function BottomSheet({
   // with that animation and content below it (the search) stays visually anchored. Instant per-frame
   // applies — the header's own transition supplies the smoothness. Never while dragging.
   React.useEffect(() => {
-    if (!sheet || growNonce === 0) return;
+    if (growNonce === 0) return;
     let raf = 0;
     const start = performance.now();
     const tick = (t: number) => {
@@ -274,7 +265,7 @@ export function BottomSheet({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [growNonce, sheet, snap, computeHeights, apply, measure]);
+  }, [growNonce, snap, computeHeights, apply, measure]);
 
   // Move the sheet by `delta` px (+ grows, − shrinks), clamped to [peek, full]. Returns the amount NOT
   // absorbed (i.e. the sheet was already at that clamp), so the caller can spill the leftover into a list.
@@ -299,6 +290,7 @@ export function BottomSheet({
       scroller: null,
       hScroller: null,
       mode: "active",
+      fromPeek: false, // the handle always drags the sheet; there is no list under it
     };
   };
 
@@ -324,6 +316,9 @@ export function BottomSheet({
           ? findHScroller(e.target as HTMLElement, bodyRef.current)
           : null,
       mode: "undecided",
+      fromPeek:
+        (appliedH.current ?? sheetRef.current?.offsetHeight ?? heights.peek) <=
+        heights.peek + 1,
     };
   };
 
@@ -371,9 +366,28 @@ export function BottomSheet({
       }
       if (dy > 0) dragSheet(-dy);
     } else if (dy < 0) {
-      // Pull UP: expand the sheet toward full first, then scroll the list toward its bottom.
-      const leftover = dragSheet(-dy); // -dy>0 grows the sheet; return is the unabsorbed up-px once full
-      if (leftover > 0 && sc) sc.scrollTop += leftover;
+      // Pull UP: the mirror of the above — the list first, the sheet with what is left over.
+      //
+      // It used to grow the sheet first, which made the two directions disagree: at the mid snap you
+      // could swipe down and the list scrolled (correct), but swiping up to read further down that same
+      // list snapped the sheet to full instead. One rule now — the inner scroller gets the gesture until
+      // it runs out, in both directions.
+      //
+      // Except from PEEK, where an upward drag has to open the sheet. The list is real and scrollable
+      // there too, just clipped to the ~110px strip on show, so giving it the gesture would consume the
+      // whole drag invisibly and leave the sheet openable only by its handle.
+      const room = sc
+        ? sc.scrollHeight - sc.clientHeight - sc.scrollTop
+        : 0;
+      if (!d.fromPeek && sc && room > 0) {
+        const consumed = Math.min(room, -dy);
+        sc.scrollTop += consumed;
+        dy += consumed; // dy is negative, so this shrinks it toward 0
+      }
+      if (dy < 0) {
+        const leftover = dragSheet(-dy); // -dy>0 grows the sheet; leftover is the unabsorbed up-px
+        if (leftover > 0 && sc) sc.scrollTop += leftover;
+      }
     }
     e.preventDefault();
   };
@@ -395,61 +409,48 @@ export function BottomSheet({
   };
 
   return (
-    // overflow-hidden clips the body to the container box. Positioning differs by variant; the rest is
-    // shared. z-10/z-20 and absolute/fixed match the old tablet Panel / mobile sheet respectively.
-    // Mobile (sheet) is a SOLID surface — no backdrop-blur (a large blurred sheet is costly on low-end
-    // devices and hurts contrast over the busy map). The tablet panel keeps the glass look, like desktop.
+    // overflow-hidden clips the body to the container box.
+    //
+    // A SOLID surface, deliberately unlike the glass PANEL_SURFACE every other panel wears: a
+    // viewport-wide blurred sheet is costly on low-end devices and hurts contrast over a busy map.
+    //
+    // absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it when
+    // the viewport is below the min width, instead of pinning to a narrower viewport. The container is
+    // h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise — and being dvh rather
+    // than vh, that position is the visible bottom edge on mobile, not one address-bar's height below it.
     <div
       ref={sheetRef}
-      className={`${
-        sheet
-          ? // absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it
-            // when the viewport is below the min width, instead of pinning to a narrower viewport. The
-            // container is h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise —
-            // and being dvh rather than vh, that position is the visible bottom edge on mobile, not one
-            // address-bar's height below it.
-            "absolute inset-x-0 bottom-0 z-20 rounded-t-xl bg-ptv-black-10"
-          : "absolute bottom-(--panel-gap) left-(--panel-gap) top-(--panel-gap) z-10 w-(--panel-width) rounded-xl bg-ptv-black-10/80 backdrop-blur"
-      } flex select-none flex-col overflow-hidden text-text shadow-2xl`}
+      className="absolute inset-x-0 bottom-0 z-20 flex select-none flex-col overflow-hidden rounded-t-xl bg-ptv-black-10 text-text shadow-2xl"
     >
-      {/* Drag handle: sheet only. Rendered as a falsy at index 0 in panel mode so the body stays at a
-          stable position and survives the variant swap. */}
-      {sheet && (
-        <div
-          ref={handleRef}
-          onPointerDown={onHandleDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
-          className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
-        >
-          <div className="h-1.5 w-10 rounded-full bg-white/40" />
-        </div>
-      )}
+      {/* Drag handle. */}
+      <div
+        ref={handleRef}
+        onPointerDown={onHandleDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
+      >
+        <div className="h-1.5 w-10 rounded-full bg-white/40" />
+      </div>
       <div
         ref={bodyRef}
         // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
         // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
-        // rather than compressing the lists; above mid it grows (flex-1). Panel: CSS-sized, plain flex-1.
-        style={
-          sheet
-            ? { minHeight: Math.max(0, heights.half - heights.handle) }
-            : undefined
-        }
+        // rather than compressing the lists; above mid it grows (flex-1).
+        style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
         // Drag-anywhere (sheet only): the body drives a single vertical scroll chain (inner list → sheet)
         // from a press anywhere — see onMove/onBodyDown. We scroll the inner lists manually, so the browser
         // must never claim a native scroll (that fires pointercancel and kills the drag). touch-action:none is
         // needed on the SCROLLERS themselves, not just the body: the intersection that decides a touch's
         // allowed actions stops at the nearest scroll container, so an ancestor's touch-none doesn't reach an
-        // inner overflow list. `[&_*]:touch-none` applies it to every descendant. The panel variant (tablet)
+        // inner overflow list. `[&_*]:touch-none` applies it to every descendant.
         // keeps default touch-action so its lists scroll natively.
-        onPointerDown={sheet ? onBodyDown : undefined}
-        onPointerMove={sheet ? onMove : undefined}
-        onPointerUp={sheet ? onUp : undefined}
-        onPointerCancel={sheet ? onUp : undefined}
-        className={`flex flex-1 flex-col overflow-hidden ${
-          sheet ? "touch-none [&_*]:touch-none" : ""
-        }`}
+        onPointerDown={onBodyDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        className={`flex flex-1 flex-col overflow-hidden ${"touch-none [&_*]:touch-none"}`}
       >
         {children}
       </div>

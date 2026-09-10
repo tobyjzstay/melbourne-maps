@@ -71,6 +71,17 @@ type Day = {
   endAt: number;
   blocks: Block[];
 };
+/** A route the tram was SEEN on, from the sightings — which exist whether or not a trip was built from
+ *  them. `runs` is how many built runs cover this group, so 0 means "seen here, no trip to show". */
+type RouteSeen = {
+  routeNo: string;
+  day: string;
+  calls: number;
+  firstAt: number;
+  lastAt: number;
+  runs: number;
+};
+
 type Payload = {
   now: number;
   fleet?: number;
@@ -78,6 +89,7 @@ type Payload = {
   builtAt?: number | null;
   trips?: number;
   days?: Day[];
+  routesSeen?: RouteSeen[];
   live?: {
     routeNo: string;
     headBoardRouteNo: string;
@@ -113,7 +125,9 @@ const mins = (ms: number) => `${Math.round(ms / 60_000)} min`;
 
 /** Minutes and seconds, for an offset small enough that whole minutes hide the difference. */
 const offset = (ms: number | null) =>
-  ms == null ? "—" : `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}`;
+  ms == null
+    ? "—"
+    : `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}`;
 
 /** The route's own colour from the theme, so a trip is drawn in the colour it runs in on the map. Route
  *  suffixes ("3a", "58a") take the base route's colour; anything the theme doesn't name falls back to
@@ -187,7 +201,11 @@ const COLUMNS: Column[] = [
     cell: (run) =>
       `${run.via ?? ""}${run.tier === "catalogue" ? " · catalogue" : ""}`,
   },
-  { label: "From", sort: (run) => run.startAt, cell: (run) => hhmm(run.startAt) },
+  {
+    label: "From",
+    sort: (run) => run.startAt,
+    cell: (run) => hhmm(run.startAt),
+  },
   { label: "To", sort: (run) => run.endAt, cell: (run) => hhmm(run.endAt) },
   {
     label: "Duration",
@@ -219,16 +237,31 @@ const COLUMNS: Column[] = [
     label: "Out of order",
     sort: (run) => run.outOfOrder,
     cell: (run) =>
-      run.outOfOrder ? <span className="text-amber-800">{run.outOfOrder}</span> : "",
+      run.outOfOrder ? (
+        <span className="text-amber-800">{run.outOfOrder}</span>
+      ) : (
+        ""
+      ),
   },
-  { label: "First stop", sort: (run) => run.firstStop || null, cell: (run) => run.firstStop },
-  { label: "Last stop", sort: (run) => run.lastStop || null, cell: (run) => run.lastStop },
+  {
+    label: "First stop",
+    sort: (run) => run.firstStop || null,
+    cell: (run) => run.firstStop,
+  },
+  {
+    label: "Last stop",
+    sort: (run) => run.lastStop || null,
+    cell: (run) => run.lastStop,
+  },
 ];
 
 /** Identifies a row across a re-sort, so the expanded chart stays with the trip it was opened on. */
 const rowKey = (run: Run) => `${run.startAt}-${run.tripId ?? "none"}`;
 
-const THEMED_ROUTES = new Set([1, 3, 5, 6, 11, 12, 16, 19, 30, 35, 48, 57, 58, 59, 64, 67, 70, 72, 75, 78, 82, 86, 96, 109]);
+const THEMED_ROUTES = new Set([
+  1, 3, 5, 6, 11, 12, 16, 19, 30, 35, 48, 57, 58, 59, 64, 67, 70, 72, 75, 78,
+  82, 86, 96, 109,
+]);
 function routeColor(routeNo: string): string {
   const base = Number(/^\d+/.exec(routeNo)?.[0]);
   return THEMED_ROUTES.has(base)
@@ -265,7 +298,13 @@ const LABEL_FONT = 8;
 const LABEL_CHAR_PX = 4.6;
 // Whole minutes only: the axis ends are rounded out to a minute (see below), so a half-minute step would
 // never divide them evenly and never gets picked anyway.
-const TICK_STEPS_MS = [60_000, 2 * 60_000, 5 * 60_000, 10 * 60_000, 20 * 60_000];
+const TICK_STEPS_MS = [
+  60_000,
+  2 * 60_000,
+  5 * 60_000,
+  10 * 60_000,
+  20 * 60_000,
+];
 /** Room for the scheduled time above each stop name, both set vertically under the axis. */
 const TIME_BAND_PX = 32;
 
@@ -332,7 +371,10 @@ const pathOf = (segments: Segment[]) =>
 function sampleCurve(segments: Segment[]): Pt[] {
   const out: Pt[] = [];
   for (const segment of segments) {
-    const steps = Math.max(2, Math.ceil(Math.abs(segment.to.x - segment.from.x) / SAMPLE_PX));
+    const steps = Math.max(
+      2,
+      Math.ceil(Math.abs(segment.to.x - segment.from.x) / SAMPLE_PX),
+    );
     for (let step = out.length === 0 ? 0 : 1; step <= steps; step++) {
       const t = step / steps;
       const u = 1 - t;
@@ -362,7 +404,10 @@ function sampleCurve(segments: Segment[]): Pt[] {
  * was still early. The crossing is found by walking the drawn curve and interpolating between the two
  * samples that straddle the line, so the patch boundary sits exactly where the ink does.
  */
-function bandsOf(samples: Pt[], zero: number): { late: boolean; points: string }[] {
+function bandsOf(
+  samples: Pt[],
+  zero: number,
+): { late: boolean; points: string }[] {
   const patches: { late: boolean; points: Pt[] }[] = [];
   let current: { late: boolean; points: Pt[] } | null = null;
   samples.forEach((point, index) => {
@@ -428,7 +473,8 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
     };
   });
   const seen = points.filter(
-    (point): point is (typeof points)[number] & { off: number } => point.off != null,
+    (point): point is (typeof points)[number] & { off: number } =>
+      point.off != null,
   );
 
   // Nothing to compare against: no trip matched, so the only honest thing to show is what was recorded.
@@ -487,21 +533,26 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
   const width = CHART.pad.left + plotW + CHART.pad.right;
   const xs = points.map(
     (point) =>
-      CHART.pad.left + ((point.scheduled - points[0].scheduled) / 60_000) * scale,
+      CHART.pad.left +
+      ((point.scheduled - points[0].scheduled) / 60_000) * scale,
   );
   // Late is UP: a trip losing time climbs.
   const y = (ms: number) => CHART.pad.top + ((to - ms) / 60_000) * scale;
   const color = routeColor(run.routeNo);
 
-  const median = [...offsets].sort((a, b) => a - b)[Math.floor(offsets.length / 2)];
-  const drift = offsets.length > 1 ? offsets[offsets.length - 1] - offsets[0] : null;
+  const median = [...offsets].sort((a, b) => a - b)[
+    Math.floor(offsets.length / 2)
+  ];
+  const drift =
+    offsets.length > 1 ? offsets[offsets.length - 1] - offsets[0] : null;
 
   if (to - from > OFF_SCALE_MS)
     return (
       <div className="text-xs text-amber-800">
-        Off scale: this run sits a median {deviation(median)} from the trip it was matched to
-        ({run.tripId}), over {seen.length} of {points.length} stops. Too far apart to draw against each
-        other — the match, not the tram, is what to look at.
+        Off scale: this run sits a median {deviation(median)} from the trip it
+        was matched to ({run.tripId}), over {seen.length} of {points.length}{" "}
+        stops. Too far apart to draw against each other — the match, not the
+        tram, is what to look at.
       </div>
     );
 
@@ -530,7 +581,9 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
   });
 
   const longest = Math.max(
-    ...points.filter((_, index) => labelled.has(index)).map((point) => point.name.length),
+    ...points
+      .filter((_, index) => labelled.has(index))
+      .map((point) => point.name.length),
   );
   const bottom = TIME_BAND_PX + longest * LABEL_CHAR_PX + 12;
   const height = plotH + CHART.pad.top + bottom;
@@ -542,7 +595,8 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
         {deviation(median)}
         {/* An even band is a trip running late; a widening one is a run on the wrong trip. */}
         {drift == null ? "" : ` · drift ${deviation(drift)}`} ·{" "}
-        {hhmm(points[0].scheduled)}–{hhmm(points[points.length - 1].scheduled)} scheduled
+        {hhmm(points[0].scheduled)}–{hhmm(points[points.length - 1].scheduled)}{" "}
+        scheduled
         {offPattern.length
           ? ` · ${offPattern.length} recorded stop(s) not on this trip: ${offPattern
               .map((stop) => stop.name)
@@ -584,7 +638,11 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
           <polygon
             key={index}
             points={band.points}
-            fill={band.late ? "var(--color-alert-disruption)" : "var(--color-metro-train)"}
+            fill={
+              band.late
+                ? "var(--color-alert-disruption)"
+                : "var(--color-metro-train)"
+            }
             opacity={0.16}
           />
         ))}
@@ -601,7 +659,9 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
                 cx={xs[index]}
                 cy={y(point.off)}
                 r={2.4}
-                fill={point.source === "plan" ? color : "var(--color-ptv-white)"}
+                fill={
+                  point.source === "plan" ? color : "var(--color-ptv-white)"
+                }
                 stroke={color}
                 strokeWidth={1.2}
               />
@@ -627,7 +687,9 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
                 y={CHART.pad.top + plotH + 5 + TIME_BAND_PX}
                 transform={`rotate(-90 ${xs[index]} ${CHART.pad.top + plotH + 5 + TIME_BAND_PX})`}
                 textAnchor="end"
-                className={point.off == null ? "fill-gray-400" : "fill-gray-600"}
+                className={
+                  point.off == null ? "fill-gray-400" : "fill-gray-600"
+                }
                 fontSize={LABEL_FONT}
               >
                 {point.name}
@@ -639,8 +701,6 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
     </div>
   );
 }
-
-
 
 export default function VehiclePage() {
   const [fleet, setFleet] = React.useState("");
@@ -745,16 +805,19 @@ export default function VehiclePage() {
     <main className="min-h-full bg-white p-6 font-sans text-sm text-black">
       <h1 className="text-lg font-semibold">Vehicle history</h1>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        Everything one tram has done, from the store: each service day, and inside it the blocks of
-        consecutive runs on one route — 5 September, route 96 for three hours, then 86, then 96 again.
-        There is no lookback to choose; the runs are a table, so the answer is all of them.
+        Everything one tram has done, from the store: each service day, and
+        inside it the blocks of consecutive runs on one route — 5 September,
+        route 96 for three hours, then 86, then 96 again. There is no lookback
+        to choose; the runs are a table, so the answer is all of them.
       </p>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        A row is what `pnpm build:tram-runs` concluded, so a day only appears once it has been built. The
-        stops are what TramTracker SAID; the trip beside them is what the matcher makes of it. Open a row
-        for its chart: solid dots are times the tram gave for that stop, hollow ones are times a stop board
-        gave — and a hollow dot mid-run isn&apos;t a hole in the tram&apos;s own list, it is the board
-        having spoken closer to the moment it passed.
+        A row is what `pnpm build:tram-runs` concluded, so a day only appears
+        once it has been built. The stops are what TramTracker SAID; the trip
+        beside them is what the matcher makes of it. Open a row for its chart:
+        solid dots are times the tram gave for that stop, hollow ones are times
+        a stop board gave — and a hollow dot mid-run isn&apos;t a hole in the
+        tram&apos;s own list, it is the board having spoken closer to the moment
+        it passed.
       </p>
 
       <form
@@ -819,11 +882,16 @@ export default function VehiclePage() {
               <div className="mt-1 grid gap-x-6 gap-y-1 text-xs md:grid-cols-2">
                 <span>
                   route <b>{live.routeNo}</b>
-                  {live.headBoardRouteNo && live.headBoardRouteNo !== live.routeNo
+                  {live.headBoardRouteNo &&
+                  live.headBoardRouteNo !== live.routeNo
                     ? ` (headboard ${live.headBoardRouteNo})`
                     : ""}
                   {live.destination ? ` → ${live.destination}` : ""}
-                  {live.up == null ? "" : live.up ? " · inbound" : " · outbound"}
+                  {live.up == null
+                    ? ""
+                    : live.up
+                      ? " · inbound"
+                      : " · outbound"}
                 </span>
                 <span>
                   {live.prevStopName ? `${live.prevStopName} → ` : ""}
@@ -835,10 +903,13 @@ export default function VehiclePage() {
                   matched via {live.via ?? "nothing"}
                   {live.tier ? ` · ${live.tier}` : ""}
                   {live.score == null ? "" : ` · score ${live.score}`}
-                  {live.deltaMs == null ? "" : ` · ${Math.round(live.deltaMs / 1000)}s off`}
+                  {live.deltaMs == null
+                    ? ""
+                    : ` · ${Math.round(live.deltaMs / 1000)}s off`}
                 </span>
                 <span>
-                  {live.estimates} TramTracker stops · {live.sightings} sightings
+                  {live.estimates} TramTracker stops · {live.sightings}{" "}
+                  sightings
                   {live.planKnown ? "" : " · boards only"}
                   {live.runStartKnown ? " · run start known" : ""}
                   {live.atLayover ? " · at layover" : ""}
@@ -846,10 +917,86 @@ export default function VehiclePage() {
               </div>
             ) : (
               <div className="mt-1 text-xs text-gray-600">
-                not in the current sweep — it isn&apos;t running, or the sweep hasn&apos;t found it
+                not in the current sweep — it isn&apos;t running, or the sweep
+                hasn&apos;t found it
               </div>
             )}
           </div>
+
+          {/* Nothing recorded at all: say so, rather than ending the page after the sweep block and leaving
+              it ambiguous whether the tram did nothing or the page failed to ask. */}
+          {!data.routesSeen?.length && !data.days?.length ? (
+            <p className="mt-4 text-xs text-gray-600">
+              No sightings recorded for this tram. The archive only holds a tram
+              once TramTracker gives a prediction for it or a stop board names
+              it — a tram running with neither is invisible here, however
+              plainly the sweep above can see it.
+            </p>
+          ) : null}
+
+          {data.routesSeen?.length ? (
+            <div className="mt-4">
+              <h3 className="border-b border-gray-300 pb-1 font-semibold">
+                Routes seen
+                <span className="ml-2 text-xs font-normal text-gray-600">
+                  from the sightings themselves, so a route shows here whether
+                  or not a trip was built from it — which is everything since
+                  the last build, and anything the matcher could not form a run
+                  from
+                </span>
+              </h3>
+              <table className="mt-1 w-full border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-gray-200 text-left">
+                    {[
+                      "Day",
+                      "Route",
+                      "Sightings",
+                      "First",
+                      "Last",
+                      "Trips",
+                    ].map((heading) => (
+                      <th
+                        key={heading}
+                        className="py-1 pr-3 font-medium text-gray-600"
+                      >
+                        {heading}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.routesSeen.map((seen) => (
+                    <tr
+                      key={`${seen.day}-${seen.routeNo}`}
+                      className="border-b border-gray-100"
+                    >
+                      <td className="py-1 pr-3 tabular-nums">{seen.day}</td>
+                      <td className="py-1 pr-3 font-medium">
+                        <span className="rounded bg-gray-100 px-1.5 py-0.5">
+                          {seen.routeNo}
+                        </span>
+                      </td>
+                      <td className="py-1 pr-3 tabular-nums">{seen.calls}</td>
+                      <td className="py-1 pr-3 tabular-nums">
+                        {hhmm(seen.firstAt)}
+                      </td>
+                      <td className="py-1 pr-3 tabular-nums">
+                        {hhmm(seen.lastAt)}
+                      </td>
+                      <td className="py-1 pr-3">
+                        {seen.runs > 0 ? (
+                          <span className="tabular-nums">{seen.runs}</span>
+                        ) : (
+                          <span className="text-gray-500">no trip built</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
 
           {data.days?.length ? (
             data.days.map((day) => (
@@ -870,7 +1017,10 @@ export default function VehiclePage() {
                   const runs = order(block.runs);
                   if (runs.length === 0) return null;
                   return (
-                    <div key={`${block.routeNo}-${block.startAt}`} className="mt-3">
+                    <div
+                      key={`${block.routeNo}-${block.startAt}`}
+                      className="mt-3"
+                    >
                       <div className="text-xs font-medium">
                         <span className="rounded bg-gray-100 px-1.5 py-0.5">
                           route {block.routeNo}
@@ -907,13 +1057,20 @@ export default function VehiclePage() {
                                       setSortBy(
                                         active && sortBy.descending
                                           ? null
-                                          : { column: index, descending: active },
+                                          : {
+                                              column: index,
+                                              descending: active,
+                                            },
                                       )
                                     }
                                   >
                                     {column.label}
                                     <span className="text-gray-400">
-                                      {active ? (sortBy.descending ? " ↓" : " ↑") : ""}
+                                      {active
+                                        ? sortBy.descending
+                                          ? " ↓"
+                                          : " ↑"
+                                        : ""}
                                     </span>
                                   </button>
                                 </th>
@@ -943,9 +1100,15 @@ export default function VehiclePage() {
                                 </tr>
                                 {open === key && (
                                   <tr className="border-b border-gray-100">
-                                    <td colSpan={COLUMNS.length} className="py-2 pl-3">
+                                    <td
+                                      colSpan={COLUMNS.length}
+                                      className="py-2 pl-3"
+                                    >
                                       {detail[key] ? (
-                                        <TripChart run={run} detail={detail[key]} />
+                                        <TripChart
+                                          run={run}
+                                          detail={detail[key]}
+                                        />
                                       ) : (
                                         <span className="text-xs text-gray-600">
                                           loading the run&apos;s stops…
@@ -966,7 +1129,8 @@ export default function VehiclePage() {
             ))
           ) : (
             <div className="mt-4 text-xs text-gray-600">
-              nothing stored for this tram — run `pnpm build:tram-runs` if the day hasn&apos;t been built
+              nothing stored for this tram — run `pnpm build:tram-runs` if the
+              day hasn&apos;t been built
             </div>
           )}
         </>

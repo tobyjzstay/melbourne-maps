@@ -17,10 +17,11 @@ import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
 import { getName } from "../filters/format";
+import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
+import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { findTramRun } from "../lib/tram-run";
-import { shapeBounds } from "../lib/geo";
 import { MapContext, Selected, SelectedContext } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { getFitPadding } from "../useLayoutMode";
@@ -34,10 +35,14 @@ import { getTramTrackerRun } from "../util";
 export function FleetInformation({
   fleet: sel,
   bare = false,
+  fill = false,
 }: {
   fleet: NonNullable<Selected["fleet"]>;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
+  // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
+  // pinned to both insets. The desktop cards take only the height their content needs.
+  fill?: boolean;
 }) {
   const { map, routeMap, shapeMetaMap, shapesMap } =
     React.useContext(MapContext);
@@ -148,15 +153,15 @@ export function FleetInformation({
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {/* No route for a not-live vehicle → RouteIcon shows its N/A badge in the mode colour. */}
-          <RouteIcon size="lg" routeType={routeType} />
+          <RouteIcon size="xl" routeType={routeType} />
           <div className="group min-w-0 flex-1">
             <Marquee
               auto
-              className="block w-full text-lg md:text-base font-semibold"
+              className="block w-full text-lg compact:text-base font-semibold"
             >
               N/A
             </Marquee>
-            <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey md:min-h-4 md:text-xs">
+            <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey compact:min-h-4 compact:text-xs">
               N/A
             </Marquee>
           </div>
@@ -165,7 +170,7 @@ export function FleetInformation({
             <Icon icon={X} />
           </IconButton>
         </div>
-        <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm md:text-xs">
+        <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm compact:text-xs">
           {number && (
             <InfoChip
               icon={IdCard}
@@ -217,7 +222,10 @@ export function FleetInformation({
   ) : (
     <Panel
       flow
-      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+      className={cn(
+        "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
+        fill && "h-full",
+      )}
     >
       {body}
     </Panel>

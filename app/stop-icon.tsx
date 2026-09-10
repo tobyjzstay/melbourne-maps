@@ -5,7 +5,9 @@ import { MODES } from "./lib/modes";
 import { isRailReplacementStop } from "./lib/stop-name";
 
 const { alert, white, unknown } = COLORS;
-const { fill, ring } = MAP.stroke.stop;
+// Either entry would do: the two differ in absolute px but not in shape (ring is 1/3 of the fill at
+// both), and this is a viewBox — the rendered size comes from the caller's className.
+const { fill, ring } = MAP.stroke.stop.compact;
 const DIAMETER = fill + 2 * ring;
 const RADIUS = DIAMETER / 2;
 const INNER_RADIUS = RADIUS - ring / 2;

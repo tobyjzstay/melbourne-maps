@@ -674,17 +674,31 @@ export function dummyFleetEntries(
 ): Entry[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
-  // A fleet-number-shaped query → the one vehicle it names, if valid and not already live. The trailing
-  // suffix is only the metro car marker M/T (a typo like "858X" isn't a fleet number and must not resolve
-  // to tram 858); an optional leading letter covers V/Line designators ("V1201", "S7001").
+  // A fleet-number-shaped query → the vehicles it names, minus any already live. The trailing suffix is
+  // only the metro car marker M/T (a typo like "858X" isn't a fleet number and must not resolve to tram
+  // 858); an optional leading letter covers V/Line designators ("V1201", "S7001").
+  //
+  // EVERY mode that claims the number, not just the first. A bare number is genuinely ambiguous across
+  // modes — 7001-7022 is both a G-class tram and a V/Line Sprinter — and returning on the first match
+  // made the Sprinter unreachable without its "S" prefix, since trams are checked first. The bug hid
+  // behind liveness: "7002" looked fine because its Sprinter happened to be running, so the live index
+  // supplied it, while "7006" (not running) offered only the tram.
+  //
+  // Liveness is checked per mode, for the same reason liveFleetKey is scoped by one: a live G-class tram
+  // should suppress the tram entry and leave the Sprinter's alone.
   if (/^[a-z]*\d+[mt]?$/.test(q)) {
+    const out: Entry[] = [];
+    let named = false;
     for (const routeType of FLEET_MODES) {
       const fleet = getFleet(routeType, q);
-      if (fleet)
-        return liveIds.has(liveFleetKey(routeType, q))
-          ? []
-          : [fleetEntry(routeType, q, fleet)];
+      if (!fleet) continue;
+      named = true;
+      if (liveIds.has(liveFleetKey(routeType, q))) continue;
+      out.push(fleetEntry(routeType, q, fleet));
     }
+    // A number that names a vehicle never falls through to the class branch below — including when every
+    // mode's is live and `out` is empty.
+    if (named) return out;
   }
   // Otherwise a class query (label/name) → every roster vehicle of that class, minus the live ones.
   const out: Entry[] = [];

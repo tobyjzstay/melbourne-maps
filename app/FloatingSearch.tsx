@@ -2,49 +2,55 @@
 
 import React from "react";
 import { Panel } from "./components/Panel";
-import { SearchBar } from "./filters/SearchBar";
 import { setSearchHeight } from "./useLayoutMode";
 
-export function FloatingSearch() {
-  const [focused, setFocused] = React.useState(false);
-  // On the wrapper, not the Panel (which takes no ref) — same height either way: the wrapper is a
-  // padding-less flex container whose only child is the card.
-  const cardRef = React.useRef<HTMLDivElement>(null);
-
-  // Publish the card's height so map fits reserve the top of the band it sits in (see getFitPadding) —
-  // otherwise a focused stop/route can be panned to underneath it. Only while COLLAPSED: an open results
-  // dropdown grows the card to nearly the viewport height, and reserving that would leave a fit no room.
-  // Selecting a result closes the dropdown, so a fit that follows sees the collapsed height.
+/** The floating search CARD — the surface the search sits on for tablet and desktop. It renders a slot
+ *  rather than a SearchBar: the search itself is one instance owned by ResponsiveLayout and moved into
+ *  whichever slot the current layout offers, so that crossing a breakpoint doesn't destroy it (see
+ *  SearchPortal). This component owns the card and the height the map reserves; not the search. */
+export function FloatingSearch({
+  slotRef,
+  barRef,
+}: {
+  /** Receives the element the search should be placed in. */
+  slotRef: (element: HTMLDivElement | null) => void;
+  /** The search's input row, once it lands in the slot — measured below. */
+  barRef: React.RefObject<HTMLDivElement | null>;
+}) {
   React.useEffect(() => {
-    const card = cardRef.current;
-    if (!card || focused) {
-      setSearchHeight(null);
-      return;
-    }
-    const publish = () => setSearchHeight(card.offsetHeight);
+    const bar = barRef.current;
+    if (!bar) return;
+
+    const publish = () => setSearchHeight(bar.offsetHeight);
     publish();
     const observer = new ResizeObserver(publish);
-    observer.observe(card);
+    observer.observe(bar);
+
     return () => {
       observer.disconnect();
       setSearchHeight(null);
     };
-  }, [focused]);
+    // barRef is filled by the portaled SearchBar, which lands after this component's first commit, so the
+    // effect re-runs when the ref object's current changes are announced by the parent's re-render.
+  }, [barRef]);
 
   return (
-    <div
-      ref={cardRef}
-      className="pointer-events-none absolute left-[calc(var(--panel-width)+2*var(--panel-gap))] right-(--panel-gap) top-(--panel-gap) z-20 flex justify-center lg:static lg:inset-auto lg:z-auto lg:min-w-0 lg:flex-1"
-    >
+    // Absolutely positioned in BOTH layouts, with only the right inset differing: tablet has no right
+    // panel to clear, desktop does. It used to be a flex child of the desktop panel row and absolute on
+    // tablet, which meant two different parents — so ONE card couldn't serve both. The insets shrink it
+    // between the panels the same way `flex-1` did, and max-w-120 + justify-center keep it centred.
+    //
+    // z-1 only has to beat the map (z-0). It never overlaps the panels — the insets clear them — so its
+    // order against their z-10 is unobservable.
+    <div className="pointer-events-none absolute left-[calc(var(--panel-width)+2*var(--panel-gap))] right-(--panel-gap) top-(--panel-gap) z-1 flex justify-center lg:right-[calc(var(--panel-width)+2*var(--panel-gap))]">
       <Panel
         className="pointer-events-auto flex w-full max-w-120 flex-col overflow-hidden"
         flow
       >
-        <SearchBar
-          className="select-text"
-          focused={focused}
-          setFocused={setFocused}
-        />
+        {/* The search is placed here by SearchPortal. `contents` on its container means this slot's own
+            box is the search's box, so the card sizes to it exactly as it did when SearchBar was a
+            direct child. */}
+        <div ref={slotRef} className="flex min-h-0 w-full flex-col" />
       </Panel>
     </div>
   );

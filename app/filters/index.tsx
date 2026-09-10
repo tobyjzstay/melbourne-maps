@@ -14,13 +14,12 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
 import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
-import { DisruptionsContext } from "../useDisruptions";
 import { RouteIcon } from "../route-icon";
 import { SheetContext } from "../SheetContext";
+import { DisruptionsContext } from "../useDisruptions";
 import { getFitPadding } from "../useLayoutMode";
 import { MapSettingsContext } from "../useMapSettings";
 import { FilterHeader } from "./FilterHeader";
-import { SearchBar } from "./SearchBar";
 import { compareIconText, getName } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
 import { Mode } from "./Mode";
@@ -31,9 +30,11 @@ import { buildVariants } from "./variants";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
 // panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.
-// The navigation state (`openMode` + `openRoute`, both single-open) is owned by ResponsivePanels so it's
-// shared across layouts and survives a resize. `drillIn` (mobile) presents the open mode — and then the open
-// route's variants — as full drill pages with a back arrow; the wider layouts open them inline (single-open).
+// The navigation state (`openMode` + `openRoute`, both single-open) is owned by ResponsiveLayout so it's
+// shared across layouts and survives a resize. `drillIn` presents the open mode — and then the open route's
+// variants — as full drill pages with a back arrow, instead of expanding inline. Set for mobile, and for
+// any panel too SHORT to expand into: ten collapsed headers are 480px, so below the vertical breakpoint an
+// inline expansion has almost nothing left to show (see STACK_MIN_HEIGHT in useLayoutMode).
 // Shared empty list so undisrupted rows all get the same reference (most rows).
 const NO_DISRUPTIONS: Disruption[] = [];
 
@@ -44,9 +45,17 @@ export function Filters({
   onOpenMode,
   openRoute,
   onOpenRoute,
+  searchFocused = false,
+  searchSlotRef,
 }: {
   bare?: boolean;
   drillIn?: boolean;
+  // Focus lives in ResponsiveLayout because the search does: it is ONE instance moved between layouts
+  // (see SearchPortal), so the flag that says whether it is open cannot live in whichever panel happens
+  // to be hosting it. Read here to raise the sheet and to give the results the list's room.
+  searchFocused?: boolean;
+  // Where to place that search on mobile. Null/absent in the layouts that host it elsewhere.
+  searchSlotRef?: (element: HTMLDivElement | null) => void;
   openMode: Feed | null;
   onOpenMode: (feed: Feed | null) => void;
   openRoute: string | null;
@@ -70,14 +79,18 @@ export function Filters({
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
   const sheetCtx = React.useContext(SheetContext);
-  // Mobile-only in-sheet search (drillIn ⇔ mobile). Focusing it expands the sheet to full so the results
-  // have room — the same "drag up" gesture, done programmatically (SheetContext.raise, a no-op elsewhere).
-  const [searchFocused, setSearchFocused] = React.useState(false);
+  // The in-sheet search (mobile). Focusing it expands the sheet to full so the results have room — the
+  // same "drag up" gesture, done programmatically (SheetContext.raise, a no-op elsewhere).
+
   React.useEffect(() => {
     if (searchFocused) sheetCtx.raise();
   }, [searchFocused, sheetCtx]);
   // While searching, the results take over the sheet — hide the mode list (and its peek marker) below.
-  const searchOpen = drillIn && searchFocused;
+  //
+  // Keyed on the search being IN this panel (searchSlotRef), not on drillIn. The two used to coincide
+  // because only mobile drilled, but a short viewport drills too — and there the search is in the
+  // floating card, so yielding the list to it would blank the filters for a search rendered elsewhere.
+  const searchOpen = !!searchSlotRef && searchFocused;
 
   // Routes that have at least one classified shape — i.e. something to render and
   // expand. Some GTFS routes carry no shapes (empty/defunct routes): they'd show as
@@ -195,7 +208,39 @@ export function Filters({
   // to those running today; the toggle is gone, so the list is always the full set.)
   const displayVariantsByGroup = variantsByGroup;
 
-  if (!map || routes.length === 0) return null;
+  // The panel's own surface: the floating card on desktop AND tablet, or nothing on mobile, where the
+  // BottomSheet supplies it. Shared by the loading and loaded returns so the two can't drift apart.
+  //
+  // The card sizes to its CONTENT at both widths — no h-full — and PANEL_MAX_HEIGHT caps it at the
+  // viewport, at which point the list below scrolls. Tablet used to stretch to the pinned slot, which read
+  // as a bug rather than a layout: with a mode collapsed the card was 876px of mostly empty glass on a
+  // 900px viewport, against 612px of exactly-the-headers on desktop. Only a SELECTION fills the tablet
+  // slot, because its stacked sections split a known height between them (see useResizableSecondary).
+  const shell = (children: React.ReactNode) =>
+    bare ? (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {children}
+      </div>
+    ) : (
+      <Panel
+        flow
+        className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+      >
+        {children}
+      </Panel>
+    );
+
+  // Still loading. Show the SURFACE and the header rather than nothing.
+  //
+  // This used to `return null`, and that read very differently by layout: desktop's card IS this
+  // component's own Panel, so returning null erased the panel entirely and the app came up as a bare map.
+  // Tablet and mobile kept theirs, because their surface is the BottomSheet that ResponsiveLayout renders
+  // whatever goes inside it — so the small layouts showed a panel while loading and the large one didn't.
+  //
+  // FilterHeader can render straight away: it reads the settings, zoom and selection contexts and none of
+  // the route data. onCollapseAll is a no-op here — there are no expanded rows to collapse yet.
+  if (!map || routes.length === 0)
+    return shell(<FilterHeader onCollapseAll={() => {}} drillIn={drillIn} />);
 
   // Toggle a whole group at once: if every member is currently shown, hide them
   // all; otherwise show them all (so a partially-hidden group snaps back to on).
@@ -208,8 +253,8 @@ export function Filters({
       return next;
     });
 
-  // Open a route's variants — single-open. On mobile (drillIn) always drill into its page; on desktop/tablet
-  // toggle the inline expansion (re-tapping the open route closes it).
+  // Open a route's variants — single-open. Drilling (mobile, or any panel too short to expand inline)
+  // always opens its page; otherwise toggle the inline expansion (re-tapping the open route closes it).
   const toggleExpanded = (routeId: string) =>
     onOpenRoute(drillIn || openRoute !== routeId ? routeId : null);
 
@@ -314,10 +359,10 @@ export function Filters({
     <>
       {/* Route-variants drill page (mobile): route icon + name, back to the mode page, its variants below. */}
       <Summary className="items-center">
-        <RouteIcon route={drilledGroup.route} size="lg" showNightRoute />
+        <RouteIcon route={drilledGroup.route} size="xl" showNightRoute />
         <Marquee
           auto
-          className="min-w-0 flex-1 text-lg md:text-base font-semibold"
+          className="min-w-0 flex-1 text-lg compact:text-base font-semibold"
         >
           {getName(
             drilledGroup.route.route_type,
@@ -365,7 +410,7 @@ export function Filters({
             style={{ backgroundColor: drilled.color }}
           />
         )}
-        <span className="min-w-0 flex-1 truncate text-lg md:text-base font-semibold">
+        <span className="min-w-0 flex-1 truncate text-lg compact:text-base font-semibold">
           {drilled.label}
         </span>
         <IconButton label="Back" onClick={() => onOpenMode(null)}>
@@ -384,7 +429,7 @@ export function Filters({
           return groups.length > 0 ? (
             routeRows(groups)
           ) : (
-            <p className="px-4 py-2 text-sm text-subheading md:text-xs">
+            <p className="px-4 py-2 text-sm text-subheading compact:text-xs">
               Loading…
             </p>
           );
@@ -393,15 +438,11 @@ export function Filters({
     </>
   ) : (
     <>
-      <FilterHeader onCollapseAll={collapseAll} />
+      <FilterHeader onCollapseAll={collapseAll} drillIn={drillIn} />
       {/* Mobile: the search lives in the sheet, under the header. It's above the peek marker so it stays
           visible at the smallest snap; focusing it raises the sheet to full and its results fill it. */}
-      {drillIn && (
-        <SearchBar
-          focused={searchFocused}
-          setFocused={setSearchFocused}
-          fill={searchFocused}
-        />
+      {drillIn && searchSlotRef && (
+        <div ref={searchSlotRef} className="flex min-h-0 w-full flex-col" />
       )}
       {/* Sheet peek boundary: the header (+ mobile search) is the "summary" shown at the smallest snap. */}
       {bare && <div data-snap="peek" aria-hidden />}
@@ -409,10 +450,10 @@ export function Filters({
           out (-mx-2) to full-bleed dividers, row fills overflow to this edge.
           data-snap-list: the sheet reads this region's scrollHeight for its "full" snap. Hidden while the
           in-sheet search is open so its results own the space.
-          flex flex-col: an inline-expanded mode is `flex-1` so it absorbs the height the collapsed headers
-          don't use and scrolls its OWN rows (see Mode) — that's what keeps them out from behind its
-          translucent header. overflow-y-auto stays as the fallback: if the collapsed headers alone don't
-          fit, the expanded region collapses to nothing and this scrolls as it always did. */}
+          THE single scroll region: an expanded mode renders all its routes in flow here (see Mode), so
+          this scrolls the open mode's rows and the other modes' headers together. It used to be two
+          nested scrollers, with the open mode claiming the leftover height — which left it nothing to
+          claim, and no rows visible at all, once ten collapsed headers no longer fitted. */}
       {!searchOpen && (
         <div
           data-snap-list
@@ -480,7 +521,7 @@ export function Filters({
                 {modeGroups.length > 0 ? (
                   routeRows(modeGroups)
                 ) : (
-                  <p className="px-4 py-2 text-sm text-subheading md:text-xs">
+                  <p className="px-4 py-2 text-sm text-subheading compact:text-xs">
                     Loading…
                   </p>
                 )}
@@ -492,14 +533,5 @@ export function Filters({
     </>
   );
 
-  return bare ? (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
-  ) : (
-    <Panel
-      flow
-      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
-    >
-      {body}
-    </Panel>
-  );
+  return shell(body);
 }

@@ -41,19 +41,28 @@ export function Mode({
   const { color, image } = mode ?? {};
 
   return (
-    // Expanded, the mode claims the space the collapsed headers don't need (min-h-0 flex-1) and its rows
-    // scroll INSIDE it, below the header — so they're clipped at the header's bottom edge instead of
-    // sliding behind it. That's what lets the header be translucent: with the old single scroll region the
-    // rows passed underneath and ghosted through the 20% that's see-through, and no amount of backdrop
-    // blur hid them (a nested backdrop-filter can't blur past the panel's own, which is a backdrop root).
-    <div className={cn("flex flex-col", expanded && "min-h-0 flex-1")}>
+    // Plain flow, both collapsed and expanded. An open mode renders ALL its routes and the panel's own
+    // list is the single scroll region — the other modes' headers sit above and below and scroll away
+    // normally rather than being held on screen.
+    //
+    // This replaced a two-scroll-region design where the open mode claimed the leftover height
+    // (min-h-0 flex-1), scrolled its rows inside itself, and kept every collapsed header visible. It cost
+    // more than it bought: with ten headers taking 480px, flex had nothing left to give below a ~700px
+    // panel and the rows region shrank to 64px, then to 0 — opening a mode showed none of its routes.
+    <div className="flex flex-col">
       <div
         // The whole header toggles the mode, so it needs to LOOK clickable: pointer + a hover fill, like
         // the route rows below it. Expanded, it takes the panel's own translucent treatment (bg-*/80).
-        // No backdrop blur and no sticky offset are needed to keep it legible: the expanded rows live in
-        // their OWN scroll region below (see the wrapper), so they're clipped at this header's bottom edge
-        // and never pass behind it. `sticky top-0` is kept only for the degraded case where the outer list
-        // itself has to scroll (a viewport too short for all ten collapsed headers).
+        //
+        // Expanded, it STICKS to the top of the list, so the open mode can be collapsed again at any
+        // scroll position instead of having to scroll back up to find its header.
+        //
+        // Which is why the expanded background is OPAQUE while the collapsed one isn't. The rows now
+        // scroll in the same region as this header (there is no nested scroller any more), so they pass
+        // directly behind it — and at 80% they ghosted straight through. Backdrop blur can't rescue it:
+        // a nested backdrop-filter cannot blur past the panel's own, which is a backdrop root. Hover and
+        // focus stay opaque too, and lighten rather than darken, because the usual `bg-hover` tint is
+        // itself semi-transparent and would reopen the same hole.
         // role/tabIndex/keydown make it reachable and operable from the keyboard — without a tab stop
         // there'd be nothing for a focus style to attach to. The keydown is guarded on the event target
         // so Space on the nested checkbox toggles the checkbox only, never the accordion as well.
@@ -77,7 +86,7 @@ export function Mode({
         className={cn(
           "flex cursor-pointer items-center gap-2 px-2 py-2 transition md:-mx-2",
           expanded
-            ? "sticky top-0 z-20 bg-ptv-black-20/80 hover:bg-hover/80 focus-visible:bg-focus/80"
+            ? "sticky top-0 z-20 bg-ptv-black-20 hover:bg-ptv-black-10 focus-visible:bg-ptv-black-10"
             : "hover:bg-hover/80 focus-visible:bg-focus/80",
         )}
         onClick={onToggle}
@@ -103,10 +112,10 @@ export function Mode({
               }}
             />
           )}
-          <span className="truncate text-base md:text-sm font-semibold">
+          <span className="truncate text-base compact:text-sm font-semibold">
             {name}
           </span>
-          <span className="shrink-0 text-sm tabular-nums opacity-80 md:text-xs">
+          <span className="shrink-0 text-sm tabular-nums opacity-80 compact:text-xs">
             {count}
           </span>
         </span>
@@ -145,14 +154,9 @@ export function Mode({
           />
         </span>
       </div>
-      {expanded && (
-        // pr-1 keeps the rows (and their expand chevrons) off the scrollbar, the same 4px StopTimeline /
-        // ServicesBoard / Platforms use. Only needed on the right: the rows' own -mx-2 bleed is symmetric
-        // within whatever content box this gives them, so the left edge is unaffected. The drill pages
-        // get their clearance from their px-2 instead — this scroller has no padding of its own, which is
-        // why the rows reached its scrollbar.
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">{children}</div>
-      )}
+      {/* Every route, in full. No inner scroller and no height cap: the panel's list scrolls, and the
+          rows are inset by ITS px-2, so they need no scrollbar clearance of their own. */}
+      {expanded && children}
     </div>
   );
 }

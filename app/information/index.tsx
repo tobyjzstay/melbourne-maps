@@ -41,16 +41,18 @@ import { Summary } from "../components/Summary";
 import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
 import { cn } from "../lib/cn";
+import { countActiveDisruptions } from "../lib/disruptions";
 import { getFleet } from "../lib/fleet";
-import { getRouteCode } from "../lib/routes";
-import { useLiveTrams } from "../lib/live-trams";
-import { findTramRun } from "../lib/tram-run";
 import { shapeBounds } from "../lib/geo";
+import { useLiveTrams } from "../lib/live-trams";
+import { getRouteCode } from "../lib/routes";
 import {
   busStopNumber,
   formatStopName,
   isRailReplacementStop,
 } from "../lib/stop-name";
+import { setTramPattern } from "../lib/tram-pattern";
+import { findTramRun } from "../lib/tram-run";
 import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
 import {
   ApproximateVehiclesContext,
@@ -60,12 +62,10 @@ import {
   SelectedContext,
 } from "../maps";
 import { RouteIcon } from "../route-icon";
+import { SheetContext } from "../SheetContext";
 import { StopIcon } from "../stop-icon";
-import { countActiveDisruptions } from "../lib/disruptions";
 import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
-import { setTramPattern } from "../lib/tram-pattern";
-import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../useMapSettings";
 import {
   connectionRoutes,
@@ -90,6 +90,7 @@ import {
   useStopInfo,
   useTramTrackerRun,
   useTramTrackerStopNos,
+  useTripOrigin,
   useTripStopDelays,
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
@@ -178,10 +179,14 @@ function FocusButton({
 export const Information = React.memo(function Information({
   selected,
   bare = false,
+  fill = false,
 }: {
   selected: Selected;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
+  // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
+  // pinned to both insets. The desktop cards take only the height their content needs.
+  fill?: boolean;
 }) {
   const {
     map,
@@ -434,6 +439,17 @@ export const Information = React.memo(function Information({
   // this vehicle is actually running. That pattern is worth drawing — it's the route it's on — but it is
   // not this vehicle's schedule, and must never be timed. See the serviceDate passed to useTimelineStops.
   const usingRepTrip = !tripId && gtfsTripId != null;
+  // A VARIANT selection: a route variant was picked — from the filter panel's variant list, or by
+  // clicking the line or its code label on the map — and nothing identifies a journey. There is no
+  // vehicle running it and no departure was chosen, so what the user asked for is the route's stopping
+  // pattern, not one dated run of it.
+  //
+  // It has to be said explicitly, because the variant's representative trip_id is a real trip and so
+  // `usingRepTrip` above is false. Whether that trip then found a date was pure luck: Pakenham's
+  // representative is one of 813 trips and matched nothing, so its rows stayed blank, while The
+  // Overland runs twice a week and its one trip matched — printing Adelaide 07:25 through Southern Cross
+  // 18:50, with the timeline marking Murray Bridge, for a variant nobody had asked the timetable of.
+  const variantOnly = !!trip && !vehicle && !departure;
 
   // GetNextPredictedArrivalTimeAtStopsForTramNo follows the physical tram, so once it finishes
   // this run and moves to its next (e.g. the return service), its predictions belong to a
@@ -745,6 +761,12 @@ export const Information = React.memo(function Information({
   const { data: blockTrips, loading: blockTripsLoading } = useBlockTrips(
     vehicle ? vehicleBlockTripId : undefined,
   );
+  // The running trip's own origin, for the current-run Services row below. Resolved unconditionally
+  // rather than only when that row is needed: whether it is needed depends on `serviceTrips`, which is
+  // computed further down, and a hook can't wait for that.
+  const currentRunOrigin = useTripOrigin(
+    isTram ? (sweptTram?.tripId ?? null) : null,
+  );
   // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
   const serviceTrips = vehicle ? blockTrips : shapeTrips;
   // Whichever source is feeding this selection's Services is still fetching — drives the section spinner.
@@ -846,7 +868,26 @@ export const Information = React.memo(function Information({
       // Naming the vehicle is what lets the row read LIVE — it IS the run this tram is on.
       existing.vehicleNo = sweptTram.vehicleNo;
       existing.vehicleRef = String(sweptTram.vehicleNo);
-    } else if (!existing && current && currentRoute && current.predicted) {
+    } else if (
+      !existing &&
+      current &&
+      currentRoute &&
+      (currentRunOrigin?.scheduled || current.predicted)
+    ) {
+      // The run's ORIGIN, so this row states the same quantity as the block/variant row for the same
+      // service — which is the whole point of it existing.
+      //
+      // It used to state `current.predicted`, and that is the tram's NEXT stop, not its start (see
+      // TramSighting.predicted). The two rows are alternatives, never both: this one only appears when
+      // the running trip has fallen out of serviceTrips, and that happens the moment a LATER run is
+      // selected, because those lists key off the selected trip. So selecting the next service silently
+      // swapped one number for the other. Tram 6063 read 17:24 — its trip's origin, from the block row —
+      // and then 17:40, its arrival at St Vincent's Plaza, from this row, for the same service.
+      //
+      // `estimated` is dropped once the origin resolves, again to match the other row: a Services row
+      // shows the trip's scheduled start, and carrying an estimate here made this one render a live
+      // countdown against a stop that isn't the run's start. Until it resolves, the next-stop prediction
+      // is still better than an empty row, so it stands in and reads as live.
       serviceRows.push({
         tripId: current.tripId ?? "",
         routeId: currentRoute.route_id,
@@ -855,8 +896,9 @@ export const Information = React.memo(function Information({
         destination: getName(RouteType.Tram, current.destination),
         directionId: current.up == null ? null : current.up ? 1 : 0,
         shapeId: current.shapeId,
-        scheduled: current.predicted,
-        estimated: current.predicted,
+        scheduled: currentRunOrigin?.scheduled ?? current.predicted!,
+        endScheduled: currentRunOrigin?.end,
+        estimated: currentRunOrigin ? null : current.predicted,
         vehicleNo: current.vehicleNo,
         vehicleRef: String(current.vehicleNo),
         suffix: current.headBoardRouteNo.replace(/^\d+/, ""),
@@ -1171,7 +1213,7 @@ export const Information = React.memo(function Information({
 
   // Tapping a specific stop row navigates to that stop — a deliberate move away from the followed
   // vehicle, so it exits follow mode (the map would otherwise snap back on the next poll). refocus()
-  // raises the mobile sheet to mid so the stop is visible (focusNonce is watched by ResponsivePanels);
+  // raises the mobile sheet to mid so the stop is visible (focusNonce is watched by ResponsiveLayout);
   // it doesn't re-scroll the list here because autoFocus is now off.
   const onFocusStop = React.useCallback(
     ({ lat, lng }: LatLng) => {
@@ -1242,7 +1284,10 @@ export const Information = React.memo(function Information({
     // for a catalogue-tier match is a different pattern borrowed for its times. Measured live, 55 of 346
     // trams were in that state: the line showed one route and the stop list another.
     patternShapeId:
-      isTram && shapeId && gtfsTripId && tripShapeMap?.get(gtfsTripId) !== shapeId
+      isTram &&
+      shapeId &&
+      gtfsTripId &&
+      tripShapeMap?.get(gtfsTripId) !== shapeId
         ? shapeId
         : null,
     stopMap,
@@ -1251,9 +1296,10 @@ export const Information = React.memo(function Information({
     // start date and time but no trip at all — and anchoring the stand-in trip to it printed that trip's
     // whole timetable as if it were this tram's run. For a tram the vehicle's own sources are gated on
     // the sweep having matched the trip (see vehicleServiceDate).
-    serviceDate: usingRepTrip
-      ? null
-      : (departure?.serviceDate ?? vehicleServiceDate),
+    serviceDate:
+      usingRepTrip || variantOnly
+        ? null
+        : (departure?.serviceDate ?? vehicleServiceDate),
   });
   // Publish the corrected pattern so the MAP's stop layer matches the timeline (see setTramPattern) —
   // it fetches the trip's stop_times itself and would otherwise keep drawing stops TramTracker says the
@@ -1430,16 +1476,16 @@ export const Information = React.memo(function Information({
     <>
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
-          {route && <RouteIcon route={route} size="lg" suffix={iconSuffix} />}
+          {route && <RouteIcon route={route} size="xl" suffix={iconSuffix} />}
           {stop && <StopIcon stop={stop} className="size-6 shrink-0" />}
           <div className="group min-w-0 flex-1">
             <Marquee
               auto
-              className="block w-full text-lg md:text-base font-semibold"
+              className="block w-full text-lg compact:text-base font-semibold"
             >
               {title}
             </Marquee>
-            <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey md:min-h-4 md:text-xs">
+            <Marquee className="block min-h-5 w-full text-sm text-ptv-mid-grey compact:min-h-4 compact:text-xs">
               {subtitle}
             </Marquee>
           </div>
@@ -1460,7 +1506,7 @@ export const Information = React.memo(function Information({
         {/* min-h-4 reserves one chip row (size-4 icons): a stop's chips (TramTracker stop no, shelter,
             accessibility) load async, and without this the row grows from 0 → 16px and resizes the sheet
             (the mid height is header + a fixed allowance). */}
-        <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap md:text-xs">
+        <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap compact:text-xs">
           {direction && (
             <InfoChip icon={Milestone} title="Direction">
               {direction}
@@ -1944,7 +1990,10 @@ export const Information = React.memo(function Information({
   ) : (
     <Panel
       flow
-      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+      className={cn(
+        "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
+        fill && "h-full",
+      )}
     >
       {body}
     </Panel>

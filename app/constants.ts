@@ -1,5 +1,28 @@
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
+// A stop on the map, worked back from its TOTAL diameter — the number that actually matters, since it is
+// both the tap target and (PTV MSG p.167) the stop label's font height.
+//
+// The spec fixes the shape: a hollow circle whose ring is 1/3 of the white fill's diameter. So
+// D = fill + 2·(fill/3) = fill·5/3, and inverting that:
+//
+//     fill = 3D/5      ring = D/5      MapLibre's circle-radius = fill/2 = 3D/10
+//
+// Every value below is therefore a consequence of one number, instead of two hand-tuned multiples of
+// STROKE.route that happened to be in the right ratio.
+export function stopCircle(diameter: number) {
+  return {
+    diameter,
+    fill: (3 * diameter) / 5,
+    ring: diameter / 5,
+    radius: (3 * diameter) / 10,
+    // PTV MSG again: the stop's font height IS the circle diameter. Part of the derived set so that
+    // anything labelling a stop-like thing can share it — a rail station is a CLUSTER of stops, and its
+    // name label used to be a hardcoded 12 sitting beside these 12.5s (see rail-stations.tsx).
+    label: diameter,
+  };
+}
+
 export const STROKE = {
   road: 1.5,
   route: 5,
@@ -20,9 +43,13 @@ export const MAP = {
   },
   stroke: {
     selected: 2.5 * STROKE.route,
+    // Two sizes, keyed on the same density switch as everything else (isCompact). A finger needs a bigger
+    // target than 12.5px — the circle IS the hit area, there is no wider invisible one — while a mouse
+    // keeps the size the map was drawn around, so a desktop map is unchanged. The label follows the
+    // diameter, per the spec above, so text scales with it.
     stop: {
-      fill: STROKE.route * 1.5,
-      ring: (STROKE.route / 3) * 1.5,
+      compact: stopCircle(STROKE.route * 2.5), // 12.5px — what the map has always used
+      roomy: stopCircle(16),
     },
     routeIdentifier: 2 * STROKE.route,
     double: {
@@ -83,15 +110,6 @@ export const MAP = {
 
 export const VEHICLES = {
   pollIntervalMs: 5000,
-  // How old a reported position may be before it's treated as stale — the marker's age badge greys, and
-  // the tram merge stops believing the fix and draws the TramTracker estimate instead.
-  //
-  // 3 minutes, not 2, because of how far behind the tram feed runs: measured live, its fixes are a median
-  // 98s and a p75 104s old, against 25s for every other mode. At 120s that put 93% of trams within ±30s
-  // of the line, so a perfectly healthy tram crossed it every time a fix aged — the marker flicking
-  // between its reported and its estimated position while nothing was actually wrong. At 180s the
-  // ordinary fleet sits comfortably inside (7% stale against 15%) and an entry that has genuinely stopped
-  // updating still falls out.
   staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
@@ -120,9 +138,6 @@ export const VEHICLES = {
   estimateSlackMetres: 800,
 } as const;
 
-// Blend a hex colour toward white by a print-style tint fraction (1 = full colour, 0 = white). PTV
-// map typography (Master Style Guide p.174) sets State text at a 75% tint and street names at a 40%
-// tint of Network Grey — the tinted greys computed below.
 function tint(hex: string, fraction: number): string {
   const n = parseInt(hex.slice(1), 16);
   const channel = (shift: number) =>
@@ -175,5 +190,5 @@ export const COLORS = {
   white: "#ffffff", // --color-ptv-white
   black: "#000000", // --color-ptv-black
   night: "#041c2c", // --color-night-network
-  stale: "#d7d2cb", // --color-ptv-light-warm-grey (passed stops; see PASSED_STOP_COLOR)
+  stale: "#d7d2cb", // --color-ptv-light-warm-grey
 } as const;

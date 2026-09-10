@@ -145,9 +145,25 @@ export function currentRunEstimates<T extends { stopId: string }>(
   }
   const keep = new Set<number>();
   for (let at = endAt; at >= 0; at = from[at]) keep.add(placed[at].index);
+  // Where the run demonstrably starts: its first stop the trip can place. An unplaced stop AFTER that is
+  // part of this run — the short-working tail or the diversion the pattern lacks, which is the whole
+  // reason unplaced stops are kept. One BEFORE it is not: a run cannot have called anywhere ahead of its
+  // own first stop, so an unplaced stop there belongs to whatever the tram was doing previously.
+  //
+  // Route 30 is where this bites, because its two legs are stop-DISJOINT: every stop carries a separate
+  // GTFS record per direction, so Docklands→St Vincents is 18052…18051 and the return 17895…18183,
+  // sharing none of the ten. A tram sitting out its turnaround holds the leg it just finished as stops
+  // that NOTHING on the current trip can place, and they sort to the TOP of its stop list — tram 6057
+  // opened on Docklands #D1 17:48 and Central Pier #D2 17:51 while running the 17:54 the other way.
+  //
+  // The direction filter in the sweep can't catch this: tramRouteStops unions every service period's
+  // trips for a route, so it holds both legs' records at once (route 30 direction 0 answers 22 stops
+  // where the leg has 10) and calls the previous leg "served".
+  const firstPlaced = Math.min(...keep);
   return estimates.filter(
     (estimate, index) =>
-      keep.has(index) || positionOf(estimate.stopId) == null,
+      keep.has(index) ||
+      (index > firstPlaced && positionOf(estimate.stopId) == null),
   );
 }
 

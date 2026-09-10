@@ -120,7 +120,13 @@ export function collectCorridorInput(
   const out: { routeId: string; coords: [number, number][] }[] = [];
   for (const [shapeId, shapes] of shapesMap) {
     const meta = shapeMetaMap.get(shapeId);
-    if (!meta || meta.kind !== "main") continue;
+    // `mainLine`, the SAME predicate the routes-line layer filters on (see the feature props above) —
+    // not `kind === "main"`, which is stricter. The two differ for a metro line whose canonical drawn
+    // alignment isn't its is_main shape, and the gap showed on the map: through Richmond the only
+    // Pakenham shape rendered is 2-PKM-vpt-63.2.H with is_main=false, so the line was drawn and could
+    // never be labelled. Same for Alamein there. A label describes what is on screen, so it has to be
+    // built from what is on screen.
+    if (!meta || meta.mainLine !== true) continue;
     if (!routeMap.has(meta.route_id)) continue;
     let s = seen.get(meta.route_id);
     if (!s) seen.set(meta.route_id, (s = new Set()));

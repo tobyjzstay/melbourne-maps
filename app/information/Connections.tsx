@@ -5,7 +5,7 @@ import { Heading } from "../components/Heading";
 import { StationBadge } from "../components/StationBadge";
 import { Section } from "../components/Section";
 import { IconEntry, orderIcons } from "../lib/icon-order";
-import { BOX, RouteIcon, SIZES } from "../route-icon";
+import { BOX, RouteIcon, SIZES, useRowIconSize } from "../route-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
 const GRID_GAP = 4;
@@ -48,7 +48,11 @@ export function Connections({
   const routes = connectionRoutes(info, routeMap);
   const stations = connectionStations(info);
 
-  const size = React.useMemo(() => (bare ? "md" : "sm"), [bare]);
+  // Through the same ladder the list rows use, so a badge in this grid is the size a badge in a row
+  // beside it would be. It asked NEITHER question before — a fixed size while every row badge stepped
+  // up for a finger — which is the inconsistency this is fixing, not a new rule. The grid's cell width
+  // and row cap below are already derived from it, so they follow.
+  const size = useRowIconSize(bare ? "md" : "sm");
   const gridCellWidth = React.useMemo(
     () => Math.ceil(BOX.width * SIZES[size]),
     [size],

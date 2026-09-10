@@ -46,7 +46,7 @@ export function StopTimes({
           ? "text-live"
           : "";
   return (
-    <span className="flex shrink-0 items-center gap-1 text-right text-sm leading-none tabular-nums md:text-xs">
+    <span className="flex shrink-0 items-center gap-1 text-right text-sm leading-none tabular-nums compact:text-xs">
       {isDelayed && scheduled != null && (
         <span className="text-scheduled line-through">{hhmm(scheduled)}</span>
       )}

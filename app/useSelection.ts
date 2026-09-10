@@ -2,13 +2,14 @@ import { Direction, Route, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { useLiveTrams } from "./lib/live-trams";
-import { COLORS } from "./constants";
+import { COLORS, MAP } from "./constants";
 import { shapeBounds } from "./lib/geo";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
 import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
 import { mergeGroupShapeIds } from "./lib/variants";
+import { BOX } from "./route-icon";
 import type { Selected } from "./maps";
 import { countActiveDisruptions } from "./lib/disruptions";
 import type { DisruptionIndex } from "./useDisruptions";
@@ -467,26 +468,10 @@ export function useSelection({
     fitTo,
   ]);
 
-  // Click a route line → select it and highlight it.
-  React.useEffect(() => {
-    if (!map) return;
-    const handler = (e: maplibregl.MapLayerMouseEvent) => {
-      // A stop under the cursor takes precedence — let the stops layer's own click
-      // handler select it instead of selecting the route line beneath it. Include the
-      // selected-stop layer so a selected station's platforms (the only stop circles drawn
-      // when stops are toggled off) still win over the route line.
-      const stopLayers = [
-        LAYERS.stops.circle,
-        LAYERS.stops.selectedCircle,
-      ].filter((id) => map.getLayer(id));
-      if (
-        stopLayers.length > 0 &&
-        map.queryRenderedFeatures(e.point, { layers: stopLayers }).length > 0
-      )
-        return;
-      const feature = e.features?.[0];
-      if (!feature?.properties) return;
-      const shapeId = feature.properties.shape_id as string;
+  // Select a shape: build the synthetic Trip its meta describes, then fit to it. Shared by the two ways
+  // of picking a line — clicking the line, and clicking its code chip.
+  const selectShape = React.useCallback(
+    (shapeId: string) => {
       const meta = shapeMetaMapRef.current?.get(shapeId);
       if (!meta) return;
       const trip: Trip = {
@@ -503,27 +488,152 @@ export function useSelection({
       // Defer one frame so the sheet swaps to the details view and republishes its (shorter) mid height
       // first — otherwise the fit clears the taller filters height. See getFitPadding / selectVariant.
       if (bounds) requestAnimationFrame(() => fitTo(bounds));
+    },
+    [setSelected, fitTo],
+  );
+
+  // Click a route-code label → select the line that chip names.
+  //
+  // This exists BECAUSE clicking the line is ambiguous where lines overlap: a merged label is drawn
+  // precisely when several routes share a corridor, so on the track itself there is no pixel that belongs
+  // to one of them. The chips are separate, so they can be told apart.
+  //
+  // Which chip: the label is one image, so MapLibre only reports that the label was hit. The chips are a
+  // fixed-width row in `routes` order, drawn centred on the feature and rotated to the corridor's
+  // bearing — so un-rotate the click into the label's own frame and the x offset says which slot it
+  // landed in. Same geometry makeLabelImage draws with, and the same sizeOf the layout collides with.
+  React.useEffect(() => {
+    if (!map) return;
+    // A chip is ~18px wide and the label is centred on its line, but a corridor bends — so allow a few
+    // px either way when asking what line is under the chip.
+    const LABEL_HIT_PAD = 8;
+    const chipHeight = MAP.stroke.routeIdentifier;
+    const chipWidth = BOX.width * (chipHeight / BOX.height);
+    const enter = () => void (map.getCanvas().style.cursor = "pointer");
+    const leave = () => void (map.getCanvas().style.cursor = "");
+    const handler = (e: maplibregl.MapLayerMouseEvent) => {
+      const feature = e.features?.[0];
+      if (!feature?.properties) return;
+      let routeIds: string[];
+      try {
+        routeIds = JSON.parse(feature.properties.routes as string);
+      } catch {
+        return;
+      }
+      if (routeIds.length === 0) return;
+      const geometry = feature.geometry;
+      if (geometry.type !== "Point") return;
+      const centre = map.project(
+        geometry.coordinates as [number, number],
+      );
+      // icon-rotation-alignment is "map", so the icon turns with the map as well as by its own
+      // icon-rotate. Screen angle is the sum; bearing is 0 today but costs nothing to respect.
+      const angle = ((feature.properties.rotate as number) + map.getBearing()) * (Math.PI / 180);
+      const dx = e.point.x - centre.x;
+      const dy = e.point.y - centre.y;
+      // Rotate the click back into the label's frame (inverse of a clockwise screen rotation).
+      const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
+      const width = routeIds.length * chipWidth + (routeIds.length - 1);
+      const slot = Math.min(
+        routeIds.length - 1,
+        Math.max(0, Math.floor((localX + width / 2) / (chipWidth + 1))),
+      );
+      const routeId = routeIds[slot];
+      // Resolve the chip to a line that is ACTUALLY DRAWN under it, by asking what the route layer is
+      // rendering there and keeping the feature belonging to this chip's route.
+      //
+      // Not by looking the route up in shapeMetaMap: a tram route has several "main" shapes — the line
+      // plus its short workings and depot runs — and the first one that scan finds is whichever the map
+      // happened to store first. Clicking the "70" chip selected 70a, a variant that isn't on the map at
+      // all, so the map highlighted nothing and the panel described a service the user never picked.
+      // The label sits ON the line it names, so the rendered feature under the cursor is the answer, and
+      // it can only ever be something visible.
+      const box: [maplibregl.PointLike, maplibregl.PointLike] = [
+        [e.point.x - LABEL_HIT_PAD, e.point.y - LABEL_HIT_PAD],
+        [e.point.x + LABEL_HIT_PAD, e.point.y + LABEL_HIT_PAD],
+      ];
+      const shapeId = map
+        .queryRenderedFeatures(box, { layers: [LAYERS.routes.line] })
+        .map((f) => f.properties?.shape_id as string | undefined)
+        .find(
+          (id) =>
+            !!id && shapeMetaMapRef.current?.get(id)?.route_id === routeId,
+        );
+      // Nothing of that route drawn here — leave the selection alone rather than guess at a shape the
+      // user can't see.
+      if (shapeId) selectShape(shapeId);
+    };
+    const layer = LAYERS.routeLabels.code;
+    map.on("click", layer, handler);
+    map.on("mouseenter", layer, enter);
+    map.on("mouseleave", layer, leave);
+    return () => {
+      map.off("click", layer, handler);
+      map.off("mouseenter", layer, enter);
+      map.off("mouseleave", layer, leave);
+    };
+  }, [map, selectShape]);
+
+  // Click a route line → select it and highlight it.
+  React.useEffect(() => {
+    if (!map) return;
+    const handler = (e: maplibregl.MapLayerMouseEvent) => {
+      // Anything more specific under the cursor takes precedence, because both handlers fire for the
+      // same click and the last setSelected wins.
+      //
+      // Stops (and the selected-stop layer, the only stop circles drawn when stops are toggled off):
+      // let their own handler select the stop rather than the line beneath it.
+      //
+      // Route-code labels: a label is drawn along a SHARED corridor, so the line under it belongs to
+      // several routes at once and this handler picks whichever of them MapLibre happens to report
+      // first. Clicking the "70" chip and landing on route 75 is not a coin toss worth having — the
+      // label handler knows which chip was hit, so it wins outright. This is the reason the chips are
+      // clickable in the first place.
+      const preferred = [
+        LAYERS.stops.circle,
+        LAYERS.stops.selectedCircle,
+        LAYERS.routeLabels.code,
+      ].filter((id) => map.getLayer(id));
+      if (
+        preferred.length > 0 &&
+        map.queryRenderedFeatures(e.point, { layers: preferred }).length > 0
+      )
+        return;
+      const feature = e.features?.[0];
+      if (!feature?.properties) return;
+      selectShape(feature.properties.shape_id as string);
     };
     map.on("click", LAYERS.routes.line, handler);
     return () => {
       map.off("click", LAYERS.routes.line, handler);
     };
-  }, [map, setSelected, fitTo]);
+  }, [map, selectShape]);
 
   // Click on empty map → deselect.
   React.useEffect(() => {
     if (!map) return;
     const handler = (e: maplibregl.MapMouseEvent) => {
-      // rail-stations-fill included so clicking a station hull isn't treated as an empty-map click
-      // (its own handler selects the station); otherwise this would immediately deselect it. The
-      // selected-stop/-fill layers are included too: when stops are toggled off, a selected station's
-      // platforms and hull render only through those, so clicking them must not count as empty.
+      // Anything with its own click handler has to be listed here, or this fires on the same click and
+      // deselects whatever that handler just selected. rail-stations-fill was the original case (clicking
+      // a station hull would select then immediately deselect it); the selected-stop/-fill layers because
+      // when stops are toggled off a selected station's platforms and hull render only through those.
+      //
+      // The LABEL layers joined that list when they became clickable: a stop name, a "Platform 3", a
+      // station name and a route-code chip all select something now, so a click landing on one is not a
+      // click on empty map.
       const layers = [
         LAYERS.routes.line,
+        LAYERS.routeLabels.code,
         LAYERS.stops.circle,
         LAYERS.stops.selectedCircle,
+        LAYERS.stops.label,
+        LAYERS.stops.selectedLabel,
+        LAYERS.stops.platform,
+        LAYERS.stops.selectedPlatform,
         LAYERS.railStations.fill,
         LAYERS.railStations.selectedFill,
+        LAYERS.railStations.label,
+        LAYERS.railStations.selectedLabel,
       ].filter((id) => map.getLayer(id));
       const features = map.queryRenderedFeatures(e.point, { layers });
       if (features.length === 0) setSelected({});

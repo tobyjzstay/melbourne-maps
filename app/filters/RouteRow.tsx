@@ -7,7 +7,7 @@ import { Marquee } from "../components/Marquee";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
-import { RouteIcon } from "../route-icon";
+import { RouteIcon, useRowIconSize } from "../route-icon";
 import { ShapeMeta } from "../util";
 import { getName } from "./format";
 import { RouteVariants } from "./RouteVariants";
@@ -46,6 +46,8 @@ export function RouteRow({
   onSelectVariant,
 }: RouteRowProps) {
   const { route_short_name, route_long_name } = route;
+  // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
+  const iconSize = useRowIconSize();
 
   const name = getName(route.route_type, route_long_name ?? route_short_name);
 
@@ -58,7 +60,7 @@ export function RouteRow({
       {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
           matches the fill exactly — no dead strip in the padding. The checkbox is overlaid on the button's
           leading slot rather than being a sibling that shrinks the button. relative wrapper scopes the
-          overlay to the row (not the expanded variants below). One list row tall (--list-row-h) + py-1/md:py-0.5. */}
+          overlay to the row (not the expanded variants below). One list row tall (--list-row-h) + py-1/compact:py-0.5. */}
       <div className="relative">
         <button
           type="button"
@@ -66,15 +68,15 @@ export function RouteRow({
           disabled={!hasVariants}
           className={cn(
             // Disabled (no variants) dims to match disabled IconButtons.
-            "group flex min-h-(--list-row-h) w-full items-center gap-2 rounded px-2 py-1 text-left md:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
+            "group flex min-h-(--list-row-h) w-full items-center gap-2 rounded px-2 py-1 text-left compact:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
             hasVariants && "cursor-pointer hover:bg-hover",
           )}
         >
           {/* Leading slot the checkbox overlays (variant-less rows keep it as a spacer so content lines up). */}
-          <span className="size-5 shrink-0 md:size-4" aria-hidden />
+          <span className="size-5 shrink-0 compact:size-4" aria-hidden />
           <span className="flex min-w-0 flex-1 items-center gap-1">
-            <RouteIcon route={route} showNightRoute />
-            <Marquee className="w-0 flex-1 font-semibold text-sm md:text-xs">
+            <RouteIcon route={route} size={iconSize} showNightRoute />
+            <Marquee className="w-0 flex-1 font-semibold text-sm compact:text-xs">
               {name}
             </Marquee>
             {/* Only something happening NOW earns the alert glyph. A route with nothing but planned works

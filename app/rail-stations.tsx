@@ -7,6 +7,7 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { useCompact } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 
 const SOURCE = SOURCES.railStations;
@@ -35,6 +36,8 @@ export function RailStations() {
   const { map, stopMap, activeFeeds } = React.useContext(MapContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
   const { showStops } = React.useContext(MapSettingsContext);
+  // Drives the station name's size, the same way it drives its platforms' — see the effect below.
+  const compact = useCompact();
 
   const stations = React.useMemo(() => buildRailStations(stopMap), [stopMap]);
 
@@ -141,10 +144,15 @@ export function RailStations() {
     );
     // Station name at the hull centroid. Two layers so it shows from MAP.zoom.stopLabel in for every
     // station (browse), and at any zoom for the selected station (like a selected stop label).
+    //
+    // Sized by the same rule its platforms' labels are (stopCircle's `label`) — a station IS a cluster of
+    // stops, so a station name in 12px beside 16px platform names would be the odd one out. It was a
+    // hardcoded 12, which is also why it never quite matched the 12.5 next to it. The effect below keeps
+    // it in step; this is just the first paint.
     const nameLayout = {
       "text-field": ["get", "name"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
-      "text-size": 12,
+      "text-size": MAP.stroke.stop.compact.label,
       "text-anchor": "center" as const,
       "text-max-width": 8,
     };
@@ -200,15 +208,23 @@ export function RailStations() {
     };
     const onEnter = () => void (map.getCanvas().style.cursor = "pointer");
     const onLeave = () => void (map.getCanvas().style.cursor = "");
-    map.on("click", FILL, onClick);
-    map.on("mouseenter", FILL, onEnter);
-    map.on("mouseleave", FILL, onLeave);
+    // The name label as well as the hull. It carries the same station_id, and it is the part of a station
+    // a pointer naturally lands on — but it sits in the STOP_LABEL band, above the hull, so it was
+    // swallowing clicks meant for the thing it names.
+    const CLICK_LAYERS = [FILL, LABEL, LABEL_SEL];
+    for (const layer of CLICK_LAYERS) {
+      map.on("click", layer, onClick);
+      map.on("mouseenter", layer, onEnter);
+      map.on("mouseleave", layer, onLeave);
+    }
 
     return () => {
       try {
-        map.off("click", FILL, onClick);
-        map.off("mouseenter", FILL, onEnter);
-        map.off("mouseleave", FILL, onLeave);
+        for (const layer of CLICK_LAYERS) {
+          map.off("click", layer, onClick);
+          map.off("mouseenter", layer, onEnter);
+          map.off("mouseleave", layer, onLeave);
+        }
         if (map.getLayer(LABEL_SEL)) map.removeLayer(LABEL_SEL);
         if (map.getLayer(LABEL)) map.removeLayer(LABEL);
         if (map.getLayer(SEL_OUTLINE)) map.removeLayer(SEL_OUTLINE);
@@ -246,6 +262,16 @@ export function RailStations() {
         : undefined,
     );
   }, [map, activeFeeds, stations, selected, showStops]);
+
+  // ─── Station name size follows the density switch, like every stop label ─────
+  React.useEffect(() => {
+    if (!map || !map.getLayer(LABEL)) return;
+    const { label } = compact
+      ? MAP.stroke.stop.compact
+      : MAP.stroke.stop.roomy;
+    for (const layer of [LABEL, LABEL_SEL])
+      if (map.getLayer(layer)) map.setLayoutProperty(layer, "text-size", label);
+  }, [map, compact, stations]);
 
   // Selected station's shaded hull + outline + name label → shown at any zoom (like a selected stop),
   // regardless of the Stops toggle.

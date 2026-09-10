@@ -5,7 +5,7 @@ import React from "react";
 //   remeasure() — re-track the sheet height to the header's CURRENT size, frame-by-frame for a moment, so
 //                 an animated header change (the Filters toggle-row opening) grows/shrinks the sheet in
 //                 sync — keeping content below it (the search) visually anchored.
-// Provided by ResponsivePanels (which owns the snap); both no-ops on desktop/tablet (panels are full-height).
+// Provided by ResponsiveLayout (which owns the snap); both no-ops on desktop/tablet (panels are full-height).
 export const SheetContext = React.createContext<{
   raise: () => void;
   remeasure: () => void;

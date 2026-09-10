@@ -21,7 +21,7 @@ import {
   SelectedContext,
   VehicleContext,
 } from "../maps";
-import { RouteIcon } from "../route-icon";
+import { RouteIcon, useRowIconSize } from "../route-icon";
 import { StopIcon } from "../stop-icon";
 import { getFitPadding } from "../useLayoutMode";
 import {
@@ -95,6 +95,7 @@ export function SearchBar({
   focused,
   setFocused,
   fill = false,
+  barRef,
   className,
 }: {
   // Focus is owned by FloatingSearch so it can switch the mobile layout to a full-screen search on focus.
@@ -102,6 +103,12 @@ export function SearchBar({
   setFocused: (v: boolean) => void;
   // Results fill the available height (mobile full-screen) rather than a bounded dropdown (desktop panel).
   fill?: boolean;
+  // The INPUT ROW only, not the whole card. FloatingSearch reserves this height from map fits so a
+  // focused stop can't be panned underneath the search (see getFitPadding), and it wants the bar's
+  // height whether or not the results are open — the row is `shrink-0` and always rendered, so it is
+  // the same height either way, while the card grows by the dropdown. Measuring the card instead meant
+  // the reservation had to be abandoned whenever the dropdown could be open.
+  barRef?: React.Ref<HTMLDivElement>;
   // Extra classes for the root. FloatingSearch passes `select-text` because Panel is select-none and this
   // is a text field; the in-sheet (mobile) call site deliberately doesn't, so the sheet keeps its own
   // selection rules — a press-drag there must start a sheet drag, not a text selection.
@@ -604,7 +611,10 @@ export function SearchBar({
           setFocused(false);
       }}
     >
-      <div className="flex w-full shrink-0 items-center gap-2 px-4 pb-2 md:pt-2">
+      <div
+        ref={barRef}
+        className="flex w-full shrink-0 items-center gap-2 px-4 pb-2 md:pt-2"
+      >
         {/* Category select + search box — both the light-grey ptv field colour, like the other fields. The
             category icon sits inside its field the same way the search icon sits inside the input. */}
         <Select
@@ -620,9 +630,9 @@ export function SearchBar({
           aria-label="Search category"
           icon={CATEGORY_ICONS[category]}
           iconClassName="opacity-60"
-          className="shrink-0 md:min-h-7"
+          className="shrink-0 compact:min-h-7"
         />
-        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded bg-ptv-black-20 px-2 py-1.5 md:min-h-7">
+        <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded bg-ptv-black-20 px-2 py-1.5 compact:min-h-7">
           <Icon icon={Search} className="shrink-0 opacity-60" />
           <input
             ref={inputRef}
@@ -651,7 +661,7 @@ export function SearchBar({
             }
             // truncate so a long placeholder/value ellipsises instead of overflowing when the input is
             // narrow (v4: `truncate`, not the dead standalone `text-ellipsis` — see the Marquee note).
-            className="w-full truncate bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey md:text-xs [&::-webkit-search-cancel-button]:hidden"
+            className="w-full truncate bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey compact:text-xs [&::-webkit-search-cancel-button]:hidden"
           />
           {(query || fill) && (
             <button
@@ -682,14 +692,23 @@ export function SearchBar({
           id={listId}
           role="tree"
           aria-label="Search results"
+          // Capped at a WHOLE number of rows, like every other list in the app (--list-row-h, and the
+          // `calc(var(--list-rows) * var(--list-row-h))` placeholders in globals.css). This was `max-h-72`
+          // — a flat 288px that knows nothing about the row height or the gap-1 between rows, so at 24px
+          // rows + 4px gaps it came to 10.3 rows and clipped the eleventh through the middle. The mobile
+          // list never showed that because it uses `flex-1` and ends wherever the sheet does.
+          //
+          // Ten rows, which is about where the old cap sat. `- 1` gap because n rows have n−1 between them.
           className={`flex min-h-0 flex-col overflow-y-auto overscroll-contain gap-1 p-2 pt-0 ${
-            fill ? "flex-1" : "max-h-72"
+            fill
+              ? "flex-1"
+              : "max-h-[calc(10*var(--list-row-h)+9*var(--spacing))]"
           }`}
         >
           {rows.length === 0 ? (
             <li
               role="none"
-              className="flex justify-center p-2 text-subheading text-base md:text-sm"
+              className="flex justify-center p-2 text-subheading text-base compact:text-sm"
             >
               No matches
             </li>
@@ -727,6 +746,8 @@ function RouteHeaderRow({
   liveShapeIds: Set<string>;
   now: number;
 }) {
+  // Steps with the row's own text — same rule as the Filters RouteRow this mirrors.
+  const iconSize = useRowIconSize();
   return (
     <button
       type="button"
@@ -748,12 +769,14 @@ function RouteHeaderRow({
       onMouseLeave={onMouseLeave}
       // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
       // :hover — so only ever one row is highlighted at a time.
-      className={`group flex min-h-(--list-row-h) w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold md:text-xs ${active ? "bg-hover" : ""}`}
+      className={`group flex min-h-(--list-row-h) w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold compact:text-xs ${active ? "bg-hover" : ""}`}
     >
-      <span className="flex w-9 shrink-0 justify-center">
+      {/* w-10 rather than w-9 once the badge steps up: an lg badge is 38.5px, so the narrower slot would
+          have it overflowing into the 4px gap before the headsign. */}
+      <span className="flex w-10 shrink-0 justify-center compact:w-9">
         {/* The parent shows the route's main icon (no variant suffix) with its night-route marker if any,
             like the Filters RouteRow; the per-variant suffix is shown on the variant rows below. */}
-        <RouteIcon route={route.route} size="md" showNightRoute />
+        <RouteIcon route={route.route} size={iconSize} showNightRoute />
       </span>
       <Marquee className="w-0 flex-1">{route.name ?? route.label}</Marquee>
       <Icon
@@ -810,6 +833,9 @@ function RowButton({
   // under a station — mirroring the Filters panel's route→variant indent (RouteVariants' pl-8). Top-level
   // rows (stops, vehicles) keep the standard inset so their icons line up with each other.
   const nested = row.kind === "routeVariant" || row.kind === "stationPlatform";
+  // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md. Every kind below shares
+  // it, so a route, a station code and a vehicle stay the same size as each other in a mixed list.
+  const iconSize = useRowIconSize();
   let icon: React.ReactNode;
   let primary: string;
   let secondary: string | null = null;
@@ -817,7 +843,7 @@ function RowButton({
 
   if (row.kind === "routeVariant") {
     icon = (
-      <RouteIcon route={row.route.route} size="md" suffix={row.v.suffix} />
+      <RouteIcon route={row.route.route} size={iconSize} suffix={row.v.suffix} />
     );
     primary = row.v.headsign;
     secondary = row.v.direction;
@@ -830,7 +856,7 @@ function RowButton({
       <RouteIcon
         routeType={RouteType.UrbanRail}
         code={stationCode(row.station.station.id)}
-        size="md"
+        size={iconSize}
       />
     );
     primary = row.station.label;
@@ -838,7 +864,7 @@ function RowButton({
     const pf = row.platform.stop;
     const feed =
       MODES.find((m) => pf.modes?.includes(m.feed))?.feed ?? Feed.Train;
-    icon = <StopIcon feed={feed} className="size-5" />;
+    icon = <StopIcon feed={feed} className="size-5 compact:size-4" />;
     primary = row.platform.label;
   } else if (row.result.kind === "vehicle") {
     // A tram from the TramTracker sweep has no trip, so the index can't derive its headsign or variant.
@@ -848,7 +874,7 @@ function RowButton({
     icon = (
       <RouteIcon
         route={row.result.route}
-        size="md"
+        size={iconSize}
         suffix={
           row.result.primary
             ? row.result.suffix
@@ -868,15 +894,15 @@ function RowButton({
     const live = liveFleet.get(row.result.vehicleId);
     icon =
       live?.route !== undefined ? (
-        <RouteIcon route={live.route} size="md" suffix={live.suffix} />
+        <RouteIcon route={live.route} size={iconSize} suffix={live.suffix} />
       ) : (
-        <RouteIcon size="md" routeType={row.result.routeType} />
+        <RouteIcon size={iconSize} routeType={row.result.routeType} />
       );
     primary = live?.destination || row.result.primary || "N/A";
     secondary = row.result.secondary;
   } else {
     const { stop } = row.result;
-    icon = <StopIcon stop={stop} className="size-5" />;
+    icon = <StopIcon stop={stop} className="size-5 compact:size-4" />;
     primary = row.result.label;
     secondary = row.result.sub;
   }
@@ -899,23 +925,23 @@ function RowButton({
       }}
       onMouseMove={onMouseMove}
       onMouseLeave={onMouseLeave}
-      // Single-line rows are one list row tall (--list-row-h) + py-1/md:py-0.5, matching every list row.
+      // Single-line rows are one list row tall (--list-row-h) + py-1/compact:py-0.5, matching every list row.
       // A row with a subtext stacks primary + secondary and is sized independently — 48px mobile / 40px
-      // desktop isn't a whole multiple of the row height, so it keeps its own min-h-12/md:min-h-10.
+      // desktop isn't a whole multiple of the row height, so it keeps its own min-h-12/compact:min-h-10.
       // Child rows indent under their parent header (pl-8).
       // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
       // :hover — so only ever one row is highlighted at a time.
-      className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold md:text-xs ${
+      className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold compact:text-xs ${
         secondary
-          ? "min-h-12 py-1 md:min-h-10 md:py-0.5"
-          : "min-h-(--list-row-h) py-1 md:py-0.5"
+          ? "min-h-12 py-1 compact:min-h-10 compact:py-0.5"
+          : "min-h-(--list-row-h) py-1 compact:py-0.5"
       } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>
       {secondary ? (
         <span className="flex min-w-0 flex-1 flex-col justify-center leading-tight">
           <Marquee className="block w-full">{primary}</Marquee>
-          <Marquee className="block w-full text-sm font-normal text-ptv-mid-grey md:text-xs">
+          <Marquee className="block w-full text-sm font-normal text-ptv-mid-grey compact:text-xs">
             {secondary}
           </Marquee>
         </span>

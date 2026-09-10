@@ -33,7 +33,7 @@ export function SegmentTabs<T extends string>({
     // to tip a full tab row into overflow and show the global 8px horizontal scrollbar. Out here it can't
     // affect the scroll width at all, and ml-auto still pins it to the right edge when the tabs don't
     // fill the row. min-w-0 lets the scroller shrink so the spinner always has room.
-    <div className="flex shrink-0 items-center gap-3 text-sm font-medium uppercase tracking-wide md:text-xs">
+    <div className="flex shrink-0 items-center gap-3 text-sm font-medium uppercase tracking-wide compact:text-xs">
       <div className="scrollbar-none flex min-w-0 items-center gap-3 overflow-x-auto">
         {tabs.map((tab) => (
           <button

@@ -13,7 +13,12 @@ import { mergeGroupShapeIds } from "./lib/variants";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { useTramPattern } from "./lib/tram-pattern";
-import { getFitOffset, useSheetHalfHeight } from "./useLayoutMode";
+import {
+  getFitOffset,
+  hasMapRoom,
+  useCompact,
+  useSheetHalfHeight,
+} from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { getRouteTicks, getStopTimesForTrip } from "./util";
 
@@ -25,13 +30,25 @@ const SELECTED_CIRCLE = LAYERS.stops.selectedCircle;
 const PLATFORM = LAYERS.stops.platform;
 const SELECTED_PLATFORM = LAYERS.stops.selectedPlatform;
 
-// Stop text (PTV MSG p.167): font height = the stop circle diameter (fill + 2·ring); the label sits
-// STROKE.route clear of the circle. Default PTV text colour, no halo. text-offset is in ems, so the
-// pixel gap is divided by the size.
-const LABEL_SIZE = MAP.stroke.stop.fill + 2 * MAP.stroke.stop.ring;
-// Em gap between the stop centre and the near edge of the label (half the circle + a route stroke).
-const LABEL_GAP = (LABEL_SIZE / 2 + STROKE.route) / LABEL_SIZE;
+// Stop text (PTV MSG p.167): font height = the stop circle diameter — `label` in stopCircle. Default PTV
+// text colour, no halo.
+//
+// The offset has to be derived too, and that one is not optional: text-offset is in EMS, and the pixel
+// gap it must produce is "half the circle plus a route stroke". If the circle grew and this stayed put,
+// the label would sit on top of it.
+const labelGap = (diameter: number) =>
+  (diameter / 2 + STROKE.route) / diameter;
 const LABEL_PAINT = { "text-color": COLORS.map.text };
+
+// The circle's size changes when the density switch flips, and MapLibre would EASE a paint property to
+// its new value over 300ms by default. Every stop on screen sliding to a new radius reads as the map
+// glitching, not as a resize, so both properties change instantly. (The label doesn't need this:
+// text-size is a LAYOUT property and layout never transitions.)
+const NO_TRANSITION = { duration: 0, delay: 0 };
+const CIRCLE_TRANSITIONS = {
+  "circle-radius-transition": NO_TRANSITION,
+  "circle-stroke-width-transition": NO_TRANSITION,
+};
 
 // Label placement per stop (PTV MSG p.162): the name sits on the side of the stop AWAY from the route
 // line — the far side from its direction tick — snapped to a cardinal (`dir` prop, from /api/route-ticks;
@@ -48,17 +65,20 @@ const LABEL_ANCHOR_EXPR = [
   "right",
   "top", // "S" (and default)
 ] as unknown as maplibregl.ExpressionSpecification;
-const LABEL_OFFSET_EXPR = [
-  "match",
-  ["get", "dir"],
-  "N",
-  ["literal", [0, -LABEL_GAP]],
-  "E",
-  ["literal", [LABEL_GAP, 0]],
-  "W",
-  ["literal", [-LABEL_GAP, 0]],
-  ["literal", [0, LABEL_GAP]], // "S" (and default)
-] as unknown as maplibregl.ExpressionSpecification;
+const labelOffsetExpr = (diameter: number) => {
+  const gap = labelGap(diameter);
+  return [
+    "match",
+    ["get", "dir"],
+    "N",
+    ["literal", [0, -gap]],
+    "E",
+    ["literal", [gap, 0]],
+    "W",
+    ["literal", [-gap, 0]],
+    ["literal", [0, gap]], // "S" (and default)
+  ] as unknown as maplibregl.ExpressionSpecification;
+};
 const LABEL_JUSTIFY_EXPR = [
   "match",
   ["get", "dir"],
@@ -261,6 +281,8 @@ export function Stops() {
   const { trip, vehicle, stop, departure } = selected;
   // The sheet's live mid height — the focus effect re-runs when it settles (see below).
   const sheetHalfHeight = useSheetHalfHeight();
+  // Drives the stop circle's size, and the label's with it — see the effect below.
+  const compact = useCompact();
 
   // route_id → a representative trip_id (prefer the "main" shape), so a vehicle we
   // can't resolve to a specific static trip can still fall back to its route's
@@ -418,8 +440,9 @@ export function Stops() {
         // route is selected (set in the effect below).
         paint: {
           "circle-color": COLORS.white,
-          "circle-radius": MAP.stroke.stop.fill / 2,
-          "circle-stroke-width": MAP.stroke.stop.ring,
+          "circle-radius": MAP.stroke.stop.compact.radius,
+          "circle-stroke-width": MAP.stroke.stop.compact.ring,
+          ...CIRCLE_TRANSITIONS,
           "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
@@ -438,8 +461,9 @@ export function Stops() {
         layout: { "circle-sort-key": ["get", "sortKey"] },
         paint: {
           "circle-color": COLORS.white,
-          "circle-radius": MAP.stroke.stop.fill / 2,
-          "circle-stroke-width": MAP.stroke.stop.ring,
+          "circle-radius": MAP.stroke.stop.compact.radius,
+          "circle-stroke-width": MAP.stroke.stop.compact.ring,
+          ...CIRCLE_TRANSITIONS,
           "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
@@ -453,9 +477,9 @@ export function Stops() {
     const platformLayout = {
       "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
-      "text-size": LABEL_SIZE,
+      "text-size": MAP.stroke.stop.compact.label,
       "text-anchor": LABEL_ANCHOR_EXPR,
-      "text-offset": LABEL_OFFSET_EXPR,
+      "text-offset": labelOffsetExpr(MAP.stroke.stop.compact.diameter),
       "text-justify": LABEL_JUSTIFY_EXPR,
       "text-allow-overlap": true,
       "text-ignore-placement": true,
@@ -494,9 +518,9 @@ export function Stops() {
         layout: {
           "text-field": ["get", "name"],
           "text-font": [MAP.font],
-          "text-size": LABEL_SIZE,
+          "text-size": MAP.stroke.stop.compact.label,
           "text-anchor": LABEL_ANCHOR_EXPR,
-          "text-offset": LABEL_OFFSET_EXPR,
+          "text-offset": labelOffsetExpr(MAP.stroke.stop.compact.diameter),
           "text-justify": LABEL_JUSTIFY_EXPR,
           "text-max-width": 8,
         },
@@ -522,9 +546,9 @@ export function Stops() {
             ["get", "name"],
           ],
           "text-font": [MAP.font],
-          "text-size": LABEL_SIZE,
+          "text-size": MAP.stroke.stop.compact.label,
           "text-anchor": LABEL_ANCHOR_EXPR,
-          "text-offset": LABEL_OFFSET_EXPR,
+          "text-offset": labelOffsetExpr(MAP.stroke.stop.compact.diameter),
           "text-justify": LABEL_JUSTIFY_EXPR,
           "text-max-width": 8,
         },
@@ -554,10 +578,24 @@ export function Stops() {
       if (!s) return;
       setSelected({ stop: s });
     };
-    // Bind the same handlers to SELECTED_CIRCLE too: when stops are toggled off, a selected station's
-    // platform circles render only through SELECTED_CIRCLE (the browse CIRCLE is filtered to HIDDEN),
-    // so without this the children wouldn't be clickable.
-    for (const layer of [CIRCLE, SELECTED_CIRCLE]) {
+    // Every layer drawn from this source, not just the circles. SELECTED_CIRCLE because when stops are
+    // toggled off a selected station's platform circles render only through it (the browse CIRCLE is
+    // filtered to HIDDEN), so without it the children wouldn't be clickable at all.
+    //
+    // And the LABELS because a stop's name — or a station platform's "Platform 3" — is a bigger target
+    // than the 12.5px circle it belongs to, sits right beside it, and names the exact thing a click would
+    // select. It read as decoration: no pointer, and clicking it fell through to the route line underneath
+    // (or to the empty-map handler, which DESELECTED). The label carries the same stop_id as the circle,
+    // so the existing handlers work on it unchanged.
+    const HIT_LAYERS = [
+      CIRCLE,
+      SELECTED_CIRCLE,
+      LABEL,
+      SELECTED_LABEL,
+      PLATFORM,
+      SELECTED_PLATFORM,
+    ];
+    for (const layer of HIT_LAYERS) {
       map.on("mousemove", layer, onMove);
       map.on("mouseleave", layer, onLeave);
       map.on("click", layer, onClick);
@@ -565,7 +603,7 @@ export function Stops() {
 
     return () => {
       try {
-        for (const layer of [CIRCLE, SELECTED_CIRCLE]) {
+        for (const layer of HIT_LAYERS) {
           map.off("mousemove", layer, onMove);
           map.off("mouseleave", layer, onLeave);
           map.off("click", layer, onClick);
@@ -613,6 +651,11 @@ export function Stops() {
     if (last?.stop === stop) {
       // Same stop → this run is a settle correction. Spend it, or bail if it's already been spent.
       if (last.corrected) return;
+      // A correction has no user intent behind it — it exists to absorb the sheet's settled height. With
+      // the sheet covering all but a strip of the viewport there is nothing to correct into, and the
+      // offset would only shift the stop under the sheet. The original focus above still runs; this is
+      // just the follow-up. See hasMapRoom.
+      if (!hasMapRoom()) return;
       last.corrected = true;
     } else {
       focusedStopRef.current = { stop, corrected: false };
@@ -623,6 +666,30 @@ export function Stops() {
       offset: getFitOffset(),
     });
   }, [map, stop, sheetHalfHeight]);
+
+  // ─── Stop circle + label size follow the density switch ──────────────────────
+  // The circle IS the tap target — map.on("click", CIRCLE) hit-tests the rendered geometry and there is
+  // no wider invisible circle behind it — so 12.5px is a hard target to hit with a thumb. A finger gets
+  // 16px; a mouse keeps the size the map has always been drawn around, so a desktop map is unchanged.
+  //
+  // Applied here rather than baked into the layers above because those are built once, and this changes
+  // when the window crosses the breakpoint or the pointer does. Every value comes from one number (see
+  // stopCircle), so the ring stays 1/3 of the fill and the label stays as tall as the circle.
+  React.useEffect(() => {
+    if (!map || !map.getLayer(CIRCLE)) return;
+    const { diameter, radius, ring, label } = compact
+      ? MAP.stroke.stop.compact
+      : MAP.stroke.stop.roomy;
+    for (const layer of [CIRCLE, SELECTED_CIRCLE]) {
+      map.setPaintProperty(layer, "circle-radius", radius);
+      map.setPaintProperty(layer, "circle-stroke-width", ring);
+    }
+    // text-size and text-offset are LAYOUT properties, not paint.
+    for (const layer of [LABEL, SELECTED_LABEL, PLATFORM, SELECTED_PLATFORM]) {
+      map.setLayoutProperty(layer, "text-size", label);
+      map.setLayoutProperty(layer, "text-offset", labelOffsetExpr(diameter));
+    }
+  }, [map, compact, stopMap]);
 
   // ─── Sync filters/appearance with current selection ──────────────────────────
   React.useEffect(() => {

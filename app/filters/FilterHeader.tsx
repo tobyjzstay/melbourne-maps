@@ -29,7 +29,20 @@ import { MapSettingsContext, VehicleSource } from "../useMapSettings";
 // rail-network selector and "collapse all". Reads its toggles straight from
 // MapContext; onCollapseAll is owned by Filters (it also clears the panel's local
 // expansion state, not just context).
-export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
+//
+// `drillIn` mirrors the prop of the same name on Filters: the panel opens a mode as its own page instead
+// of expanding it in place. Both of the controls it gates used to key off the md: WIDTH, which was the
+// same thing back when only mobile drilled. It no longer is — a short tablet or desktop drills too (see
+// STACK_MIN_HEIGHT) — and there the width test got both of them backwards: a "collapse all" for an
+// accordion that cannot expand, and no way to fold away the toggle row on the panel with the least
+// vertical room to spare.
+export function FilterHeader({
+  onCollapseAll,
+  drillIn = false,
+}: {
+  onCollapseAll: () => void;
+  drillIn?: boolean;
+}) {
   const {
     railTrack,
     showVehicles,
@@ -50,8 +63,11 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   const { zoom } = React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
   const { remeasure } = React.useContext(SheetContext);
-  // Mobile only: the display-toggle row is collapsed behind a "Filters" button so the sheet's peek stays
-  // minimal (title + search), Google-Maps style. Always shown inline on md+ (tablet/desktop).
+  // Drill-in panels only: the display-toggle row is collapsed behind a "Filters" button so the sheet's
+  // peek stays minimal (title + search), Google-Maps style. Shown inline everywhere else.
+  //
+  // Starts collapsed, which is the point — a panel drills because it is short on room, so the row it can
+  // do without goes away until asked for. A panel with room never sees the button and never collapses.
   const [showLayers, setShowLayers] = React.useState(false);
   // Toggling it animates the row open/closed; ask the sheet to grow/shrink in sync so the search below it
   // stays anchored (a no-op off mobile).
@@ -74,12 +90,12 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
   return (
     <Summary className="flex-col">
       <div className="flex items-center justify-between min-h-6">
-        <h1 className="flex-grow text-lg md:text-base font-semibold truncate">
+        <h1 className="flex-grow text-lg compact:text-base font-semibold truncate">
           Melbourne Maps
         </h1>
         <div className="flex items-center gap-1">
-          {/* Mobile: reveal/hide the display toggles below. md:hidden — on wider layouts the row is
-              always inline, so no toggle is needed. */}
+          {/* Reveal/hide the display toggles below. Only where the panel drills — elsewhere the row is
+              always inline, so there is nothing to toggle. */}
           {process.env.NODE_ENV === "development" && (
             <IconButton
               onClick={() => toggle("debugMode")}
@@ -89,31 +105,31 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
               <Icon icon={Bug} />
             </IconButton>
           )}
-          <IconButton
-            onClick={toggleLayers}
-            active={showLayers}
-            label={showLayers ? "Hide filters" : "Filters"}
-            className="md:hidden"
-          >
-            <Icon icon={Funnel} />
-          </IconButton>
+          {drillIn && (
+            <IconButton
+              onClick={toggleLayers}
+              active={showLayers}
+              label={showLayers ? "Hide filters" : "Filters"}
+            >
+              <Icon icon={Funnel} />
+            </IconButton>
+          )}
         </div>
       </div>
-      {/* Toggles + the rail selector share one wrapping row. On mobile it's collapsed behind the Filters
-          button (keeping the peek minimal), animating open via the grid 0fr→1fr height trick (no hardcoded
-          max — it eases to the content's own height). md:grid-rows-[1fr] keeps it always open on wider
-          layouts. The inner overflow-hidden clips the row while it's collapsing. */}
+      {/* Toggles + the rail selector share one wrapping row. Where the panel drills it's collapsed behind
+          the Filters button (keeping the peek minimal), animating open via the grid 0fr→1fr height trick
+          (no hardcoded max — it eases to the content's own height). Everywhere else it is pinned open.
+          The inner overflow-hidden clips the row while it's collapsing. */}
       <div
-        className={`grid transition-[grid-template-rows] duration-200 ease-out md:grid-rows-[1fr] ${
-          showLayers ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
+        className={`grid transition-[grid-template-rows] duration-200 ease-out ${
+          !drillIn || showLayers ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
         }`}
       >
         <div className="overflow-hidden">
-          {/* gap-2 on mobile matches the 8dp spacing the 32px touch targets want (tightening to gap-1 on
-              md+); flex-wrap lets them fall to a second line on a narrow screen instead of overflowing.
-              pt-1 gives the row breathing room from the title when open (inside the clipped area, so it
-              collapses to nothing too). */}
-          <div className="flex flex-wrap items-center gap-2 md:gap-1 md:pt-0">
+          {/* gap-2 matches the 8dp spacing the 32px touch targets want (tightening to gap-1 once the
+              targets shrink); flex-wrap lets them fall to a second line on a narrow screen instead of
+              overflowing. */}
+          <div className="flex flex-wrap items-center gap-2 compact:gap-1">
             <IconButton
               onClick={() => toggle("showVehicles")}
               active={showVehicles}
@@ -233,13 +249,15 @@ export function FilterHeader({ onCollapseAll }: { onCollapseAll: () => void }) {
           </div>
         </div>
       </div>
-      {/* Collapse all: hidden on mobile (you browse modes via drill-in pages there, so there's no inline
-          accordion to collapse); shown right-aligned on md+. */}
-      <div className="hidden justify-end md:flex">
-        <IconButton onClick={onCollapseAll} label="Collapse all">
-          <Icon icon={ListCollapse} />
-        </IconButton>
-      </div>
+      {/* Collapse all: only where modes expand IN PLACE. A drill-in panel navigates to a mode page
+          instead, so there is no inline accordion for this to act on. */}
+      {!drillIn && (
+        <div className="flex justify-end">
+          <IconButton onClick={onCollapseAll} label="Collapse all">
+            <Icon icon={ListCollapse} />
+          </IconButton>
+        </div>
+      )}
     </Summary>
   );
 }

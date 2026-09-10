@@ -4,7 +4,7 @@ import React from "react";
 import { MAP, VEHICLES } from "./constants";
 import { easeInOutQuad } from "./lib/ease";
 import type { Selected } from "./maps";
-import { getFitOffset, useSheetHeight } from "./useLayoutMode";
+import { getFitOffset, hasMapRoom, useSheetHeight } from "./useLayoutMode";
 
 // Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE
 // position each poll — read fresh from `vehicleMap`, since `selected.vehicle` is only the snapshot from
@@ -63,6 +63,11 @@ export function useVehicleFollow({
       : session.current.zoom;
     session.current = { sel: selected, focused: true, zoom: targetZoom };
     void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
+    // Nothing to re-centre into. On a landscape phone the sheet covers all but ~30px of the viewport, and
+    // the offset below would shift the camera far enough to put the vehicle under the sheet — so the map
+    // panned and the vehicle became less visible, not more. The session state above is still updated, so
+    // dragging the sheet back down re-centres properly.
+    if (!hasMapRoom()) return;
     // Per-poll re-centre matches the marker's glide exactly — same duration (VEHICLES.animationMs) and
     // same easing (easeInOutQuad) — so the camera and marker move as one and the marker stays pinned to
     // the focus point throughout, instead of drifting off and snapping back. The session-start zoom-in

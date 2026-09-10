@@ -14,7 +14,7 @@ import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { variantSuffix } from "../lib/variants";
 import { ApproximateVehiclesContext, VehicleContext } from "../maps";
-import { RouteIcon } from "../route-icon";
+import { RouteIcon, useRowIconSize } from "../route-icon";
 import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
@@ -70,6 +70,8 @@ export function DepartureRow({
   // between the stop they left and the one they're predicted at, never reported. See below.
   const approximateIds = React.useContext(ApproximateVehiclesContext);
   const route = routeMap?.get(d.routeId);
+  // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
+  const iconSize = useRowIconSize();
   const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
@@ -144,8 +146,8 @@ export function DepartureRow({
       ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
-      // min-h-8 py-1 (mobile) / md:min-h-6 md:py-0.5 (desktop) — same rule across every list row.
-      className={`group flex min-h-(--list-row-h) py-1 md:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
+      // min-h-8 py-1 for a finger / compact:min-h-6 compact:py-0.5 for a mouse — same rule across every list row.
+      className={`group flex min-h-(--list-row-h) py-1 compact:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
       role="button"
       tabIndex={0}
       onClick={select}
@@ -156,8 +158,8 @@ export function DepartureRow({
         }
       }}
     >
-      {route && <RouteIcon route={route} suffix={suffix} />}
-      <Marquee className="min-w-0 flex-1 font-semibold text-sm md:text-xs">
+      {route && <RouteIcon route={route} size={iconSize} suffix={suffix} />}
+      <Marquee className="min-w-0 flex-1 font-semibold text-sm compact:text-xs">
         {/* Parse the headsign like everywhere else — strips the tram " - Stop N" suffix (see getName). */}
         {(d.destination && getName(d.routeType, d.destination)) ||
           d.routeNumber}
@@ -297,7 +299,12 @@ function DeparturesView({
 
   // On the merged layouts (tablet + mobile sheet) swap the draggable Departures/Arrivals split for tabs,
   // plus a "Connections" tab last when the info panel supplies one.
-  const compact = useLayoutMode() !== "desktop";
+  // WIDTH, not density — deliberately not the `compact` switch, despite what this used to be called.
+  // The question here is whether there is room to stack Departures over Arrivals, and only the desktop
+  // layout has it; a touch desktop has just as much room as a mouse one. Renamed because `compact` now
+  // means "mouse-sized controls" everywhere else in the app, and two different questions under one name
+  // in one file is how they end up conflated.
+  const narrow = useLayoutMode() !== "desktop";
   // The tab is controlled when the host passes `activeTab` (its Hatch banner drives the Disruptions tab);
   // otherwise it's internal. Either way `setTab` updates the internal fallback AND reports via onTabChange,
   // so the host can clear its Hatch selection when the user picks another tab.
@@ -332,7 +339,7 @@ function DeparturesView({
       node: disruptions,
     });
   const active = sections.find((s) => s.key === tab) ?? sections[0];
-  const compactTabs = compact && sections.length > 1;
+  const narrowTabs = narrow && sections.length > 1;
 
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
@@ -362,12 +369,12 @@ function DeparturesView({
           <Loader2 className="animate-spin" />
         </div>
       ) : sections.length === 0 ? (
-        <div className="flex list-placeholder items-center justify-center text-subheading text-base md:text-sm">
+        <div className="flex list-placeholder items-center justify-center text-subheading text-base compact:text-sm">
           No upcoming services
         </div>
-      ) : compact && active ? (
+      ) : narrow && active ? (
         <>
-          {compactTabs ? (
+          {narrowTabs ? (
             <SegmentTabs
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
               value={active.key}

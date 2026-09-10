@@ -1,3 +1,5 @@
+import { Feed } from "@/types/feed";
+import { Route, RouteType } from "@/types/gtfs";
 import { routeZOrder } from "./z-index";
 
 // Combined route-code labels for shared corridors: where several routes run the EXACT same segment,
@@ -21,6 +23,43 @@ export type Corridor = {
 
 // Max codes shown in one combined label (busier corridors truncate to the lowest RouteIds).
 export const MAX_LABEL_SLOTS = 8;
+
+/** Which modes may share ONE combined label — the grouping the screen-space layout merges within.
+ *
+ *  Coarser than route_type, deliberately. A corridor is a stretch of physical track or road, and the
+ *  thing sharing it is a vehicle class, not a GTFS type code: metro, V/Line, interstate and the future
+ *  SRL/MAR lines all run on rails, and buses, regional buses, coaches, SkyBus and rail-replacement buses
+ *  all run on roads. Splitting by route_type put two labels at the SAME anchor — Pakenham and Gippsland's
+ *  Traralgon share one pair of tracks out of Dandenong — and MapLibre's collision then dropped one, so
+ *  the metro code simply vanished for the length of the shared run.
+ *
+ *  Trams keep a family of their own: they share streets with buses but are drawn on their own
+ *  alignments, so a merged label would claim a corridor they don't actually share.
+ *
+ *  An unrecognised feed gets a family of its own, so a new mode never silently merges into another. */
+export function labelFamily(route: Route): string {
+  const feed = route.feed ?? String(route.route_type);
+  // Feeds with no distinct route_type of their own.
+  if (feed === Feed.SkyBus) return "road";
+  if (feed === Feed.SRL || feed === Feed.MAR) return "rail";
+  switch (route.route_type) {
+    case RouteType.Tram:
+      return "tram";
+    case RouteType.Rail:
+    case RouteType.UrbanRail:
+    case RouteType.LongDistanceRail:
+      return "rail";
+    case RouteType.Bus:
+    case RouteType.RegionalBus:
+    case RouteType.RegionalCoach:
+    // Rail-replacement buses carry the METRO feed (mode grouping is by folder, not route_type), so they
+    // have to be caught here or they would merge into the very rail labels they are replacing.
+    case RouteType.ReplacementBus:
+      return "road";
+    default:
+      return feed;
+  }
+}
 // Prefix for the generated label icon ids (the styleimagemissing handler matches on it).
 export const LABEL_ICON_PREFIX = "route-codes:";
 

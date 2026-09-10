@@ -8,6 +8,32 @@
 }
 
 @theme {
+  /* The two breakpoints, and what each divides:
+
+       md  840   phone/sheet  ->  tablet: one side panel + the floating search
+       lg  1200  tablet       ->  desktop: two floating cards + the floating search
+
+     Below md the app is "mobile" in every respect — the drag-up sheet AND the touch-sized rows and text.
+     Density is no longer md: itself but the `compact:` variant below, which is md AND a fine pointer:
+     width decides the LAYOUT, and what you point with decides how big the targets are. A touch tablet is
+     wide enough for the side panel and still needs 32px rows.
+
+     Why 840: the side panel is a fixed 320px, so the floating search gets `width - 344 - 12`. At 601px
+     that is 245px — squished, with the panel eating 53% of the screen. The search reaches its own
+     max-w-120 (480px) at exactly 840px, so that is the width above which a higher threshold would buy
+     nothing. It is also Material Design 3's "expanded" window class, which is where 1200 comes from too.
+
+     `sm` is unset so it can't be reached by accident: Tailwind would put it at its own 40rem, and a stray
+     sm: utility would silently add a third boundary nothing on the JS side knows about — a broken layout
+     reproducible at exactly one window width. Unset, such a utility compiles to nothing, which is
+     noticeable.
+
+     Keep these in step with BREAKPOINT in app/useLayoutMode.ts, which drives the same two edges for the
+     map's fit padding; the boundary assertions in scripts/_pw/layout-reuse.mjs fail if they drift. */
+  --breakpoint-sm: initial;
+  --breakpoint-md: 840px;
+  --breakpoint-lg: 1200px;
+
   --color-ptv-black: #000000;
   --color-ptv-black-70: #6d6e71;
   --color-ptv-black-20: #d1d3d4;
@@ -147,15 +173,21 @@
   /* Width of a side panel (the old `w-80`). Paired with --panel-gap so anything that has to clear a side
      panel can be derived rather than pre-added: the tablet search bar starts at
      --panel-width + 2 * --panel-gap (the panel's own left inset, its width, then one gap). Keep
-     SIDE_PANEL in app/useLayoutMode.ts in step — it's the same extent, in px, for the map fit padding. */
-  --panel-width: calc(var(--spacing) * 80);
+     panelWidth() in app/useLayoutMode.ts in step — it's the same extent, in px, for the map fit padding.
+
+     360px (`w-90`) for a finger, 320px (`w-80`) for a mouse: everything INSIDE the panel is bigger in
+     touch mode — 32px rows, 14px text, badges a step up — so the same 320px column has less room for the
+     text that has to fit across it. Overridden below rather than declared per-density here, because the
+     override belongs with the media query that owns the rest of the density switch. */
+  --panel-width: calc(var(--spacing) * 90);
 
   /* Height of ONE list row, and how many of them make a full list. Every row in the app is min-h-8 on
-     mobile / md:min-h-6 on desktop (see StopRow, DepartureRow, PlatformRow, RouteRow, VariantButton), and
+     mobile / compact:min-h-6 on desktop (see StopRow, DepartureRow, PlatformRow, RouteRow, VariantButton), and
      the panes floor at 5 of them. Named so anything sized in ROWS — the loading/empty placeholders — is
      derived rather than pinned to a pixel guess that only matches one breakpoint. Keep LIST_ROW_H /
      LIST_ROW_H_MOBILE / MAX_LIST_ROWS in app/information/useResizableSecondary.ts in step; that's the
-     same geometry in px, for the JS-side pane maths. --list-row-h is overridden at md below. */
+     same geometry in px, for the JS-side pane maths. --list-row-h is overridden for a fine pointer at
+     md+ below, which is the `compact:` condition — so it shrinks with the utilities it sizes. */
   --list-row-h: calc(var(--spacing) * 8);
   --list-rows: 5;
 }
@@ -200,10 +232,30 @@
   --color-tram-pattern-7: #a4d65e;
 }
 
-/* Desktop rows are md:min-h-6. Matches the `md` breakpoint (48rem). */
-@media (width >= 48rem) {
+/* Compact controls: a fine pointer (mouse/trackpad) at tablet width or wider. Everything below is sized
+   for a FINGER by default and this variant shrinks it — 24px icon buttons to 16px, 32px list rows to
+   24px, text down a step — so a touch device keeps the big targets at every width.
+
+   Two conditions rather than one, because they answer different questions. Width says which layout fits;
+   `pointer: fine` says how precisely the user can hit things. Before this they were the same test, so a
+   touch tablet at 1024px got a mouse's 24px rows.
+   
+   `pointer` is the PRIMARY input, which is what matters for sizing: a laptop with a touchscreen reports
+   `pointer: fine` (plus `any-pointer: coarse`) and stays compact, because its owner is driving with the
+   trackpad. Deliberately not `any-pointer: coarse`, which would blow every such laptop up to finger size.
+   No JS and no hydration problem — the browser re-evaluates it if you dock a mouse. */
+@custom-variant compact (@media (width >= 840px) and (pointer: fine));
+
+/* The list row height and the side-panel width are part of that same density switch, so they carry the
+   same condition. Must match --breakpoint-md above — a media query can't read a custom property, so this
+   is the one place the number is repeated.
+
+   Written as "the compact case overrides the roomy default", so the base values above are the
+   finger-sized ones and this block is the single place a mouse narrows things. */
+@media (width >= 840px) and (pointer: fine) {
   :root {
     --list-row-h: calc(var(--spacing) * 6);
+    --panel-width: calc(var(--spacing) * 80);
   }
 }
 

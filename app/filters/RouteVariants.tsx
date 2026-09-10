@@ -15,8 +15,10 @@ import { makeVariantComparator } from "./variants";
 
 // A route's Outbound/Inbound variant lists. Rendered two ways: inline under an expanded RouteRow on
 // desktop/tablet (stacked sections), and as the body of the mobile route-variants drill page (the two
-// directions switch via tabs, like the departures board). `drill` picks the page layout — full-bleed, md
-// icons, and tabs instead of stacked headings.
+// directions switch via tabs, like the departures board). `drill` picks the page layout — full-bleed, and
+// tabs instead of stacked headings. Badge size is NOT one of its jobs any more: a row's badge steps with
+// its own text, which is a question about the pointer, not about which page you are on (see
+// useRowIconSize).
 export function RouteVariants({
   route,
   variants,
@@ -85,7 +87,6 @@ export function RouteVariants({
       status={variantStatus(variant, liveShapeIds, now)}
       onSelect={() => onSelectVariant(variant)}
       selected={isSelected(variant)}
-      size={drill ? "md" : "sm"}
     />
   );
 

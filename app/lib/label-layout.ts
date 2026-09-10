@@ -9,9 +9,15 @@ import { LabelSpec } from "./route-labels";
 // whose label boxes overlap (axis-aligned, sized by the real rendered box). Merged code sets are
 // unioned (deduped by box identity), sorted by z, and capped.
 
-export type LabelEntry = { spec: LabelSpec; z: number }; // z = order weight, for ordering merged codes
+// z = order weight, for ordering merged codes. `routeId` rides along so a click on a chip can resolve
+// back to the line it names — the whole point of a merged label is that the lines underneath it overlap,
+// which is exactly when clicking the line itself can't pick between them.
+export type LabelEntry = { spec: LabelSpec; z: number; routeId: string };
 export type LabelItem = {
-  type: number; // route_type — only same-type labels are ever merged together
+  // The label FAMILY (see labelFamily) — only labels of the same family are ever merged together. Was
+  // route_type, which split a shared rail corridor into a metro label and a V/Line one at the same
+  // anchor, where the collision pass then dropped whichever lost.
+  type: string;
   entries: LabelEntry[];
   coords: [number, number][]; // [lon, lat]
   bbox: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat] for viewport culling
@@ -21,6 +27,8 @@ export type PlacedLabel = {
   lat: number;
   rotate: number;
   specs: LabelSpec[];
+  // Parallel to `specs` — same order, same length — so chip N belongs to routeIds[N].
+  routeIds: string[];
 };
 
 type Screen = { x: number; y: number };
@@ -83,7 +91,7 @@ export function layoutLabels(
     lon: number;
     lat: number;
     rotate: number;
-    type: number;
+    type: string;
     item: LabelItem;
     seg: number;
     entries: LabelEntry[];
@@ -156,7 +164,7 @@ export function layoutLabels(
     lon: number;
     lat: number;
     rotate: number;
-    type: number;
+    type: string;
     item: LabelItem;
     seg: number;
     entries: LabelEntry[];
@@ -253,16 +261,20 @@ export function layoutLabels(
 
   const out: PlacedLabel[] = [];
   for (const c of clusters) {
-    const specs = c.entries
-      .sort((a, b) => a.z - b.z)
-      .slice(0, maxSlots)
-      .map((e) => e.spec);
+    const entries = c.entries.sort((a, b) => a.z - b.z).slice(0, maxSlots);
+    const specs = entries.map((e) => e.spec);
     const halfW = sizeOf(specs.length).w / 2;
     const right = reachOri(c.item.coords, c.seg, 1, c.x, c.y, halfW);
     const left = reachOri(c.item.coords, c.seg, -1, c.x, c.y, halfW);
     if (right === null || left === null) continue; // not enough width along the line
     if (angleDiff(left, right) > maxBendDeg) continue; // too sharp a curve to sit a rigid box on
-    out.push({ lon: c.lon, lat: c.lat, rotate: c.rotate, specs });
+    out.push({
+      lon: c.lon,
+      lat: c.lat,
+      rotate: c.rotate,
+      specs,
+      routeIds: entries.map((e) => e.routeId),
+    });
   }
   return out;
 }

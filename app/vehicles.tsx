@@ -21,10 +21,19 @@ import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, IconSize, RouteIcon } from "./route-icon";
+import { isCompact, useCompact } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { ShapeMeta } from "./util";
 
-const ICON_SIZE: IconSize = "md";
+// The route badge a marker is drawn from. A finger gets the LARGE badge — 49x27px against 35x19 — since
+// the badge IS the tap target, and one the size of a fingernail on a moving map is not one you can hit.
+// A mouse keeps the medium badge, which is what lets the map stay legible when it is dense with vehicles.
+//
+// A function, not a constant, because it is read at marker-build time. It asks the same question the
+// list rows ask — isCompact, i.e. narrow OR a coarse pointer — so a phone-width window gets the big
+// badge whatever it is being pointed with, and the map agrees with the panels beside it. markerBox() and
+// the bearing-arrow geometry read it too, so all of it moves together.
+const iconSize = (): IconSize => (isCompact() ? "md" : "lg");
 
 const MODE_COLORS: Map<string, string> = new Map(
   MODES.map((m) => [m.feed, m.color]),
@@ -521,7 +530,15 @@ function Marker({
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
-  const renderedDisplayRef = React.useRef<[boolean, boolean]>([false, false]);
+  const renderedDisplayRef = React.useRef<[boolean, boolean, IconSize]>([
+    false,
+    false,
+    "md",
+  ]);
+  // Subscribed, not just read: a marker is imperative DOM built in the effect below, so crossing the
+  // breakpoint (or switching a device emulator on) has to re-render this component to get the badge
+  // redrawn. The value itself still comes from iconSize(), which the geometry helpers share.
+  const compact = useCompact();
   const onClickRef = React.useRef(onClick);
   React.useEffect(() => {
     onClickRef.current = onClick;
@@ -577,16 +594,21 @@ function Marker({
 
     let markerContent =
       markerRef.current?.getElement() as HTMLDivElement | null;
+    const size = iconSize();
+    // Rebuilding the badge markup is the only way to resize it, so the size joins the display toggles as
+    // something worth rebuilding for. Wiping innerHTML also drops the pictogram, age pill and bearing
+    // arrow, which the render* calls below put back at geometry derived from the new box.
     const displayChanged =
       showVehicleId !== renderedDisplayRef.current[0] ||
-      showVehicleLabel !== renderedDisplayRef.current[1];
+      showVehicleLabel !== renderedDisplayRef.current[1] ||
+      size !== renderedDisplayRef.current[2];
     if (!markerContent) {
       markerContent = document.createElement("div");
       markerContent.className = "vehicle-marker";
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
-          size={ICON_SIZE}
+          size={size}
           suffix={suffix}
           vehicle={vehicle.vehicle}
           showVehicleId={showVehicleId}
@@ -598,14 +620,14 @@ function Marker({
       markerContent.style.backgroundColor = routeFeed;
       if (route_long_name) markerContent.title = route_long_name;
       renderedSuffixRef.current = suffix;
-      renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
+      renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     } else if (suffix !== renderedSuffixRef.current || displayChanged) {
       // Suffix resolved after initial render, or display toggle changed — rebuild inner HTML.
       // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
-          size={ICON_SIZE}
+          size={size}
           suffix={suffix}
           vehicle={vehicle.vehicle}
           showVehicleId={showVehicleId}
@@ -613,7 +635,7 @@ function Marker({
         />,
       );
       renderedSuffixRef.current = suffix;
-      renderedDisplayRef.current = [showVehicleId, showVehicleLabel];
+      renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     }
 
     markerContent.style.zIndex = String(zIndex);
@@ -666,6 +688,7 @@ function Marker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     approximate,
+    compact,
     effectiveColor,
     effectiveTextColor,
     heading,
@@ -792,8 +815,8 @@ function renderVehicleType(markerContent: HTMLElement, src: string | null) {
   // Centre on the bottom-right corner (width, height): left/top are the element's
   // top-left, hence the -SIZE/2 offsets. The element is exactly PICTOGRAM_SIZE, so
   // the centre lands on the corner regardless of the value above.
-  el.style.left = `${MARKER_BOX.width - PICTOGRAM_SIZE / 2}px`;
-  el.style.top = `${MARKER_BOX.height - PICTOGRAM_SIZE / 2}px`;
+  el.style.left = `${markerBox().width - PICTOGRAM_SIZE / 2}px`;
+  el.style.top = `${markerBox().height - PICTOGRAM_SIZE / 2}px`;
 }
 
 // ─── Last-updated badge ─────────────────────────────────────────────────────
@@ -828,7 +851,7 @@ function renderLastUpdated(
     el.className = "vehicle-updated absolute";
     // Centre on the bottom-left corner (0, height) regardless of text width.
     el.style.left = "0px";
-    el.style.top = `${MARKER_BOX.height}px`;
+    el.style.top = `${markerBox().height}px`;
     el.style.transform = "translate(-50%, -50%)";
     el.style.padding = "0 3px";
     el.style.borderRadius = "6px";
@@ -854,7 +877,9 @@ const ARROW_ROTATION: Record<Cardinal, number> = {
   South: 180,
   West: 270,
 };
-const MARKER_BOX = iconBox(ICON_SIZE);
+// Every offset below (pictogram corner, age pill, bearing arrow) is measured from this box, so they all
+// follow the badge size for free.
+const markerBox = () => iconBox(iconSize());
 // Bearing arrow: a right-isosceles triangle whose right angle points in the travel
 // direction and whose hypotenuse (the base) sits on the marker edge. A right-
 // isosceles triangle's height is half its base, so with a base equal to the marker
@@ -873,14 +898,14 @@ const ARROW_OVERLAP = 2;
 // junction with the marker is; raise it past the marker height to make the base
 // overhang the marker's edges. Because the apex is a right angle, protrusion is
 // half the base, so a wider base also makes the arrow stick out further.
-const ARROW_BASE = MARKER_BOX.height;
+const arrowBase = () => markerBox().height;
 
-// Square viewBox ARROW_BASE across; the element centre is placed on the marker edge
+// Square viewBox arrowBase() across; the element centre is placed on the marker edge
 // midpoint (see arrowOffset), so the base — drawn through the SVG centre line —
-// lands on the edge, the apex ARROW_BASE/2 px outside it, and the overlap tab
+// lands on the edge, the apex arrowBase()/2 px outside it, and the overlap tab
 // ARROW_OVERLAP px inside it. Authored pointing up (N), rotated per cardinal.
 const arrowSvg = (color: string) => {
-  const s = ARROW_BASE;
+  const s = arrowBase();
   const c = s / 2; // base sits here (the edge); also the right-isosceles height
   // apex → base-left → tab-bottom-left → tab-bottom-right → base-right (→ apex)
   const points = `${c},0 0,${c} 0,${c + ARROW_OVERLAP} ${s},${c + ARROW_OVERLAP} ${s},${c}`;
@@ -894,7 +919,7 @@ const arrowSvg = (color: string) => {
 // (which sits at the flex wrapper's origin). Each arrow element's centre is placed
 // here via explicit top/left; the SVG rotation then swings it to point outward.
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
-  const { width, height } = MARKER_BOX;
+  const { width, height } = markerBox();
   switch (cardinal) {
     case Bearing.North:
       return { x: width / 2, y: 0 };
@@ -919,7 +944,7 @@ function renderBearingArrow(
     div?.remove();
     return;
   }
-  const h = ARROW_BASE; // element is a square ARROW_BASE across
+  const h = arrowBase(); // element is a square arrowBase() across
   // The arrow is a sibling of the icon (a child of markerContent) appended after it,
   // so it paints over the icon — its inward overlap tab can therefore hide the seam.
   if (!div) {

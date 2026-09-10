@@ -9,24 +9,24 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP, VEHICLES } from "./constants";
 import { defaultHiddenRouteIds } from "./filters/groups";
-import { ResponsivePanels } from "./ResponsivePanels";
 import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
+import { useLiveTrams } from "./lib/live-trams";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { setupMapLayers } from "./lib/map-setup";
 import { buildRoutesGeoJSON } from "./lib/route-geojson";
 import { computeMainShapeIds } from "./lib/variants";
-import { RailTrack } from "./rail-track";
 import { RailStations } from "./rail-stations";
+import { RailTrack } from "./rail-track";
+import { ResponsiveLayout } from "./ResponsiveLayout";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
 import { DisruptionsContext, useDisruptions } from "./useDisruptions";
 import { useLayerVisibility } from "./useLayerVisibility";
 import { useMapData } from "./useMapData";
-import { useVehicleFollow } from "./useVehicleFollow";
 import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
-import { useLiveTrams } from "./lib/live-trams";
+import { useVehicleFollow } from "./useVehicleFollow";
 import { useVehiclePolling } from "./useVehiclePolling";
 import { PatternSchedule, ShapeMeta } from "./util";
 import { Vehicles } from "./vehicles";
@@ -760,7 +760,7 @@ function Maps() {
               <LiveShapesContext.Provider value={liveShapeIds}>
                 <ApproximateVehiclesContext.Provider value={sweptIds}>
                   <VehicleContext.Provider value={vehicleMapWithTrams}>
-                    <ResponsivePanels selected={selected} />
+                    <ResponsiveLayout selected={selected} />
                   </VehicleContext.Provider>
                 </ApproximateVehiclesContext.Provider>
               </LiveShapesContext.Provider>

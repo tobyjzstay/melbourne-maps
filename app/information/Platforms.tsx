@@ -6,11 +6,11 @@ import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { isRailReplacementStop } from "../lib/stop-name";
 import { StopIcon } from "../stop-icon";
-import { MAX_LIST_ROWS } from "./useResizableSecondary";
-
-// One platform row (desktop md:min-h-6 = 24px, where this cap applies); MAX_LIST_ROWS of these caps the list. See Connections.
-const ROW_H = 24;
-const MAX_HEIGHT = MAX_LIST_ROWS * ROW_H;
+// Cap the list at MAX_LIST_ROWS rows, then scroll — the same cap in every layout (see Connections).
+// Computed in CSS rather than px here because a row is 32px for a finger and 24px for a mouse, at any
+// width (see the `compact:` variant in globals.css): --list-rows is MAX_LIST_ROWS and --list-row-h is the
+// height actually rendered, so this cap can't drift from either.
+const MAX_HEIGHT = "calc(var(--list-rows) * var(--list-row-h))";
 
 // Numeric order for a platform code, keeping "9" before "10". Codeless/alpha codes sort last.
 function platformOrder(code: string | undefined): number {
@@ -45,7 +45,7 @@ function PlatformRow({
       // the <ol> is bled past the container padding (-mx-2). Matches DepartureRow.
       // One list row tall: min-h-(--list-row-h) (32px mobile / 24px desktop, see globals.css) + the
       // per-breakpoint padding. Matches every list row.
-      className="group flex min-h-(--list-row-h) py-1 md:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
+      className="group flex min-h-(--list-row-h) py-1 compact:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
       role="button"
       tabIndex={0}
       onClick={select}
@@ -56,8 +56,11 @@ function PlatformRow({
         }
       }}
     >
-      <StopIcon feed={Feed.Train} className="size-4 shrink-0" />
-      <Marquee className="min-w-0 flex-1 text-sm font-semibold md:text-xs">
+      {/* Steps with the row, like the route badges do (see useRowIconSize): 20px beside 14px text in a
+          32px row, 16px beside 12px text in a 24px one. It was a fixed 16px, sized for the compact row
+          and lost in the roomy one. */}
+      <StopIcon feed={Feed.Train} className="size-5 shrink-0 compact:size-4" />
+      <Marquee className="min-w-0 flex-1 text-sm font-semibold compact:text-xs">
         Platform {stop.platform_code}
       </Marquee>
     </li>

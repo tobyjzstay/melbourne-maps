@@ -14,6 +14,7 @@ import {
   getStopInfo,
   getTramTrackerRun,
   getTramTrackerStopNos,
+  getTripOrigins,
   getTripStopDelays,
   ShapeTrip,
 } from "../util";
@@ -89,6 +90,47 @@ export function useBlockTrips(tripId: string | null | undefined) {
   }, [key]);
 
   return { data, loading };
+}
+
+/** One trip's real GTFS origin — its first-stop departure, and the terminus arrival that bounds it.
+ *
+ *  For the Services board's own rows this comes free: useShapeTrips / useBlockTrips already return a
+ *  ShapeTrip per trip, and a row reads `scheduled` straight off it. The tram's CURRENT run is the one
+ *  case that can fall outside both lists — those key off the SELECTED trip, so selecting a later run
+ *  drops the running one — and the row synthesised to replace it had no origin to state, so it stated
+ *  the tram's next-stop prediction instead. Same service, two different times depending on which row
+ *  you had open (see the current-run row in app/information/index.tsx).
+ *
+ *  Deliberately the same ShapeTrip the other two hooks return, so a row built from this and a row built
+ *  from those state the same quantity rather than merely similar ones.
+ *
+ *  Not polled: a trip's scheduled origin is static for the service day. */
+export function useTripOrigin(tripId: string | null | undefined) {
+  const [data, setData] = React.useState<ShapeTrip | null>(null);
+  const key = tripId ?? "";
+
+  React.useEffect(() => {
+    let cancelled = false;
+    // Everything inside the microtask, including the empty-key reset: a synchronous setState in an
+    // effect is what the other hooks here avoid too.
+    queueMicrotask(async () => {
+      if (!key) {
+        if (!cancelled) setData(null);
+        return;
+      }
+      try {
+        const origins = await getTripOrigins([key]);
+        if (!cancelled) setData(origins[0] ?? null);
+      } catch {
+        if (!cancelled) setData(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  return data;
 }
 
 // Fetch the live run's stopping pattern and keep estimates fresh while selected.

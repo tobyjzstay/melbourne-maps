@@ -1,20 +1,46 @@
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
+import { useCompact } from "./useLayoutMode";
 import { Route, RouteType } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { getFleet } from "./lib/fleet";
 import { getRouteCode, getRouteColors } from "./lib/routes";
 
-export type IconSize = "sm" | "md" | "lg";
+export type IconSize = "sm" | "md" | "lg" | "xl";
 
 export const BOX = { width: 35, height: 19 } as const;
 export const SIZES = {
   sm: 0.8,
   md: 1,
-  lg: 1.4,
+  lg: 1.1,
+  xl: 1.4,
 } as const;
 
 const DEFAULT_SIZE: IconSize = "md";
 const FALLBACK_NAME = "N/A";
+
+// One step up the ladder. xl is the top — nothing grows past the panel headers.
+const ROOMIER: Record<IconSize, IconSize> = {
+  sm: "md",
+  md: "lg",
+  lg: "xl",
+  xl: "xl",
+};
+
+/** Sizes a badge that sits beside a list row's TEXT, so the two step together.
+ *
+ *  A row is 32px tall with 14px text for a finger and 24px with 12px text for a mouse (the `compact:`
+ *  variant — see globals.css), and the badge was a fixed size through both: right against the small row,
+ *  undersized against the big one. It can't ride the variant itself, because its box and font size are
+ *  computed here in JS from the text it has to fit (see calculateFontSize).
+ *
+ *  `compactSize` is the size to KEEP when the row is compact; a roomy row gets the next one up. Passing
+ *  it preserves whatever relationship a caller already had — the nested variant rows stay one step under
+ *  the route rows they hang below, at both densities, instead of each site hard-coding two sizes.
+ *
+ *  A hook and not a read, because nothing else re-renders a row when the pointer changes. */
+export function useRowIconSize(compactSize: IconSize = DEFAULT_SIZE): IconSize {
+  return useCompact() ? compactSize : ROOMIER[compactSize];
+}
 
 export function iconBox(size: IconSize = DEFAULT_SIZE) {
   const scale = SIZES[size];
@@ -46,7 +72,10 @@ export function RouteIcon({
   // Overrides the badge text — e.g. a station code ("MCE") when there's no route.
   code?: string;
 }) {
-  const { color: backgroundColor, textColor } = getRouteColors(route, routeType);
+  const { color: backgroundColor, textColor } = getRouteColors(
+    route,
+    routeType,
+  );
 
   const scale = SIZES[size];
 

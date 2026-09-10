@@ -117,7 +117,7 @@ export function Hatch({
         className="flex items-center gap-1 px-2 py-1 text-white"
         style={{ backgroundColor: color }}
       >
-        <span className="flex-grow truncate text-left md:text-sm font-semibold">
+        <span className="flex-grow truncate text-left compact:text-sm font-semibold">
           {label}
         </span>
         {showChevron && (

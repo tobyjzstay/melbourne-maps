@@ -18,7 +18,7 @@ export function Heading({
   return (
     <div
       className={cn(
-        "flex items-center text-sm font-medium uppercase tracking-wide md:text-xs",
+        "flex items-center text-sm font-medium uppercase tracking-wide compact:text-xs",
         className,
       )}
     >

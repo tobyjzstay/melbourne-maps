@@ -12,6 +12,7 @@ import { collectCorridorInput, routeStackOrder } from "./lib/route-geojson";
 import {
   buildRouteCorridors,
   LABEL_ICON_PREFIX,
+  labelFamily,
   LabelSpec,
   MAX_LABEL_SLOTS,
 } from "./lib/route-labels";
@@ -133,7 +134,15 @@ export function useRouteLabels({
         map.addImage(icon, makeLabelImage(pl.specs), { pixelRatio: LABEL_PR });
       return {
         type: "Feature" as const,
-        properties: { icon, rotate: pl.rotate },
+        // `routes` is JSON rather than an array because GeoJSON feature properties reaching a click
+        // handler are scalars — MapLibre stringifies anything else on the way through anyway. The chips
+        // are laid out left to right in this order, which is what lets a click pick one out of a merged
+        // label (see the label click handler in useSelection).
+        properties: {
+          icon,
+          rotate: pl.rotate,
+          routes: JSON.stringify(pl.routeIds),
+        },
         geometry: { type: "Point" as const, coordinates: [pl.lon, pl.lat] },
       };
     });
@@ -150,9 +159,10 @@ export function useRouteLabels({
     if (!map || !routeMap) return;
     const items: LabelItem[] = [];
     for (const co of corridors) {
-      // Split the corridor's codes by route_type into a separate label item per type, so the layout
-      // only ever merges same-type labels (a train and a bus that overlap stay distinct).
-      const byType = new Map<number, LabelItem["entries"]>();
+      // Split the corridor's codes by label FAMILY into a separate item per family, so the layout only
+      // ever merges labels for things that actually share the corridor: everything on rails in one,
+      // everything on roads in another, trams on their own. See labelFamily.
+      const byType = new Map<string, LabelItem["entries"]>();
       for (const rid of co.routeIds) {
         if (hiddenIds.has(rid)) continue; // hidden route: drop its code from the label
         if (nightMode && !NIGHT_ROUTE_IDS.has(rid)) continue;
@@ -178,11 +188,10 @@ export function useRouteLabels({
             text: overridden ? COLORS.white : textColor,
           },
           z: order,
+          routeId: rid,
         };
-        (
-          byType.get(route.route_type) ??
-          byType.set(route.route_type, []).get(route.route_type)!
-        ).push(entry);
+        const family = labelFamily(route);
+        (byType.get(family) ?? byType.set(family, []).get(family)!).push(entry);
       }
       if (byType.size === 0) continue;
       let minLon = Infinity;

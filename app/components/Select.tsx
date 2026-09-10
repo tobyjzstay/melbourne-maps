@@ -51,7 +51,7 @@ export function Select({
         // w-full + self-stretch so the select fills the field (full width → full-width popup; full height →
         // full click target). pl-8 clears the overlaid icon; without one, normal px-2.
         className={cn(
-          "min-w-0 w-full cursor-pointer self-stretch bg-transparent text-sm outline-none md:text-xs",
+          "min-w-0 w-full cursor-pointer self-stretch bg-transparent text-sm outline-none compact:text-xs",
           icon ? "pl-8 pr-2" : "px-2",
         )}
         {...props}

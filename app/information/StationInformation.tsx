@@ -2,22 +2,22 @@ import { RouteType, Stop } from "@/types/gtfs";
 import { Bug, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { Hatch } from "../components/Hatch";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
-import { Hatch } from "../components/Hatch";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
 import { MAP } from "../constants";
 import { cn } from "../lib/cn";
+import { countActiveDisruptions } from "../lib/disruptions";
 import { stationCode } from "../lib/rail-stations";
 import { MapContext, Selected, SelectedContext } from "../maps";
 import { RouteIcon } from "../route-icon";
-import { countActiveDisruptions } from "../lib/disruptions";
+import { SheetContext } from "../SheetContext";
 import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
-import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
@@ -29,10 +29,14 @@ import { useResizableSecondary } from "./useResizableSecondary";
 export function StationInformation({
   station,
   bare = false,
+  fill = false,
 }: {
   station: NonNullable<Selected["station"]>;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
+  // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
+  // pinned to both insets. The desktop cards take only the height their content needs.
+  fill?: boolean;
 }) {
   const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
@@ -127,12 +131,12 @@ export function StationInformation({
           <RouteIcon
             routeType={RouteType.UrbanRail}
             code={stationCode(station.id)}
-            size="lg"
+            size="xl"
           />
           <div className="min-w-0 flex-1">
             <Marquee
               auto
-              className="block w-full text-heading text-lg md:text-base font-semibold"
+              className="block w-full text-heading text-lg compact:text-base font-semibold"
             >
               {station.name}
             </Marquee>
@@ -146,7 +150,7 @@ export function StationInformation({
           </IconButton>
         </div>
         {process.env.NODE_ENV === "development" && debugMode && (
-          <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm md:text-xs">
+          <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm compact:text-xs">
             {/* The parent-station stop_id (e.g. "vic:rail:ARR") and its platform stop_ids. */}
             <InfoChip icon={Bug} title="Station ID">
               {station.id}
@@ -249,7 +253,10 @@ export function StationInformation({
   ) : (
     <Panel
       flow
-      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+      className={cn(
+        "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
+        fill && "h-full",
+      )}
     >
       {body}
     </Panel>

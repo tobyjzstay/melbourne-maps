@@ -103,7 +103,7 @@ const StopRow = React.memo(function StopRow({
       // bled past the container p-2 (-mx-2 there). Fixed height keeps every row identical
       // regardless of a live row's extra time/icon content. A skipped station isn't selectable
       // (the trip doesn't stop there), so its row is non-interactive.
-      // min-h-8 (mobile) / md:min-h-6 (desktop), matching every list row — but NO py here: the centre
+      // min-h-8 (mobile) / compact:min-h-6 (desktop), matching every list row — but NO py here: the centre
       // line is two flex-1 segments that must run edge-to-edge, so vertical padding would break it.
       className={`group flex min-h-(--list-row-h) items-stretch gap-2 rounded px-2 ${
         interactive
@@ -194,7 +194,7 @@ const StopRow = React.memo(function StopRow({
           }}
         >
           <Marquee
-            className={`min-w-0 text-sm font-semibold md:text-xs ${skipped ? "text-inactive" : ""}`}
+            className={`min-w-0 text-sm font-semibold compact:text-xs ${skipped ? "text-inactive" : ""}`}
             auto={current || rowFocused}
           >
             {/* Single string child (not `{name}{" "}`, which is a fresh array each render): keeps the

@@ -128,19 +128,58 @@ function getTramFleet(vehicleId: string): Fleet | null {
 function getRailFleet(vehicleId: string): Fleet | null {
   const cars = vehicleId.toUpperCase().split("-").filter(Boolean);
 
-  const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
+  // Shared by the two Sprinter entries below, which differ in exactly one field.
+  const sprinter: Fleet = {
+    label: "S",
+    name: "Sprinter",
+    image: "/fleet/regional-train/sprinter.png",
+    airConditioned: true,
+  };
+
+  const fleets: Array<{ regex: RegExp; prefix: string; fleet: Fleet }> = [
     {
-      regex: /^S?70(?:0[1-9]|1\d|2[012])$/,
+      // The N is optional, like the S on a Sprinter and the V on a VLocity. Two reasons: the search should
+      // find a loco by its bare number, and getFleetRoster enumerates the regional fleet by feeding it
+      // plain digits — with the prefix required, the whole class was missing from the roster and a class
+      // search for "n" returned nothing. Nothing else claims 451-475 (a bare number is not a metro car,
+      // which needs its M/T suffix), so this stays unambiguous.
+      regex: /^N?4(?:5[1-9]|6\d|7[0-5])$/,
+      prefix: "N",
       fleet: {
-        label: "S",
-        name: "Sprinter",
-        image: "/fleet/regional-train/sprinter.png",
+        label: "N",
+        image: "/fleet/regional-train/n.png",
+        // NOT accessible, even though some N sets are. The wheelchair space, accessible toilet and ramp
+        // all sit in the BZN carriage, and only some sets carry one — of the four in service, VN10 and
+        // VN14 have a BZN, VN12 and VN17 don't. We match on the LOCOMOTIVE, which says nothing about the
+        // consist behind it, so the flag cannot be earned per service. V/Line puts it as "limited
+        // accessible toilets are available on locomotive-hauled services".
+        //
+        // Claiming it wrongly is the costly direction: someone who depends on it plans a trip that does
+        // not work. Same reason Comeng and the standard Sprinter leave it off.
         airConditioned: true,
       },
     },
     {
+      // 7006 alone: V/Line's accessible prototype, and the only Sprinter with an allocated wheelchair
+      // space — two of them, marked on V/Line's own schematic, which draws "SPRINTER (7006 ACCESSIBLE
+      // PROTOTYPE)" and "SPRINTER (STANDARD)" as different layouts. Must precede the general entry
+      // below, since the first regex to match wins.
+      regex: /^S?7006$/,
+      prefix: "S",
+      fleet: { ...sprinter, accessible: true },
+    },
+    {
+      // Every other Sprinter: 7001-7022, less 7006. Accessible TOILETS are on all of them — that is
+      // what V/Line's accessibility page means by "available on all Sprinter and VLocity trains" — but
+      // a toilet is not a wheelchair space, and the standard saloon is seats end to end.
+      regex: /^S?70(?:0[1-9]|1\d|2[012])$/,
+      prefix: "S",
+      fleet: sprinter,
+    },
+    {
       regex:
         /^V?(?:1[123](?:[01]\d|2[0-8]|[3-6]\d|7[0-5]|8[0-9]|9[0-2]|99)|2[123](?:[0-3]\d|4[01]))$/,
+      prefix: "V",
       fleet: {
         label: "3VL",
         name: "VLocity",
@@ -151,6 +190,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
     },
     {
       regex: /^V?1[123]7[6-9]$/,
+      prefix: "V",
       fleet: {
         label: "3VR",
         name: "VLocity",
@@ -161,6 +201,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
     },
     {
       regex: /^V?(?:1[12]9[3-8]|159[3-8])$/,
+      prefix: "V",
       fleet: {
         label: "3VS",
         name: "VLocity",
@@ -172,12 +213,9 @@ function getRailFleet(vehicleId: string): Fleet | null {
   ];
 
   for (const car of cars) {
-    for (const { regex, fleet } of fleets) {
+    for (const { regex, prefix, fleet } of fleets) {
       if (regex.test(car)) {
-        // Canonical display id: the class prefix (V for VLocity, S for Sprinter) + the number, uppercase —
-        // so a bare or lower-case input ("1201", "v1201") still renders as "V1201".
         const digits = car.replace(/\D/g, "");
-        const prefix = fleet.name === "Sprinter" ? "S" : "V";
         return { ...fleet, ids: [{ id: `${prefix}${digits}`, unit: "" }] };
       }
     }

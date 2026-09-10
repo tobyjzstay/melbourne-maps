@@ -38,6 +38,7 @@
     "migrate:block-id": "tsx scripts/add-block-id.ts",
     "index:trams": "tsx scripts/index-trams.ts",
     "check:tram-store": "tsx scripts/check-tram-store.ts",
+    "check:layout": "node scripts/_pw/resize-state.mjs && node scripts/_pw/layout-reuse.mjs && node scripts/_pw/search-consistency.mjs && node scripts/_pw/loading-panel.mjs && node scripts/_pw/panel-surface.mjs && node scripts/_pw/filters-reuse.mjs && node scripts/_pw/sheet-behaviour.mjs && node scripts/_pw/stack-height.mjs && node scripts/_pw/mode-expand.mjs && node scripts/_pw/sheet-snap.mjs && node scripts/_pw/no-room-pan.mjs && node scripts/_pw/touch-density.mjs && node scripts/_pw/row-icons.mjs && node scripts/_pw/stop-circle.mjs && node scripts/_pw/map-clicks.mjs && node scripts/_pw/sheet-scroll.mjs",
     "build:tram-runs": "tsx scripts/build-tram-runs.ts"
   },
   "dependencies": {

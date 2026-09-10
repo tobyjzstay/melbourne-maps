@@ -193,7 +193,11 @@ describe("currentRunEstimates", () => {
   test("2118: drops a stale entry that came FIRST rather than the fresh ones", () => {
     // Queen Victoria Market #9 is further along the trip than the two stops predicted after it, so a
     // greedy walk from the earliest entry would have kept the leftover and dropped the live pair.
-    const estimates = [due("qvm", 30), due("queensberry", 32), due("victoria", 33)];
+    const estimates = [
+      due("qvm", 30),
+      due("queensberry", 32),
+      due("victoria", 33),
+    ];
     const kept = currentRunEstimates(
       estimates,
       on({ qvm: 27, queensberry: 25, victoria: 26 }),
@@ -218,6 +222,38 @@ describe("currentRunEstimates", () => {
     assert.deepEqual(
       kept.map((estimate) => estimate.stopId),
       ["a", "x", "b"],
+    );
+  });
+
+  test("6057: drops the previous leg's stops from the top of the list", () => {
+    // Route 30's legs are stop-disjoint, so the leg the tram just finished contributes stops the current
+    // trip cannot place — and they sort earliest. Docklands #D1 and Central Pier #D2 (the inbound
+    // records, 20981/18183) came before the outbound run's own first stop.
+    const estimates = [
+      due("20981", 48), // previous leg, no position on this trip
+      due("18183", 51), // previous leg, no position on this trip
+      due("18052", 54), // this run's first stop, seq 1
+      due("18040", 55), // seq 2
+      due("46864", 58), // seq 3
+    ];
+    const kept = currentRunEstimates(
+      estimates,
+      on({ "18052": 1, "18040": 2, "46864": 3 }),
+    );
+    assert.deepEqual(
+      kept.map((estimate) => estimate.stopId),
+      ["18052", "18040", "46864"],
+    );
+  });
+
+  test("keeps an unplaced stop AFTER the run's first placed one (a short-working tail)", () => {
+    // The counterpart to the case above: the tail beyond the pattern's end is the tram's own, and must
+    // survive. Only stops ahead of the run's first placed stop are previous-leg leftovers.
+    const estimates = [due("a", 10), due("b", 12), due("tail", 15)];
+    const kept = currentRunEstimates(estimates, on({ a: 3, b: 4 }));
+    assert.deepEqual(
+      kept.map((estimate) => estimate.stopId),
+      ["a", "b", "tail"],
     );
   });
 

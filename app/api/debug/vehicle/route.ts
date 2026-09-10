@@ -36,7 +36,10 @@ export async function GET(request: Request) {
   const fleet = Number(params.get("fleet"));
   const now = Date.now();
   if (!fleet)
-    return Response.json({ now, error: "Pass ?fleet=<number>" }, { status: 400 });
+    return Response.json(
+      { now, error: "Pass ?fleet=<number>" },
+      { status: 400 },
+    );
 
   const sweep = await sweepLiveTrams();
   const liveTram = sweep.trams.find((tram) => tram.vehicleNo === fleet);
@@ -82,7 +85,8 @@ export async function GET(request: Request) {
     // An unmatched run has no service day of its own, so it stays in the section it falls in
     // chronologically rather than breaking the tram's day in half. Only a run with no preceding day at
     // all opens a section of its own.
-    const sameDay = day && (row.serviceDay === "" || day.day === row.serviceDay);
+    const sameDay =
+      day && (row.serviceDay === "" || day.day === row.serviceDay);
     if (!sameDay) {
       day = {
         day: row.serviceDay,
@@ -113,6 +117,49 @@ export async function GET(request: Request) {
       });
   }
 
+  // Routes the tram was SEEN on, from the sightings themselves rather than from trips built out of them.
+  //
+  // A trip only exists once `pnpm build:tram-runs` has made one, so the page is blank for everything the
+  // sweep has seen since the last build — measured now, 334 of 357 uncovered (vehicle, route, day)
+  // groups are simply today's, and four trams watched all day today have no runs at all and so no page
+  // to speak of. The remaining 23 are on built days: sightings the matcher could not form a run from.
+  // Either way the route is the one thing a sighting always carries, so it can be reported when the
+  // trip cannot.
+  //
+  // Grouped by a day that starts at 03:00 Melbourne, because a sighting has no service day of its own:
+  // `trip_run.service_day` comes from the MATCHED TRIP's GTFS calendar (and is empty when nothing
+  // matched), so there is no such key here to reuse. Offsetting UTC by 7 hours puts 02:00 into the
+  // previous day and 04:00 into the next, which is what a tram day does. (+10 not +11: the whole file
+  // assumes AEST, see dayLabel — wrong for the DST half of the year, and worth fixing in one place.)
+  const seen = tramDb()
+    .prepare(
+      `SELECT route_no AS routeNo,
+              strftime('%Y%m%d', heard_at / 1000, 'unixepoch', '+7 hours') AS day,
+              COUNT(*) AS calls, MIN(heard_at) AS firstAt, MAX(heard_at) AS lastAt
+         FROM call WHERE vehicle_no = ?
+        GROUP BY day, routeNo ORDER BY day, firstAt`,
+    )
+    .all(fleet) as {
+    routeNo: string;
+    day: string;
+    calls: number;
+    firstAt: number;
+    lastAt: number;
+  }[];
+
+  // Whether any run covers a sighting group, decided by TIME OVERLAP on the same route rather than by
+  // matching the two day keys — they are different keys (see above) and an unmatched run's is empty, so
+  // comparing them would report "no trip" for runs that plainly exist.
+  const routesSeen = seen.map((group) => ({
+    ...group,
+    runs: rows.filter(
+      (run) =>
+        run.routeNo === group.routeNo &&
+        run.startAt <= group.lastAt &&
+        run.endAt >= group.firstAt,
+    ).length,
+  }));
+
   const built = tramDb()
     .prepare("SELECT MAX(built_at) AS at FROM trip_run")
     .get() as { at: number | null };
@@ -124,6 +171,7 @@ export async function GET(request: Request) {
     builtAt: built.at,
     trips: rows.length,
     days,
+    routesSeen,
     // What the running sweep currently believes, for comparison — the only part of this that IS derived
     // live, and kept separate for exactly that reason.
     live: liveTram

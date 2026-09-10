@@ -35,7 +35,7 @@ export function Checkbox({
       onClick={(e) => e.stopPropagation()}
       aria-label={label}
       className={cn(
-        "size-5 shrink-0 accent-accent md:size-4",
+        "size-5 shrink-0 accent-accent compact:size-4",
         disabled && "cursor-not-allowed opacity-40",
         className,
       )}

@@ -44,12 +44,12 @@ import {
 } from "../lib/disruptions";
 import { groupKey } from "../filters/groups";
 import { orderIcons } from "../lib/icon-order";
-import { BOX, RouteIcon, SIZES } from "../route-icon";
+import { BOX, RouteIcon, SIZES, useRowIconSize } from "../route-icon";
 import { dateTimeShort, disruptionWindow } from "./format";
 
-// Match Connections' icon grid exactly: fixed-width cells packed by auto-fill, gap-1.
-const AFFECTED_SIZE = "sm";
-const CELL_WIDTH = Math.ceil(BOX.width * SIZES[AFFECTED_SIZE]);
+// Match Connections' icon grid exactly: cells packed by auto-fill, gap-1, at whichever badge size the
+// density switch is asking for. Both of these used to be module constants pinned to "sm" — see the note
+// in Connections.
 
 // Parent-station stop ids are namespaced ("vic:rail:ESD"); a plain numeric id is a bus/tram stop with no
 // station code. Both feeds use this convention — GTFS-R natively, and PTV via getStopIdsByPtvId's collapse.
@@ -153,6 +153,8 @@ function DisruptionCard({
   // Is it affecting services right now, or only scheduled to? Drives the badge colour — the alert colour
   // is reserved for what's happening now, matching the Hatch banner above the list.
   const active = isDisruptionActive(disruption);
+  const affectedSize = useRowIconSize("sm");
+  const cellWidth = Math.ceil(BOX.width * SIZES[affectedSize]);
 
   // One badge per REAL route. Melbourne reissues a single bus route under several dataset partitions, so
   // "200 Bulleen - City" is three route_ids (14/17/33-200-aus-1) and Geelong's 53 is four — a disruption
@@ -182,13 +184,13 @@ function DisruptionCard({
       <StationBadge
         key={`s:${entry.stopId}`}
         stopId={entry.stopId}
-        size={AFFECTED_SIZE}
+        size={affectedSize}
       />
     ) : (
       <RouteIcon
         key={`r:${entry.route.route_id}`}
         route={entry.route}
-        size={AFFECTED_SIZE}
+        size={affectedSize}
       />
     ),
   );
@@ -206,11 +208,11 @@ function DisruptionCard({
           label={effectLabel(effect)}
           className={active ? "text-alert-disruption" : "text-ptv-mid-grey"}
         />
-        <span className="min-w-0 flex-1 text-heading md:text-sm font-semibold">
+        <span className="min-w-0 flex-1 text-heading compact:text-sm font-semibold">
           {header}
         </span>
       </div>
-      <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap md:text-xs">
+      <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap compact:text-xs">
         {cause && (
           <InfoChip icon={CAUSE_ICON[cause]} title="Cause">
             {causeLabel(cause)}
@@ -241,7 +243,7 @@ function DisruptionCard({
           <div
             className="grid gap-1 overflow-y-auto overflow-x-hidden"
             style={{
-              gridTemplateColumns: `repeat(auto-fill, minmax(${CELL_WIDTH}px, 1fr))`,
+              gridTemplateColumns: `repeat(auto-fill, minmax(${cellWidth}px, 1fr))`,
             }}
           >
             {affected}

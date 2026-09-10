@@ -1,11 +1,12 @@
 import React from "react";
+import { isCompact } from "../useLayoutMode";
 
 // The most rows the auxiliary lists (Connections, Platforms) show before scrolling — the same cap in
 // every layout (desktop section / merged tab), so those sections stay compact. Each list applies it in
 // its own row unit (24/32px list rows vs the smaller route-icon rows).
 export const MAX_LIST_ROWS = 5;
 
-// List-row heights the pane floors below are sized in: list rows floor at min-h-8 py-1 md:min-h-6 md:py-0.5
+// List-row heights the pane floors below are sized in: list rows floor at min-h-8 py-1 compact:min-h-6 compact:py-0.5
 // — 32px on the mobile sheet, 24px on desktop/tablet (see SearchBar / RouteRow / Platforms). The floors
 // count whole rows, so each layout must use the height it actually renders — otherwise "5 rows" clips.
 // The CSS twin of these three is --list-row-h / --list-rows in app/globals.css (used by the
@@ -16,8 +17,15 @@ const LIST_ROW_H_MOBILE = 32;
 // Minimum list height (px) each pane keeps when the divider shrinks it: MAX_LIST_ROWS rows (the heading
 // sits on top for free and isn't counted). A pane's list may go below this only when it has fewer rows —
 // so shrinking never leaves a list scrolling below the floor, nor adds a scrollbar to one that fits.
-export const PANE_FLOOR = MAX_LIST_ROWS * LIST_ROW_H; // 120 (5 × 24) — desktop/tablet
-// The same 5-row allowance for the mobile sheet's "mid" snap, whose rows are 32px — see ResponsivePanels.
+//
+// A function, not a constant, because the row height it counts follows the POINTER and not the width: a
+// touch tablet renders 32px rows in the same side panel a mouse gets 24px rows in, so a fixed 120 would
+// be 3.75 rows there and "5 rows" would clip. Read at call time (the effects below re-run on resize and
+// on selection), which is when the panel is being laid out anyway.
+export const listFloor = () =>
+  MAX_LIST_ROWS * (isCompact() ? LIST_ROW_H : LIST_ROW_H_MOBILE);
+// The same 5-row allowance for the mobile sheet's "mid" snap. Always the 32px unit — the sheet only
+// exists below md, where nothing is compact. See ResponsiveLayout.
 export const PANE_FLOOR_MOBILE = MAX_LIST_ROWS * LIST_ROW_H_MOBILE; // 160 (5 × 32)
 
 // Natural (box-independent) sizes of a section: `chrome` (the heading + gaps, i.e. the section minus
@@ -87,7 +95,7 @@ export function useResizableSecondary(
   // their floors. Pass null when no accordion is open.
   alertsRef?: React.RefObject<HTMLElement | null>,
 ): Result {
-  const [autoMax, setAutoMax] = React.useState(PANE_FLOOR);
+  const [autoMax, setAutoMax] = React.useState(listFloor());
   const [alertsMax, setAlertsMax] = React.useState<number | null>(null);
   // Whether the two panes overflow the available space — i.e. dragging the divider can redistribute
   // something. Recomputed alongside autoMax; the caller hides the handle (plain gap) when false.
@@ -169,7 +177,7 @@ export function useResizableSecondary(
       const secChrome = secParts?.chrome ?? 0;
       setAutoMax(
         Math.max(
-          secChrome + PANE_FLOOR,
+          secChrome + listFloor(),
           Math.round(available - primaryContent - overhead),
         ),
       );
@@ -179,8 +187,8 @@ export function useResizableSecondary(
       // decision doesn't flip-flop as the divider is shown/hidden), beyond each pane's floor. When it
       // all fits, dragging is a no-op — the caller renders a plain gap instead of a draggable handle.
       const secContent = secParts ? secParts.chrome + secParts.rows : 0;
-      const secFloor = secParts ? secChrome + Math.min(secParts.rows, PANE_FLOOR) : 0;
-      const priFloor = parts.chrome + Math.min(parts.rows, PANE_FLOOR);
+      const secFloor = secParts ? secChrome + Math.min(secParts.rows, listFloor()) : 0;
+      const priFloor = parts.chrome + Math.min(parts.rows, listFloor());
       const rowGap = parseFloat(bcs.rowGap) || 0;
       const minSecondary = Math.max(secFloor, available - rowGap - primaryContent);
       const maxSecondary = Math.min(secContent, available - rowGap - priFloor);
@@ -200,7 +208,7 @@ export function useResizableSecondary(
         const slack = available - priFloor - rowGap - secFloor;
         setAlertsMax(
           Math.max(
-            PANE_FLOOR,
+            listFloor(),
             Math.round(alerts.getBoundingClientRect().height + slack),
           ),
         );
@@ -234,13 +242,13 @@ export function useResizableSecondary(
     const total =
       secondary.getBoundingClientRect().bottom -
       primary.getBoundingClientRect().top;
-    // Each pane's floor = its heading (free) + at least PANE_FLOOR of list rows, or all rows if fewer,
+    // Each pane's floor = its heading (free) + at least listFloor() of list rows, or all rows if fewer,
     // so shrinking keeps h-36 of list visible. Its content = the full natural height (heading + rows).
     const paneFloor = (section: HTMLElement | null) => {
       const parts = section ? sectionParts(section) : null;
       return parts
-        ? parts.chrome + Math.min(parts.rows, PANE_FLOOR)
-        : PANE_FLOOR;
+        ? parts.chrome + Math.min(parts.rows, listFloor())
+        : listFloor();
     };
     const paneContent = (section: HTMLElement | null) => {
       const parts = section ? sectionParts(section) : null;

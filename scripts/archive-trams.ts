@@ -17,11 +17,7 @@
 // fleet numbers. That second number is why the two have separate intervals: the feeds are cheap to poll
 // often, the sweep is not. At the defaults below (30s and 120s) a service day costs about 4800 feed calls
 // and 1.4 million TramTracker calls, and lands around 90 MB on disk.
-import {
-  packBlock,
-  unpackBlock,
-  type ArchiveFrame,
-} from "@/app/lib/archive";
+import { packBlock, unpackBlock, type ArchiveFrame } from "@/app/lib/archive";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { scanAllStops } from "./scan-tram-stops";
 import { scanAllTrams } from "./scan-tram-fleet";
@@ -32,6 +28,14 @@ const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
 const GTFSR_MS = Number(process.env.ARCHIVE_GTFSR_MS) || 30_000;
 const TT_MS = Number(process.env.ARCHIVE_TT_MS) || 120_000;
 const BLOCK_MS = Number(process.env.ARCHIVE_BLOCK_MS) || 5 * 60_000;
+// Drop the `raw` field from every tt-fleet stop before archiving. It is TramTracker's original
+// "/Date(1788998424000+1000)/" restated beside the ISO `predicted` we parse it into — the same instant
+// twice, and 36% of tt-fleet's raw bytes (13.7% off the whole archive after compression).
+//
+// Off by default, because it is the only place the untouched upstream string survives: if `predicted`
+// ever turned out to be parsed wrong, `raw` is what you would check it against. Turn it on once that
+// stops being worth 13.7%.
+const DROP_TT_RAW = process.env.ARCHIVE_DROP_TT_RAW === "1";
 const RUN_MS = Number(process.env.ARCHIVE_MINUTES) * 60_000 || Infinity;
 
 /** The tram GTFS-R feeds, from the same env the app reads. Absent url → that source is skipped. */
@@ -90,7 +94,9 @@ function flush(): void {
       .map(([source, n]) => `${source} ${n}`)
       .join(", ")}) ${(raw / 1024 / 1024).toFixed(2)} MB raw → ${(
       block.length / 1024
-    ).toFixed(0)} KB stored (${((1 - block.length / raw) * 100).toFixed(1)}% saved)`,
+    ).toFixed(
+      0,
+    )} KB stored (${((1 - block.length / raw) * 100).toFixed(1)}% saved)`,
   );
 }
 
@@ -102,7 +108,9 @@ async function pollFeeds(): Promise<void> {
         headers: feed.headers,
       });
       if (!response.ok) {
-        console.error(`${getTimestamp()} ${feed.source}: HTTP ${response.status}`);
+        console.error(
+          `${getTimestamp()} ${feed.source}: HTTP ${response.status}`,
+        );
         continue;
       }
       add(feed.source, new Uint8Array(await response.arrayBuffer()));
@@ -121,7 +129,11 @@ async function pollTramTracker(): Promise<void> {
     console.error(`${getTimestamp()} tt-boards failed:`, error);
   }
   try {
-    add("tt-fleet", Buffer.from(JSON.stringify(await scanAllTrams())));
+    const scan = await scanAllTrams();
+    if (DROP_TT_RAW)
+      for (const run of Object.values(scan.runs))
+        for (const stop of run.stops) delete (stop as { raw?: string }).raw;
+    add("tt-fleet", Buffer.from(JSON.stringify(scan)));
   } catch (error) {
     console.error(`${getTimestamp()} tt-fleet failed:`, error);
   }
@@ -130,11 +142,13 @@ async function pollTramTracker(): Promise<void> {
 async function main() {
   const configured = feeds();
   console.info(
-    `${getTimestamp()} archiving to ${ARCHIVE_DIR}: GTFS-R every ${GTFSR_MS / 1000}s (${configured
-      .map((feed) => feed.source)
-      .join(", ") || "none configured"}), TramTracker every ${TT_MS / 1000}s, block every ${
+    `${getTimestamp()} archiving to ${ARCHIVE_DIR}: GTFS-R every ${GTFSR_MS / 1000}s (${
+      configured.map((feed) => feed.source).join(", ") || "none configured"
+    }), TramTracker every ${TT_MS / 1000}s, block every ${
       BLOCK_MS / 60000
-    } min${Number.isFinite(RUN_MS) ? `, stopping after ${RUN_MS / 60000} min` : ""}`,
+    } min${DROP_TT_RAW ? ", dropping tt-fleet `raw`" : ""}${
+      Number.isFinite(RUN_MS) ? `, stopping after ${RUN_MS / 60000} min` : ""
+    }`,
   );
 
   const started = Date.now();
@@ -157,7 +171,9 @@ async function main() {
         rawWritten /
         1024 /
         1024
-      ).toFixed(1)} MB raw → ${(storedWritten / 1024 / 1024).toFixed(1)} MB stored` +
+      ).toFixed(
+        1,
+      )} MB raw → ${(storedWritten / 1024 / 1024).toFixed(1)} MB stored` +
         (hours > 0
           ? `; at this rate ${((storedWritten / 1024 / 1024 / hours) * 20).toFixed(0)} MB per 20-hour service day`
           : ""),
