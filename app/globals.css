@@ -29,7 +29,8 @@
      noticeable.
 
      Keep these in step with BREAKPOINT in app/useLayoutMode.ts, which drives the same two edges for the
-     map's fit padding; the boundary assertions in scripts/_pw/layout-reuse.mjs fail if they drift. */
+     map's fit padding. Disagree by a pixel and there is a one-pixel width where the JS picks one layout
+     and the CSS paints another. */
   --breakpoint-sm: initial;
   --breakpoint-md: 840px;
   --breakpoint-lg: 1200px;

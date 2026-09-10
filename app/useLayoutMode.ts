@@ -9,7 +9,7 @@ export type LayoutMode = "mobile" | "tablet" | "desktop";
 // The two layout edges, and the only place they appear on the JS side. They must agree with
 // --breakpoint-md / --breakpoint-lg in app/globals.css, which is what the `md:` and `lg:` variants
 // compile against: disagree by a pixel and there is a one-pixel width where the JS picks one layout and
-// the CSS paints another. The boundary assertions in scripts/_pw/layout-reuse.mjs fail if they drift.
+// the CSS paints another.
 //
 // Written as the breakpoints themselves with the `- 1` derived, because hand-typed 839 and 1199 would be
 // two more numbers to keep in step for no benefit.

@@ -2,11 +2,14 @@ import {
   blocksFor,
   callsInBlock,
   recordCall,
+  sightingsInBlock,
   VISIT_GAP_MS,
   type HistoryStop,
+  type Sighting,
   type TramHistory,
 } from "@/app/api/tram-history";
 import { indexedBlocks, tramDb } from "@/app/lib/tram-db";
+import type { DatabaseSync } from "node:sqlite";
 import cache from "memory-cache";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,6 +24,10 @@ import path from "node:path";
 //
 // Blocks are indexed in the order they were written, because that rule depends on it. A block already in
 // `block` is skipped, which makes this safe to run repeatedly, on a schedule, or beside the archiver.
+//
+// Sightings ride along on the same pass, by the same shape of rule — see mergeSightings. They are what a
+// block says about trams the calls cannot describe, so they come out of the same parse rather than a
+// second one.
 
 const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
 
@@ -76,12 +83,141 @@ const asStop = (row: StoredCall): HistoryStop & { id: number } => ({
 });
 
 /**
- * Read one block into the store. Returns how many calls it contributed.
+ * How long a silence ends a tram's stint on a route.
+ *
+ * Measured, not chosen: over 47,960 gaps between consecutive fleet scans naming the same (tram, route)
+ * on 2026-09-09, 46,612 were within the 2.5-minute scan interval and another 1,278 within 5 minutes (a
+ * scan missed). Then a floor — ONE gap in the whole day fell between 5 and 10 minutes — and above 10
+ * minutes, 70: a tram signed off, changed route, or finished for the night. Ten minutes is five missed
+ * scans, and sits in the floor, so it can neither cut a stint in half nor join two.
+ */
+export const SIGHTING_GAP_MS = 10 * 60_000;
+
+/** Interns a string into text_value, returning its id. */
+type Intern = (value: string) => number;
+
+/**
+ * The service day an instant falls in, YYYYMMDD, as a tram day rather than a calendar one.
+ *
+ * 03:00 Melbourne is the boundary, so 02:00 belongs to the night before and 04:00 to the morning after.
+ * Offsetting UTC by 7 hours (+10 for AEST, less the 3) puts the day break on midnight, which is what
+ * toISOString then reads off. The same rule the debug/vehicle route groups calls by, written the same
+ * way — and AEST-only in both places, so it is an hour out for the DST half of the year.
+ */
+export function serviceDayOf(at: number): string {
+  return new Date(at + 7 * 3_600_000).toISOString().slice(0, 10).replace(/-/g, "");
+}
+
+/**
+ * Merge one scan's worth of sightings into the store, extending stints rather than inserting rows.
+ *
+ * Symmetric in time — it looks for a stint the scan falls within GAP of on EITHER side, not just before —
+ * because blocks are not always read in order: indexWindow reads whatever a page asked for. Extending
+ * backwards is then the same operation as extending forwards.
+ *
+ * The service day is part of the key, so a stint never straddles 03:00. Without it the fleet endpoint's
+ * habit of naming a parked tram's last route all night ran three days of tram 6030 together.
+ *
+ * The stint's up/headboard/at_layover are the LAST scan's word, so an out-of-order read of an older scan
+ * must not overwrite them; that is what the CASE guards do.
+ */
+export function mergeSightings(
+  db: DatabaseSync,
+  sightings: Sighting[],
+  intern: Intern,
+): void {
+  const near = db.prepare(
+    `SELECT id FROM sighting_row
+      WHERE vehicle_no = ? AND route_no = ? AND day = ? AND last_at >= ? AND first_at <= ?
+      ORDER BY ABS(last_at - ?) LIMIT 1`,
+  );
+  const insert = db.prepare(
+    `INSERT INTO sighting_row (vehicle_no, route_no, day, first_at, last_at, scans, with_stops,
+       up, headboard, at_layover)
+     VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+  );
+  const extend = db.prepare(
+    `UPDATE sighting_row
+        SET first_at = MIN(first_at, ?), last_at = MAX(last_at, ?),
+            scans = scans + 1, with_stops = with_stops + ?,
+            up         = CASE WHEN ? >= last_at THEN ? ELSE up END,
+            headboard  = CASE WHEN ? >= last_at THEN ? ELSE headboard END,
+            at_layover = CASE WHEN ? >= last_at THEN ? ELSE at_layover END
+      WHERE id = ?`,
+  );
+
+  for (const sighting of sightings) {
+    const routeNo = intern(sighting.routeNo);
+    const up = sighting.up == null ? null : sighting.up ? 1 : 0;
+    const headboard = intern(sighting.headboard);
+    const atLayover = sighting.atLayover ? 1 : 0;
+    const withStops = sighting.withStops ? 1 : 0;
+    const day = serviceDayOf(sighting.at);
+    const hit = near.get(
+      sighting.vehicleNo,
+      routeNo,
+      day,
+      sighting.at - SIGHTING_GAP_MS,
+      sighting.at + SIGHTING_GAP_MS,
+      sighting.at,
+    ) as { id: number } | undefined;
+    if (hit)
+      extend.run(
+        sighting.at,
+        sighting.at,
+        withStops,
+        sighting.at,
+        up,
+        sighting.at,
+        headboard,
+        sighting.at,
+        atLayover,
+        hit.id,
+      );
+    else
+      insert.run(
+        sighting.vehicleNo,
+        routeNo,
+        day,
+        sighting.at,
+        sighting.at,
+        withStops,
+        up,
+        headboard,
+        atLayover,
+      );
+  }
+}
+
+/** Turn strings into text_value ids, remembering what it has already looked up.
+ *
+ *  The map's lifetime is one call, which is the right one: long enough that a block's ~2,000 mentions of
+ *  "96" cost one lookup, short enough that it cannot go stale against the table. */
+export function interner(db: DatabaseSync): Intern {
+  const findText = db.prepare("SELECT id FROM text_value WHERE value = ?");
+  const addText = db.prepare("INSERT INTO text_value (value) VALUES (?)");
+  const interned = new Map<string, number>();
+  return (value: string): number => {
+    const hit = interned.get(value);
+    if (hit !== undefined) return hit;
+    const row = findText.get(value) as { id: number } | undefined;
+    const id = row ? row.id : Number(addText.run(value).lastInsertRowid);
+    interned.set(value, id);
+    return id;
+  };
+}
+
+/**
+ * Read one block into the store — its calls and its sightings both. Returns how many calls it contributed.
  *
  * Everything the block says about a (tram, route, stop) is merged against what the table already holds
  * for that key, so a block landing after its neighbours still refines rather than duplicates. The whole
  * block is one transaction: a half-indexed block would be worse than an unindexed one, since the ledger
  * is what stops it being read twice.
+ *
+ * Returns 0 without doing anything if the block was already in the ledger, which is what makes the
+ * sighting counts honest: extending a stint is an increment, not a merge, so a block read twice would
+ * count its scans twice. The backfill has the same guard in block.sightings.
  */
 export function indexBlock(file: string, openedAt: number): number {
   const db = tramDb();
@@ -93,17 +229,37 @@ export function indexBlock(file: string, openedAt: number): number {
       WHERE vehicle_no = ? AND route_no = ? AND stop_id = ?
         AND at BETWEEN ? AND ?`,
   );
+  // Writers go to call_row, not the call view: a SQLite view is read-only. The five text columns are
+  // keys into text_value, so each string is turned into its id first — inserting the string if this is
+  // the first time it has been seen.
+  const intern = interner(db);
+  const sightings = sightingsInBlock(file);
+
   const insert = db.prepare(
-    `INSERT INTO call (vehicle_no, route_no, stop_id, at, heard_at, source, headboard, headsign, up, tentative)
+    `INSERT INTO call_row (vehicle_no, route_no, stop_id, at, heard_at, source, headboard, headsign, up, tentative)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const update = db.prepare(
-    `UPDATE call SET at = ?, heard_at = ?, source = ?, headboard = ?, headsign = ?, up = ?, tentative = 0
+    `UPDATE call_row SET at = ?, heard_at = ?, source = ?, headboard = ?, headsign = ?, up = ?, tentative = 0
       WHERE id = ?`,
   );
 
-  db.exec("BEGIN");
+  // BEGIN IMMEDIATE, and the ledger row claimed before any work: the dev server indexes on demand (see
+  // indexWindow) while pnpm index:trams runs on a timer, so both can find the same fresh block pending.
+  // Merging its calls twice is harmless — they merge by key — but a stint's scan count is an INCREMENT,
+  // and would come out doubled. Taking the write lock up front makes the claim the thing that decides.
+  db.exec("BEGIN IMMEDIATE");
   try {
+    const claim = db
+      .prepare(
+        `INSERT INTO block (path, opened_at, indexed_at, calls, sightings) VALUES (?, ?, ?, 0, 0)
+         ON CONFLICT (path) DO NOTHING`,
+      )
+      .run(file, openedAt, Date.now());
+    if (claim.changes === 0) {
+      db.exec("ROLLBACK");
+      return 0;
+    }
     for (const call of calls) {
       const existing = near.all(
         call.vehicleNo,
@@ -131,17 +287,18 @@ export function indexBlock(file: string, openedAt: number): number {
         },
         call.tentative,
       );
-      const added = working.length > before.length ? working[working.length - 1] : null;
+      const added =
+        working.length > before.length ? working[working.length - 1] : null;
       if (added)
         insert.run(
           call.vehicleNo,
-          call.routeNo,
-          call.stopId,
+          intern(call.routeNo),
+          intern(call.stopId),
           added.at,
           added.heardAt,
-          added.source,
-          added.headboard,
-          added.headsign,
+          intern(added.source),
+          intern(added.headboard),
+          intern(added.headsign),
           added.up == null ? null : added.up ? 1 : 0,
           added.tentative ? 1 : 0,
         );
@@ -152,17 +309,20 @@ export function indexBlock(file: string, openedAt: number): number {
           update.run(
             row.at,
             row.heardAt,
-            row.source,
-            row.headboard,
-            row.headsign,
+            intern(row.source),
+            intern(row.headboard),
+            intern(row.headsign),
             row.up == null ? null : row.up ? 1 : 0,
             row.id,
           );
         });
     }
-    db.prepare(
-      "INSERT OR REPLACE INTO block (path, opened_at, indexed_at, calls) VALUES (?, ?, ?, ?)",
-    ).run(file, openedAt, Date.now(), calls.length);
+    mergeSightings(db, sightings, intern);
+    db.prepare("UPDATE block SET calls = ?, sightings = ? WHERE path = ?").run(
+      calls.length,
+      sightings.length,
+      file,
+    );
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -203,7 +363,9 @@ export function indexWindow(from: number, to: number): number {
   const done = indexedBlocks();
   const pending = blocksFor(from, to).filter((file) => !done.has(file));
   if (pending.length === 0) return 0;
-  const openedAt = new Map(allBlocks().map((block) => [block.path, block.openedAt]));
+  const openedAt = new Map(
+    allBlocks().map((block) => [block.path, block.openedAt]),
+  );
   let blocks = 0;
   for (const file of pending)
     try {

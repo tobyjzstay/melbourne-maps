@@ -168,6 +168,8 @@ type FleetScan = {
       /** TramTracker's own direction for the run. Only the per-tram endpoint states it — a board row
        *  doesn't — so a tram it won't answer for (W-class) never has one. */
       up?: boolean;
+      /** Held at a terminus between laps. Absent from blocks written before the fleet scan kept it. */
+      atLayover?: boolean;
       stops: { stopNo: number; predicted: string | null }[];
     }
   >;
@@ -214,6 +216,27 @@ export type Call = {
   tentative?: boolean;
 };
 
+/**
+ * TramTracker answering for one tram, in one scan of the fleet.
+ *
+ * The counterpart to a Call, and deliberately not one: a call is a tram AT A STOP, so it can only exist
+ * where there was a prediction to place. This says only that the fleet endpoint knew the number and what
+ * route it gave — which is all there is to say about a tram running with no predictions at all, and the
+ * only trace a tram under test leaves.
+ */
+export type Sighting = {
+  vehicleNo: number;
+  routeNo: string;
+  /** The scan instant. A sighting has no predicted time of its own, so this is the only time it carries. */
+  at: number;
+  headboard: string;
+  /** As Call.up: only the per-tram endpoint states a direction, and the oldest blocks did not keep it. */
+  up: boolean | null;
+  atLayover: boolean;
+  /** Whether this scan's answer also produced at least one call. */
+  withStops: boolean;
+};
+
 /** How long a parsed block is kept. A block never changes once written, so this is purely about memory:
  *  long enough that a session of plotting reads each block once, short enough that an idle process gives
  *  the space back. */
@@ -247,7 +270,7 @@ function isClockReading(at: number, stopsSharingSecond: number): boolean {
 }
 
 /**
- * One block's contents, as the calls it describes.
+ * One block's contents: the calls it describes, and the trams the fleet endpoint answered for.
  *
  * Cached by path, because a block is immutable once written and re-reading it is the whole cost of a
  * chart: a 24-hour window opens ~290 blocks, and the JSON in them — a board scan alone is a megabyte —
@@ -258,18 +281,23 @@ function isClockReading(at: number, stopsSharingSecond: number): boolean {
  * so collapsing to calls first turns ~22,000 mentions into a few thousand rows. Merging those across
  * blocks afterwards gives the same answer as merging every mention in one pass, since a block is far
  * shorter than VISIT_GAP_MS.
+ *
+ * Both halves come out of ONE pass because unpacking is the expensive part — decompressing a block twice
+ * to read it two ways would double the cost of every backfill for nothing.
  */
-export function callsInBlock(file: string): Call[] {
-  const key = `tram-block:v6:${file}`;
-  const hit = cache.get(key) as Call[] | null;
+function readBlock(file: string): { calls: Call[]; sightings: Sighting[] } {
+  const key = `tram-block:v7:${file}`;
+  const hit = cache.get(key) as { calls: Call[]; sightings: Sighting[] } | null;
   if (hit) return hit;
 
   let frames;
   try {
     frames = unpackBlock(fs.readFileSync(file));
   } catch {
-    return []; // a half-written block is history we don't have, not a reason to fail the request
+    // a half-written block is history we don't have, not a reason to fail the request
+    return { calls: [], sightings: [] };
   }
+  const sightings: Sighting[] = [];
   const calls = new Map<string, HistoryStop[]>();
   const owner = new Map<string, number>();
   // TramTracker names the same handful of routes on every row; interning them keeps one string each
@@ -333,12 +361,29 @@ export function callsInBlock(file: string): Call[] {
       const scan = JSON.parse(
         Buffer.from(frame.body).toString("utf8"),
       ) as FleetScan;
-      for (const run of Object.values(scan.runs))
+      for (const run of Object.values(scan.runs)) {
+        const before = scanned.length;
         for (const stop of run.stops)
           gather(run.vehicleNo, run.routeNo, stop.stopNo, stop.predicted, {
             headboard: run.headBoardRouteNo,
             up: run.up,
           });
+        // A tram is in scan.runs because TramTracker answered for its number, which is a fact about the
+        // tram whether or not the answer carried anything we could place. Recorded here rather than left
+        // to the calls above, because the calls cannot hold it: measured over 2026-09-10, 27 trams went a
+        // whole day with a route and no usable prediction, and 22 of those were never named by a stop
+        // board either — invisible in every table we had. A tram under test is the same shape.
+        if (run.vehicleNo > 0)
+          sightings.push({
+            vehicleNo: run.vehicleNo,
+            routeNo: run.routeNo,
+            at: frame.at,
+            headboard: run.headBoardRouteNo ?? "",
+            up: run.up ?? null,
+            atLayover: run.atLayover ?? false,
+            withStops: scanned.length > before,
+          });
+      }
     } else continue;
 
     for (const row of scanned) {
@@ -385,8 +430,19 @@ export function callsInBlock(file: string): Call[] {
         up: call.up,
         tentative: call.tentative,
       });
-  cache.put(key, out, DIGEST_TTL_MS);
-  return out;
+  const digest = { calls: out, sightings };
+  cache.put(key, digest, DIGEST_TTL_MS);
+  return digest;
+}
+
+/** One block's calls. */
+export function callsInBlock(file: string): Call[] {
+  return readBlock(file).calls;
+}
+
+/** Every time the fleet endpoint answered for a tram in this block, one entry per tram per scan. */
+export function sightingsInBlock(file: string): Sighting[] {
+  return readBlock(file).sightings;
 }
 
 /**

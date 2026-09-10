@@ -76,7 +76,13 @@ type Day = {
 type RouteSeen = {
   routeNo: string;
   day: string;
+  /** Stop calls: the tram placed at a stop, which needs a prediction to exist. */
   calls: number;
+  /** Fleet scans: TramTracker answering for the number at all, prediction or not. */
+  scans: number;
+  /** How many of those scans also produced a call. scans > 0 with withStops 0 is a tram seen all day
+   *  and never once placeable — see sighting_row. */
+  withStops: number;
   firstAt: number;
   lastAt: number;
   runs: number;
@@ -866,6 +872,11 @@ export default function VehiclePage() {
             {data.fleetClass ? ` · ${data.fleetClass}` : ""}
             <span className="ml-2 text-xs font-normal text-gray-600">
               {data.trips} trip(s) over {data.days?.length ?? 0} day(s)
+              {/* Said separately, because they are different counts: a tram can be seen for a week and
+                  still have no trips, which is what the routes-seen table below is for. */}
+              {data.routesSeen?.length
+                ? `, seen on ${data.routesSeen.length} route-day(s)`
+                : ""}
               {data.builtAt
                 ? ` · built ${new Date(data.builtAt).toLocaleString("en-AU", { timeZone: "Australia/Melbourne" })}`
                 : ""}
@@ -927,10 +938,8 @@ export default function VehiclePage() {
               it ambiguous whether the tram did nothing or the page failed to ask. */}
           {!data.routesSeen?.length && !data.days?.length ? (
             <p className="mt-4 text-xs text-gray-600">
-              No sightings recorded for this tram. The archive only holds a tram
-              once TramTracker gives a prediction for it or a stop board names
-              it — a tram running with neither is invisible here, however
-              plainly the sweep above can see it.
+              Nothing recorded for this tram: no stop board named it, and the
+              fleet endpoint never answered for its number in any archived scan.
             </p>
           ) : null}
 
@@ -939,10 +948,13 @@ export default function VehiclePage() {
               <h3 className="border-b border-gray-300 pb-1 font-semibold">
                 Routes seen
                 <span className="ml-2 text-xs font-normal text-gray-600">
-                  from the sightings themselves, so a route shows here whether
-                  or not a trip was built from it — which is everything since
-                  the last build, and anything the matcher could not form a run
-                  from
+                  from what was observed, so a route shows here whether or not a
+                  trip was built from it — which is everything since the last
+                  build, and anything the matcher could not form a run from.
+                  Stop calls need a prediction to place; fleet scans are
+                  TramTracker answering for the number at all, so a row with
+                  scans and no calls is a tram that ran without ever predicting
+                  a stop
                 </span>
               </h3>
               <table className="mt-1 w-full border-collapse text-xs">
@@ -951,7 +963,8 @@ export default function VehiclePage() {
                     {[
                       "Day",
                       "Route",
-                      "Sightings",
+                      "Stop calls",
+                      "Fleet scans",
                       "First",
                       "Last",
                       "Trips",
@@ -977,7 +990,27 @@ export default function VehiclePage() {
                           {seen.routeNo}
                         </span>
                       </td>
-                      <td className="py-1 pr-3 tabular-nums">{seen.calls}</td>
+                      <td className="py-1 pr-3 tabular-nums">
+                        {seen.calls || <span className="text-gray-500">—</span>}
+                      </td>
+                      <td className="py-1 pr-3 tabular-nums">
+                        {seen.scans || <span className="text-gray-500">—</span>}
+                        {/* Silent when every scan was placeable, which is the ordinary case — the note
+                            is only worth the width where the two numbers disagree. */}
+                        {seen.scans > 0 && seen.withStops < seen.scans ? (
+                          <span
+                            className={`ml-1.5 ${
+                              seen.withStops === 0
+                                ? "text-amber-800"
+                                : "text-gray-500"
+                            }`}
+                          >
+                            {seen.withStops === 0
+                              ? "none placed"
+                              : `${seen.withStops} placed`}
+                          </span>
+                        ) : null}
+                      </td>
                       <td className="py-1 pr-3 tabular-nums">
                         {hhmm(seen.firstAt)}
                       </td>
@@ -1129,8 +1162,12 @@ export default function VehiclePage() {
             ))
           ) : (
             <div className="mt-4 text-xs text-gray-600">
-              nothing stored for this tram — run `pnpm build:tram-runs` if the
-              day hasn&apos;t been built
+              {data.routesSeen?.some((seen) => seen.calls > 0)
+                ? "no trips stored for this tram — run `pnpm build:tram-runs` if the day hasn't been built"
+                : /* A trip is matched from the stops a tram called at, so a tram seen only by the fleet
+                     endpoint can never have one however many days it is out. Saying "run the build"
+                     here would send you after something that will not appear. */
+                  "no trips, and none possible: every sighting above is the fleet endpoint answering, with no stop prediction to match a trip against"}
             </div>
           )}
         </>

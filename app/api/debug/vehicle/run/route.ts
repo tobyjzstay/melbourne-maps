@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { getStopNames, stopTimesForTrip } from "@/app/api/util";
+import { stopTimesForTripInArchives } from "@/app/api/gtfs-archive";
 import { getTramStopNames } from "@/app/api/tramtracker";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { mainPatternPositions } from "@/app/api/tram-runs";
@@ -71,9 +72,18 @@ export async function GET(request: Request) {
 
   // The matched trip's schedule as real instants. The service day is already settled, so unlike the
   // builder this doesn't have to work out which day the trip belongs to.
+  //
+  // Falls back to the archived feeds when the pinned one doesn't know the trip. A run matched before a
+  // bootstrap points into the feed that was current THEN, and PTV renumbers trip_ids between releases —
+  // so without this the chart drew a run's recorded stops with nothing to judge them against, for every
+  // run on the wrong side of the cut. See gtfs-archive.
+  const schedule = (tripId: string) => {
+    const pinned = stopTimesForTrip(tripId);
+    return pinned.length > 0 ? pinned : stopTimesForTripInArchives(tripId);
+  };
   const scheduled =
     run.tripId && run.serviceDay
-      ? stopTimesForTrip(run.tripId).flatMap((stop) => {
+      ? schedule(run.tripId).flatMap((stop) => {
           const iso = gtfsLocalToUtcIso(run.serviceDay, stop.time);
           return iso
             ? [

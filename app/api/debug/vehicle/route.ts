@@ -117,48 +117,97 @@ export async function GET(request: Request) {
       });
   }
 
-  // Routes the tram was SEEN on, from the sightings themselves rather than from trips built out of them.
+  // Routes the tram was SEEN on, from what was observed rather than from trips built out of it.
   //
   // A trip only exists once `pnpm build:tram-runs` has made one, so the page is blank for everything the
   // sweep has seen since the last build — measured now, 334 of 357 uncovered (vehicle, route, day)
   // groups are simply today's, and four trams watched all day today have no runs at all and so no page
-  // to speak of. The remaining 23 are on built days: sightings the matcher could not form a run from.
-  // Either way the route is the one thing a sighting always carries, so it can be reported when the
+  // to speak of. The remaining 23 are on built days: observations the matcher could not form a run from.
+  // Either way the route is the one thing an observation always carries, so it can be reported when the
   // trip cannot.
   //
-  // Grouped by a day that starts at 03:00 Melbourne, because a sighting has no service day of its own:
-  // `trip_run.service_day` comes from the MATCHED TRIP's GTFS calendar (and is empty when nothing
-  // matched), so there is no such key here to reuse. Offsetting UTC by 7 hours puts 02:00 into the
-  // previous day and 04:00 into the next, which is what a tram day does. (+10 not +11: the whole file
-  // assumes AEST, see dayLabel — wrong for the DST half of the year, and worth fixing in one place.)
-  const seen = tramDb()
+  // Two sources, because they answer for different trams. CALLS are the tram at a stop, and only exist
+  // where TramTracker gave a prediction to place; SIGHTINGS are the fleet endpoint answering at all, and
+  // are the only trace of a tram that gave none — 1,753 stints in the store have not one call behind
+  // them, tram 7002's whole week among them. A tram under test is the same shape, which is when this
+  // matters most. Neither subsumes the other: a tram off the roster is never polled by number and shows
+  // up only in calls, from a stop board naming it.
+  //
+  // Both are grouped by a day that starts at 03:00 Melbourne, because an observation has no service day
+  // of its own: `trip_run.service_day` comes from the MATCHED TRIP's GTFS calendar (and is empty when
+  // nothing matched), so there is no such key here to reuse. sighting_row.day is written by
+  // serviceDayOf; the SQL below is the same rule, and there is a test that they agree. (+10 not +11: the
+  // whole file assumes AEST, see dayLabel — wrong for the DST half of the year, and worth fixing in one
+  // place.)
+  type Group = {
+    day: string;
+    routeNo: string;
+    calls: number;
+    scans: number;
+    withStops: number;
+    firstAt: number;
+    lastAt: number;
+  };
+  const groups = new Map<string, Group>();
+  const group = (day: string, routeNo: string, firstAt: number, lastAt: number) => {
+    const key = `${day}|${routeNo}`;
+    let found = groups.get(key);
+    if (!found)
+      groups.set(
+        key,
+        (found = {
+          day,
+          routeNo,
+          calls: 0,
+          scans: 0,
+          withStops: 0,
+          firstAt,
+          lastAt,
+        }),
+      );
+    found.firstAt = Math.min(found.firstAt, firstAt);
+    found.lastAt = Math.max(found.lastAt, lastAt);
+    return found;
+  };
+
+  for (const row of tramDb()
     .prepare(
       `SELECT route_no AS routeNo,
               strftime('%Y%m%d', heard_at / 1000, 'unixepoch', '+7 hours') AS day,
               COUNT(*) AS calls, MIN(heard_at) AS firstAt, MAX(heard_at) AS lastAt
          FROM call WHERE vehicle_no = ?
-        GROUP BY day, routeNo ORDER BY day, firstAt`,
+        GROUP BY day, routeNo`,
     )
-    .all(fleet) as {
-    routeNo: string;
-    day: string;
-    calls: number;
-    firstAt: number;
-    lastAt: number;
-  }[];
+    .all(fleet) as (Group & { calls: number })[])
+    group(row.day, row.routeNo, row.firstAt, row.lastAt).calls += row.calls;
 
-  // Whether any run covers a sighting group, decided by TIME OVERLAP on the same route rather than by
-  // matching the two day keys — they are different keys (see above) and an unmatched run's is empty, so
-  // comparing them would report "no trip" for runs that plainly exist.
-  const routesSeen = seen.map((group) => ({
-    ...group,
-    runs: rows.filter(
-      (run) =>
-        run.routeNo === group.routeNo &&
-        run.startAt <= group.lastAt &&
-        run.endAt >= group.firstAt,
-    ).length,
-  }));
+  for (const row of tramDb()
+    .prepare(
+      `SELECT route_no AS routeNo, day, SUM(scans) AS scans, SUM(with_stops) AS withStops,
+              MIN(first_at) AS firstAt, MAX(last_at) AS lastAt
+         FROM sighting WHERE vehicle_no = ?
+        GROUP BY day, routeNo`,
+    )
+    .all(fleet) as (Group & { scans: number; withStops: number })[]) {
+    const found = group(row.day, row.routeNo, row.firstAt, row.lastAt);
+    found.scans += row.scans;
+    found.withStops += row.withStops;
+  }
+
+  // Whether any run covers a group, decided by TIME OVERLAP on the same route rather than by matching
+  // the two day keys — they are different keys (see above) and an unmatched run's is empty, so comparing
+  // them would report "no trip" for runs that plainly exist.
+  const routesSeen = [...groups.values()]
+    .sort((a, b) => a.day.localeCompare(b.day) || a.firstAt - b.firstAt)
+    .map((found) => ({
+      ...found,
+      runs: rows.filter(
+        (run) =>
+          run.routeNo === found.routeNo &&
+          run.startAt <= found.lastAt &&
+          run.endAt >= found.firstAt,
+      ).length,
+    }));
 
   const built = tramDb()
     .prepare("SELECT MAX(built_at) AS at FROM trip_run")
