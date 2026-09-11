@@ -4,11 +4,105 @@ import { TramSweep } from "@/types/tram-sweep";
 import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
 
+/**
+ * fetch that RESOLVES on a network failure instead of rejecting, retrying a transient one first.
+ *
+ * Every loader below is called from a bare `.then()` in a hook, so a rejecting fetch became an unhandled
+ * rejection AND left the app with nothing: `Promise.all([getRouteMap(), getMainShapes()])` in useMapData
+ * skips both setState calls if either side throws, so routeMap stays null, the filter shows every mode
+ * with 0 routes and its checkboxes disabled, and the map draws only the base style. One dropped request
+ * emptied the whole UI, with no retry and no way back short of a reload — which is exactly what a phone
+ * on wifi does to a 5.5 MB request. Reported on Firefox for Android, whose word for it is "The operation
+ * was aborted".
+ *
+ * Returning null rather than throwing makes that structural: the callers already handle a null response
+ * (they all do `if (!res?.ok) return <fallback>`), so a failure now degrades to the same state as an HTTP
+ * error instead of taking the caller's whole promise chain with it.
+ *
+ * Retries only a REJECTION — a network-level failure, which is the transient kind. An HTTP error is
+ * returned as-is for the caller to read, and a caller-driven abort (a signal it passed) is honoured
+ * rather than retried.
+ */
+/** How long to wait before each retry. Its length is how many retries there are. */
+export const RETRY_BACKOFF_MS = [300, 1200];
+
+/**
+ * GET requests currently in flight, by url, so a second caller joins the first instead of opening its
+ * own connection.
+ *
+ * React StrictMode runs every effect twice in development, so the app asked for all six of its startup
+ * payloads twice — measured from a phone, 12 requests inside two seconds. Firefox allows six connections
+ * per host over HTTP/1.1, so half of them queued behind the big bodies and waited THIRTY-SIX SECONDS for
+ * a connection while route-ticks and stops streamed 33 MB and 9.6 MB. A minute-long load is a minute in
+ * which a phone can sleep the tab or change networks, which is how the load came to fail at all.
+ *
+ * Deduping is the fix rather than turning StrictMode off: the doubling is a symptom, and one request per
+ * url is what should have been happening in production too.
+ */
+const inFlight = new Map<string, Promise<Response | null>>();
+
+export async function tryFetch(
+  input: string,
+  init?: RequestInit,
+  backoffMs: readonly number[] = RETRY_BACKOFF_MS,
+): Promise<Response | null> {
+  // Only GETs. A POST has a body and can have side effects, so two of them are two requests.
+  const shareable = !init?.method || init.method.toUpperCase() === "GET";
+  if (shareable) {
+    // The lookup and the registration below must both happen before this function's first `await`.
+    // They did not at first, and two callers arriving in the same tick both missed the map and both
+    // opened a request — the exact thing this is here to stop.
+    const shared = inFlight.get(input);
+    if (shared) {
+      const response = await shared;
+      if (!response) return null;
+      try {
+        return response.clone();
+      } catch {
+        // Already read, which clone() cannot undo. Falls through to its own request, which is what it
+        // would have done anyway.
+      }
+    } else {
+      const request = attemptFetch(input, init, backoffMs);
+      inFlight.set(input, request);
+      try {
+        return await request;
+      } finally {
+        inFlight.delete(input);
+      }
+    }
+  }
+  return attemptFetch(input, init, backoffMs);
+}
+
+async function attemptFetch(
+  input: string,
+  init: RequestInit | undefined,
+  backoffMs: readonly number[],
+): Promise<Response | null> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(input, init);
+    } catch (error) {
+      if (init?.signal?.aborted) return null; // the caller asked to stop; don't fight it
+      if (attempt >= backoffMs.length) {
+        console.error(
+          `Request failed after ${attempt + 1} attempt(s):`,
+          input,
+          error,
+        );
+        return null;
+      }
+      await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
+    }
+  }
+}
+
 // Active service alerts (disruptions) across all modes. Empty when the feed isn't configured.
 export async function getServiceAlerts(): Promise<Disruption[]> {
   try {
-    const res = await fetch("/api/gtfs/servicealerts");
-    if (!res.ok) return [];
+    const res = await tryFetch("/api/gtfs/servicealerts");
+    if (!res?.ok) return [];
     const { disruptions } = (await res.json()) as ServiceAlertsResponse;
     return disruptions ?? [];
   } catch {
@@ -17,8 +111,8 @@ export async function getServiceAlerts(): Promise<Disruption[]> {
 }
 
 export async function getRouteMap() {
-  const response = await fetch("/api/gtfs/routes");
-  if (!response.ok) return null;
+  const response = await tryFetch("/api/gtfs/routes");
+  if (!response?.ok) return null;
   try {
     const routes: Route[] = await response.json();
     const routeMap = new Map<Route["route_id"], Route>();
@@ -70,8 +164,8 @@ function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
 }
 
 export async function getShapeMap() {
-  const response = await fetch("/api/gtfs/shapes");
-  if (!response.ok) return null;
+  const response = await tryFetch("/api/gtfs/shapes");
+  if (!response?.ok) return null;
   try {
     return decodeCompactShapes(await response.json());
   } catch (error) {
@@ -86,13 +180,42 @@ export async function getShapeMap() {
 // since-midnight. Drives the filter's time-aware status dot (see app/filters/status.ts).
 export type PatternSchedule = Map<number, number[][]>;
 
-export async function getMainShapes(): Promise<{
+/** The query for a narrowed main-shapes request — see getMainShapesData for what `feeds` filters. */
+const mainShapesQuery = (feeds?: Iterable<string>, geometryOnly = false) => {
+  const list = feeds ? [...feeds] : null;
+  return (
+    "/api/gtfs/shapes?main_only=true" +
+    (list ? `&feeds=${encodeURIComponent(list.sort().join(","))}` : "") +
+    (geometryOnly ? "&geometry=1" : "")
+  );
+};
+
+/**
+ * Geometry for feeds loaded after the first paint, when a mode is switched on.
+ *
+ * Only `g`/`s` come back — the metadata and schedule arrived with the initial load and cover every feed
+ * already, so asking again would re-send and re-parse 5.5 MB for nothing.
+ */
+export async function getFeedGeometry(
+  feeds: Iterable<string>,
+): Promise<Map<string, Shape[]> | null> {
+  const response = await tryFetch(mainShapesQuery(feeds, true));
+  if (!response?.ok) return null;
+  try {
+    return decodeCompactShapes(await response.json());
+  } catch (error) {
+    console.error("Unable to parse feed geometry.", error);
+    return null;
+  }
+}
+
+export async function getMainShapes(feeds?: Iterable<string>): Promise<{
   shapesMap: Map<string, Shape[]>;
   metaMap: Map<string, ShapeMeta>;
   patternSchedule: PatternSchedule;
 } | null> {
-  const response = await fetch("/api/gtfs/shapes?main_only=true");
-  if (!response.ok) return null;
+  const response = await tryFetch(mainShapesQuery(feeds));
+  if (!response?.ok) return null;
   try {
     const payload = (await response.json()) as {
       g?: number[][];
@@ -119,10 +242,10 @@ export async function getMainShapes(): Promise<{
 }
 
 export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
-  const response = await fetch(
+  const response = await tryFetch(
     `/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`,
   );
-  if (!response.ok) return null;
+  if (!response?.ok) return null;
   try {
     const shapeMap = decodeCompactShapes(await response.json());
     return shapeMap.get(shapeId) ?? null;
@@ -137,12 +260,12 @@ export async function getShapesByIds(
   shapeIds: string[],
 ): Promise<Map<string, Shape[]>> {
   if (shapeIds.length === 0) return new Map();
-  const response = await fetch("/api/gtfs/shapes", {
+  const response = await tryFetch("/api/gtfs/shapes", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ shape_ids: shapeIds }),
   });
-  if (!response.ok) return new Map();
+  if (!response?.ok) return new Map();
   try {
     return decodeCompactShapes(await response.json());
   } catch {
@@ -156,12 +279,12 @@ export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
   if (tripIds.length === 0) return [];
   // POST rather than a ?trip_id= query string: the id list can hold hundreds of
   // live trips, which would exceed URL-length limits (HTTP 431) as a GET.
-  const response = await fetch("/api/gtfs/trips", {
+  const response = await tryFetch("/api/gtfs/trips", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ trip_ids: tripIds }),
   });
-  if (!response.ok) return [];
+  if (!response?.ok) return [];
   try {
     return (await response.json()) as Trip[];
   } catch {
@@ -176,10 +299,10 @@ export async function getPlatformDirections(
   stopIds: string[],
 ): Promise<Record<string, 0 | 1 | null>> {
   if (stopIds.length === 0) return {};
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/platform-directions?stop_ids=${encodeURIComponent(stopIds.join(","))}`,
   );
-  if (!res.ok) return {};
+  if (!res?.ok) return {};
   try {
     return (await res.json()) as Record<string, 0 | 1 | null>;
   } catch {
@@ -188,8 +311,8 @@ export async function getPlatformDirections(
 }
 
 export async function getStopMap() {
-  const response = await fetch("/api/gtfs/stops");
-  if (!response.ok) return null;
+  const response = await tryFetch("/api/gtfs/stops");
+  if (!response?.ok) return null;
   try {
     const stops: Stop[] = await response.json();
     const stopMap = new Map<Stop["stop_id"], Stop>();
@@ -206,8 +329,8 @@ export async function getStopMap() {
 // source; null on failure.
 export async function getRouteTicks(): Promise<object | null> {
   try {
-    const response = await fetch("/api/route-ticks");
-    if (!response.ok) return null;
+    const response = await tryFetch("/api/route-ticks");
+    if (!response?.ok) return null;
     return (await response.json()) as object;
   } catch {
     return null;
@@ -219,8 +342,8 @@ export async function getRouteTicks(): Promise<object | null> {
 // unconditionally.
 export async function getTramStopNames(): Promise<Map<string, string>> {
   try {
-    const response = await fetch("/api/tramtracker/stop-names");
-    if (!response.ok) return new Map();
+    const response = await tryFetch("/api/tramtracker/stop-names");
+    if (!response?.ok) return new Map();
     const obj = (await response.json()) as Record<string, string>;
     return new Map(Object.entries(obj));
   } catch {
@@ -229,8 +352,8 @@ export async function getTramStopNames(): Promise<Map<string, string>> {
 }
 
 export async function getTripMap() {
-  const response = await fetch("/api/gtfs/trips");
-  if (!response.ok) return null;
+  const response = await tryFetch("/api/gtfs/trips");
+  if (!response?.ok) return null;
   try {
     const trips: Trip[] = await response.json();
     const tripMap = new Map<Trip["trip_id"], Trip>();
@@ -301,10 +424,10 @@ export type ShapeMeta = {
 export async function getStopTimesForTrip(
   tripId: string,
 ): Promise<import("@/types/gtfs").StopTime[] | null> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`,
   );
-  if (!res.ok) return null;
+  if (!res?.ok) return null;
   return res.json();
 }
 
@@ -313,10 +436,10 @@ export async function getStopTimesForTrip(
 export async function getVariantStops(
   shapeIds: string[],
 ): Promise<import("@/types/gtfs").StopTime[]> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/stop-times?shapes=${encodeURIComponent(shapeIds.join(","))}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   return res.json();
 }
 
@@ -334,10 +457,10 @@ export type TripSkip = {
 };
 
 export async function getSkipsForTrip(tripId: string): Promise<TripSkip[]> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/skips?trip_id=${encodeURIComponent(tripId)}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   return res.json();
 }
 
@@ -365,10 +488,10 @@ export async function getShapeTrips(
   shapeId: string | string[],
 ): Promise<ShapeTrip[]> {
   const param = Array.isArray(shapeId) ? shapeId.join(",") : shapeId;
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   return res.json();
 }
 
@@ -378,12 +501,12 @@ export async function getShapeTrips(
 // that exists in the static feed.
 export async function getTripOrigins(tripIds: string[]): Promise<ShapeTrip[]> {
   if (tripIds.length === 0) return [];
-  const res = await fetch("/api/gtfs/trip-origins", {
+  const res = await tryFetch("/api/gtfs/trip-origins", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ trip_ids: tripIds }),
   });
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   try {
     return (await res.json()) as ShapeTrip[];
   } catch {
@@ -396,10 +519,10 @@ export async function getTripOrigins(tripIds: string[]): Promise<ShapeTrip[]> {
 // blockless mode like trams/buses — then it's the lone service). Same ShapeTrip shape as getShapeTrips,
 // so the Services board renders it identically. Used to show a selected vehicle's own run chain.
 export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/block-trips?trip_id=${encodeURIComponent(tripId)}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   return res.json();
 }
 
@@ -408,10 +531,10 @@ export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
 export async function getTripStopDelays(
   tripId: string,
 ): Promise<{ stopSequence: number; delay: number | null }[]> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/gtfs/tripupdates?trip_id=${encodeURIComponent(tripId)}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   const data = (await res.json()) as {
     updates?: { stopSequence: number; delay: number | null }[];
   };
@@ -460,8 +583,8 @@ export async function getTramTrackerRun(
   };
   const q = new URLSearchParams({ tram_no: tramNo });
   if (routeId) q.set("route_id", routeId);
-  const res = await fetch(`/api/tramtracker/run?${q}`);
-  if (!res.ok) return empty;
+  const res = await tryFetch(`/api/tramtracker/run?${q}`);
+  if (!res?.ok) return empty;
   const data = (await res.json()) as {
     stops?: { stopId: string; estimated: string }[];
     suffix?: string;
@@ -498,8 +621,8 @@ export async function getTramTrackerRun(
 // picture that doesn't depend on the GTFS-R tram feed. Empty on failure, so a caller degrades to
 // whatever static data it has rather than blanking.
 export async function getLiveTrams(): Promise<TramSweep | null> {
-  const res = await fetch("/api/tramtracker/live");
-  if (!res.ok) return null;
+  const res = await tryFetch("/api/tramtracker/live");
+  if (!res?.ok) return null;
   try {
     return (await res.json()) as TramSweep;
   } catch {
@@ -510,10 +633,10 @@ export async function getLiveTrams(): Promise<TramSweep | null> {
 // The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when
 // unmapped). See the debug panel. Lightweight lookup into the offline-built bridge.
 export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`,
   );
-  if (!res.ok) return [];
+  if (!res?.ok) return [];
   const data = (await res.json()) as { stopNos?: number[] };
   return data.stopNos ?? [];
 }
@@ -521,10 +644,10 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
 // Full TramTracker detail for a stop (accessibility, fare zone, shelter, connecting
 // services, …). null when unmapped. See StopInfo in @/types/tramtracker.
 export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`,
   );
-  if (!res.ok) return null;
+  if (!res?.ok) return null;
   return (await res.json()) as StopInfo | null;
 }
 
@@ -532,10 +655,10 @@ export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
 export async function getStopDepartures(
   stopId: string,
 ): Promise<import("@/types/departures").StopDeparturesResponse | null> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/departures?stop_id=${encodeURIComponent(stopId)}`,
   );
-  if (!res.ok) return null;
+  if (!res?.ok) return null;
   return res.json();
 }
 
@@ -543,9 +666,9 @@ export async function getStopDepartures(
 export async function getStationDepartures(
   stopIds: string[],
 ): Promise<import("@/types/departures").StationDeparturesResponse | null> {
-  const res = await fetch(
+  const res = await tryFetch(
     `/api/departures/station?stop_ids=${encodeURIComponent(stopIds.join(","))}`,
   );
-  if (!res.ok) return null;
+  if (!res?.ok) return null;
   return res.json();
 }

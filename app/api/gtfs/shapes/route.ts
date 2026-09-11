@@ -33,15 +33,15 @@ import {
 //
 // Weak (`W/`) because the bytes are not guaranteed octet-identical for a given validator — gzip output
 // can vary — and we only need semantic equivalence.
-const PAYLOAD_VERSION = "v16";
+const PAYLOAD_VERSION = "v17";
 
-function mainShapesTag(): string | null {
+function mainShapesTag(scope: string): string | null {
   try {
     const { size, mtimeMs } = statSync(DB_PATH);
     const melbourneDate = new Date().toLocaleDateString("en-CA", {
       timeZone: "Australia/Melbourne",
     });
-    return `W/"main-${PAYLOAD_VERSION}-${size}-${Math.floor(mtimeMs)}-${melbourneDate}"`;
+    return `W/"main-${PAYLOAD_VERSION}-${scope}-${size}-${Math.floor(mtimeMs)}-${melbourneDate}"`;
   } catch {
     // No store to stat means no honest validator, so serve unconditionally rather than risk a client
     // holding a stale copy against a tag we invented.
@@ -52,7 +52,20 @@ function mainShapesTag(): string | null {
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   if (searchParams.get("main_only") === "true") {
-    const tag = mainShapesTag();
+    // Which feeds' geometry to include, and whether the metadata is wanted with it. Absent `feeds` means
+    // every feed, which is what any other consumer still gets.
+    const feedsParam = searchParams.get("feeds");
+    const feeds = feedsParam
+      ? feedsParam
+          .split(",")
+          .map((feed) => feed.trim())
+          .filter(Boolean)
+      : undefined;
+    const geometryOnly = searchParams.get("geometry") === "1";
+    // The scope is part of the validator, or a client that asked for one set of feeds could be handed a
+    // 304 against a cached response for another.
+    const scope = `${feeds ? [...feeds].sort().join(".") : "all"}-${geometryOnly ? "geom" : "full"}`;
+    const tag = mainShapesTag(scope);
     if (tag) {
       // If-None-Match is a comma-separated list and may carry the tag verbatim; compare against each
       // entry rather than the raw header, so a client sending more than one candidate still matches.
@@ -65,7 +78,7 @@ export async function GET(request: Request) {
           headers: { ETag: tag, "Cache-Control": "no-cache" },
         });
     }
-    const response = await getMainShapesData();
+    const response = await getMainShapesData({ feeds, geometryOnly });
     if (!tag) return response;
     // Re-wrap rather than mutate: the body streams straight through, so adding the headers costs
     // nothing and never buffers the 8 MB here.

@@ -36,8 +36,7 @@ const SELECTED_PLATFORM = LAYERS.stops.selectedPlatform;
 // The offset has to be derived too, and that one is not optional: text-offset is in EMS, and the pixel
 // gap it must produce is "half the circle plus a route stroke". If the circle grew and this stayed put,
 // the label would sit on top of it.
-const labelGap = (diameter: number) =>
-  (diameter / 2 + STROKE.route) / diameter;
+const labelGap = (diameter: number) => (diameter / 2 + STROKE.route) / diameter;
 const LABEL_PAINT = { "text-color": COLORS.map.text };
 
 // The circle's size changes when the density switch flips, and MapLibre would EASE a paint property to
@@ -788,9 +787,35 @@ export function Stops() {
   }, [map, stop, selected.station]);
 
   // ─── Direction ticks: add the source + symbol layer once (experimental) ──────────
+  //
+  // Deferred until the browser is idle, because this is the biggest payload the app fetches — 33 MB
+  // decoded, 2.4 MB on the wire — and it draws tick marks. Asked for on mount it competed with the
+  // routes and shapes the map cannot render at all without, and over HTTP/1.1's six connections per host
+  // that is not sharing bandwidth, it is holding a connection: measured from a phone, this request's
+  // body streamed for 23.6 seconds while others waited 36 seconds for a slot.
+  //
+  // requestIdleCallback rather than a timeout so it starts when the main thread has actually finished
+  // with the initial render, and a timeout fallback for Safari, which still has no idle callback.
   const [routeTicks, setRouteTicks] = React.useState<GeoJSONData | null>(null);
   React.useEffect(() => {
-    getRouteTicks().then((data) => data && setRouteTicks(data as GeoJSONData));
+    let cancelled = false;
+    const load = () => {
+      if (cancelled) return;
+      void getRouteTicks().then(
+        (data) => !cancelled && data && setRouteTicks(data as GeoJSONData),
+      );
+    };
+    // typeof, not a truthiness check: the DOM types declare requestIdleCallback as always present, so
+    // TypeScript rejects the latter — but Safari genuinely has not shipped it.
+    const hasIdle = typeof window.requestIdleCallback === "function";
+    const handle = hasIdle
+      ? window.requestIdleCallback(load, { timeout: 10_000 })
+      : window.setTimeout(load, 2_000);
+    return () => {
+      cancelled = true;
+      if (hasIdle) window.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
   }, []);
 
   // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────

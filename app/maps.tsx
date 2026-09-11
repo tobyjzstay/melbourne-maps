@@ -198,6 +198,7 @@ function Maps() {
     setTripShapeMap,
     stopMap,
     patternSchedule,
+    ensureFeeds,
   } = useMapData();
   // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
   // stopMap below, plus the stop_ids each future-line phase serves in order (for
@@ -217,10 +218,17 @@ function Maps() {
   // metro trains and regional trains, with rail-replacement buses hidden. A user who has ever changed the
   // filters has a stored selection, so we never override it. Ref, not state — it only gates a one-shot.
   const appliedDefault = React.useRef(storedHidden !== null);
+  // State as well as the ref, because something now READS the settled selection rather than just writing
+  // it: geometry is fetched per visible feed, and the empty placeholder below makes every feed look
+  // visible for one render — which fetched the whole network, the exact thing the split avoids.
+  const [filtersSettled, setFiltersSettled] = React.useState(
+    storedHidden !== null,
+  );
   React.useEffect(() => {
     if (appliedDefault.current || !routeMap) return;
     appliedDefault.current = true;
     setHiddenIds(defaultHiddenRouteIds(routeMap.values()));
+    setFiltersSettled(true);
   }, [routeMap]);
   // Persist on change — but not the transient empty placeholder a first-time user holds before the default
   // is applied, or a reload in that window would strand them on "everything shown".
@@ -258,6 +266,14 @@ function Maps() {
     }
     return feeds;
   }, [routeMap, hiddenIds, shapedRouteIds]);
+
+  // Only the modes shown on a first visit have geometry to begin with (see useMapData), so ticking one
+  // of the others fetches its routes here. Driven by activeFeeds rather than the checkbox, so it covers
+  // every way a mode can come on — the filter, a restored selection, a shared link.
+  React.useEffect(() => {
+    if (!filtersSettled) return; // see filtersSettled: the placeholder shows every feed as visible
+    void ensureFeeds(activeFeeds);
+  }, [activeFeeds, ensureFeeds, filtersSettled]);
 
   // The route icon's "main" set — busiest pattern per (route, direction) + overrides. Shared by the
   // filter and every single-shape icon so their suffixes always agree.

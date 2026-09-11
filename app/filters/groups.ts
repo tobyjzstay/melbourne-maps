@@ -52,7 +52,7 @@ export function groupKey(
 
 // The feeds a first-time visitor sees — trams, metro trains and regional trains. Everything else (buses,
 // coaches, SkyBus, interstate, SRL, MAR) starts hidden.
-const DEFAULT_SHOWN_FEEDS = new Set<string>([
+export const DEFAULT_SHOWN_FEEDS = new Set<string>([
   Feed.Tram,
   Feed.Train,
   Feed.RegionalTrain,

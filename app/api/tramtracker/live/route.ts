@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import { gzipJson } from "@/app/api/util";
 import { refreshTramPositions, sweepLiveTrams } from "@/app/api/tram-sweep";
 
 // Every tram currently running, with its route, destination, accessibility and next predicted stop —
@@ -19,5 +20,6 @@ export async function GET() {
   // upstream calls; motion costs none, so it runs on every request and the positions are exact at the
   // moment they're asked for rather than up to a sweep old.
   refreshTramPositions();
-  return Response.json(sweep);
+  // Gzipped: this is polled, and uncompressed it was 3.35 MB a time — see gzipJson.
+  return gzipJson(sweep);
 }

@@ -209,6 +209,21 @@ const gzipResponse = (body: BodyInit | Buffer) =>
     headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
   });
 
+/**
+ * Response.json(), gzipped.
+ *
+ * For endpoints built per request, which cannot use the cached whole-table dumps above. The tram sweep
+ * went out uncompressed at 3.35 MB a poll — every other endpoint here compresses about ten to one, and
+ * on a phone that difference is the whole budget.
+ *
+ * Level 1, not the default 6: this runs on every request and the body changes every time (positions are
+ * advanced to now), so there is nothing to cache and the trade is CPU against bytes. Level 1 gets most
+ * of the ratio for a fraction of the time.
+ */
+export async function gzipJson(value: unknown): Promise<Response> {
+  return gzipResponse(await gzip(JSON.stringify(value), { level: 1 }));
+}
+
 const notFound = () =>
   new Response("null", {
     status: 404,
@@ -384,7 +399,7 @@ const MAIN_LINE_SHAPE_IDS_KEY = "main-line-shape-ids:v1";
 async function getMainLineShapeIds(): Promise<Set<string>> {
   let ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
   if (!ids) {
-    await getMainShapesData(); // builds + caches the set (cache-hit + cheap once built today)
+    await mainShapes(); // builds + caches the set (cache-hit + cheap once built today)
     ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
   }
   return ids ?? new Set();
@@ -399,15 +414,106 @@ const DRAWABLE_SHAPE_IDS_KEY = "drawable-shape-ids:v2";
 async function getDrawableShapeIds(): Promise<Set<string>> {
   let ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
   if (!ids) {
-    await getMainShapesData();
+    await mainShapes();
     ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
   }
   return ids ?? new Set();
 }
 
-// Main-shapes payload { g, s, m }: geometry + index for main shapes only, plus
-// metadata for every classified shape. Assembled from the shape tables; cached.
-export async function getMainShapesData(): Promise<Response> {
+/**
+ * Main-shapes payload, optionally narrowed to a set of feeds.
+ *
+ * GEOMETRY is what the feed filter applies to, and it is the only thing worth filtering: of the payload's
+ * 5.53 MB on the wire, `g` is 5.16 MB, `m` is 0.22 MB and `p` is 0.14 MB. Measured against the modes a
+ * first visit actually shows (tram, metro train, regional train), 145 of the 1730 geometries are drawn
+ * and the other 1585 — 19.98 MB decoded, mostly buses and coaches — are for modes behind an unticked box.
+ *
+ * METADATA AND SCHEDULE ARE NEVER FILTERED, and that is deliberate rather than an oversight. The filter
+ * panel builds its route list from `m` (see routeIdsWithShapes) and its status dots from `p`, so a feed
+ * missing from either shows as a mode with 0 routes and disabled checkboxes — the exact broken screen
+ * this whole line of work started from. They are cheap enough to always send.
+ *
+ * `geometryOnly` is for the follow-up requests, when a mode is ticked and the client already holds the
+ * metadata: it then wants the 5 MB half and none of the 0.36 MB it has.
+ */
+export async function getMainShapesData(
+  options: { feeds?: readonly string[]; geometryOnly?: boolean } = {},
+): Promise<Response> {
+  const { feeds, geometryOnly = false } = options;
+  const scope = feeds ? [...feeds].sort().join(",") : "all";
+  const key = `shapes:main:v17:${melbParts(new Date()).dateStr}:${scope}:${
+    geometryOnly ? "geom" : "full"
+  }`;
+  const hit = cache.get(key) as Buffer | null;
+  if (hit) return gzipResponse(hit);
+  const full = await mainShapes();
+  const payload = feeds
+    ? projectFeeds(full, new Set(feeds), geometryOnly)
+    : full;
+  const buf = await gzip(JSON.stringify(payload));
+  cache.put(key, buf, ONE_DAY);
+  return gzipResponse(buf);
+}
+
+type MainShapes = Awaited<ReturnType<typeof buildMainShapes>>;
+
+/** The whole payload, built once a day and shared by every narrowed variant served from it. */
+async function mainShapes(): Promise<MainShapes> {
+  const key = `shapes:main-object:v17:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as MainShapes | null;
+  if (hit) return hit;
+  const built = await buildMainShapes();
+  cache.put(key, built, ONE_DAY);
+  return built;
+}
+
+/** route_id → the feed it belongs to, matching how the client derives it (route.feed ?? route_type). */
+function routeFeeds(): Map<string, string> {
+  const key = "route-feeds:v1";
+  const hit = cache.get(key) as Map<string, string> | null;
+  if (hit) return hit;
+  const feeds = new Map<string, string>();
+  for (const row of getDb()
+    .prepare("SELECT route_id, route_type, json FROM routes")
+    .iterate()) {
+    const r = row as { route_id: string; route_type: number; json: string };
+    let feed = String(r.route_type);
+    try {
+      feed = (JSON.parse(r.json) as { feed?: string }).feed ?? feed;
+    } catch {
+      /* keep the route_type fallback */
+    }
+    feeds.set(r.route_id, feed);
+  }
+  cache.put(key, feeds, ONE_DAY);
+  return feeds;
+}
+
+/** Keep only the geometry belonging to these feeds, renumbering the index so `g` stays dense. */
+function projectFeeds(
+  full: MainShapes,
+  feeds: Set<string>,
+  geometryOnly: boolean,
+) {
+  const feedOf = routeFeeds();
+  const g: number[][] = [];
+  const s: Record<string, number> = {};
+  const remap = new Map<number, number>();
+  for (const [shapeId, index] of Object.entries(full.s)) {
+    const routeId = full.m[shapeId]?.route_id;
+    if (!routeId || !feeds.has(feedOf.get(routeId) ?? "")) continue;
+    let mapped = remap.get(index);
+    if (mapped === undefined) {
+      mapped = g.length;
+      remap.set(index, mapped);
+      g.push(full.g[index]);
+    }
+    s[shapeId] = mapped;
+  }
+  return geometryOnly ? { g, s } : { g, s, m: full.m, p: full.p };
+}
+
+async function buildMainShapes() {
   // v15: `m` gained `geom` (geom_idx) for tick matching.
   // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
   // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
@@ -419,9 +525,7 @@ export async function getMainShapesData(): Promise<Response> {
   // per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
   // service-day minutes (24:00+ kept whole), so the key carries the Melbourne date — a new day rebuilds
   // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
-  const key = `shapes:main:v16:${melbParts(new Date()).dateStr}`; // v16: geometry serialised at COORD_DP (see wireGeometry)
-  const hit = cache.get(key) as Buffer | null;
-  if (hit) return gzipResponse(hit);
+  // v16: geometry serialised at COORD_DP (see wireGeometry).
   const db = getDb();
 
   // Rounded on the way in rather than at the g.push that consumes this: that push is the map's only
@@ -903,9 +1007,7 @@ export async function getMainShapesData(): Promise<Response> {
     meta.validTo = v?.mx ?? null;
   }
 
-  const buf = await gzip(JSON.stringify({ g, s, m, p }));
-  cache.put(key, buf, ONE_DAY);
-  return gzipResponse(buf);
+  return { g, s, m, p };
 }
 
 // Direction-tick points for every rendered (main) polyline: at the polyline point nearest each of
