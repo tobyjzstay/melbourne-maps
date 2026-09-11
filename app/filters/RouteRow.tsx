@@ -22,6 +22,7 @@ type RouteRowProps = {
   expanded: boolean;
   variants: Variant[];
   liveShapeIds: Set<string>;
+  trackerShapeIds: Set<string>;
   now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
   disruptions: Disruption[]; // alerts affecting this route group, active or planned (empty when none)
   shapeMetaMap: Map<string, ShapeMeta> | null;
@@ -37,6 +38,7 @@ export function RouteRow({
   expanded,
   variants,
   liveShapeIds,
+  trackerShapeIds,
   now,
   disruptions,
   shapeMetaMap,
@@ -88,7 +90,14 @@ export function RouteRow({
             )}
             {hasVariants && (
               <span className="flex items-center gap-1">
-                <StatusDot status={routeStatus(variants, liveShapeIds, now)} />
+                <StatusDot
+                  status={routeStatus(
+                    variants,
+                    liveShapeIds,
+                    trackerShapeIds,
+                    now,
+                  )}
+                />
                 <Icon
                   icon={ChevronRight}
                   control
@@ -115,6 +124,7 @@ export function RouteRow({
             route={route}
             variants={variants}
             liveShapeIds={liveShapeIds}
+            trackerShapeIds={trackerShapeIds}
             now={now}
             shapeMetaMap={shapeMetaMap}
             mainShapeIds={mainShapeIds}

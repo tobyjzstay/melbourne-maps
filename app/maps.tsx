@@ -10,6 +10,7 @@ import React from "react";
 import { MAP, VEHICLES } from "./constants";
 import { defaultHiddenRouteIds } from "./filters/groups";
 import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
+import { shapeEvidence } from "./lib/live-evidence";
 import { useLiveTrams } from "./lib/live-trams";
 import { LAYERS, SOURCES } from "./lib/map-layers";
 import { setupMapLayers } from "./lib/map-setup";
@@ -104,6 +105,13 @@ export const VehicleContext = React.createContext<
 // context, not MapContext: unlike the rest of the map data it changes as vehicles come and go, so only
 // the filter (whose status dots depend on it) should re-render when it does — not every map layer.
 export const LiveShapesContext = React.createContext<Set<string>>(new Set());
+/** Shapes TramTracker currently places a tram on, layovers excluded — see trackerShapeIds. */
+export const TrackerShapesContext = React.createContext<Set<string>>(new Set());
+/** Fleet numbers TramTracker reports as parked at a layover — see layoverIds. Their markers are hidden,
+ *  so nothing may count them as live evidence either. */
+export const LayoverVehiclesContext = React.createContext<Set<string>>(
+  new Set(),
+);
 
 // Fleet numbers whose position came from the TramTracker sweep rather than a vehicle report — the tram
 // is really running, but where it is was interpolated between two stops, not measured (see Vehicles'
@@ -582,6 +590,11 @@ function Maps() {
         routeNo: string;
         suffix: string;
         routeId: string | null;
+        // The shape the sweep matched this tram to. The fallback when the trip cannot be resolved
+        // through tripShapeMap — which for a sweep-only tram is ALWAYS: that map is built from the
+        // metadata's representative trips and grown by the vehicle poller, and the poller only walks
+        // the GTFS-R feed. A tram the feed cannot see therefore never gets its trip into it.
+        shapeId: string | null;
         // True when this came from the REMEMBERED set rather than the current sweep — good enough to
         // label a marker, not evidence that the tram is running right now. See the Vehicles layer, which
         // hides a vehicle nothing can describe.
@@ -595,6 +608,7 @@ function Maps() {
         // The GTFS route behind the headboard number, so a marker whose feed route DISAGREES with the
         // boards can be redrawn as the route TramTracker says it's running (see Vehicles).
         routeId: tram.routeId,
+        shapeId: tram.shapeId,
         fromMemory: false,
       };
       // EVERY key this tram can be drawn under, because they are all the same physical tram and must
@@ -617,6 +631,9 @@ function Maps() {
         routeNo: tram.routeNo,
         suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
         routeId: tram.routeId,
+        // A memory carries no shape, and needs none: fromMemory entries are never live evidence
+        // (isRunning wants a LIVE sighting), so nothing ever reads this one.
+        shapeId: null,
         fromMemory: true,
       };
       out.set(fleetNumber, entry);
@@ -639,6 +656,72 @@ function Maps() {
       if (tram.atLayover) out.add(fleetNumber);
     return out;
   }, [sweptTrams]);
+
+  // The evidence behind every status dot, derived from the SAME vehicles the map draws and resolved to a
+  // shape the SAME way a marker resolves its own (tripShapeMap, keyed on the trip). Both halves matter:
+  //
+  //  · Same vehicles — isRunning is the map's own gate, so a dot cannot claim a vehicle the layer has
+  //    already declined to draw. It used to: a phantom (a vehicle the feed parks on its NEXT trip before
+  //    running it) lit its variant while its marker was suppressed, which is why route 48's single-trip
+  //    "48a" variants showed a live dot over an empty route.
+  //  · Same shape — deriving the tracker set from the sweep's own tram.shapeId instead would let the dot
+  //    land on one variant while the marker, resolved through the trip, belongs to another. Selecting the
+  //    lit variant would then filter the marker out.
+  //
+  // Split by source rather than merged, because the two mean different things: a GTFS-R position is the
+  // vehicle reporting itself, a TramTracker one is a stop board predicting it. See app/lib/status.ts.
+  // The clock the staleness test runs against, taken from the data rather than from Date.now(): reading
+  // the wall clock during render is impure, and the marker timestamps above already solve it the same
+  // way. The sweep's own stamp when there is one, else the freshest fix in the feed — both advance on
+  // every poll, which is exactly when this recomputes anyway.
+  const nowSeconds = React.useMemo(() => {
+    const stampedAt = sweptTrams.positionsAt ?? sweptTrams.sweptAt;
+    if (stampedAt) {
+      const parsed = Math.floor(Date.parse(stampedAt) / 1000);
+      if (!Number.isNaN(parsed)) return parsed;
+    }
+    let newest = 0;
+    for (const vehicle of vehicleMapWithTrams.values())
+      newest = Math.max(newest, Number(vehicle.timestamp ?? 0));
+    return newest;
+  }, [sweptTrams, vehicleMapWithTrams]);
+
+  const { gtfsrShapeIds, trackerShapeIds } = React.useMemo(() => {
+    const { gtfsr, tracker } = shapeEvidence(
+      [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
+        const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
+        const swept = sweptSuffixes?.get(vehicleId);
+        const tripId = vehicle.trip?.tripId;
+        return {
+          vehicleId,
+          tripId,
+          startDate: vehicle.trip?.startDate,
+          startTime: vehicle.trip?.startTime,
+          timestampSec:
+            vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
+          sweptLive: !!swept && !swept.fromMemory,
+          atLayover: layoverIds.has(fleetNumber),
+          approximate: sweptIds.has(vehicleId),
+          // The marker's own resolution first, so a dot and its marker land on the same variant; the
+          // sweep's matched shape second, which is the only one a sweep-only tram has. Route 30 is
+          // entirely sweep-only — the GTFS-R tram feed does not carry it — so without the fallback its
+          // trams contributed no evidence at all and the route showed no running dot.
+          shapeId:
+            (tripId ? tripShapeMap?.get(tripId) : undefined) ?? swept?.shapeId,
+        };
+      }),
+      nowSeconds,
+      VEHICLES.staleSeconds,
+    );
+    return { gtfsrShapeIds: gtfsr, trackerShapeIds: tracker };
+  }, [
+    vehicleMapWithTrams,
+    sweptSuffixes,
+    sweptIds,
+    layoverIds,
+    tripShapeMap,
+    nowSeconds,
+  ]);
 
   // Follow the selected vehicle on the map while autoFocus is on (re-centres each poll).
   useVehicleFollow({
@@ -773,12 +856,16 @@ function Maps() {
                 sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
                 filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
             <DisruptionsContext.Provider value={disruptions}>
-              <LiveShapesContext.Provider value={liveShapeIds}>
-                <ApproximateVehiclesContext.Provider value={sweptIds}>
-                  <VehicleContext.Provider value={vehicleMapWithTrams}>
-                    <ResponsiveLayout selected={selected} />
-                  </VehicleContext.Provider>
-                </ApproximateVehiclesContext.Provider>
+              <LiveShapesContext.Provider value={gtfsrShapeIds}>
+                <TrackerShapesContext.Provider value={trackerShapeIds}>
+                  <LayoverVehiclesContext.Provider value={layoverIds}>
+                    <ApproximateVehiclesContext.Provider value={sweptIds}>
+                      <VehicleContext.Provider value={vehicleMapWithTrams}>
+                        <ResponsiveLayout selected={selected} />
+                      </VehicleContext.Provider>
+                    </ApproximateVehiclesContext.Provider>
+                  </LayoverVehiclesContext.Provider>
+                </TrackerShapesContext.Provider>
               </LiveShapesContext.Provider>
             </DisruptionsContext.Provider>
             <RailTrack />

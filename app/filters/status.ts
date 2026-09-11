@@ -1,5 +1,6 @@
 import { Status } from "../components/StatusDot";
-import { Variant } from "./types";
+import { bestStatus, statusOf } from "../lib/status";
+import { Variant, VariantSchedule } from "./types";
 
 const WEEKDAY_INDEX: Record<string, number> = {
   Mon: 0,
@@ -37,112 +38,103 @@ export function melbNow(now: number): { weekday: number; minute: number } {
   return { weekday, minute: hour * 60 + minute };
 }
 
-// Evaluate a variant's SERVICE-day timetable against the current physical instant. Departures are
-// minutes-since-service-midnight and may exceed 1440 (a 25:14 trip is 1514 on its service day), so we
-// compare against two service-day frames: today (offset = minute) and yesterday (offset = minute+1440,
-// catching its after-midnight tail). A departure is `running` when the current offset is within its
-// [dep, dep+durMin) run, else `upcoming` when it hasn't departed yet (dep ≥ offset). `scheduledToday`
-// is whether today's service day has any departures (used only for the live LIVE/UNSCHEDULED split).
-function evalTimetable(
-  departures: number[][],
+// Is any of a variant's scheduled services mid-run at the current physical instant? Departures are
+// minutes-since-service-midnight and may exceed 1440 (a 25:14 trip is 1514 on its service day), so each
+// is compared against two service-day frames: today (offset = minute) and yesterday (offset =
+// minute+1440, catching its after-midnight tail). A departure is running when the current offset is
+// within its [dep, dep+durMin) window.
+//
+// Each pattern is measured against ITS OWN duration. Unioning a merged variant's departures under the
+// longest member's duration kept the dot lit past the point a shorter member had arrived — the
+// Warrnambool line's 19:25 down service (192 min, in at 22:37) still read as running at 22:53 because a
+// 215-minute member shared the variant.
+function runningNow(
+  schedules: VariantSchedule[],
   weekday: number,
   minute: number,
-  durMin: number,
-): { running: boolean; upcoming: boolean; scheduledToday: boolean } {
-  let running = false;
-  let upcoming = false;
+): boolean {
   const frames = [
     { day: weekday, offset: minute },
     { day: (weekday + 6) % 7, offset: minute + MINUTES_PER_DAY },
   ];
-  for (const { day, offset } of frames) {
-    for (const dep of departures[day] ?? []) {
-      if (durMin > 0 && dep <= offset && offset < dep + durMin) running = true;
-      else if (dep >= offset) upcoming = true;
-    }
+  for (const { departures, duration } of schedules) {
+    const durMin = Math.ceil(duration / 60);
+    if (durMin <= 0) continue;
+    for (const { day, offset } of frames)
+      for (const dep of departures[day] ?? [])
+        if (dep <= offset && offset < dep + durMin) return true;
   }
-  return {
-    running,
-    upcoming,
-    scheduledToday: (departures[weekday] ?? []).length > 0,
-  };
+  return false;
 }
 
-// A variant's status dot, from its live vehicles + its timetable relative to `now` (priority order):
-//   • live vehicle on a scheduled variant           → LIVE       (green, glow)
-//   • a scheduled trip is mid-journey, no vehicle    → RUNNING    (green, no glow)
-//   • live vehicle but the variant isn't scheduled   → UNSCHEDULED(amber) — e.g. an extra/added service
-//   • a trip still departs later today               → SCHEDULED  (grey)
-//   • nothing left today                             → INACTIVE   (dim)
-// Variants with no loaded timetable (patternless synthetic shapes, or before the schedule loads) fall
-// back to the weekday mask (`days`): they can't tell upcoming from ongoing, so a variant that runs today
-// reads SCHEDULED, else INACTIVE. A patterned variant with a loaded-but-empty timetable is NOT a fallback
-// case — an empty date-accurate timetable means it genuinely isn't running this week ⇒ INACTIVE.
+/**
+ * A variant's status dot — see statusOf for the rule; this only gathers the evidence.
+ *
+ * `liveShapeIds` is GTFS-R: shapes a reporting vehicle is on right now. `trackerShapeIds` is
+ * TramTracker: shapes a swept tram is on, already excluding the ones parked at a layover, because the
+ * map hides those markers and a dot has to agree with the map.
+ *
+ * "Scheduled" for a variant means its timetable has a trip touching today — running now, anything on
+ * today's service day, or yesterday's after-midnight tail (ranToday). That last case matters for a trip
+ * that spilled past midnight: it is a scheduled service, not an off-schedule extra. A live vehicle on a
+ * variant with no service touching today is what UNSCHEDULED is for.
+ *
+ * Variants with no loaded timetable (patternless synthetic shapes, or before the schedule arrives) fall
+ * back to the weekday mask: they cannot tell mid-run from later today, so they only ever claim to be
+ * running when a vehicle is actually on them.
+ */
 export function variantStatus(
   variant: Variant,
   liveShapeIds: Set<string>,
+  trackerShapeIds: Set<string>,
   now: number,
-): Status {
-  const live = variant.shapeIds.some((id) => liveShapeIds.has(id));
+): Status | null {
+  const gtfsr = variant.shapeIds.some((id) => liveShapeIds.has(id));
+  const tracker = variant.shapeIds.some((id) => trackerShapeIds.has(id));
   const { weekday, minute } = melbNow(now);
 
   if (!variant.hasSchedule) {
     const runsToday = (variant.days & (1 << weekday)) !== 0;
-    if (live) return runsToday ? Status.LIVE : Status.UNSCHEDULED;
-    return runsToday ? Status.SCHEDULED : Status.INACTIVE;
+    return statusOf({ gtfsr, tracker, scheduled: runsToday });
   }
 
-  const durMin = Math.ceil(variant.duration / 60);
-  const { running, upcoming } = evalTimetable(
-    variant.departures,
-    weekday,
-    minute,
-    durMin,
-  );
-
-  // A live vehicle is LIVE when the variant has a service that TOUCHES today — running now, or any trip
-  // on today's service day, or yesterday's after-midnight tail (ranToday). That last case matters for a
-  // late-running trip that spilled past midnight (e.g. a Saturday 31:45 service still tracking on Sunday
-  // morning, its window just closed): it's a scheduled service, not an off-schedule extra. Only a live
-  // vehicle on a variant with NO service touching today is UNSCHEDULED. Mirrors the Services board, which
-  // surfaces that same trip via its yesterday frame.
-  if (live)
-    return running || ranToday(variant, now) ? Status.LIVE : Status.UNSCHEDULED;
-  if (running) return Status.RUNNING;
-  if (upcoming) return Status.SCHEDULED;
-  return Status.INACTIVE;
+  const running = runningNow(variant.schedules, weekday, minute);
+  return statusOf({
+    gtfsr,
+    tracker,
+    scheduled: running || ranToday(variant, now),
+    runningNow: running,
+  });
 }
 
-// Does a weekly service-day timetable have any trip that TOUCHES today — a departure on today's GTFS
-// service day (incl. its 24:00+ late trips), or yesterday's after-midnight tail that physically ran this
+// Does any of a variant's patterns have a trip that TOUCHES today — a departure on today's GTFS service
+// day (incl. its 24:00+ late trips), or yesterday's after-midnight tail that physically ran this
 // morning? Ignores whether trips have already departed (a service earlier today still counts, "ran
-// today"). Feeds variantStatus below — it's what separates a variant that simply isn't running right
-// now from one with no service today at all.
-function departuresRunToday(departures: number[][], now: number): boolean {
+// today"). It is what separates a variant that simply isn't running right now from one with no service
+// today at all. Patternless variants (no loaded timetable) can't be judged, so they're treated as
+// running.
+function ranToday(variant: Variant, now: number): boolean {
+  if (!variant.hasSchedule) return true;
   const { weekday } = melbNow(now);
-  if ((departures[weekday] ?? []).length > 0) return true;
-  return (departures[(weekday + 6) % 7] ?? []).some(
-    (dep) => dep >= MINUTES_PER_DAY,
+  return variant.schedules.some(
+    ({ departures }) =>
+      (departures[weekday] ?? []).length > 0 ||
+      (departures[(weekday + 6) % 7] ?? []).some(
+        (dep) => dep >= MINUTES_PER_DAY,
+      ),
   );
 }
 
-// A variant's "ran today". Patternless variants (no loaded timetable) can't be judged, so they're
-// treated as running.
-function ranToday(variant: Variant, now: number): boolean {
-  return variant.hasSchedule
-    ? departuresRunToday(variant.departures, now)
-    : true;
-}
-
-// The parent row's status = the highest-priority state among its variants. The Status enum is ordered
-// by priority (LIVE=0 … INACTIVE=4), so the minimum wins. INACTIVE when there are no variants.
+/** The parent row's dot: the highest-priority status among its variants, or none. */
 export function routeStatus(
   variants: Variant[],
   liveShapeIds: Set<string>,
+  trackerShapeIds: Set<string>,
   now: number,
-): Status {
-  return variants.reduce(
-    (best, v) => Math.min(best, variantStatus(v, liveShapeIds, now)),
-    Status.INACTIVE,
+): Status | null {
+  return bestStatus(
+    variants.map((variant) =>
+      variantStatus(variant, liveShapeIds, trackerShapeIds, now),
+    ),
   );
 }

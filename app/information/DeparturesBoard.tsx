@@ -9,11 +9,18 @@ import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { SectionDivider } from "../components/SectionDivider";
 import { SegmentTabs } from "../components/SegmentTabs";
-import { Status, StatusDot } from "../components/StatusDot";
+import { StatusDot } from "../components/StatusDot";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
+import { VEHICLES } from "../constants";
+import { vehicleEvidence } from "../lib/live-evidence";
+import { statusOf } from "../lib/status";
 import { variantSuffix } from "../lib/variants";
-import { ApproximateVehiclesContext, VehicleContext } from "../maps";
+import {
+  ApproximateVehiclesContext,
+  LayoverVehiclesContext,
+  VehicleContext,
+} from "../maps";
 import { RouteIcon, useRowIconSize } from "../route-icon";
 import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
@@ -69,6 +76,7 @@ export function DepartureRow({
   // Trams the sweep placed rather than the feed: really running, but their position is interpolated
   // between the stop they left and the one they're predicted at, never reported. See below.
   const approximateIds = React.useContext(ApproximateVehiclesContext);
+  const layoverIds = React.useContext(LayoverVehiclesContext);
   const route = routeMap?.get(d.routeId);
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
@@ -105,12 +113,40 @@ export function DepartureRow({
   // to no dot at all when it has no schedule to be mid-journey against. Matches the translucent marker the
   // map draws and the running ring the vehicle search rows show.
   const tripVehicle = d.tripId != null ? tripVehicleId?.get(d.tripId) : null;
-  const hasLivePosition =
-    !d.future &&
-    ((vehicleKey != null &&
-      !!vehicleMap?.has(vehicleKey) &&
-      !approximateIds.has(vehicleKey)) ||
-      (tripVehicle != null && !approximateIds.has(tripVehicle)));
+  // The live vehicle behind this row, by either route into it: the departure's own vehicle id, or the
+  // one currently running its trip.
+  const liveKey =
+    (vehicleKey != null && vehicleMap?.has(vehicleKey) ? vehicleKey : null) ??
+    tripVehicle ??
+    null;
+  // What that vehicle is evidence of, by the same classifier the map's dots and the search rows use — so
+  // a service row cannot call a vehicle live after the route row has discounted its fix as stale.
+  //
+  // `future` rows are a vehicle's LATER runs: it is live, but not on this trip yet, so it lends this row
+  // no evidence at all and never reaches the classifier.
+  const liveVehicle = liveKey != null ? vehicleMap?.get(liveKey) : null;
+  // `now` is the board's own ticker, not the wall clock: reading the clock during render is impure, and
+  // a row without one simply has no instant to judge a fix's age against.
+  const seen =
+    !d.future && liveKey != null && liveVehicle && now != null
+      ? vehicleEvidence(
+          {
+            vehicleId: liveKey,
+            tripId: liveVehicle.trip?.tripId,
+            startDate: liveVehicle.trip?.startDate,
+            startTime: liveVehicle.trip?.startTime,
+            timestampSec:
+              liveVehicle.timestamp != null
+                ? Number(liveVehicle.timestamp)
+                : null,
+            sweptLive: approximateIds.has(liveKey),
+            atLayover: layoverIds.has(liveKey),
+            approximate: approximateIds.has(liveKey),
+          },
+          Math.floor(now / 1000),
+          VEHICLES.staleSeconds,
+        )
+      : null;
   // Ongoing = the TIMETABLE says the service is mid-journey now: started (past its origin) and not yet
   // ended, i.e. now ∈ [start, end]. A real-time prediction does NOT count — a TramTracker estimate is an
   // upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
@@ -129,17 +165,17 @@ export function DepartureRow({
   const started = now != null && now >= startMs;
   const ended = endMs != null && now != null && now >= endMs;
   const ongoing = started && !ended;
-  // A live position counts as LIVE only when the trip is also scheduled; an off-schedule run (d.unscheduled)
-  // with a position is UNSCHEDULED — matching the filter's variant dot ("live" = scheduled AND tracked).
+  // `unscheduled` is the server's own verdict — whether this trip's service_id is in the active calendar
+  // — which is a stronger answer than the variant-level "does this pattern run today" the filter panel
+  // has to settle for.
   const dotStatus = !statusDot
-    ? undefined
-    : hasLivePosition
-      ? d.unscheduled
-        ? Status.UNSCHEDULED
-        : Status.LIVE
-      : ongoing
-        ? Status.RUNNING
-        : undefined;
+    ? null
+    : statusOf({
+        gtfsr: seen?.gtfsr,
+        tracker: seen?.tracker,
+        scheduled: !d.unscheduled,
+        runningNow: ongoing,
+      });
   const select = () => onSelect(d);
   return (
     <li
@@ -190,7 +226,13 @@ export function DepartureRow({
         );
       })()}
       <StopTimes
-        scheduled={d.scheduled}
+        // An UNSCHEDULED run has no timetable slot today, so it has no scheduled time to print. The one
+        // on the row is the trip's static origin anchored to TODAY by getTripOrigins, which for a service
+        // that isn't running today is a confident, entirely fictional departure — the stop timeline
+        // already refuses to print those (see matchedServiceDate, gated on the same flag) and this is the
+        // same claim in the same panel. The row still shows: there IS a vehicle out there, and its live
+        // estimate, when it has one, is a real observation and prints as normal.
+        scheduled={d.unscheduled ? null : d.scheduled}
         estimatedTt={d.estimatedTt}
         estimatedPtv={d.estimatedPtv}
         passed={passed}

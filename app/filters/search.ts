@@ -19,6 +19,9 @@ import { getRouteCode } from "../lib/routes";
 import { busStopNumber, formatStopName } from "../lib/stop-name";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { pickRepresentative } from "../lib/route-group";
+import { VEHICLES } from "../constants";
+import { vehicleEvidence } from "../lib/live-evidence";
+import { statusOf } from "../lib/status";
 import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
@@ -83,7 +86,7 @@ export type SearchResult =
       label: string; // route code — the icon + the ranking sort key
       route: Route; // for the route badge
       suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
-      status: Status; // LIVE (scheduled) or UNSCHEDULED (running an off-schedule variant) — see liveStatus
+      status: Status | null; // see liveStatus, which routes through the shared statusOf rule
       primary: string; // destination (headsign)
       secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
       vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
@@ -360,37 +363,35 @@ export function buildSearchIndex({
 // rebuilds it each poll (~hundreds of entries, cheap). Each vehicle resolves its route + destination from
 // the already-loaded maps (trip → shape via tripShapeMap → shapeMetaMap) and its physical identity from the
 // pure getFleet(), so it's searchable by route, destination, fleet class, and fleet/unit number — no fetch.
-// A live vehicle's status dot: LIVE when its variant is scheduled today, else UNSCHEDULED (an extra /
-// off-schedule run — amber). Mirrors variantStatus's live branch (a live vehicle is never RUNNING /
-// SCHEDULED / INACTIVE), so a vehicle search row matches the filter panel's dot for the same variant.
-//
-// Except when the position is the sweep's rather than the vehicle's own: a TramTracker tram is placed by
-// interpolating between the stop it just left and the one it's predicted at next, so we know it's running
-// but not where it is. That's RUNNING, whose hollow ring already draws the "we infer it" / "we can see it"
-// distinction — not LIVE, which claims a tracked vehicle. Matches the translucent marker the map draws and
-// the dot the departures board gives the same tram.
+/**
+ * The dot for one live vehicle row in the search results.
+ *
+ * Same rule as everywhere else (statusOf) — this only decides whether the sighting is scheduled. What
+ * KIND of sighting it is comes from vehicleEvidence, the same classifier the map's own dots use, so a
+ * vehicle row and its route's row cannot disagree about a stale fix or a tram parked at a layover.
+ *
+ * "Scheduled" is the date-accurate timetable when there is a real pattern AND the schedule has loaded —
+ * an empty week then means the pattern isn't running this week, so the run is an off-schedule extra.
+ * Otherwise it falls back to the all-time weekday mask. A trip on today's service day counts, and so
+ * does yesterday's after-midnight tail (a 24:00+ service physically running this morning), so a
+ * late-running scheduled trip stays LIVE rather than being called unscheduled.
+ */
 function liveStatus(
   meta: ShapeMeta | undefined,
   patternSchedule: PatternSchedule | null,
   weekday: number,
-  approximate = false,
-): Status {
-  if (approximate) return Status.RUNNING;
-  // Can't resolve the vehicle's variant (no shape/meta) → don't claim off-schedule; assume LIVE.
-  if (!meta) return Status.LIVE;
-  // Trust the date-accurate timetable when there's a real pattern AND the schedule is loaded (an empty
-  // week then means the pattern isn't running this week ⇒ this live run is an off-schedule extra);
-  // otherwise fall back to the all-time `days` mask. Mirrors variantStatus's hasSchedule gate.
+  evidence: { gtfsr: boolean; tracker: boolean },
+): Status | null {
+  // No shape or metadata: the vehicle is real but its variant is unresolvable, so there is nothing to
+  // call off-schedule. Treated as scheduled rather than accusing it of running an unscheduled trip.
+  if (!meta) return statusOf({ ...evidence, scheduled: true });
   const week = patternSchedule?.get(meta.pattern);
   const hasSchedule = patternSchedule != null && meta.pattern >= 0;
-  // "Ran today" = a trip on today's service day, OR yesterday's after-midnight tail (a 24:00+ service that
-  // physically runs this morning — e.g. a Saturday 31:45 trip still tracking on Sunday). Mirrors
-  // variantStatus/ranToday so a late-running scheduled trip stays LIVE, not UNSCHEDULED.
   const ranToday = hasSchedule
     ? (week?.[weekday]?.length ?? 0) > 0 ||
       (week?.[(weekday + 6) % 7] ?? []).some((dep) => dep >= 1440)
     : (meta.days & (1 << weekday)) !== 0;
-  return ranToday ? Status.LIVE : Status.UNSCHEDULED;
+  return statusOf({ ...evidence, scheduled: ranToday });
 }
 
 export function buildVehicleIndex({
@@ -403,6 +404,7 @@ export function buildVehicleIndex({
   patternSchedule,
   tramRuns,
   approximateIds,
+  layoverIds,
 }: {
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   routeMap: Map<string, Route> | null;
@@ -430,12 +432,16 @@ export function buildVehicleIndex({
     }
   >;
   // Fleet numbers the sweep placed rather than the feed — their position is interpolated, so they get the
-  // running ring instead of the live dot. See liveStatus.
+  // running ring instead of the live dot. See vehicleEvidence.
   approximateIds?: Set<string>;
+  // Fleet numbers parked at a layover. Their markers are hidden, so their rows carry no live dot either.
+  layoverIds?: Set<string>;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
-  const { weekday } = melbNow(Date.now());
+  const now = Date.now();
+  const nowSeconds = Math.floor(now / 1000);
+  const { weekday } = melbNow(now);
   for (const [mapKey, v] of vehicleMap) {
     const tripId = v.trip?.tripId ?? v.vehicle?.id ?? "";
     const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
@@ -446,6 +452,25 @@ export function buildVehicleIndex({
 
     const vehicleId = v.vehicle?.id ?? "";
     const swept = tramRuns?.get(vehicleId);
+    // What this vehicle is evidence OF, by the same rule the map's dots use — so a vehicle row cannot
+    // claim a live fix the route rows have already discounted as stale, parked or duplicated.
+    const seen = vehicleEvidence(
+      {
+        vehicleId: mapKey,
+        tripId: v.trip?.tripId,
+        startDate: v.trip?.startDate,
+        startTime: v.trip?.startTime,
+        timestampSec: v.timestamp != null ? Number(v.timestamp) : null,
+        // TramTracker describing it at all. Coarser than the map's test, which can tell a remembered
+        // sighting from a live one; here a row with no route is already skipped above, which covers the
+        // same ground.
+        sweptLive: !!swept,
+        atLayover: layoverIds?.has(vehicleId) ?? false,
+        approximate: approximateIds?.has(mapKey) ?? false,
+      },
+      nowSeconds,
+      VEHICLES.staleSeconds,
+    );
     // TramTracker wins on WHAT THIS TRAM IS RUNNING, exactly as the map marker does: on a disagreement
     // the row becomes the headboard's route outright — badge, destination and variant together — rather
     // than staying wholly on a feed still describing the run the tram has finished. Only when that route
@@ -541,12 +566,7 @@ export function buildVehicleIndex({
         label: code,
         route,
         suffix,
-        status: liveStatus(
-          meta,
-          patternSchedule,
-          weekday,
-          approximateIds?.has(mapKey) ?? false,
-        ),
+        status: seen ? liveStatus(meta, patternSchedule, weekday, seen) : null,
         // Destination line = the live headsign; empty when the trip carries none, so the row renders
         // "N/A" (like a not-live dummy) rather than substituting the route name.
         primary: headsign,

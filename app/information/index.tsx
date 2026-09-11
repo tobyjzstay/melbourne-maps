@@ -899,6 +899,13 @@ export const Information = React.memo(function Information({
         scheduled: currentRunOrigin?.scheduled ?? current.predicted!,
         endScheduled: currentRunOrigin?.end,
         estimated: currentRunOrigin ? null : current.predicted,
+        // No origin resolves when the tram has no matched trip — the sweep found nothing scheduled that
+        // fitted and kept only the pattern (see the representative fallback in tram-sweep). The run is
+        // real and live, so the row belongs here, but there is no scheduled start to state: the time
+        // standing in for one is the tram's NEXT STOP. Flagged so the board prints no scheduled column
+        // for it, leaving the live estimate as the only time, and so the dot reads UNSCHEDULED —
+        // a tracked vehicle on nothing the timetable knows, which is exactly what it is.
+        unscheduled: currentRunOrigin ? currentRunOrigin.unscheduled : true,
         vehicleNo: current.vehicleNo,
         vehicleRef: String(current.vehicleNo),
         suffix: current.headBoardRouteNo.replace(/^\d+/, ""),
@@ -1296,8 +1303,17 @@ export const Information = React.memo(function Information({
     // start date and time but no trip at all — and anchoring the stand-in trip to it printed that trip's
     // whole timetable as if it were this tram's run. For a tram the vehicle's own sources are gated on
     // the sweep having matched the trip (see vehicleServiceDate).
+    // An UNSCHEDULED departure gets none either. Its serviceDate is today, stamped on by getTripOrigins
+    // whether or not the trip's service actually runs today — so anchoring to it prints the whole
+    // timetable of a service that isn't running. That is the same judgement matchedServiceDate already
+    // makes just above, gated on the same flag; a row clicked out of the Services board was reaching the
+    // timeline without it.
+    //
+    // The TramTracker estimates are untouched by this: utcAnchor falls back to `estimated`, so a stop
+    // TramTracker has spoken about still shows its own time and the run still reads as in progress. What
+    // goes is the scheduled column, which is what there is no honest value for.
     serviceDate:
-      usingRepTrip || variantOnly
+      usingRepTrip || variantOnly || departure?.unscheduled
         ? null
         : (departure?.serviceDate ?? vehicleServiceDate),
   });

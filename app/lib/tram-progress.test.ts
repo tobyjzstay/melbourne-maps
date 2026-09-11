@@ -5,6 +5,7 @@ import {
   currentLeg,
   currentRunEstimates,
   ETA_PADDING_MS,
+  runPlanEnd,
   interpolate,
   planOffset,
 } from "./tram-progress";
@@ -260,5 +261,138 @@ describe("currentRunEstimates", () => {
   test("leaves a list of one alone", () => {
     const estimates = [due("a", 10)];
     assert.equal(currentRunEstimates(estimates, on({ a: 3 })).length, 1);
+  });
+});
+
+// Route 30's two legs share NOT ONE of their ten stop ids, so once the history crosses the turnaround
+// every new prediction is unplaceable by the trip — indistinguishable, by position alone, from the
+// short-working tail the rule above deliberately keeps. Tram 6021 listed St Vincents → Docklands and then
+// the whole way back, twenty rows for a ten-stop run. The next run's own stops are what separate them.
+describe("currentRunEstimates — a later run's stops", () => {
+  const OUTBOUND = [
+    "18052",
+    "18040",
+    "46864",
+    "46865",
+    "18045",
+    "18046",
+    "46867",
+    "18049",
+    "18050",
+    "18051",
+  ];
+  const RETURN = [
+    "17895",
+    "18009",
+    "18010",
+    "46868",
+    "18030",
+    "46866",
+    "18033",
+    "46863",
+    "20981",
+    "18183",
+  ];
+  const tripOrder = new Map(OUTBOUND.map((stopId, index) => [stopId, index]));
+  const positionOf = (stopId: string) => tripOrder.get(stopId);
+  // Time-ordered, as the sweep builds it: this leg, then the next one.
+  const estimates = [...OUTBOUND, ...RETURN].map((stopId, index) => ({
+    stopId,
+    estimated: `2026-09-11T10:${String(10 + index).padStart(2, "0")}:00Z`,
+  }));
+
+  test("6021: cuts the next leg off the current run", () => {
+    const kept = currentRunEstimates(
+      estimates,
+      positionOf,
+      new Set(RETURN),
+    ).map((e) => e.stopId);
+    assert.deepEqual(kept, OUTBOUND, "the outbound leg alone");
+  });
+
+  test("without the next run's stops it still appends the whole leg", () => {
+    // The behaviour being fixed — kept as the record of why the extra argument exists.
+    const kept = currentRunEstimates(estimates, positionOf).map(
+      (e) => e.stopId,
+    );
+    assert.equal(kept.length, 20);
+  });
+
+  test("keeps a short-working tail, which is the case that looks the same", () => {
+    // Unplaced stops trailing the run, but NOT belonging to a later run: the tram continuing past the
+    // pattern's end. These must survive — dropping them is what this rule exists to avoid.
+    const withTail = [
+      ...estimates.slice(0, 10),
+      { stopId: "99001", estimated: "2026-09-11T10:21:00Z" },
+      { stopId: "99002", estimated: "2026-09-11T10:22:00Z" },
+    ];
+    const kept = currentRunEstimates(withTail, positionOf, new Set(RETURN)).map(
+      (e) => e.stopId,
+    );
+    assert.deepEqual(kept, [...OUTBOUND, "99001", "99002"]);
+  });
+
+  test("a later-run stop the current trip also serves is not a cut point", () => {
+    // Loop routes where the legs DO share stops: the trip can place it, so it is this run's, and cutting
+    // there would truncate a run mid-way.
+    const shared = new Set([...RETURN, "18049"]); // 18049 is on the outbound trip
+    const kept = currentRunEstimates(estimates, positionOf, shared).map(
+      (e) => e.stopId,
+    );
+    assert.deepEqual(kept, OUTBOUND);
+  });
+
+  test("an empty later-run set changes nothing", () => {
+    assert.deepEqual(
+      currentRunEstimates(estimates, positionOf, new Set()).map(
+        (e) => e.stopId,
+      ),
+      currentRunEstimates(estimates, positionOf).map((e) => e.stopId),
+    );
+  });
+});
+
+// Route 58 turns at the top of Peel St, so Queensberry St and Victoria St are the second and third stops
+// of consecutive runs. TramTracker's plan keeps going past the turnaround, and because the stop history
+// is keyed by stop id, the next run's entry for those two OVERWROTE the current run's — putting the next
+// run's 21:08 and 21:09 on tram 2116's first two rows while the rest of its run read a consistent +7.
+describe("runPlanEnd", () => {
+  // The current run walks the trip: seq 1, 2, 3, … then the plan turns round and starts again at 2.
+  const THIS_RUN = [1, 2, 3, 4, 7, 9, 12, 18, 24, 29];
+  const NEXT_RUN = [2, 3, 4, 7];
+
+  test("2116: cuts the plan where it steps back into the next run", () => {
+    assert.equal(runPlanEnd([...THIS_RUN, ...NEXT_RUN]), THIS_RUN.length);
+  });
+
+  test("keeps a plan that only ever goes forward", () => {
+    assert.equal(runPlanEnd(THIS_RUN), THIS_RUN.length);
+  });
+
+  test("passes over stops the trip cannot place", () => {
+    // A diversion or short-working tail has no position and must not end the run.
+    assert.equal(runPlanEnd([1, 2, undefined, 3, undefined, 4]), 6);
+  });
+
+  test("an unplaceable stop does not hide a step backwards after it", () => {
+    assert.equal(runPlanEnd([1, 5, undefined, 2]), 3);
+  });
+
+  test("a repeated position is not a step backwards", () => {
+    // Two stop_times at the same position is a loop's second record, not a turnaround.
+    assert.equal(runPlanEnd([1, 2, 2, 3]), 4);
+  });
+
+  test("a plan with no assigned trip is left whole", () => {
+    // No trip means no positions at all, so there is nothing to walk — the list stands.
+    assert.equal(runPlanEnd([undefined, undefined, undefined]), 3);
+  });
+
+  test("an empty plan is length zero", () => {
+    assert.equal(runPlanEnd([]), 0);
+  });
+
+  test("a plan that turns round immediately keeps only its first stop", () => {
+    assert.equal(runPlanEnd([9, 1, 2, 3]), 1);
   });
 });

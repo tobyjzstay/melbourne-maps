@@ -16,9 +16,11 @@ import { stationCode } from "../lib/rail-stations";
 import { getRouteCode } from "../lib/routes";
 import {
   ApproximateVehiclesContext,
+  LayoverVehiclesContext,
   LiveShapesContext,
   MapContext,
   SelectedContext,
+  TrackerShapesContext,
   VehicleContext,
 } from "../maps";
 import { RouteIcon, useRowIconSize } from "../route-icon";
@@ -128,8 +130,10 @@ export function SearchBar({
   const { setSelected } = React.useContext(SelectedContext);
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
   const liveShapeIds = React.useContext(LiveShapesContext);
+  const trackerShapeIds = React.useContext(TrackerShapesContext);
   // Trams the sweep placed rather than the feed — their dot says running, not live (see liveStatus).
   const approximateIds = React.useContext(ApproximateVehiclesContext);
+  const layoverIds = React.useContext(LayoverVehiclesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
   const vehicleMap = React.useContext(VehicleContext);
 
@@ -285,6 +289,7 @@ export function SearchBar({
         patternSchedule,
         tramRuns,
         approximateIds,
+        layoverIds,
       }),
     [
       vehicleMap,
@@ -296,6 +301,7 @@ export function SearchBar({
       patternSchedule,
       tramRuns,
       approximateIds,
+      layoverIds,
     ],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
@@ -537,6 +543,7 @@ export function SearchBar({
           expanded={expanded.has(row.route.key)}
           onToggle={() => toggleCollapse(row.route.key)}
           liveShapeIds={liveShapeIds}
+          trackerShapeIds={trackerShapeIds}
           now={now}
         />
       );
@@ -559,6 +566,7 @@ export function SearchBar({
         expanded={stationExpanded}
         onToggle={stationToggle}
         liveShapeIds={liveShapeIds}
+        trackerShapeIds={trackerShapeIds}
         now={now}
         liveFleet={liveFleet}
       />
@@ -734,6 +742,7 @@ function RouteHeaderRow({
   expanded,
   onToggle,
   liveShapeIds,
+  trackerShapeIds,
   now,
 }: {
   id: string;
@@ -744,6 +753,7 @@ function RouteHeaderRow({
   expanded: boolean;
   onToggle: () => void;
   liveShapeIds: Set<string>;
+  trackerShapeIds: Set<string>;
   now: number;
 }) {
   // Steps with the row's own text — same rule as the Filters RouteRow this mirrors.
@@ -788,6 +798,7 @@ function RouteHeaderRow({
         status={routeStatus(
           route.variants.map((v) => v.variant),
           liveShapeIds,
+          trackerShapeIds,
           now,
         )}
       />
@@ -806,6 +817,7 @@ function RowButton({
   expanded,
   onToggle,
   liveShapeIds,
+  trackerShapeIds,
   now,
   liveFleet,
 }: {
@@ -821,6 +833,7 @@ function RowButton({
   expanded?: boolean;
   onToggle?: () => void;
   liveShapeIds: Set<string>;
+  trackerShapeIds: Set<string>;
   now: number;
   // Running trams by fleet number, so a not-in-GTFS-R tram row can show its route and destination
   // without being clicked. Empty until the first sweep lands.
@@ -843,12 +856,23 @@ function RowButton({
 
   if (row.kind === "routeVariant") {
     icon = (
-      <RouteIcon route={row.route.route} size={iconSize} suffix={row.v.suffix} />
+      <RouteIcon
+        route={row.route.route}
+        size={iconSize}
+        suffix={row.v.suffix}
+      />
     );
     primary = row.v.headsign;
     secondary = row.v.direction;
     dot = (
-      <StatusDot status={variantStatus(row.v.variant, liveShapeIds, now)} />
+      <StatusDot
+        status={variantStatus(
+          row.v.variant,
+          liveShapeIds,
+          trackerShapeIds,
+          now,
+        )}
+      />
     );
   } else if (row.kind === "stationHeader") {
     // Station route-badge: its code (e.g. "MCE") in the metro colour with white text.

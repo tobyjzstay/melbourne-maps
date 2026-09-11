@@ -23,6 +23,7 @@ export function RouteVariants({
   route,
   variants,
   liveShapeIds,
+  trackerShapeIds,
   now,
   shapeMetaMap,
   mainShapeIds,
@@ -32,6 +33,7 @@ export function RouteVariants({
   route: Route;
   variants: Variant[];
   liveShapeIds: Set<string>;
+  trackerShapeIds: Set<string>;
   now: number;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   mainShapeIds: Set<string>;
@@ -84,7 +86,7 @@ export function RouteVariants({
       route={route}
       variant={variant}
       suffix={suffixOf(variant)}
-      status={variantStatus(variant, liveShapeIds, now)}
+      status={variantStatus(variant, liveShapeIds, trackerShapeIds, now)}
       onSelect={() => onSelectVariant(variant)}
       selected={isSelected(variant)}
     />

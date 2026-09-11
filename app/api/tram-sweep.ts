@@ -3,6 +3,7 @@ import {
   advanceProgress,
   currentLeg,
   currentRunEstimates,
+  runPlanEnd,
   ETA_PADDING_MS,
   interpolate,
   PlanStop,
@@ -898,7 +899,8 @@ function startSweep(): Promise<TramSweep> {
       // Only when the fresh plan's own first stop is placeable in the old one: a re-plan mid-run (a
       // diversion, a stop dropped) often starts somewhere the old plan never listed, and that still joins
       // on the first stop the two share.
-      const restarted = atIdx >= 0 && firstFreshIdx >= 0 && firstFreshIdx < atIdx;
+      const restarted =
+        atIdx >= 0 && firstFreshIdx >= 0 && firstFreshIdx < atIdx;
       const joinAt =
         sameRun && !restarted
           ? existing.plan.findIndex((stop) => freshStops.has(stop.stopNo))
@@ -1061,13 +1063,26 @@ function startSweep(): Promise<TramSweep> {
     }
     tripAssignments.clear();
     for (const [vehicleNo, at] of assigned) {
-      tripAssignments.set(String(vehicleNo), {
-        tripId: at.tripId,
-        shapeId: at.shapeId,
-      });
+      // An infinite delta is matchTramTrip's representative-trip fallback: nothing scheduled fitted, so
+      // it handed back the index's trip for the PATTERN. Its own comment says the times "aren't this
+      // run's", and nothing downstream used to honour that — the trip was assigned like any other and
+      // the panel printed its timetable. Tram 2072 drew a 05:47-06:26 morning run while it was out at
+      // 22:01, because that was the representative trip for its pattern.
+      //
+      // So the shape is kept and the TRIP is not. The client already does the right thing with a tram
+      // that has a shape and no trip: usingRepTrip draws the route's representative pattern with every
+      // row untimed (see index.tsx), which is the same pattern this fallback was reaching for, minus the
+      // claim that its clock belongs to this tram. The trip is not published to tripAssignments either,
+      // so the GTFS-R rewrite does not put it on the vehicle feed.
+      const fits = Number.isFinite(at.deltaMs);
+      if (fits)
+        tripAssignments.set(String(vehicleNo), {
+          tripId: at.tripId,
+          shapeId: at.shapeId,
+        });
       const tram = trams.get(vehicleNo);
       if (tram) {
-        tram.tripId = at.tripId;
+        tram.tripId = fits ? at.tripId : null;
         tram.shapeId = at.shapeId;
         tram.tripMatch = {
           via: "stop pattern",
@@ -1324,7 +1339,16 @@ function startSweep(): Promise<TramSweep> {
         const planStops = await gtfsStopIdsForStopNos(
           track.plan.map((stop) => stop.stopNo),
         );
-        track.plan.forEach((stop, index) => {
+        // Only the part of the plan that is still THIS run. Past the turnaround the plan describes the
+        // tram's next run, and on a route that returns the way it came those are the same stops — whose
+        // entries would overwrite this run's times with the next one's. See runPlanEnd for tram 2116,
+        // where it put the next run's 21:08 and 21:09 on the first two stops of a run seven minutes down.
+        const planEnd = runPlanEnd(
+          planStops.map((stopId) =>
+            stopId ? tripOrder?.get(stopId) : undefined,
+          ),
+        );
+        track.plan.slice(0, planEnd).forEach((stop, index) => {
           const stopId = planStops[index];
           if (!stopId || !onThisRun(stopId)) return;
           const existing = history!.stops.get(stopId);
@@ -1344,6 +1368,37 @@ function startSweep(): Promise<TramSweep> {
           fromBoard: true,
         });
       }
+      // Resolve each later run to a real trip, so clicking it opens a scheduled stop timeline rather
+      // than a bare label. Needs the GTFS stop id, so the sighted StopNo crosses the bridge first.
+      // Offered, not assigned, here — see the settlement below.
+      //
+      // Done BEFORE the estimates below, which need to know where this tram's next run starts.
+      const later = runs.slice(1);
+      const gtfsStops = await gtfsStopIdsForStopNos(
+        later.map((run) => run.stopNo),
+      );
+      // This tram's offers, kept separately as well as appended: upcomingOffers is fleet-wide, and
+      // bounding one tram's run by another tram's next trip would cut it anywhere at all.
+      const ownOffers: typeof upcomingOffers = [];
+      later.forEach((run, index) => {
+        const gtfsStopId = gtfsStops[index];
+        const runRouteId = routeIdByNumber.get(run.routeNo);
+        if (!gtfsStopId || !runRouteId) return;
+        const match = matchTramServiceTrip(runRouteId, gtfsStopId, run.at);
+        if (match) ownOffers.push({ run, match });
+      });
+      upcomingOffers.push(...ownOffers);
+      tram.upcoming = later;
+
+      // The stops of the runs THIS tram is due to make next. Built from the matched trips rather than the
+      // sighted stop alone: a sighting names ONE stop, and cutting there would keep whatever of the next
+      // run preceded it — on route 30 that leaves most of the return leg still appended. The trip names
+      // the whole leg, so the cut lands on its first stop. See currentRunEstimates.
+      const laterRunStops = new Set<string>();
+      for (const { match } of ownOffers)
+        for (const stopId of stopOrderForTrip(match.tripId).keys())
+          laterRunStops.add(stopId);
+
       // Published as ONE run's worth. The accumulated stops can span a lap boundary on a route whose
       // runs share a pattern — the City Circle, where nothing but the trip id distinguishes one lap from
       // the next, so the history never resets — and the next lap's stops then sit among this lap's, at
@@ -1354,24 +1409,12 @@ function startSweep(): Promise<TramSweep> {
         .map(([stopId, entry]) => ({ stopId, estimated: entry.estimated }))
         .sort((a, b) => a.estimated.localeCompare(b.estimated));
       tram.estimates = tripOrder
-        ? currentRunEstimates(timeOrdered, (stopId) => tripOrder.get(stopId))
+        ? currentRunEstimates(
+            timeOrdered,
+            (stopId) => tripOrder.get(stopId),
+            laterRunStops,
+          )
         : timeOrdered;
-
-      // Resolve each later run to a real trip, so clicking it opens a scheduled stop timeline rather
-      // than a bare label. Needs the GTFS stop id, so the sighted StopNo crosses the bridge first.
-      // Offered, not assigned, here — see the settlement below.
-      const later = runs.slice(1);
-      const gtfsStops = await gtfsStopIdsForStopNos(
-        later.map((run) => run.stopNo),
-      );
-      later.forEach((run, index) => {
-        const gtfsStopId = gtfsStops[index];
-        const runRouteId = routeIdByNumber.get(run.routeNo);
-        if (!gtfsStopId || !runRouteId) return;
-        const match = matchTramServiceTrip(runRouteId, gtfsStopId, run.at);
-        if (match) upcomingOffers.push({ run, match });
-      });
-      tram.upcoming = later;
     }
 
     // ── One trip per upcoming run ─────────────────────────────────────────────

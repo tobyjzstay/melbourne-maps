@@ -94,6 +94,45 @@ export function planOffset(
   return planned ? observedEta - planned.eta : null;
 }
 
+/**
+ * How much of a tram's captured plan belongs to the run it is on NOW.
+ *
+ * TramTracker's per-tram plan keeps going past the tram's turnaround into its next run. That is usually
+ * harmless — the stop history is keyed by stop id, and the next run's stops are different places. It is
+ * not harmless on a route that comes back the way it went: route 58 turns at the top of Peel St, so
+ * Queensberry St and Victoria St are the second and third stops of BOTH consecutive runs, and the plan's
+ * next-run entry for them OVERWRITES the current run's.
+ *
+ * Tram 2116 showed it exactly. Its whole run was seven minutes down, and its first two stops fourteen:
+ *
+ *     Queensberry St & Peel St   sched 20:54   shown 21:08     <- the NEXT run's 21:08
+ *     Victoria St & Peel St      sched 20:55   shown 21:09     <- the NEXT run's 21:09
+ *     Queen Victoria Market      sched 20:55   shown 21:02
+ *     Flagstaff Station          sched 20:58   shown 21:05
+ *
+ * 21:08 and 21:09 are that tram's next trip's scheduled times at those two stops, to the minute.
+ *
+ * currentRunEstimates cannot catch this: those stops ARE on the current trip, so they are placeable and
+ * never a cut candidate, and by then the damage is a wrong TIME on a right stop rather than an extra row.
+ * The corruption even sorts itself into a plausible ascending list. So the plan has to be cut before it
+ * is merged, and the cut is where it steps BACKWARD along the trip — a run only ever goes forward, so a
+ * position lower than one already seen is the turnaround and everything after it is the next run.
+ *
+ * Entries the trip cannot place are passed over rather than ending the run: a diversion or a short-working
+ * tail has no position and contradicts nothing. Returns the plan's full length when nothing steps back,
+ * which is the normal case and also what a tram with no assigned trip gets.
+ */
+export function runPlanEnd(positions: readonly (number | undefined)[]): number {
+  let highWater = -1;
+  for (let index = 0; index < positions.length; index++) {
+    const position = positions[index];
+    if (position == null) continue;
+    if (position < highWater) return index;
+    highWater = position;
+  }
+  return positions.length;
+}
+
 /** Reduce a tram's accumulated stop estimates to the ONE run they can all belong to.
  *
  *  The estimates are kept per run and ordered by the time TramTracker gave each stop, which is enough
@@ -120,11 +159,35 @@ export function planOffset(
  *
  *  Stops with no position on the trip are kept as they are: they contradict nothing, and dropping them
  *  would discard the stops TramTracker serves that the pattern doesn't have.
+ *
+ *  `laterRunStops` is the exception to that, and the reason it has to exist. Keeping unplaced stops works
+ *  while they are a short-working tail or a diversion — a handful the pattern lacks. It fails when the
+ *  whole NEXT RUN is unplaced, which is what a stop-DISJOINT route gives you: route 30's two legs share
+ *  not one of their ten stop ids, so once the history crosses the turnaround every new prediction is
+ *  unplaceable and the rule above keeps all ten. Tram 6021's timeline listed St Vincents → Docklands and
+ *  then the entire way back, twenty rows for a ten-stop run.
+ *
+ *  Position alone cannot separate those two cases — both are unplaced stops trailing the run — so the
+ *  caller supplies the discriminator: the stops of the runs this tram is due to make LATER. The list is
+ *  time-ordered, so the first estimate that belongs to a later run and not to this trip is where this run
+ *  stopped being described, and everything from there on is the next one's.
  */
 export function currentRunEstimates<T extends { stopId: string }>(
   estimates: T[],
   positionOf: (stopId: string) => number | undefined,
+  laterRunStops?: ReadonlySet<string>,
 ): T[] {
+  // Cut before the walk, not after: the next run's stops would otherwise pad the list the walk searches
+  // and, being unplaced, survive the filter at the end regardless of what the walk chose.
+  const crossesInto =
+    laterRunStops && laterRunStops.size > 0
+      ? estimates.findIndex(
+          (estimate) =>
+            positionOf(estimate.stopId) == null &&
+            laterRunStops.has(estimate.stopId),
+        )
+      : -1;
+  if (crossesInto >= 0) estimates = estimates.slice(0, crossesInto);
   const placed = estimates.flatMap((estimate, index) => {
     const position = positionOf(estimate.stopId);
     return position == null ? [] : [{ index, position }];

@@ -5,35 +5,42 @@ type StatusDotProps = {
   title: string;
 };
 
-// Ordered by priority (lowest wins when a row aggregates its variants — see routeStatus):
-//   UNSCHEDULED — a vehicle is running but the trip isn't scheduled (amber) — surfaced first so an
-//                 off-schedule service stands out at the route level
-//   LIVE      — a live vehicle is on a scheduled trip (green + glow)
-//   RUNNING   — a scheduled trip is mid-journey but untracked (green, no glow)
-//   SCHEDULED — a trip still departs later today (grey)
-//   INACTIVE  — nothing more today (dim)
+// What a dot can say. Which one a thing gets is decided in one place — statusOf in app/lib/status.ts —
+// and the aggregation order lives there too, NOT in this enum's numbering: it used to, the comment
+// describing that order disagreed with the actual values, and nothing noticed.
+//
+//   LIVE        — a GTFS-R position, on a scheduled trip (green, glow)
+//   UNSCHEDULED — a live vehicle running something the timetable doesn't have (red, glow)
+//   RUNNING     — TramTracker places a vehicle on a scheduled trip (green, hollow ring)
+//   SCHEDULED   — no vehicle seen; the timetable says a trip is mid-run (grey)
+//
+// There is no "nothing today" member. A thing with no live vehicle and nothing running is given no dot
+// at all rather than a dim one, so a dot always means something is happening now.
 export enum Status {
   UNSCHEDULED,
   LIVE,
   RUNNING,
   SCHEDULED,
-  INACTIVE,
 }
 
 export function StatusDot({
   status,
-  // The glow (ping + pulse) means "a live vehicle is being tracked" — true for LIVE and UNSCHEDULED
-  // (both have a real vehicle; they differ only in whether its trip is scheduled, hence the colour).
-  // RUNNING has no vehicle, so it stays a still ring; SCHEDULED/INACTIVE are still dots.
+  // The glow (ping + pulse) means "a vehicle is reporting its own position" — true for LIVE and
+  // UNSCHEDULED, which differ only in whether that vehicle's trip is scheduled, hence the colour.
+  // RUNNING is a TramTracker estimate rather than a position, so it stays a still ring; SCHEDULED has
+  // no vehicle at all and is a still dot.
   live = status === Status.LIVE || status === Status.UNSCHEDULED,
 }: {
-  status: Status;
+  /** null renders nothing. Every producer returns it (see statusOf), so callers need no guard of their
+   *  own and "no dot" cannot accidentally become a dim one. */
+  status: Status | null;
   live?: boolean;
 }) {
+  if (status == null) return null;
   const { className, title } = getStatusClassName(status);
-  // RUNNING (a scheduled service running now, but no live vehicle) draws as a hollow ring, vs LIVE's
-  // filled + pinging dot — "we can see it" reads distinctly from "we infer it" at any instant, not only
-  // when the ping happens to be mid-frame. Same green either way.
+  // RUNNING draws as a hollow ring against LIVE's filled, pinging dot — both are green because both mean
+  // a vehicle was seen, and the ring says the sighting is a stop board's prediction rather than the
+  // vehicle's own fix. Readable at any instant, not only when the ping happens to be mid-frame.
   const ring = status === Status.RUNNING;
 
   return (
@@ -70,7 +77,5 @@ function getStatusClassName(status: Status): StatusDotProps {
       return { className: "bg-scheduled", title: "Scheduled" };
     case Status.UNSCHEDULED:
       return { className: "bg-unscheduled", title: "Unscheduled" };
-    case Status.INACTIVE:
-      return { className: "bg-inactive", title: "Inactive" };
   }
 }

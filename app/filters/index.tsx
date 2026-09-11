@@ -13,7 +13,12 @@ import { Summary } from "../components/Summary";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
-import { LiveShapesContext, MapContext, SelectedContext } from "../maps";
+import {
+  LiveShapesContext,
+  MapContext,
+  SelectedContext,
+  TrackerShapesContext,
+} from "../maps";
 import { RouteIcon } from "../route-icon";
 import { SheetContext } from "../SheetContext";
 import { DisruptionsContext } from "../useDisruptions";
@@ -75,6 +80,7 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
+  const trackerShapeIds = React.useContext(TrackerShapesContext);
   const disruptions = React.useContext(DisruptionsContext);
   const { networkModes, tramTrack, update, toggle } =
     React.useContext(MapSettingsContext);
@@ -319,6 +325,7 @@ export function Filters({
       expanded={drillIn ? false : openRoute === group.route.route_id}
       variants={displayVariantsByGroup.get(group.key) ?? []}
       liveShapeIds={liveShapeIds}
+      trackerShapeIds={trackerShapeIds}
       now={now}
       disruptions={groupDisruptions(group)}
       shapeMetaMap={shapeMetaMap}
@@ -393,6 +400,7 @@ export function Filters({
           route={drilledGroup.route}
           variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
           liveShapeIds={liveShapeIds}
+          trackerShapeIds={trackerShapeIds}
           now={now}
           shapeMetaMap={shapeMetaMap}
           mainShapeIds={mainShapeIds}

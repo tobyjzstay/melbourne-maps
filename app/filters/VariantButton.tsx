@@ -17,7 +17,7 @@ export function VariantButton({
   route: Route;
   variant: Variant;
   suffix: string;
-  status: Status;
+  status: Status | null;
   onSelect: () => void;
   // This variant is the current map selection. Unlike the departures/platform rows — which swap the whole
   // panel to their target and so are gone a frame later — the variant list stays on screen beside the

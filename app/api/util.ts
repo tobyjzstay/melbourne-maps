@@ -2500,6 +2500,24 @@ export function isTramRoute(routeId: string): boolean {
   return tramRouteSet.has(routeId);
 }
 
+// How far from now a scheduled trip may be and still be THIS run.
+//
+// There was no bound at all: every trip whose service ran in either frame (today, or yesterday for the
+// after-midnight tail) became a candidate however far off its time was, and the nearest won — so a tram
+// whose real trip was missing got handed whatever else its pattern matched, a day away. Tram 2072 was
+// assigned 03-1--7-T5-142611874, a Mon-Thu service that had ENDED the previous day, 28.8 hours out; its
+// 16:34 then printed across the panel as that tram's schedule. It is also where the archive's wilder
+// delta_ms values come from — a run recorded 747 minutes off its own trip.
+//
+// The fleet splits cleanly, so the threshold is measured rather than chosen. Over 173 matched trams:
+// 137 were within 5 minutes, 12 more within 15, and then NOTHING until 6.9 hours, above which sat 24
+// bogus matches (14% of the fleet) running out to 30 hours. Three hours is in that empty gap — an order
+// of magnitude beyond any real delay, and well under the nearest wrong answer.
+//
+// A run with nothing inside the horizon keeps the representative trip below, at an infinite delta: the
+// pattern is right and the times are honestly not this run's, which is the truth about it.
+const MATCH_HORIZON_MS = 3 * 60 * 60 * 1000;
+
 // Whether `hay` contains every element of `needle`, in order, allowing gaps between them.
 //
 // A subsequence rather than a contiguous run because TramTracker reports the stops a tram will actually
@@ -2851,7 +2869,7 @@ export function matchTramTrip(
       const inst = new Date(melbServiceTimeToUtc(frame.dateStr, sec)).getTime();
       best = Math.min(best, Math.abs(inst - refInstant));
     }
-    if (Number.isFinite(best))
+    if (best <= MATCH_HORIZON_MS)
       candidates.push({ tripId: t.tid, deltaMs: best });
   }
   candidates.sort((a, b) => a.deltaMs - b.deltaMs);

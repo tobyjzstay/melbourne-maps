@@ -1,26 +1,22 @@
 import { Direction, Shape, Trip } from "@/types/gtfs";
 import { shapeFingerprint, variantKeys } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
-import { Variant } from "./types";
+import { Variant, VariantSchedule } from "./types";
 
-// Shared read-only "no scheduled departures" week (7 empty days) for variants with no timetable.
+// Shared read-only "no scheduled departures" week (7 empty days) for a pattern with no timetable.
 const EMPTY_WEEK: number[][] = [[], [], [], [], [], [], []];
 
-// Union the weekly departure minutes of a variant's pattern(s) into 7 deduped, sorted arrays. Most
-// variants are a single pattern, so their arrays are returned as-is (no copy); merged variants combine.
-function unionDepartures(
-  patterns: Set<number>,
+// One schedule per merged pattern, each pairing that pattern's own departures with its own run length.
+// Deliberately NOT unioned into a single week: see VariantSchedule.
+function scheduleOf(
+  durationByPattern: Map<number, number>,
   schedule: PatternSchedule | null,
-): number[][] {
-  if (!schedule || patterns.size === 0) return EMPTY_WEEK;
-  if (patterns.size === 1) return schedule.get([...patterns][0]) ?? EMPTY_WEEK;
-  const days = Array.from({ length: 7 }, () => new Set<number>());
-  for (const pattern of patterns) {
-    const byDay = schedule.get(pattern);
-    if (!byDay) continue;
-    for (let d = 0; d < 7; d++) for (const min of byDay[d]) days[d].add(min);
-  }
-  return days.map((s) => [...s].sort((a, b) => a - b));
+): VariantSchedule[] {
+  if (!schedule) return [];
+  return [...durationByPattern].map(([pattern, duration]) => ({
+    departures: schedule.get(pattern) ?? EMPTY_WEEK,
+    duration,
+  }));
 }
 
 /**
@@ -63,8 +59,10 @@ export function buildVariants(
       tripCount: number;
       rank: number;
       days: number;
-      patterns: Set<number>;
-      duration: number;
+      // Each merged pattern → the longest representative trip seen for it. PTV reissues one pattern
+      // under several shape_ids whose representative trips can differ by a few minutes; the longest is
+      // the conservative window, and it stays scoped to the pattern it came from.
+      durations: Map<number, number>;
     }
   >();
   const fpCache = new Map<string, string>();
@@ -97,17 +95,12 @@ export function buildVariants(
         tripCount: 1,
         rank: representativeRank(meta),
         days,
-        patterns:
-          meta && meta.pattern >= 0 ? new Set([meta.pattern]) : new Set(),
-        duration: meta?.duration ?? 0,
+        durations: new Map(),
       });
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
       group.days |= days; // union the days every shape of this pattern runs
-      if (meta && meta.pattern >= 0) group.patterns.add(meta.pattern);
-      if (meta?.duration)
-        group.duration = Math.max(group.duration, meta.duration);
       // Keep the best representative seen so far. Its trip is what the label, the timeline and the
       // stop list are drawn from, so for a merged variant it has to be the ALL-STOPS member: an
       // express's stop_times would silently drop the stops it runs past.
@@ -117,24 +110,28 @@ export function buildVariants(
         group.rank = rank;
       }
     }
+    if (meta && meta.pattern >= 0) {
+      const durations = groups.get(key)!.durations;
+      const duration = meta.duration ?? 0;
+      durations.set(
+        meta.pattern,
+        Math.max(durations.get(meta.pattern) ?? 0, duration),
+      );
+    }
   }
 
   const variants: Variant[] = [];
-  for (const [
-    ,
-    { trip, shapeIds, tripCount, days, patterns, duration },
-  ] of groups) {
+  for (const [, { trip, shapeIds, tripCount, days, durations }] of groups) {
     variants.push({
       direction: trip.direction_id ?? Direction.Outbound,
       trip,
       tripCount,
       shapeIds,
       days,
-      departures: unionDepartures(patterns, patternSchedule),
+      schedules: scheduleOf(durations, patternSchedule),
       // Trust the date-accurate timetable only when there's a real pattern AND the schedule is loaded;
       // otherwise the status dot falls back to the all-time `days` mask.
-      hasSchedule: patternSchedule != null && patterns.size > 0,
-      duration,
+      hasSchedule: patternSchedule != null && durations.size > 0,
     });
   }
 

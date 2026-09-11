@@ -17,6 +17,7 @@ import {
 import { gtfsLocalToUtcIso } from "./lib/gtfs";
 import { MODES } from "./lib/modes";
 import { getRouteCode, getRouteColors } from "./lib/routes";
+import { isRunning } from "./lib/live-evidence";
 import { variantKeyOf, variantSuffix } from "./lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
@@ -163,6 +164,8 @@ export const Vehicles = React.memo(function Vehicles({
       routeNo: string;
       suffix: string;
       routeId: string | null;
+      /** The shape the sweep matched, for a tram whose trip the static feed cannot resolve. */
+      shapeId: string | null;
       /** From the remembered set rather than this sweep — labels the marker, but doesn't attest that the
        *  tram is running (see the identified test below). */
       fromMemory: boolean;
@@ -297,47 +300,35 @@ export const Vehicles = React.memo(function Vehicles({
         // browse view for the same reason as the two filters below: it's a marker that will sit on a
         // terminus unmoving, several deep at the busy ones. Selection still shows it, so searching a
         // fleet number finds a tram sitting in a layover exactly like one out on the road.
-        if (!isSelected && layoverIds?.has(fleetNumber)) return null;
-        // UNIDENTIFIED — neither source can say what this vehicle is running. GTFS-R names no trip (it
-        // reports a route and a start time and nothing else) and TramTracker has no predictions for it
-        // either, so it isn't in the sweep. There is no destination, no stopping pattern and no schedule
-        // to show: the panel falls back to the route's representative pattern, drawn untimed, and the
-        // header reads "N/A" — tram 2099 on route 59. Almost certainly not in passenger service.
+        // Is it running at all? One rule, shared with the status dots so a dot can never claim a vehicle
+        // this layer declines to draw — see app/lib/live-evidence.ts for the three cases it covers
+        // (parked at a layover, unidentifiable, or a phantom stamped before its trip starts) and why the
+        // presentational gates below are deliberately not among them.
         //
-        // Live, 13 of 288 trams had no trip and 9 of those were unknown to TramTracker; every other mode
-        // had none at all. The 4 the sweep DOES know keep their marker — TramTracker says where they're
-        // going, which is the whole point of the sweep — so this only hides what nothing can describe.
-        //
-        // Hidden from the browse view only, like the layover rule above: search indexes the vehicle map
-        // rather than what the layer drew, so the tram stays findable and selecting it reveals it.
-        // A LIVE sighting, not a remembered one: the memory exists to keep labelling a tram TramTracker
-        // has stopped describing, which is not the same as evidence that it's running. Counting it here
-        // resurrected exactly the markers this rule was written to hide — vehicles 176 and 2009, with no
-        // trip and absent from the sweep, drew again purely because the boards had named them earlier.
+        // Hidden from the browse view only: search indexes the vehicle map rather than what the layer
+        // drew, so such a vehicle stays findable and selecting it reveals it.
         const sweptEntry = vehicleSuffixes?.get(vehicleId);
-        const identified =
-          !!vehicle.trip?.tripId ||
-          !!(sweptEntry && !sweptEntry.fromMemory);
-        if (!isSelected && !identified) return null;
-        // Drop "phantom" vehicles: the feed sometimes attaches a vehicle to its NEXT trip before it
-        // actually runs it, reporting a position stamped BEFORE that trip's start time. Treat those as
-        // non-existent — a vehicle only exists on a trip once it reports on/after the trip's start.
-        // (startTime is Melbourne local; convert to UTC to compare with the UTC position timestamp.)
+        const updatedMs =
+          vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
+        if (
+          !isSelected &&
+          !isRunning({
+            tripId: vehicle.trip?.tripId,
+            startDate: vehicle.trip?.startDate,
+            startTime: vehicle.trip?.startTime,
+            timestampSec:
+              vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
+            sweptLive: !!sweptEntry && !sweptEntry.fromMemory,
+            atLayover: layoverIds?.has(fleetNumber) ?? false,
+          })
+        )
+          return null;
         const { startDate, startTime } = vehicle.trip ?? {};
         const startIso =
           startDate && startTime
             ? gtfsLocalToUtcIso(startDate, startTime)
             : null;
         const startMs = startIso ? Date.parse(startIso) : null;
-        const updatedMs =
-          vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
-        if (
-          !isSelected &&
-          startMs != null &&
-          updatedMs != null &&
-          updatedMs < startMs
-        )
-          return null;
         // ...and drop vehicles whose journey finished long ago and have gone quiet. End ≈ start + the
         // pattern's scheduled duration; hide once we're hideSeconds past that AND the vehicle has stopped
         // reporting (staleSeconds). The stale guard is deliberate: a vehicle still MID-JOURNEY — even one
@@ -391,9 +382,21 @@ export const Vehicles = React.memo(function Vehicles({
         const route = sweptRoute ?? feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
-        const shapeId = vehicle.trip?.tripId
-          ? tripShapeMap.get(vehicle.trip.tripId)
-          : undefined;
+        // The trip's shape, else the one the sweep matched. tripShapeMap is built from the metadata's
+        // representative trips and grown by the vehicle poller, which only walks the GTFS-R feed — so a
+        // tram the feed cannot see never has an entry, and resolving through that map alone left it with
+        // no shape at all. It still DREW, because browse visibility keys off the route; but selecting its
+        // variant hid it, because the isolation test below compares variant keys and a missing shape has
+        // none. Route 82 is entirely sweep-only, so selecting any of its variants emptied the map.
+        //
+        // Same fallback, same order, as the status-dot evidence in maps.tsx: the trip first so a marker
+        // and its dot agree wherever both can resolve, the sweep's own match second.
+        const shapeId =
+          (vehicle.trip?.tripId
+            ? tripShapeMap.get(vehicle.trip.tripId)
+            : undefined) ??
+          sweptEntry?.shapeId ??
+          undefined;
         const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
         let heading: number | null;
