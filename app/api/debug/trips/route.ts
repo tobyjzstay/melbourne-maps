@@ -71,7 +71,10 @@ export async function GET(request: Request) {
   const matched = params.get("matched") ?? ""; // "", "yes", "no"
   const sort = SORTABLE[params.get("sort") ?? "from"] ?? SORTABLE.from;
   const direction = params.get("dir") === "desc" ? "DESC" : "ASC";
-  const size = Math.min(MAX_SIZE, Math.max(1, Number(params.get("size")) || 100));
+  const size = Math.min(
+    MAX_SIZE,
+    Math.max(1, Number(params.get("size")) || 100),
+  );
   const page = Math.max(0, Number(params.get("page")) || 0);
 
   const where: string[] = [];
@@ -193,7 +196,9 @@ export async function GET(request: Request) {
         GROUP BY via ORDER BY runs DESC`,
     )
     .all() as { via: string; runs: number }[];
-  const built = db.prepare("SELECT MAX(built_at) AS at FROM trip_run").get() as {
+  const built = db
+    .prepare("SELECT MAX(built_at) AS at FROM trip_run")
+    .get() as {
     at: number | null;
   };
 

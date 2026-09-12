@@ -9,6 +9,7 @@ import { SelectedContext } from "../maps";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
+import { useNow } from "../useClock";
 
 // Compare times at whole-minute granularity: the timeline shows HH:MM, so a stop whose minute matches
 // "now" is still the current stop — not yet passed/visited — even when now is a few seconds past it.
@@ -262,13 +263,8 @@ export const StopTimeline = React.memo(function StopTimeline({
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const currentRef = React.useRef<HTMLLIElement | null>(null);
 
-  // "now" lives in state (ticked by an interval) so render stays pure — the
-  // current stop advances as time passes without calling Date.now() in render.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(id);
-  }, []);
+  // The app clock, ticked, so render stays pure and the current stop advances as time passes.
+  const now = useNow(15_000);
 
   // The current stop = the first the vehicle hasn't reached; earlier stops are passed. So the
   // grey→route-colour split sits at the current stop, and the half grey/half colour segment falls on

@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { InstantPicker } from "@/app/components/InstantPicker";
+import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
 
 // One tram's day. Enter a fleet number and see every TRIP the archive recorded it running, in order, with
 // the stops and times TramTracker stated at the time.
@@ -720,14 +722,22 @@ export default function VehiclePage() {
     descending: boolean;
   } | null>(null);
   const [query, setQuery] = React.useState("");
+  // The instant the LIVE section is asked about. The recorded runs below are historical either way;
+  // this decides whether "what the sweep believes" means now or a moment out of the archive. Starts on
+  // the shared debug default so this page and the map open on the same moment.
+  const [at, setAt] = React.useState<number | null>(DEBUG_DEFAULT_AT);
+  const coverage = useArchiveCoverage();
 
-  const load = React.useCallback(async (id: string) => {
+  // The instant is a PARAMETER rather than read from state, so the picker's handler can load the new
+  // one in the same tick it sets it — a render-old value here would answer the previous question.
+  const load = React.useCallback(async (id: string, instant: number | null) => {
     if (!id.trim()) return;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(
-        `/api/debug/vehicle?fleet=${encodeURIComponent(id.trim())}`,
+        `/api/debug/vehicle?fleet=${encodeURIComponent(id.trim())}` +
+          (instant == null ? "" : `&at=${instant}`),
       );
       const json = (await res.json()) as Payload;
       setData(json);
@@ -762,6 +772,15 @@ export default function VehiclePage() {
     },
     [open, detail, data],
   );
+
+  // Moving the picker re-asks for the tram already on screen: the instant is part of the question, so
+  // leaving a stale answer under a new one would be the same "two moments at once" this page exists to
+  // diagnose. Done from the handler rather than an effect — the ref is updated first so the reload
+  // carries the new instant rather than the render-old one.
+  const onInstantChange = (next: number | null) => {
+    setAt(next);
+    if (data?.fleet != null) void load(String(data.fleet), next);
+  };
 
   const live = data?.live;
   const needle = query.trim().toLowerCase();
@@ -830,7 +849,7 @@ export default function VehiclePage() {
         className="mt-4 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void load(fleet);
+          void load(fleet, at);
         }}
       >
         <label className="flex flex-col gap-1">
@@ -841,6 +860,16 @@ export default function VehiclePage() {
             className="w-28 rounded border border-gray-300 px-2 py-1"
             aria-label="Fleet number"
             placeholder="6071"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-gray-600">As at</span>
+          <InstantPicker
+            at={at}
+            setAt={onInstantChange}
+            coverage={coverage}
+            label="Show what the sweep had at a past instant"
+            className="w-64"
           />
         </label>
         <button

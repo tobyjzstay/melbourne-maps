@@ -11,10 +11,7 @@ import {
 // toggle-only consumers.
 //
 // networkModes stays a Set for cheap membership checks at draw time; a future localStorage boundary will
-// map it to/from an array (JSON can't serialise a Set). `debugMode` and `vehicleSource` are dev-only and
-// shouldn't be persisted.
-/** See MapSettings.vehicleSource. */
-export type VehicleSource = "both" | "gtfsr" | "tramtracker";
+// map it to/from an array (JSON can't serialise a Set). `debugMode` is dev-only and isn't persisted.
 
 export type MapSettings = {
   // Physical tram track overlay (on/off).
@@ -30,13 +27,6 @@ export type MapSettings = {
   showVehicleUpdated: boolean;
   // Debug mode (development only): numbered shape vertices + raw ID fields in the info panel.
   debugMode: boolean;
-  // Which source supplies TRAM markers (debug only; other modes are unaffected). Trams come from two
-  // places — the GTFS-R vehicle feed, which covers a fraction of the fleet, and the TramTracker stop-board
-  // sweep, which covers nearly all of it but positions each tram at its next stop. "both" is what the map
-  // normally does: GTFS-R wins per vehicle, the sweep fills the gaps. The single-source modes exist to see
-  // one without the other — how much the feed is missing, and how far the sweep's positions sit from real
-  // GPS. Runtime-only, like debugMode.
-  vehicleSource: VehicleSource;
   // Combined route-code labels along the polylines.
   showRouteLabels: boolean;
   // One-way direction arrows along the route lines (PTV MSG p.175).
@@ -61,7 +51,6 @@ export const DEFAULT_SETTINGS: MapSettings = {
   showVehicleType: true,
   showVehicleUpdated: true,
   debugMode: false,
-  vehicleSource: "both",
   showRouteLabels: true,
   showArrows: false,
   showStops: true,
@@ -105,13 +94,11 @@ function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
 // The inverse: drop the runtime-only `debugMode` and flatten the Set for JSON.
 function serialize({
   debugMode,
-  vehicleSource,
   networkModes,
   ...rest
 }: MapSettings): StoredSettings {
-  // Both debug-only and deliberately not persisted — a reload should come back to the normal map.
+  // Debug-only and deliberately not persisted — a reload should come back to the normal map.
   void debugMode;
-  void vehicleSource;
   return { ...rest, networkModes: [...networkModes] };
 }
 

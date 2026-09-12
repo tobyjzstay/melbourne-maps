@@ -10,6 +10,7 @@ import {
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
+import { useNow } from "../useClock";
 
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];
@@ -216,7 +217,9 @@ export function useTimelineStops({
       getStopTimesForTrip(gtfsTripId),
       getSkipsForTrip(gtfsTripId),
       // One shape id through the merged-variant endpoint = that pattern's own stops, in order.
-      patternShapeId ? getVariantStops([patternShapeId]) : Promise.resolve(null),
+      patternShapeId
+        ? getVariantStops([patternShapeId])
+        : Promise.resolve(null),
     ]).then(([dRes, sRes, pRes]) => {
       if (cancelled) return;
       setFetched({
@@ -237,12 +240,8 @@ export function useTimelineStops({
   const patternData = fetched.key === inputKey ? fetched.patternData : null;
   const skips = fetched.key === inputKey ? fetched.skips : EMPTY_SKIPS;
 
-  // "now" (ticked) so the estimate gate below re-evaluates as time passes without a Date.now() in render.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 15_000);
-    return () => clearInterval(id);
-  }, []);
+  // The app clock, ticked, so the estimate gate below re-evaluates as time passes.
+  const now = useNow(15_000);
 
   // PTV stops sorted by departure sequence, used for the estimated-time overlay.
   const ptvSorted = React.useMemo(

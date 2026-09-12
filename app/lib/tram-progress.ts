@@ -63,6 +63,54 @@ export const TRACK_TTL_MS = 10 * 60 * 1000;
 /** One stop of a tram's plan: where, and when it was predicted to get there when the plan was captured. */
 export type PlanStop = { stopNo: number; eta: number };
 
+/**
+ * How far ahead a tram's first known call may be before it counts as not having started.
+ *
+ * Chosen from the gap in the data rather than from a round number. Over a full snapshot and a live sweep,
+ * the minutes between now and each non-layover tram's EARLIEST known call sat at p95 = −3.4 and −8.9
+ * (i.e. comfortably behind it, which is what a tram mid-run looks like) and p99 at +5.0 and +1.1. Above
+ * that there was nothing at all until +11, so five minutes falls in empty space on both — it is not a
+ * knife-edge that a minute of jitter could tip either way.
+ */
+export const RUN_START_LEAD_MS = 5 * 60_000;
+
+/**
+ * Is this tram waiting to START its run, rather than running it?
+ *
+ * The map hides a tram TramTracker flags `AtLayover`, because a tram parked at a terminus is clutter.
+ * But the flag only covers trams TramTracker itself calls parked, and a tram can be just as stationary
+ * without it: tram 6045 at 20:01 on 11/09 sat at Docklands Stadium with its first call 13.6 minutes
+ * away, no plan, no stop behind it — a marker on the map for a tram that would not move for a quarter
+ * of an hour.
+ *
+ * The test is the stop timeline's, applied to the whole run: the timeline colours the stops a tram has
+ * passed and marks the first one it hasn't as current. A tram with NOTHING behind it has no current stop
+ * — it has not reached the first row yet — and if its first call is not imminent either, it has not
+ * begun. Both halves are needed: a tram mid-run on a long leg also has no imminent call, but it has
+ * stops behind it.
+ *
+ * `calls` is everything TramTracker has said this tram is due at (its accumulated estimates), and
+ * `predicted` the soonest board sighting — the only thing known about a tram with no published plan.
+ * With neither, this returns false: hiding a tram takes positive evidence that it is parked.
+ */
+export function awaitingRunStart(
+  calls: readonly { estimated: string }[],
+  predicted: string | null | undefined,
+  now: number,
+): boolean {
+  let earliest = Infinity;
+  for (const call of calls) {
+    const at = Date.parse(call.estimated);
+    if (!Number.isNaN(at) && at < earliest) earliest = at;
+  }
+  if (predicted) {
+    const at = Date.parse(predicted);
+    if (!Number.isNaN(at) && at < earliest) earliest = at;
+  }
+  if (!Number.isFinite(earliest)) return false;
+  return earliest > now + RUN_START_LEAD_MS;
+}
+
 /** The leg a tram is on: the first plan stop it hasn't reached yet, and the one before it.
  *
  *  This is what makes the position independent of the sweep's sampling. The board sweep only visits every
@@ -127,7 +175,18 @@ export function runPlanEnd(positions: readonly (number | undefined)[]): number {
   for (let index = 0; index < positions.length; index++) {
     const position = positions[index];
     if (position == null) continue;
-    if (position < highWater) return index;
+    if (position < highWater) {
+      // Sustained, or it is not a turnaround. A single step back is a transposition, not a new run:
+      // TramTracker's names disagree with its own coordinates on four pairs network-wide, and a pair one
+      // minute apart is enough to put two stops in the wrong order. Tram 2075's inbound run held exactly
+      // one — Through Rd at 19:05:00 before Union Rd at 19:05:12 — and cutting on it reduced a 58-stop
+      // run to its first six stops, so the timeline showed two minutes of a journey that took an hour.
+      //
+      // One step of lookahead, the same tolerance splitRecordedRuns applies to the same question.
+      const next = positions.slice(index + 1).find((later) => later != null);
+      if (next == null || next < highWater) return index;
+      continue;
+    }
     highWater = position;
   }
   return positions.length;

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  ETA_PADDING_MS,
+  RUN_START_LEAD_MS,
   advanceProgress,
+  awaitingRunStart,
   currentLeg,
   currentRunEstimates,
-  ETA_PADDING_MS,
-  runPlanEnd,
   interpolate,
   planOffset,
+  runPlanEnd,
 } from "./tram-progress";
 
 const SECOND = 1000;
@@ -394,5 +396,102 @@ describe("runPlanEnd", () => {
 
   test("a plan that turns round immediately keeps only its first stop", () => {
     assert.equal(runPlanEnd([9, 1, 2, 3]), 1);
+  });
+});
+
+// A tram the map should not draw because it has not started: nothing TramTracker knows about it is
+// behind it, and its first call is still minutes away. The sibling of TramTracker's own AtLayover flag —
+// see awaitingRunStart, and layoverIds, which unions the two.
+describe("awaitingRunStart", () => {
+  const NOW = Date.parse("2026-09-11T10:01:00Z"); // 20:01 Melbourne
+  const at = (minutes: number) => ({
+    estimated: new Date(NOW + minutes * 60_000).toISOString(),
+  });
+
+  // Tram 6045 at 20:01: no plan, no stop behind it, first call 13.6 minutes away. It sat on the map at
+  // Docklands Stadium looking like a running tram for a quarter of an hour.
+  test("6045: a board sighting minutes away, with nothing behind it", () => {
+    assert.equal(
+      awaitingRunStart([], new Date(NOW + 13.6 * 60_000).toISOString(), NOW),
+      true,
+    );
+  });
+
+  test("a tram with a stop behind it is running, however far off the next one is", () => {
+    assert.equal(awaitingRunStart([at(-2), at(14)], null, NOW), false);
+  });
+
+  // The common case: a board names a tram at the stop it has just reached, a minute or so in the past.
+  test("a call in the past is running", () => {
+    assert.equal(
+      awaitingRunStart([], new Date(NOW - 80_000).toISOString(), NOW),
+      false,
+    );
+  });
+
+  test("a call inside the lead time is about to depart, not waiting", () => {
+    assert.equal(
+      awaitingRunStart([], new Date(NOW + 60_000).toISOString(), NOW),
+      false,
+    );
+    assert.equal(
+      awaitingRunStart([at(RUN_START_LEAD_MS / 60_000)], null, NOW),
+      false,
+    );
+  });
+
+  test("one second past the lead time is waiting", () => {
+    assert.equal(
+      awaitingRunStart(
+        [{ estimated: new Date(NOW + RUN_START_LEAD_MS + 1000).toISOString() }],
+        null,
+        NOW,
+      ),
+      true,
+    );
+  });
+
+  // Hiding a tram takes positive evidence that it is parked; knowing nothing is not that.
+  test("nothing known at all is not a claim", () => {
+    assert.equal(awaitingRunStart([], null, NOW), false);
+    assert.equal(awaitingRunStart([], undefined, NOW), false);
+  });
+
+  test("an unparseable time is ignored rather than believed", () => {
+    assert.equal(
+      awaitingRunStart([{ estimated: "nonsense" }], null, NOW),
+      false,
+    );
+    assert.equal(
+      awaitingRunStart([{ estimated: "nonsense" }, at(20)], null, NOW),
+      true,
+    );
+  });
+});
+
+// A single step back is a transposition, not a turnaround. Tram 2075's inbound run held one — Through Rd
+// at 19:05:00 before Union Rd at 19:05:12, a pair TramTracker's own names and coordinates disagree on —
+// and cutting there reduced a 58-stop run to its first six, so the stop timeline showed two minutes of a
+// journey that took an hour.
+describe("runPlanEnd — one step back is not a turnaround", () => {
+  test("2075: a lone transposition is passed over", () => {
+    assert.equal(runPlanEnd([0, 1, 2, 4, 3, 5, 6, 7]), 8);
+  });
+
+  test("a sustained reversal still ends the run", () => {
+    assert.equal(runPlanEnd([0, 1, 2, 3, 1, 2, 3]), 4);
+  });
+
+  // The 2116 case the cut exists for: the plan runs on into the next journey.
+  test("2116: the next run's stops are still cut off", () => {
+    assert.equal(runPlanEnd([5, 6, 7, 8, 1, 2, 3, 4]), 4);
+  });
+
+  test("a reversal at the very end, with nothing after it, still cuts", () => {
+    assert.equal(runPlanEnd([0, 1, 2, 1]), 3);
+  });
+
+  test("unplaceable stops are passed over rather than ending it", () => {
+    assert.equal(runPlanEnd([0, undefined, 1, undefined, 2]), 5);
   });
 });

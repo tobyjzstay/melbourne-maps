@@ -12,6 +12,7 @@ import {
 } from "@/app/api/util";
 import { BOARD_TTL_MS } from "@/app/api/tram-boards";
 import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
+import { archivedStopBoardAt } from "@/app/api/history-sweep";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
 import { RouteType } from "@/types/gtfs";
@@ -65,6 +66,10 @@ export async function getBoard<T>(
   refresh(); // cold → build live in the background
   return scheduleFirst();
 }
+
+/** The clock a board is built against: the frozen instant, or now. */
+const atDate = (at: number | null | undefined) =>
+  at == null ? undefined : new Date(at);
 
 const json = (body: string, status = 200) =>
   new Response(body, {
@@ -245,8 +250,12 @@ async function withEstimates(
 // stop has no TramTracker mapping or the service is unavailable → PTV fallback.
 async function tramTrackerBoard(
   stopId: string,
+  at?: number | null,
 ): Promise<StopDeparture[] | null> {
-  const preds = await getTramTrackerStopBoard(stopId);
+  const preds =
+    at == null
+      ? await getTramTrackerStopBoard(stopId)
+      : await archivedStopBoardAt(at, stopId);
   if (!preds || preds.length === 0) return null;
   const routeIdByNumber = getTramRouteIdByNumber();
   // Routes that only ever TERMINATE here. Our TramTracker rows are partly derived from the sweep's
@@ -297,8 +306,7 @@ async function tramTrackerBoard(
       // Arrivals, not departures: either nothing of this route ever leaves this stop, or this call is the
       // last stop of its own trip.
       dropOffOnly:
-        terminating.has(routeIdByNumber.get(base) ?? "") ||
-        endsHere(p.tripId),
+        terminating.has(routeIdByNumber.get(base) ?? "") || endsHere(p.tripId),
     });
   }
   rows.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
@@ -450,7 +458,9 @@ function mergeTramBoard(
     }
 
     // 2. Least-squares time alignment per base route over what's left.
-    for (const r of new Set([...tts, ...ptvs].map((x) => base(x.routeNumber)))) {
+    for (const r of new Set(
+      [...tts, ...ptvs].map((x) => base(x.routeNumber)),
+    )) {
       const left = tts
         .filter((tt) => !matchedTt.has(tt) && base(tt.routeNumber) === r)
         .sort(byTime);
@@ -499,6 +509,7 @@ function mergeTramBoard(
 function resolveUnmatchedTramTrips(
   stopId: string,
   rows: StopDeparture[],
+  at?: number | null,
 ): void {
   const taken = new Set(rows.map((row) => row.tripId).filter(Boolean));
   const routeIdByNumber = getTramRouteIdByNumber();
@@ -519,6 +530,9 @@ function resolveUnmatchedTramTrips(
       routeId,
       stopId,
       row.estimatedTt ?? row.scheduled,
+      // The service days a replayed board's rows belong to are its own, not today's — without the
+      // anchor every candidate is a day or more away and nothing resolves. See matchTramTrip.
+      { at: at ?? undefined },
     );
     if (!match || taken.has(match.tripId)) continue;
     taken.add(match.tripId);
@@ -535,9 +549,12 @@ export function stationScheduleRows(
   ids: string[],
   windowMin: number,
   limit: number,
+  at?: number | null,
 ): StopDeparture[] {
   return ids
-    .flatMap((id) => getStopDepartures(id, { windowMin, limit }))
+    .flatMap((id) =>
+      getStopDepartures(id, { windowMin, limit, now: atDate(at) }),
+    )
     .sort((a, b) => a.scheduled.localeCompare(b.scheduled))
     .map((d) => ({ ...d, estimatedPtv: null, estimatedTt: null }));
 }
@@ -551,7 +568,7 @@ export function stationScheduleRows(
 // (see getBoard) — this always does the live build.
 export async function buildStationUnion(
   platformStopIds: string[],
-  opts?: { windowMin?: number; limit?: number },
+  opts?: { windowMin?: number; limit?: number; at?: number | null },
 ): Promise<{
   live: boolean;
   source: StopDeparturesResponse["source"];
@@ -559,13 +576,21 @@ export async function buildStationUnion(
 }> {
   const windowMin = opts?.windowMin ?? 120;
   const limit = opts?.limit ?? 100;
+  const at = opts?.at ?? null;
   const ids = [...platformStopIds].sort();
 
   const scheduled = ids
-    .flatMap((id) => getStopDepartures(id, { windowMin, limit }))
+    .flatMap((id) =>
+      getStopDepartures(id, { windowMin, limit, now: atDate(at) }),
+    )
     .sort((a, b) => a.scheduled.localeCompare(b.scheduled));
-  // Every platform shares one PTV id, so any of them drives the overlay for the whole station.
-  const ptv = await withEstimates(ids[0] ?? "", scheduled);
+  // Every platform shares one PTV id, so any of them drives the overlay for the whole station. Skipped
+  // for a replayed board: PTV only answers about now, and none of it is archived — a station's history
+  // is its timetable.
+  const ptv =
+    at == null
+      ? await withEstimates(ids[0] ?? "", scheduled)
+      : { live: false, rows: scheduled };
   const rows = ptv.rows.map((d) => ({
     ...d,
     estimatedPtv: d.estimated ?? null,
@@ -584,16 +609,17 @@ export async function buildStationUnion(
 // so a click never blocks on the slow PTV call. Exported so the station route reuses the overlay logic.
 export async function buildStopDepartures(
   stopId: string,
-  opts?: { windowMin?: number; limit?: number },
+  opts?: { windowMin?: number; limit?: number; at?: number | null },
 ): Promise<StopDeparturesResponse> {
   const windowMin = opts?.windowMin ?? 120;
   const limit = opts?.limit ?? 100;
+  const at = opts?.at ?? null;
   // A coded rail platform with siblings is served from the station-wide union (one shared PTV overlay), so
   // its live platform is authoritative and consistent across the station. Anything else (tram/bus stop, a
   // lone platform) is a plain single-stop board.
   const siblings = getPlatformSiblings(stopId);
   const platformCode = siblings.length > 1 ? getStopPlatform(stopId) : null;
-  const cacheKey = `departures:${stopId}:${windowMin}:${limit}`;
+  const cacheKey = `departures:${at ?? "live"}:${stopId}:${windowMin}:${limit}`;
 
   // Filter the platform view to services scheduled here OR live-here (a reassigned train shows on both its
   // old and new platform). No-op for a plain single stop, where every row is already this stop's.
@@ -608,12 +634,14 @@ export async function buildStopDepartures(
 
   const scheduleFirst = (): StopDeparturesResponse => {
     const rows = platformCode
-      ? stationScheduleRows(siblings, windowMin, limit)
-      : getStopDepartures(stopId, { windowMin, limit }).map((d) => ({
-          ...d,
-          estimatedPtv: null,
-          estimatedTt: null,
-        }));
+      ? stationScheduleRows(siblings, windowMin, limit, at)
+      : getStopDepartures(stopId, { windowMin, limit, now: atDate(at) }).map(
+          (d) => ({
+            ...d,
+            estimatedPtv: null,
+            estimatedTt: null,
+          }),
+        );
     return {
       stopId,
       live: false,
@@ -627,7 +655,11 @@ export async function buildStopDepartures(
     if (platformCode) {
       // The parent board (buildStationUnion) still lists each service once; this view repeats a reassigned
       // train onto both platforms so the change is visible from either.
-      const union = await buildStationUnion(siblings, { windowMin, limit });
+      const union = await buildStationUnion(siblings, {
+        windowMin,
+        limit,
+        at,
+      });
       return {
         stopId,
         live: union.live,
@@ -636,13 +668,23 @@ export async function buildStopDepartures(
       };
     }
 
-    const scheduled = getStopDepartures(stopId, { windowMin, limit });
+    const scheduled = getStopDepartures(stopId, {
+      windowMin,
+      limit,
+      now: atDate(at),
+    });
     // PTV covers every mode from the GTFS schedule (estimates + live platform); TramTracker adds the tram
     // board. Both are independent external calls, so fire them together — for a tram stop this halves the
     // wait versus awaiting them one after the other.
+    //
+    // PTV is skipped for a replayed board: its API only answers about now, and there is no archive of it.
+    // A historical board is therefore the schedule plus whatever TramTracker was saying — which for a
+    // tram stop is the substance of it, and for a train or bus stop leaves the schedule alone.
     const [ptv, ttTram] = await Promise.all([
-      withEstimates(stopId, scheduled),
-      tramTrackerBoard(stopId),
+      at == null
+        ? withEstimates(stopId, scheduled)
+        : Promise.resolve({ live: false, rows: scheduled }),
+      tramTrackerBoard(stopId, at),
     ]);
     const ptvRows = ptv.rows.map((d) => ({
       ...d,
@@ -660,7 +702,7 @@ export async function buildStopDepartures(
       const ptvTram = ptvRows.filter((d) => d.routeType === RouteType.Tram);
       const nonTram = ptvRows.filter((d) => d.routeType !== RouteType.Tram);
       const tramRows = mergeTramBoard(ttTram, ptvTram);
-      resolveUnmatchedTramTrips(stopId, tramRows);
+      resolveUnmatchedTramTrips(stopId, tramRows, at);
       rows = [...tramRows, ...nonTram]
         .sort((a, b) =>
           (a.estimated ?? a.scheduled).localeCompare(
@@ -673,6 +715,15 @@ export async function buildStopDepartures(
     return { stopId, live: source !== "schedule", source, departures: rows };
   };
 
+  // A past instant is immutable: nothing to revalidate, and no reason to hand back a schedule-first
+  // placeholder the client then has to re-poll for. Build it once and keep it.
+  if (at != null) {
+    const hit = cache.get(cacheKey) as StopDeparturesResponse | null;
+    if (hit) return hit;
+    const body = await buildLive();
+    cache.put(cacheKey, body, STALE_TTL_MS);
+    return body;
+  }
   return getBoard(cacheKey, buildLive, scheduleFirst);
 }
 

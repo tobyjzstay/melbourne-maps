@@ -29,6 +29,7 @@ import { groupKey } from "./groups";
 import { melbNow } from "./status";
 import { Variant } from "./types";
 import { buildVariants } from "./variants";
+import { appNow } from "../useClock";
 
 // Mode priority for sorting within a kind — MODES order (Tram, Metro Train, Regional Train, Bus, …).
 const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
@@ -405,6 +406,7 @@ export function buildVehicleIndex({
   tramRuns,
   approximateIds,
   layoverIds,
+  at,
 }: {
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   routeMap: Map<string, Route> | null;
@@ -436,10 +438,14 @@ export function buildVehicleIndex({
   approximateIds?: Set<string>;
   // Fleet numbers parked at a layover. Their markers are hidden, so their rows carry no live dot either.
   layoverIds?: Set<string>;
+  /** The instant to judge staleness and "ran today" against. Defaults to the app clock (see
+   *  app/useClock.ts), which the debug time-travel picker freezes — so a search result's dot agrees
+   *  with the map beside it. Passed explicitly only by tests. */
+  at?: number | null;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
-  const now = Date.now();
+  const now = at ?? appNow();
   const nowSeconds = Math.floor(now / 1000);
   const { weekday } = melbNow(now);
   for (const [mapKey, v] of vehicleMap) {

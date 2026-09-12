@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { InstantPicker } from "@/app/components/InstantPicker";
+import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
 
 // Trip-assignment debug view: a time–space (Marey) chart of one route, BOTH directions, with every tram the
 // sweep placed drawn from TramTracker's own predicted stop times against the trips scheduled today.
@@ -140,8 +142,8 @@ type Payload = {
 // on white in route 16's pale yellow is nearly invisible, so it only appears once a route has twenty-odd
 // trams on the chart and every legible colour is already taken.
 const TRAM_COLORS = [
-  5, 6, 86, 96, 59, 75, 19, 109, 30, 12, 35, 48,
-  64, 57, 67, 1, 70, 78, 82, 11, 72, 3, 58, 16,
+  5, 6, 86, 96, 59, 75, 19, 109, 30, 12, 35, 48, 64, 57, 67, 1, 70, 78, 82, 11,
+  72, 3, 58, 16,
 ].map((route) => `var(--color-tram-${route})`);
 // The scheduled trips behind the trams. --color-tram-pattern-* is the theme's set for exactly this — one
 // route's patterns told apart from each other — and being all greens it reads as one family, which is what
@@ -212,7 +214,8 @@ const hhmm = (ms: number) =>
     timeZone: "Australia/Melbourne",
   });
 
-const secs = (ms: number | null) => (ms == null ? "—" : `${Math.round(ms / 1000)}s`);
+const secs = (ms: number | null) =>
+  ms == null ? "—" : `${Math.round(ms / 1000)}s`;
 
 /** How GTFS-R corroborates the match. Both feeds key a tram by its fleet number, so the same id in each
  *  can be compared directly — the one provenance question the sighting alone can't answer, because
@@ -222,7 +225,11 @@ function feedVerdict(row: FleetRow) {
   if (!row.feed.present)
     return { short: "absent", long: "not reported by GTFS-R", notable: true };
   if (row.feed.tripId == null)
-    return { short: "no trip", long: "reported by GTFS-R with no trip", notable: true };
+    return {
+      short: "no trip",
+      long: "reported by GTFS-R with no trip",
+      notable: true,
+    };
   // The sweep matched nothing while the feed names a trip. Not a disagreement — an unused answer, and the
   // most actionable row on the page: something to check the sweep's own candidates against.
   if (row.tripId == null)
@@ -232,7 +239,11 @@ function feedVerdict(row: FleetRow) {
       notable: true,
     };
   if (row.feed.agrees)
-    return { short: "same trip", long: "GTFS-R names the same trip", notable: false };
+    return {
+      short: "same trip",
+      long: "GTFS-R names the same trip",
+      notable: false,
+    };
   return {
     short: "other trip",
     long: `GTFS-R names a different trip (${row.feed.tripId})`,
@@ -248,32 +259,49 @@ export default function TripAssignmentDebug() {
   const [data, setData] = React.useState<Payload | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // The instant the sweep is asked about. The chart's RECORDED rows come from the archive either way;
+  // this decides which sweep the live overlay and the triage list describe. Starts on the shared debug
+  // default so this page and the map open on the same moment.
+  const [at, setAt] = React.useState<number | null>(DEBUG_DEFAULT_AT);
+  const coverage = useArchiveCoverage();
 
-  const load = React.useCallback(async (route: string, lookback: string) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        `/api/debug/trip-assignment?route=${encodeURIComponent(route)}&before=${encodeURIComponent(lookback)}`,
-      );
-      const json = (await res.json()) as Payload;
-      setData(json);
-      if (json.error) setError(json.error);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  // The instant is a PARAMETER rather than read from state, so the picker's handler can load the new
+  // one in the same tick it sets it — a render-old value here would answer the previous question.
+  const load = React.useCallback(
+    async (route: string, lookback: string, instant: number | null) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(
+          `/api/debug/trip-assignment?route=${encodeURIComponent(route)}&before=${encodeURIComponent(lookback)}` +
+            (instant == null ? "" : `&at=${instant}`),
+        );
+        const json = (await res.json()) as Payload;
+        setData(json);
+        if (json.error) setError(json.error);
+      } catch (e) {
+        setError(String(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
 
   // One fetch on mount so the page opens with something plotted; the form drives every load after that.
   // The state it sets lands from an async response, not synchronously during the effect, so it can't
   // cascade — hence the suppression.
   React.useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load(routeNo, before);
+    void load(routeNo, before, at);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Moving the picker re-plots the route already on screen — the instant is part of the question.
+  const onInstantChange = (next: number | null) => {
+    setAt(next);
+    void load(routeNo.trim(), before, next);
+  };
 
   const chart = data?.chart ?? null;
   const colorOf = React.useMemo(() => {
@@ -348,10 +376,11 @@ export default function TripAssignmentDebug() {
     // hours, so aligning to the step in UTC lands the ticks on round local times.
     const narrowest = ((t1 - t0) * MIN_TICK_GAP) / (W - PAD.left - PAD.right);
     const step =
-      (TICK_STEPS_MIN.map((minutes) => minutes * 60_000).find(
+      TICK_STEPS_MIN.map((minutes) => minutes * 60_000).find(
         (candidate) => candidate >= narrowest,
-      ) ?? 24 * 3_600_000);
-    for (let ms = Math.ceil(t0 / step) * step; ms <= t1; ms += step) ticks.push(ms);
+      ) ?? 24 * 3_600_000;
+    for (let ms = Math.ceil(t0 / step) * step; ms <= t1; ms += step)
+      ticks.push(ms);
     return { x, y, poly, ticks, inWindow, plotH };
   }, [chart]);
 
@@ -359,52 +388,65 @@ export default function TripAssignmentDebug() {
     <main className="min-h-full bg-white p-6 font-sans text-sm text-black">
       <h1 className="text-lg font-semibold">Trip assignment</h1>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        Faint lines are every trip of every variant scheduled today in this direction. Each tram has its
-        own colour, drawn from TramTracker&apos;s predicted stop times, and the dashed line of the same
-        colour is the trip it was assigned — so a tram should run along its own dashed line. Parallel but
-        offset means it is running early or late; sitting on someone else&apos;s line, or crossing back up
-        the route, is a suspect match.
+        Faint lines are every trip of every variant scheduled today in this
+        direction. Each tram has its own colour, drawn from TramTracker&apos;s
+        predicted stop times, and the dashed line of the same colour is the trip
+        it was assigned — so a tram should run along its own dashed line.
+        Parallel but offset means it is running early or late; sitting on
+        someone else&apos;s line, or crossing back up the route, is a suspect
+        match.
       </p>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        The marker at the head of each tram says how the trip was found: a filled circle for a stop-pattern
-        match (its whole TramTracker plan against the route&apos;s variants), a diamond for stop + time
-        (one stop and one minute, used when TramTracker publishes no plan), and a hollow circle when
-        nothing matched. Weaker provenance is spelled out on the line label — catalogue tier, the rank it
-        settled at, and how GTFS-R corroborates it. Both feeds key a tram by its fleet number, so the same
-        id in each can be compared: same trip is the strongest confirmation available, while other trip,
-        no trip and absent all mean the match rests on TramTracker alone.
+        The marker at the head of each tram says how the trip was found: a
+        filled circle for a stop-pattern match (its whole TramTracker plan
+        against the route&apos;s variants), a diamond for stop + time (one stop
+        and one minute, used when TramTracker publishes no plan), and a hollow
+        circle when nothing matched. Weaker provenance is spelled out on the
+        line label — catalogue tier, the rank it settled at, and how GTFS-R
+        corroborates it. Both feeds key a tram by its fleet number, so the same
+        id in each can be compared: same trip is the strongest confirmation
+        available, while other trip, no trip and absent all mean the match rests
+        on TramTracker alone.
       </p>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        A tram finishing a run appears TWICE: the thick line is what it is driving, and its next run is
-        marked hollow, with that trip&apos;s own schedule finely dotted in the tram&apos;s colour. Nothing
-        joins the two — the gap between where the thick line ends and where the marker sits IS the
-        turnaround, and a marker that lands before the line ends is two accounts that don&apos;t meet. A
-        hollow SQUARE is a next run going the same way, a hollow DIAMOND the return leg.
+        A tram finishing a run appears TWICE: the thick line is what it is
+        driving, and its next run is marked hollow, with that trip&apos;s own
+        schedule finely dotted in the tram&apos;s colour. Nothing joins the two
+        — the gap between where the thick line ends and where the marker sits IS
+        the turnaround, and a marker that lands before the line ends is two
+        accounts that don&apos;t meet. A hollow SQUARE is a next run going the
+        same way, a hollow DIAMOND the return leg.
       </p>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        Left of the now marker, thin pale lines are what was RECORDED — read back from the archive
-        (`pnpm archive:trams`), not from the running process, which only remembers the current run. Each
-        recorded run is MATCHED in its own right, by the same matcher the sweep uses, and paired with its
-        trip the same way: a thin dashed line in the tram&apos;s colour. That is what makes a whole day
-        inspectable — a finished run was watched from end to end, so the match had every stop to work
-        with, and whatever it concluded is what the logic is actually worth. The scheduled trips behind the
-        marker are drawn for the same reason: without them there is nothing for a recorded run to be read
-        against. The line label says which matcher answered, because it differs from the live half: a
-        recorded run usually matches on stop + time rather than on its stop pattern, since the archive
-        keeps the last word said about each stop and that loses TramTracker&apos;s own ordering — two
-        adjacent stops land inverted and containment rejects every variant. Stop + time doesn&apos;t need
-        an order, and every stop of the run votes, so a thirty-stop run agreeing on one trip is far
-        stronger evidence than the single stop the live tier uses. A tram with ONLY pale lines is
-        archive-only — it isn&apos;t running now, so there is no
-        live line and no current trip, though its finished runs are still matched. Recorded points are
-        placed on the route they were running at the time, not on whatever route the tram is on now.
+        Left of the now marker, thin pale lines are what was RECORDED — read
+        back from the archive (`pnpm archive:trams`), not from the running
+        process, which only remembers the current run. Each recorded run is
+        MATCHED in its own right, by the same matcher the sweep uses, and paired
+        with its trip the same way: a thin dashed line in the tram&apos;s
+        colour. That is what makes a whole day inspectable — a finished run was
+        watched from end to end, so the match had every stop to work with, and
+        whatever it concluded is what the logic is actually worth. The scheduled
+        trips behind the marker are drawn for the same reason: without them
+        there is nothing for a recorded run to be read against. The line label
+        says which matcher answered, because it differs from the live half: a
+        recorded run usually matches on stop + time rather than on its stop
+        pattern, since the archive keeps the last word said about each stop and
+        that loses TramTracker&apos;s own ordering — two adjacent stops land
+        inverted and containment rejects every variant. Stop + time doesn&apos;t
+        need an order, and every stop of the run votes, so a thirty-stop run
+        agreeing on one trip is far stronger evidence than the single stop the
+        live tier uses. A tram with ONLY pale lines is archive-only — it
+        isn&apos;t running now, so there is no live line and no current trip,
+        though its finished runs are still matched. Recorded points are placed
+        on the route they were running at the time, not on whatever route the
+        tram is on now.
       </p>
 
       <form
         className="mt-4 flex flex-wrap items-end gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          void load(routeNo.trim(), before);
+          void load(routeNo.trim(), before, at);
         }}
       >
         <label className="flex flex-col gap-1">
@@ -425,6 +467,16 @@ export default function TripAssignmentDebug() {
             aria-label="Look back minutes"
           />
         </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-gray-600">As at</span>
+          <InstantPicker
+            at={at}
+            setAt={onInstantChange}
+            coverage={coverage}
+            label="Plot what the sweep had at a past instant"
+            className="w-64"
+          />
+        </label>
         <button
           type="submit"
           className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50"
@@ -434,12 +486,16 @@ export default function TripAssignmentDebug() {
         </button>
         {data && (
           <span className="text-xs text-gray-600">
-            swept {new Date(data.sweptAt).toLocaleTimeString("en-AU", { hour12: false })}
+            swept{" "}
+            {new Date(data.sweptAt).toLocaleTimeString("en-AU", {
+              hour12: false,
+            })}
             {chart
               ? ` · ${chart.variants.length} variants · ${chart.trips.length} trips · ${chart.trams.length} trams · axis ${chart.axisLength} stops${chart.offAxis ? ` · ${chart.offAxis} off-axis stop calls` : ""}${
                   chart.archived
                     ? ` · ${chart.trams.reduce((n, t) => n + t.recordedRuns.length, 0)} recorded runs (${chart.trams.reduce(
-                        (n, t) => n + t.recordedRuns.filter((r) => r.tripId).length,
+                        (n, t) =>
+                          n + t.recordedRuns.filter((r) => r.tripId).length,
                         0,
                       )} matched), ${
                         chart.trams.filter((t) => t.pts.length === 0).length
@@ -472,7 +528,13 @@ export default function TripAssignmentDebug() {
                 />
               </clipPath>
             </defs>
-            <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + geom.plotH} stroke="#d1d5db" />
+            <line
+              x1={PAD.left}
+              y1={PAD.top}
+              x2={PAD.left}
+              y2={PAD.top + geom.plotH}
+              stroke="#d1d5db"
+            />
             <line
               x1={PAD.left}
               y1={PAD.top + geom.plotH}
@@ -489,7 +551,12 @@ export default function TripAssignmentDebug() {
                   y2={PAD.top + geom.plotH}
                   stroke="#f3f4f6"
                 />
-                <text x={geom.x(ms)} y={PAD.top + geom.plotH + 16} textAnchor="middle" className="fill-gray-500 text-[10px]">
+                <text
+                  x={geom.x(ms)}
+                  y={PAD.top + geom.plotH + 16}
+                  textAnchor="middle"
+                  className="fill-gray-500 text-[10px]"
+                >
                   {hhmm(ms)}
                 </text>
               </g>
@@ -538,182 +605,191 @@ export default function TripAssignmentDebug() {
               );
             })}
             <g clipPath="url(#plot-area)">
-            {chart.trips.map((trip) => (
-              <polyline
-                key={trip.tripId}
-                points={geom.poly(trip.pts)}
-                fill="none"
-                stroke={colorOf.get(trip.pattern) ?? UNASSIGNED}
-                strokeWidth={1}
-                opacity={0.3}
-              />
-            ))}
-            {chart.trams.map((tram, index) => {
-              const color = tramColor.get(tram.vehicleNo) ?? UNASSIGNED;
-              const assigned = chart.trips.find((t) => t.tripId === tram.tripId);
-              // A tram with no live line is archive-only: label it at the END of what was recorded,
-              // since there is no current position to point at.
-              const head =
-                tram.pts.filter(geom.inWindow)[0] ??
-                tram.recordedRuns
-                  .flatMap((run) => run.pts)
-                  .filter(geom.inWindow)
-                  .at(-1);
-              // Labels alternate above and below the head so neighbouring trams don't overwrite them.
-              const labelDy = index % 2 === 0 ? -6 : 13;
-              return (
-                <g key={tram.vehicleNo}>
-                  {assigned && (
-                    <polyline
-                      points={geom.poly(assigned.pts)}
-                      fill="none"
-                      stroke={color}
-                      strokeWidth={2}
-                      strokeDasharray="6 4"
-                    />
-                  )}
-                  {/* What was RECORDED before now: the tram's earlier runs, read back from the archive,
+              {chart.trips.map((trip) => (
+                <polyline
+                  key={trip.tripId}
+                  points={geom.poly(trip.pts)}
+                  fill="none"
+                  stroke={colorOf.get(trip.pattern) ?? UNASSIGNED}
+                  strokeWidth={1}
+                  opacity={0.3}
+                />
+              ))}
+              {chart.trams.map((tram, index) => {
+                const color = tramColor.get(tram.vehicleNo) ?? UNASSIGNED;
+                const assigned = chart.trips.find(
+                  (t) => t.tripId === tram.tripId,
+                );
+                // A tram with no live line is archive-only: label it at the END of what was recorded,
+                // since there is no current position to point at.
+                const head =
+                  tram.pts.filter(geom.inWindow)[0] ??
+                  tram.recordedRuns
+                    .flatMap((run) => run.pts)
+                    .filter(geom.inWindow)
+                    .at(-1);
+                // Labels alternate above and below the head so neighbouring trams don't overwrite them.
+                const labelDy = index % 2 === 0 ? -6 : 13;
+                return (
+                  <g key={tram.vehicleNo}>
+                    {assigned && (
+                      <polyline
+                        points={geom.poly(assigned.pts)}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth={2}
+                        strokeDasharray="6 4"
+                      />
+                    )}
+                    {/* What was RECORDED before now: the tram's earlier runs, read back from the archive,
                       each with the trip the matcher makes of it dashed alongside — the same pairing the
                       live line has, so a finished run can be judged the same way. Thinner and paler than
                       the line it is driving, because it is history rather than a claim about what the
                       tram is doing. The runs are cut by the API (see splitRecordedRuns); splitRuns is
                       still applied inside each one, which only ever breaks a stroke where the recorded
                       stops double back on themselves. */}
-                  {tram.recordedRuns.map((run, runIndex) => {
-                    const scheduled = run.tripId ? tripNear(run.tripId, run.from) : null;
-                    return (
-                      <g key={`recorded-${runIndex}`}>
-                        {scheduled && (
-                          <polyline
-                            points={geom.poly(scheduled)}
-                            fill="none"
-                            stroke={color}
-                            strokeWidth={1.25}
-                            strokeDasharray="6 4"
-                            opacity={0.55}
-                          />
-                        )}
-                        {splitRuns(run.pts)
-                          .filter((segment) => segment.length > 1)
-                          .map((segment, i) => (
+                    {tram.recordedRuns.map((run, runIndex) => {
+                      const scheduled = run.tripId
+                        ? tripNear(run.tripId, run.from)
+                        : null;
+                      return (
+                        <g key={`recorded-${runIndex}`}>
+                          {scheduled && (
                             <polyline
-                              key={i}
-                              points={geom.poly(segment)}
+                              points={geom.poly(scheduled)}
                               fill="none"
                               stroke={color}
-                              strokeWidth={1.5}
+                              strokeWidth={1.25}
+                              strokeDasharray="6 4"
                               opacity={0.55}
                             />
-                          ))}
-                      </g>
-                    );
-                  })}
-                  {/* Split wherever the row goes BACKWARDS. A tram cannot run back up its own trip, so a
+                          )}
+                          {splitRuns(run.pts)
+                            .filter((segment) => segment.length > 1)
+                            .map((segment, i) => (
+                              <polyline
+                                key={i}
+                                points={geom.poly(segment)}
+                                fill="none"
+                                stroke={color}
+                                strokeWidth={1.5}
+                                opacity={0.55}
+                              />
+                            ))}
+                        </g>
+                      );
+                    })}
+                    {/* Split wherever the row goes BACKWARDS. A tram cannot run back up its own trip, so a
                       backward step means the points either side belong to different runs — a City Circle
                       lap boundary, most visibly: tram 1010's estimates step from row 26 to row 1, and one
                       polyline drew a vertical line joining the two laps. Each run gets its own line. */}
-                  {(() => {
-                    return splitRuns(tram.pts)
-                      .filter((run) => run.length > 1)
-                      .map((run, i) => (
-                        <polyline
-                          key={i}
-                          points={geom.poly(run)}
-                          fill="none"
-                          stroke={color}
-                          strokeWidth={2.75}
-                        />
-                      ));
-                  })()}
-                  {/* The SAME tram again, as the run it is about to take: the trip's own schedule line in
+                    {(() => {
+                      return splitRuns(tram.pts)
+                        .filter((run) => run.length > 1)
+                        .map((run, i) => (
+                          <polyline
+                            key={i}
+                            points={geom.poly(run)}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={2.75}
+                          />
+                        ));
+                    })()}
+                    {/* The SAME tram again, as the run it is about to take: the trip's own schedule line in
                       the tram's colour and a hollow marker where a board first named it on that run.
                       Nothing is drawn BETWEEN the two — a connector from one to the other crossed the
                       whole chart and read as movement the tram doesn't make. The turnaround is the gap. */}
-                  {tram.upcoming.map((next) => {
-                    const tail = tram.pts[tram.pts.length - 1];
-                    // A return-leg run has no place on this axis, so it's pinned to the row the tram's own
-                    // line ends on: the y is where it finishes, the x is when the next run is claimed to
-                    // start, and the gap between them is the turnaround.
-                    const row = next.index ?? tail?.[1];
-                    if (row == null) return null;
-                    return (
-                      <g key={`${tram.vehicleNo}-${next.tripId ?? next.at}`}>
-                        {next.pts.length > 1 && (
-                          <polyline
-                            points={geom.poly(next.pts)}
+                    {tram.upcoming.map((next) => {
+                      const tail = tram.pts[tram.pts.length - 1];
+                      // A return-leg run has no place on this axis, so it's pinned to the row the tram's own
+                      // line ends on: the y is where it finishes, the x is when the next run is claimed to
+                      // start, and the gap between them is the turnaround.
+                      const row = next.index ?? tail?.[1];
+                      if (row == null) return null;
+                      return (
+                        <g key={`${tram.vehicleNo}-${next.tripId ?? next.at}`}>
+                          {next.pts.length > 1 && (
+                            <polyline
+                              points={geom.poly(next.pts)}
+                              fill="none"
+                              stroke={color}
+                              strokeWidth={1.75}
+                              strokeDasharray="2 3"
+                            />
+                          )}
+                          <rect
+                            x={geom.x(next.at) - 3}
+                            y={geom.y(row) - 3}
+                            width={6}
+                            height={6}
                             fill="none"
                             stroke={color}
-                            strokeWidth={1.75}
-                            strokeDasharray="2 3"
+                            strokeWidth={1.5}
+                            // Rotated into a diamond when the run goes the other way, so a marker that
+                            // can't be placed on the axis doesn't read as one that can.
+                            transform={
+                              next.sameDirection
+                                ? undefined
+                                : `rotate(45 ${geom.x(next.at)} ${geom.y(row)})`
+                            }
                           />
-                        )}
-                        <rect
-                          x={geom.x(next.at) - 3}
-                          y={geom.y(row) - 3}
-                          width={6}
-                          height={6}
-                          fill="none"
-                          stroke={color}
-                          strokeWidth={1.5}
-                          // Rotated into a diamond when the run goes the other way, so a marker that
-                          // can't be placed on the axis doesn't read as one that can.
-                          transform={
-                            next.sameDirection
-                              ? undefined
-                              : `rotate(45 ${geom.x(next.at)} ${geom.y(row)})`
-                          }
-                        />
-                        {/* The number alone. Everything else the label used to carry — the headboard,
+                          {/* The number alone. Everything else the label used to carry — the headboard,
                             the destination, whether a trip resolved — is on the row in the table, and the
                             glyph already says which kind of run this is. */}
+                          <text
+                            x={geom.x(next.at) + 6}
+                            y={geom.y(row) + 3}
+                            className="text-[10px]"
+                            fill={color}
+                          >
+                            {tram.vehicleNo}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    {head && (
+                      <>
+                        {tram.tripId == null ? (
+                          <circle
+                            cx={geom.x(head[0])}
+                            cy={geom.y(head[1])}
+                            r={4}
+                            fill="none"
+                            stroke={color}
+                            strokeWidth={1.5}
+                            strokeDasharray="2 2"
+                          />
+                        ) : tram.via === "stop pattern" ? (
+                          <circle
+                            cx={geom.x(head[0])}
+                            cy={geom.y(head[1])}
+                            r={3.5}
+                            fill={color}
+                          />
+                        ) : (
+                          <rect
+                            x={geom.x(head[0]) - 3.5}
+                            y={geom.y(head[1]) - 3.5}
+                            width={7}
+                            height={7}
+                            fill={color}
+                            transform={`rotate(45 ${geom.x(head[0])} ${geom.y(head[1])})`}
+                          />
+                        )}
                         <text
-                          x={geom.x(next.at) + 6}
-                          y={geom.y(row) + 3}
+                          x={geom.x(head[0]) + 6}
+                          y={geom.y(head[1]) + labelDy}
                           className="text-[10px]"
                           fill={color}
                         >
                           {tram.vehicleNo}
                         </text>
-                      </g>
-                    );
-                  })}
-                  {head && (
-                    <>
-                      {tram.tripId == null ? (
-                        <circle
-                          cx={geom.x(head[0])}
-                          cy={geom.y(head[1])}
-                          r={4}
-                          fill="none"
-                          stroke={color}
-                          strokeWidth={1.5}
-                          strokeDasharray="2 2"
-                        />
-                      ) : tram.via === "stop pattern" ? (
-                        <circle cx={geom.x(head[0])} cy={geom.y(head[1])} r={3.5} fill={color} />
-                      ) : (
-                        <rect
-                          x={geom.x(head[0]) - 3.5}
-                          y={geom.y(head[1]) - 3.5}
-                          width={7}
-                          height={7}
-                          fill={color}
-                          transform={`rotate(45 ${geom.x(head[0])} ${geom.y(head[1])})`}
-                        />
-                      )}
-                      <text
-                        x={geom.x(head[0]) + 6}
-                        y={geom.y(head[1]) + labelDy}
-                        className="text-[10px]"
-                        fill={color}
-                      >
-                        {tram.vehicleNo}
-                      </text>
-                    </>
-                  )}
-                </g>
-              );
-            })}
+                      </>
+                    )}
+                  </g>
+                );
+              })}
             </g>
             <line
               x1={geom.x(data!.now)}
@@ -739,13 +815,17 @@ export default function TripAssignmentDebug() {
                     ? "no trip matched"
                     : `matched on ${t.via ?? "?"}${t.via === "stop pattern" && t.planStops != null ? ` (${t.planStops} plan stops)` : ""}${t.tier ? `, ${t.tier}` : ""}`}
                   {" · rank "}
-                  {t.rank == null ? "—" : `${t.rank}/${t.candidates ?? "?"}`} · margin{" "}
-                  {secs(t.marginMs)} · offset {secs(t.deltaMs)}
+                  {t.rank == null ? "—" : `${t.rank}/${t.candidates ?? "?"}`} ·
+                  margin {secs(t.marginMs)} · offset {secs(t.deltaMs)}
                   {t.pattern != null ? ` · variant ${t.pattern}` : ""}
                   {" · "}
                   {feedVerdict(t).long}
-                  {t.feed.fixAgeSec != null ? ` (fix ${t.feed.fixAgeSec}s old)` : ""}
-                  {t.feedTripReplaced ? " · the sweep's trip was used instead" : ""}
+                  {t.feed.fixAgeSec != null
+                    ? ` (fix ${t.feed.fixAgeSec}s old)`
+                    : ""}
+                  {t.feedTripReplaced
+                    ? " · the sweep's trip was used instead"
+                    : ""}
                   {t.atLayover ? " · at layover" : ""}
                   {orderConflict.has(t.vehicleNo)
                     ? ` · stops run ${orderConflict.get(t.vehicleNo)} back along the axis`
@@ -756,11 +836,13 @@ export default function TripAssignmentDebug() {
                     ? ` · archive ${
                         t.recordedRuns.filter((run) => run.tripId).length
                       }/${t.recordedRuns.length} runs matched (${
-                        t.recordedRuns.filter((run) => run.via === "stop pattern")
-                          .length
+                        t.recordedRuns.filter(
+                          (run) => run.via === "stop pattern",
+                        ).length
                       } on the stop pattern, ${
-                        t.recordedRuns.filter((run) => run.via === "stop + time")
-                          .length
+                        t.recordedRuns.filter(
+                          (run) => run.via === "stop + time",
+                        ).length
                       } on stop + time)`
                     : ""}
                 </span>
@@ -776,7 +858,8 @@ export default function TripAssignmentDebug() {
                 />
                 <span>
                   {v.pattern} · {v.kind}
-                  {v.isMain ? " (main)" : ""} · {v.patTrips} trips · {v.headsign || "—"}
+                  {v.isMain ? " (main)" : ""} · {v.patTrips} trips ·{" "}
+                  {v.headsign || "—"}
                 </span>
               </span>
             ))}
@@ -788,42 +871,63 @@ export default function TripAssignmentDebug() {
         Fleet matches{data ? ` (${data.fleet.length})` : ""}
       </h2>
       <p className="mt-1 text-xs text-gray-600">
-        Weakest first: pushed off its first choice, then the narrowest margin over the runner-up, then the
-        largest gap between the trip&apos;s schedule and TramTracker&apos;s own time. Click a row to plot it.
+        Weakest first: pushed off its first choice, then the narrowest margin
+        over the runner-up, then the largest gap between the trip&apos;s
+        schedule and TramTracker&apos;s own time. Click a row to plot it.
       </p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full border-collapse text-xs">
           <thead>
             <tr className="border-b border-gray-300 text-left">
-              {["Tram", "Head", "Destination", "Dir", "Via", "Tier", "Rank", "Margin", "Offset", "Plan", "Score", "Est", "GTFS-R", "Trip", "Flags"].map(
-                (h) => (
-                  <th key={h} className="py-1 pr-3 font-medium text-gray-600">
-                    {h}
-                  </th>
-                ),
-              )}
+              {[
+                "Tram",
+                "Head",
+                "Destination",
+                "Dir",
+                "Via",
+                "Tier",
+                "Rank",
+                "Margin",
+                "Offset",
+                "Plan",
+                "Score",
+                "Est",
+                "GTFS-R",
+                "Trip",
+                "Flags",
+              ].map((h) => (
+                <th key={h} className="py-1 pr-3 font-medium text-gray-600">
+                  {h}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {(data?.fleet ?? []).map((row) => {
-              const weak = (row.rank ?? 1) > 1 || (row.marginMs != null && row.marginMs < 60_000);
+              const weak =
+                (row.rank ?? 1) > 1 ||
+                (row.marginMs != null && row.marginMs < 60_000);
               return (
                 <tr
                   key={row.vehicleNo}
                   className={`cursor-pointer border-b border-gray-100 hover:bg-gray-50 ${weak ? "bg-amber-50" : ""}`}
                   onClick={() => {
                     setRouteNo(row.routeNo);
-                    void load(row.routeNo, before);
+                    void load(row.routeNo, before, at);
                   }}
                 >
                   <td className="py-1 pr-3 font-medium">{row.vehicleNo}</td>
                   <td className="py-1 pr-3">{row.headBoardRouteNo}</td>
                   <td className="py-1 pr-3">{row.destination}</td>
-                  <td className="py-1 pr-3">{row.up == null ? "—" : row.up ? "1" : "0"}</td>
+                  <td className="py-1 pr-3">
+                    {row.up == null ? "—" : row.up ? "1" : "0"}
+                  </td>
                   <td className="py-1 pr-3">{row.via ?? "—"}</td>
                   <td className="py-1 pr-3">{row.tier ?? "—"}</td>
                   <td className="py-1 pr-3">
-                    {row.rank == null ? "—" : `${row.rank}/${row.candidates ?? "?"}`}
+                    {row.rank == null
+                      ? "—"
+                      : `${row.rank}/${row.candidates ?? "?"}`}
                   </td>
                   <td className="py-1 pr-3">{secs(row.marginMs)}</td>
                   <td className="py-1 pr-3">{secs(row.deltaMs)}</td>
@@ -848,7 +952,9 @@ export default function TripAssignmentDebug() {
                   >
                     {feedVerdict(row).short}
                   </td>
-                  <td className="py-1 pr-3 font-mono text-[10px]">{row.tripId ?? "none"}</td>
+                  <td className="py-1 pr-3 font-mono text-[10px]">
+                    {row.tripId ?? "none"}
+                  </td>
                   <td className="py-1 pr-3">
                     {/* "boards only" = TramTracker publishes no plan for this tram, so its stops are a
                         sample and may only time the pattern, never shape it (see TramSighting.planKnown).

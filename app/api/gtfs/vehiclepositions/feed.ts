@@ -110,7 +110,9 @@ async function fetchFeed(
 // `lastMerged` — keeps the in-memory snapshot intact for server consumers (getLatestFeed, raw-PTV
 // traceability) while shaving ~14% off the transferred payload. A key-name replacer can't be used:
 // it would also strip the nested `vehicle.vehicle.id`, which the client keys off.
-function serializeForClient(feed: transit_realtime.IFeedMessage): string {
+export function serializeForClient(
+  feed: transit_realtime.IFeedMessage,
+): string {
   return JSON.stringify({
     header: feed.header,
     // Keep only `vehicle` — the sole field a vehicle-positions FeedEntity carries. This drops the

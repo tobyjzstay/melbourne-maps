@@ -105,7 +105,10 @@ type Intern = (value: string) => number;
  * way — and AEST-only in both places, so it is an hour out for the DST half of the year.
  */
 export function serviceDayOf(at: number): string {
-  return new Date(at + 7 * 3_600_000).toISOString().slice(0, 10).replace(/-/g, "");
+  return new Date(at + 7 * 3_600_000)
+    .toISOString()
+    .slice(0, 10)
+    .replace(/-/g, "");
 }
 
 /**
@@ -402,6 +405,62 @@ export function readTramHistory(
         ORDER BY heard_at, at`,
     )
     .all(from, to) as (StoredCall & { vehicleNo: number })[];
+
+  const out = new Map<number, TramHistory>();
+  for (const row of rows) {
+    let tram = out.get(row.vehicleNo);
+    if (!tram) {
+      tram = { vehicleNo: row.vehicleNo, routes: [], stops: [] };
+      out.set(row.vehicleNo, tram);
+    }
+    if (row.routeNo && !tram.routes.includes(row.routeNo))
+      tram.routes.push(row.routeNo);
+    const { id, ...stop } = asStop(row as StoredCall);
+    void id;
+    tram.stops.push(stop);
+  }
+  cache.put(key, out, 30_000);
+  return out;
+}
+
+/**
+ * The archive as it stood AT an instant: every call we had HEARD by `at`, for runs active in the window
+ * before it.
+ *
+ * The single accessor for "what did we know then", shared by the replayed sweep and the debug pages so
+ * they cannot describe one moment differently. The distinction it exists for is between the two times a
+ * call carries: `heard_at`, when TramTracker told us, and `at`, the minute it predicted. Filtering on the
+ * PREDICTED time — which is what readTramHistory does, and what a window over recorded history wants —
+ * silently drops every prediction about the future, so a replay built from it saw a tram's run only up to
+ * the instant and nothing ahead of it. Tram 2075's stop timeline lost its whole forward half that way:
+ * 52 stops, the last of them 30 seconds before the instant.
+ *
+ * There is no upper bound on the predicted time for the same reason. A tram told us at 19:59 where it
+ * would be at 20:06, and at 20:01 that is exactly what we knew.
+ *
+ * One loss is unavoidable and worth stating: `call` keeps the LAST word about each stop, so a stop whose
+ * final prediction arrived after `at` is absent here rather than showing the earlier one we did have.
+ * The store cannot answer otherwise, and a stop we are unsure of is better dropped than back-dated.
+ */
+export function readTramHistoryAsAt(
+  at: number,
+  windowMs: number,
+): Map<number, TramHistory> {
+  const from = at - windowMs;
+  const key = `tram-history-as-at:v1:${Math.floor(from / 60_000)}:${Math.floor(at / 60_000)}`;
+  const hit = cache.get(key) as Map<number, TramHistory> | null;
+  if (hit) return hit;
+
+  indexWindow(from, at);
+  const rows = tramDb()
+    .prepare(
+      `SELECT vehicle_no AS vehicleNo, route_no AS routeNo, stop_id AS stopId,
+              at, heard_at AS heardAt, source, headboard, headsign, up, tentative
+         FROM call
+        WHERE heard_at <= ? AND at >= ?
+        ORDER BY heard_at, at`,
+    )
+    .all(at, from) as (StoredCall & { vehicleNo: number })[];
 
   const out = new Map<number, TramHistory>();
   for (const row of rows) {

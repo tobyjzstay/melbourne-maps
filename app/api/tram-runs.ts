@@ -81,6 +81,62 @@ export function mainPatternPositions(routeNo: string): StopPositions {
 }
 
 /**
+ * Put a run's stops in the order the tram called at them, IN PLACE.
+ *
+ * By time first. Stops sharing a time are then ordered ALONG the run, because nothing else can order them
+ * and the store's own order is an artefact — for tram 2075's inbound leg it was ascending stop_id, which
+ * on a run descending the axis is backwards. Every reader saw a sawtooth: the debug chart plots position
+ * against time and drew a spike at each tied minute, and outOfOrderCount, which takes a run's direction
+ * from its first differing pair, read that spike as "climbing" and called 53 of its 58 stops out of order.
+ *
+ * Shared rather than done at each reader, because the two that existed disagreed: the builder sorted the
+ * split's own output while the per-run chart re-queried the calls with `ORDER BY at, heard_at`, so the
+ * table said a run was in order and the picture of it was not.
+ *
+ * The direction is derived here from the first pair that differs across a real time step — a tie group
+ * cannot state one. With none stated (a run that is one tie group) the incoming order stands: inventing
+ * an order would be worse than admitting there isn't one.
+ */
+/** Which way along the positions a run travels: +1 climbing them, −1 descending, 0 when nothing says. */
+export function runDirection(
+  stops: readonly { at: number; position: number | null }[],
+): number {
+  // Every real step votes, rather than the first one deciding. A run's first step is as likely as any
+  // other to be the odd one, and on tram 2075's 05:49 run it was: a board spoke about Camberwell
+  // Junction, one stop BEHIND the tram, so the first pair read −1 for a run that then climbed 19 stops.
+  // Taking the first pair called 19 of its 21 stops out of order and sorted every tie backwards.
+  let net = 0;
+  let previous: { at: number; position: number } | null = null;
+  for (const stop of stops) {
+    if (stop.position == null) continue;
+    if (
+      previous &&
+      stop.at > previous.at &&
+      stop.position !== previous.position
+    )
+      net += Math.sign(stop.position - previous.position);
+    if (!previous || stop.at > previous.at)
+      previous = { at: stop.at, position: stop.position };
+  }
+  return Math.sign(net);
+}
+
+export function orderRunStops<
+  T extends { at: number; heardAt: number; position: number | null },
+>(stops: T[]): T[] {
+  const along = runDirection(stops);
+  stops.sort(
+    (a, b) =>
+      a.at - b.at ||
+      (along !== 0 && a.position != null && b.position != null
+        ? (a.position - b.position) * along
+        : 0) ||
+      a.heardAt - b.heardAt,
+  );
+  return stops;
+}
+
+/**
  * The archive's stops for one tram, split into the runs they belong to. A run ends where the route
  * changes, or where the tram's place along that route turns back and STAYS back.
  *
@@ -112,42 +168,94 @@ export function splitRecordedRuns(
   }));
   const runs: RecordedRun[] = [];
   // The furthest the current run has got ALONG ITSELF, and which way along the positions that is: +1 for
-  // a run climbing them, −1 for one descending, 0 until a step says which.
+  // a run climbing them, −1 for one descending, 0 until a step says which. `extremeAt` is when that
+  // furthest stop was due, which is what makes a later stop a STEP rather than a sibling.
   let extreme: number | null = null;
+  let extremeAt: number | null = null;
   let direction = 0;
+  // The last real step's sign, waiting to be confirmed by another agreeing with it — see below.
+  let pending = 0;
   for (const [index, stop] of placed.entries()) {
     const current = runs[runs.length - 1];
     let start = !current || current.routeNo !== stop.routeNo;
     const behind = (position: number) =>
-      extreme != null && direction !== 0 && (position - extreme) * direction < 0;
-    if (!start && stop.position != null && behind(stop.position)) {
+      extreme != null &&
+      direction !== 0 &&
+      (position - extreme) * direction < 0;
+    // Stops sharing a predicted minute carry no order between them — about 18% of consecutive pairs do,
+    // and TramTracker gives no tie-break — so one cannot be "after" another, and a reversal across a tie
+    // is not a movement. Only a stop due strictly later than the run's furthest point can end it.
+    const isStep = (at: number) => extremeAt == null || at > extremeAt;
+    if (
+      !start &&
+      stop.position != null &&
+      isStep(stop.at) &&
+      behind(stop.position)
+    ) {
       // Behind the furthest point of this run. Sustained if the next stop we can place, on the same
-      // route, is behind it too.
+      // route and due later still, is behind it too.
       const next = placed
         .slice(index + 1)
-        .find((later) => later.routeNo === stop.routeNo && later.position != null);
+        .find(
+          (later) =>
+            later.routeNo === stop.routeNo &&
+            later.position != null &&
+            later.at > stop.at,
+        );
       if (next && behind(next.position!)) start = true;
     }
     if (start) {
       extreme = null;
+      extremeAt = null;
       direction = 0;
-      runs.push({ routeNo: stop.routeNo, from: stop.at, to: stop.at, stops: [] });
+      pending = 0;
+      runs.push({
+        routeNo: stop.routeNo,
+        from: stop.at,
+        to: stop.at,
+        stops: [],
+      });
     }
     runs[runs.length - 1].stops.push(stop);
     if (stop.position != null) {
-      if (extreme == null) extreme = stop.position;
-      else {
-        if (direction === 0 && stop.position !== extreme)
-          direction = Math.sign(stop.position - extreme);
-        if (direction !== 0 && (stop.position - extreme) * direction > 0)
+      if (extreme == null) {
+        extreme = stop.position;
+        extremeAt = stop.at;
+      } else {
+        // Direction is learned from TWO real steps that agree, and never from a tie group.
+        //
+        // Not a tie group, because its internal order is arbitrary: tram 2075's turnaround stops arrived
+        // three-to-a-minute in ascending position order, so the run "learned" it was climbing and then
+        // read each genuinely-further-back minute as another reversal, cutting one leg into slivers.
+        //
+        // Not one step, because the first step is as likely as any other to be the odd one: that tram's
+        // 05:49 run opened with a board speaking about the stop BEHIND it, which set the direction to
+        // "descending" for a run that went on to climb nineteen stops — and the reversal test then ended
+        // the run at its third stop. The lookahead below tolerates one anomaly INSIDE a run; this is the
+        // same tolerance applied to establishing it.
+        if (direction === 0 && stop.position !== extreme && isStep(stop.at)) {
+          const step = Math.sign(stop.position - extreme);
+          if (pending === step) direction = step;
+          else pending = step;
+        }
+        if (direction !== 0 && (stop.position - extreme) * direction > 0) {
           extreme = stop.position;
+          extremeAt = stop.at;
+        }
       }
     }
   }
   // Within a run, the order the tram called at the stops — which is what every reader of a run wants,
   // and what the matcher requires, since containment is checked in order.
+  //
+  // Stops sharing a time are ordered ALONG THE RUN, because nothing else can order them and the store's
+  // own order is an artefact — for tram 2075's inbound leg it was ascending stop_id, which on a run
+  // descending the axis is backwards. Every reader then saw a sawtooth: the debug chart plots position
+  // against time and drew a spike at each tied minute, and outOfOrderCount, which takes the run's
+  // direction from its first differing pair, read that spike as "climbing" and called 53 of 58 stops out
+  // of order. The times are unchanged — only the order among stops that share one.
   for (const run of runs) {
-    run.stops.sort((a, b) => a.at - b.at || a.heardAt - b.heardAt);
+    orderRunStops(run.stops);
     run.from = run.stops[0]?.at ?? run.from;
     run.to = run.stops[run.stops.length - 1]?.at ?? run.to;
   }
@@ -203,11 +311,25 @@ export function matchRecordedRun(run: RecordedRun): RunMatch | null {
     stopId: stop.stopId,
     estimated: new Date(stop.at).toISOString(),
   }));
+  // Both matchers are anchored on the RUN's own time, not the clock. A recorded run is historical by
+  // definition, and a matcher resolving service days against today can only place one that happens to be
+  // from today or yesterday — everything older falls outside the match horizon and, in the stop + time
+  // tier, outside a ten-minute tolerance by days. It showed the moment the runs table was rebuilt over
+  // the whole archive rather than the trailing day it had always been built in: 22,455 of 36,683 runs
+  // came back with no trip, every one of them from a day the clock had moved past.
+  const anchor = run.from;
   const attempts = [false, true]
-    .map((up) => ({ up, match: matchTramTrip(routeId, up, ttStops) }))
+    .map((up) => ({
+      up,
+      match: matchTramTrip(routeId, up, ttStops, { at: anchor }),
+    }))
     .filter(
-      (attempt): attempt is { up: boolean; match: NonNullable<ReturnType<typeof matchTramTrip>> } =>
-        attempt.match != null && attempt.match.candidates.length > 0,
+      (
+        attempt,
+      ): attempt is {
+        up: boolean;
+        match: NonNullable<ReturnType<typeof matchTramTrip>>;
+      } => attempt.match != null && attempt.match.candidates.length > 0,
     );
   // Best total score, then the one whose trip sits closest in time — the tie-break only matters for a run
   // short enough to fit both directions, where the times are the only thing left to separate them.
@@ -246,14 +368,19 @@ export function matchRecordedRun(run: RecordedRun): RunMatch | null {
   // service in front of it.
   const votes = new Map<
     string,
-    { hits: number; totalDelta: number; shapeId: string | null; directionId: number | null }
+    {
+      hits: number;
+      totalDelta: number;
+      shapeId: string | null;
+      directionId: number | null;
+    }
   >();
   for (const stop of run.stops)
     for (const call of matchTramServiceTrips(
       routeId,
       stop.stopId,
       new Date(stop.at).toISOString(),
-      { toleranceMs: STOP_TIME_TOLERANCE_MS },
+      { toleranceMs: STOP_TIME_TOLERANCE_MS, at: anchor },
     )) {
       const vote = votes.get(call.tripId);
       if (vote) {

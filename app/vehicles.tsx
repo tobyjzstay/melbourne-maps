@@ -25,6 +25,7 @@ import { iconBox, IconSize, RouteIcon } from "./route-icon";
 import { isCompact, useCompact } from "./useLayoutMode";
 import { MapSettingsContext } from "./useMapSettings";
 import { ShapeMeta } from "./util";
+import { appNow, useNow } from "./useClock";
 
 // The route badge a marker is drawn from. A finger gets the LARGE badge — 49x27px against 35x19 — since
 // the badge IS the tap target, and one the size of a fingernail on a moving map is not one you can hit.
@@ -208,13 +209,9 @@ export const Vehicles = React.memo(function Vehicles({
     };
   }, [map]);
 
-  // Coarse "now" (state, not Date.now() in render) so idle vehicles get hidden as time passes even
+  // Coarse app clock (state, not Date.now() in render) so idle vehicles get hidden as time passes even
   // without a fresh poll — see the completed-journey filter in the render below.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow(30_000);
 
   // Tick the "last updated" badges without re-rendering React — a single shared
   // interval over just the on-screen markers. The tick fires every second, but each
@@ -225,7 +222,7 @@ export const Vehicles = React.memo(function Vehicles({
   React.useEffect(() => {
     if (!showVehicleUpdated) return;
     const id = setInterval(() => {
-      const now = Math.floor(Date.now() / 1000);
+      const now = Math.floor(appNow() / 1000);
       document
         .querySelectorAll<HTMLElement>(".vehicle-updated")
         .forEach((el) => {
@@ -561,10 +558,11 @@ function Marker({
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
   const { color, textColor } = getRouteColors(route);
   const stale =
-    // Wall-clock staleness (position older than staleSeconds). Intentionally reads the clock in render —
-    // it's re-evaluated on each 5s vehicle poll re-render, which is the only cadence staleness needs.
-    // eslint-disable-next-line react-hooks/purity
-    Math.floor(Date.now() / 1000) - Number(timestamp ?? 0) >
+    // Staleness against the APP clock (position older than staleSeconds), so a frozen snapshot judges
+    // its own positions rather than calling every one of them days old. Intentionally reads the clock in
+    // render — it's re-evaluated on each 5s vehicle poll re-render, which is the only cadence staleness
+    // needs.
+    Math.floor(appNow() / 1000) - Number(timestamp ?? 0) >
     VEHICLES.staleSeconds;
   // A stale vehicle keeps its real route/network colour untouched — the only staleness cue is the
   // last-updated badge turning grey (see renderLastUpdated). Recolouring the marker itself threw away
@@ -867,7 +865,7 @@ function renderLastUpdated(
   }
   el.style.background = stale ? STALE_PILL_BG : LIVE_PILL_BG;
   el.dataset.ts = String(timestamp);
-  const text = formatAge(Math.floor(Date.now() / 1000) - timestamp);
+  const text = formatAge(Math.floor(appNow() / 1000) - timestamp);
   if (el.textContent !== text) el.textContent = text;
 }
 

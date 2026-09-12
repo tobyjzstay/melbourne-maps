@@ -8,10 +8,11 @@ import {
   stopTimesForTrip,
 } from "@/app/api/util";
 import { sweepLiveTrams } from "@/app/api/tram-sweep";
+import { emptySweep, sweepFromArchive } from "@/app/api/history-sweep";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { gtfsStopIdsForStopNos } from "@/app/api/tramtracker";
 import { hasTramHistory, type TramHistory } from "@/app/api/tram-history";
-import { readTramHistory } from "@/app/api/tram-index";
+import { readTramHistoryAsAt } from "@/app/api/tram-index";
 import {
   mainPatternPositions,
   matchRecordedRun,
@@ -108,6 +109,11 @@ function tramMatch(tram: TramSighting, feed: Map<string, FeedView>) {
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
+  // Debug time travel: with `at` the page is asking what we HAD at that instant, so the clock and the
+  // sweep both come from the archive instead of the wire. Everything else — the recorded runs, the
+  // schedule — is already historical and unaffected. See app/useHistory.ts.
+  const atRaw = Number(params.get("at"));
+  const at = Number.isFinite(atRaw) && atRaw > 0 ? atRaw : null;
   const routeNo = params.get("route");
   const directionRaw = params.get("direction");
   // How far back to look. The default keeps the live chart tight; a longer one is for reviewing what was
@@ -117,8 +123,11 @@ export async function GET(request: Request) {
     Math.max(1, Number(params.get("before")) || WINDOW_BEFORE_DEFAULT_MIN),
   );
   const WINDOW_BEFORE_MS = beforeMin * 60_000;
-  const sweep = await sweepLiveTrams();
-  const now = Date.now();
+  const sweep =
+    at == null
+      ? await sweepLiveTrams()
+      : ((await sweepFromArchive(at)) ?? emptySweep(at));
+  const now = at ?? Date.now();
   const feed = feedViews(now);
 
   // The triage list: every tram the sweep placed, weakest match first, so the interesting route is
@@ -289,11 +298,14 @@ export async function GET(request: Request) {
   // process's uptime; the archive holds every board and plan as received, so the part of the window that
   // has already happened can be drawn from what was actually recorded rather than from what a live
   // process happens to remember. Read once for the whole chart — it is keyed by tram, not by route.
-  const recordedFrom = now - WINDOW_BEFORE_MS;
-  const history = readTramHistory(recordedFrom, now);
+  // The archive AS IT STOOD at `now` — every call heard by then, including the predictions about what was
+  // still ahead. The same accessor the replayed sweep reads, so the chart and the map cannot describe one
+  // moment differently: reading it by PREDICTED time instead dropped the forward half of every run.
+  const history = readTramHistoryAsAt(now, WINDOW_BEFORE_MS);
   const positions = new Map<string, StopPositions>();
   const positionsOf = (route: string) => {
-    if (!positions.has(route)) positions.set(route, mainPatternPositions(route));
+    if (!positions.has(route))
+      positions.set(route, mainPatternPositions(route));
     return positions.get(route)!;
   };
   // Recorded RUNS for one tram, on THIS route only, each matched against the timetable.
@@ -309,7 +321,11 @@ export async function GET(request: Request) {
   //
   // `skip` drops stops the live list already carries, so the two lines don't draw over each other. Only
   // the DRAWING is skipped: the match still sees the whole run, since a partial pattern matches worse.
-  const recordedRunsFor = (tram: TramHistory | undefined, skip: Set<string>) =>
+  const recordedRunsFor = (
+    tram: TramHistory | undefined,
+    skip: Set<string>,
+    currentTripId?: string | null,
+  ) =>
     splitRecordedRuns(tram?.stops ?? [], positionsOf)
       .filter((run) => run.routeNo === routeNo)
       .map((run) => {
@@ -318,12 +334,23 @@ export async function GET(request: Request) {
         // per place, so this changes nothing about where the points land.
         const dir = match?.up ? 1 : 0;
         const pts: Point[] = [];
+        // A stop the live line already carries is skipped, so the two don't draw over each other — except
+        // at the JOIN. Dropping every shared stop left the recorded stroke ending one segment short of
+        // where the live one begins: tram 2075's recorded run stopped at row 8 (19:54:54) and its live
+        // line started at row 7 (19:55:42), consecutive stops 48 seconds apart, with nothing drawn
+        // between them. One run, and it read as two. So the first stop after a kept one is kept as well:
+        // the strokes share a point and meet, and nothing longer is drawn twice.
+        let keptPrevious = false;
         for (const stop of run.stops) {
-          if (skip.has(stop.stopId)) continue;
+          const shared = skip.has(stop.stopId);
+          if (shared && !keptPrevious) continue;
           const index = rowOf(stop.stopId, dir);
           if (index != null) pts.push([stop.at, index]);
+          keptPrevious = !shared;
         }
-        pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        // Ordered along the run for stops sharing a time, not by row — the same rule the stop list itself
+        // is ordered by (see orderRunStops), since a tie sorted by row draws a spike here too.
+        pts.sort((a, b) => a[0] - b[0] || (a[1] - b[1]) * (dir === 1 ? -1 : 1));
         return {
           from: run.from,
           to: run.to,
@@ -341,7 +368,16 @@ export async function GET(request: Request) {
           pts,
         };
       })
-      .filter((run) => run.pts.length > 0);
+      // A recorded run the tram is still ON is not history — the thick live line IS that run, drawn from
+      // the same calls. It used to be worth drawing because the two came from different places and the
+      // live half held only what was ahead; now both read the archive as at the instant, so drawing it
+      // again would be the same stops twice, and the skip rule would leave a stub of whichever few the
+      // live list happened not to carry.
+      .filter(
+        (run) =>
+          run.pts.length > 0 &&
+          !(currentTripId != null && run.tripId === currentTripId),
+      );
   const trams = onChart
     .map((tram) => {
       const tramDirection = tram.up ? 1 : 0;
@@ -393,7 +429,11 @@ export async function GET(request: Request) {
       // The same tram, as recorded. Only stops the live list doesn't already carry, so the two don't draw
       // over each other: the live estimates are the current run, the archive is everything before it.
       const live = new Set(tram.estimates.map((estimate) => estimate.stopId));
-      const recordedRuns = recordedRunsFor(history.get(tram.vehicleNo), live);
+      const recordedRuns = recordedRunsFor(
+        history.get(tram.vehicleNo),
+        live,
+        tram.tripId,
+      );
       return {
         ...tramMatch(tram, feed),
         pattern: tram.tripId ? (patternOfTrip.get(tram.tripId) ?? null) : null,

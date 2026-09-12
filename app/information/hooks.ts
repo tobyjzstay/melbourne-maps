@@ -5,6 +5,7 @@ import {
 import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
+import { useFrozenAt } from "../useClock";
 import {
   getBlockTrips,
   getPlatformDirections,
@@ -203,6 +204,9 @@ const PENDING_RETRY_MS = 2_000;
 export function useStopDepartures(stopId: string) {
   const [data, setData] = React.useState<StopDeparturesResponse | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // Frozen clock: the board is built against that instant and never changes, so neither the 20s poll nor
+  // the schedule-first retry applies. See app/useClock.ts.
+  const frozenAt = useFrozenAt();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -213,7 +217,7 @@ export function useStopDepartures(stopId: string) {
         setLoading(true);
       }
       try {
-        const d = await getStopDepartures(stopId);
+        const d = await getStopDepartures(stopId, frozenAt);
         if (cancelled) return;
         setData(d);
         // Schedule-first: the server returned the schedule while it builds the live board. Re-poll soon.
@@ -227,13 +231,14 @@ export function useStopDepartures(stopId: string) {
       }
     };
     queueMicrotask(() => load(true));
+    if (frozenAt != null) return () => void (cancelled = true);
     const id = setInterval(() => load(false), 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);
       clearTimeout(pendingRetry);
     };
-  }, [stopId]);
+  }, [stopId, frozenAt]);
 
   return { data, loading };
 }
@@ -243,6 +248,7 @@ export function useStopDepartures(stopId: string) {
 // on the joined ids so it refetches only when the station changes.
 export function useStationDepartures(stopIds: string[]) {
   const key = stopIds.join(",");
+  const frozenAt = useFrozenAt();
   const [data, setData] = React.useState<StationDeparturesResponse | null>(
     null,
   );
@@ -258,7 +264,7 @@ export function useStationDepartures(stopIds: string[]) {
         setLoading(true);
       }
       try {
-        const d = await getStationDepartures(key.split(","));
+        const d = await getStationDepartures(key.split(","), frozenAt);
         if (cancelled) return;
         setData(d);
         clearTimeout(pendingRetry);
@@ -271,13 +277,14 @@ export function useStationDepartures(stopIds: string[]) {
       }
     };
     queueMicrotask(() => load(true));
+    if (frozenAt != null) return () => void (cancelled = true);
     const id = setInterval(() => load(false), 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);
       clearTimeout(pendingRetry);
     };
-  }, [key]);
+  }, [key, frozenAt]);
 
   return { data, loading };
 }
@@ -295,24 +302,28 @@ export function useTripStopDelays(tripId: string | null | undefined) {
   const [state, setState] = React.useState<{ key: string; delays: StopDelays }>(
     { key: "", delays: EMPTY_DELAYS },
   );
+  // Frozen clock: delays come from the archived feed for that instant, and never change — so the
+  // 20s refresh below is skipped too. See app/useClock.ts.
+  const frozenAt = useFrozenAt();
   React.useEffect(() => {
     if (!tripId) return;
     let cancelled = false;
     const load = async () => {
       try {
-        const d = await getTripStopDelays(tripId);
+        const d = await getTripStopDelays(tripId, frozenAt);
         if (!cancelled) setState({ key: tripId, delays: d });
       } catch {
         if (!cancelled) setState({ key: tripId, delays: EMPTY_DELAYS });
       }
     };
     load();
+    if (frozenAt != null) return;
     const id = setInterval(load, 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-  }, [tripId]);
+  }, [tripId, frozenAt]);
   return state.key === tripId ? state.delays : EMPTY_DELAYS;
 }
 
@@ -329,7 +340,8 @@ type TramRun = {
   stops: { stopId: string; estimated: string }[];
   suffix: string;
   routeNo: string;
-  up: boolean;
+  /** Null when TramTracker stated no direction — not the same as "down". See TramTrackerRun.up. */
+  up: boolean | null;
   // The tram's scheduled variant matched from its live stops (for a trip absent from the static feed):
   // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
   matchedTripId: string | null;
@@ -352,7 +364,7 @@ const EMPTY_RUN: TramRun = {
   stops: EMPTY_TT_STOPS,
   suffix: "",
   routeNo: "",
-  up: false,
+  up: null,
   matchedTripId: null,
   matchedShapeId: null,
   lowFloor: null,
@@ -368,9 +380,13 @@ export function useTramTrackerRun(
   tramNo: string | null | undefined,
   routeId?: string | null,
 ) {
+  // Frozen clock: the run comes out of the snapshot's own sweep rather than from TramTracker's view of
+  // NOW. It is part of the key, so freezing or moving the picker refetches instead of leaving the run
+  // that was already loaded — the case that showed 19:55…20:11 and then tonight's 00:33 in one list.
+  const frozenAt = useFrozenAt();
   // Keyed by tram number + route (the variant match is route-dependent) — no synchronous reset in the
   // effect; a missing/changed key renders the stable empty run until the fetch lands.
-  const key = tramNo ? `${tramNo}:${routeId ?? ""}` : "";
+  const key = tramNo ? `${tramNo}:${routeId ?? ""}:${frozenAt ?? ""}` : "";
   const [state, setState] = React.useState<{ key: string; run: TramRun }>({
     key: "",
     run: EMPTY_RUN,
@@ -394,7 +410,7 @@ export function useTramTrackerRun(
           hasSpecialEvent,
           specialEventMessage,
           raw,
-        } = await getTramTrackerRun(tramNo, routeId);
+        } = await getTramTrackerRun(tramNo, routeId, frozenAt);
         if (!cancelled)
           setState({
             key,
@@ -420,12 +436,14 @@ export function useTramTrackerRun(
       }
     };
     load();
+    // A past instant's run never changes, so it is fetched once.
+    if (frozenAt != null) return;
     const id = setInterval(load, 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);
     };
-    // `key` encodes tramNo + routeId.
+    // `key` encodes tramNo + routeId + the frozen instant.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const run = state.key === key ? state.run : EMPTY_RUN;

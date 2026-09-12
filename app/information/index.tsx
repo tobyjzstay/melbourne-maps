@@ -57,6 +57,7 @@ import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
 import {
   ApproximateVehiclesContext,
   LiveShapesContext,
+  TrackerShapesContext,
   MapContext,
   Selected,
   SelectedContext,
@@ -204,6 +205,8 @@ export const Information = React.memo(function Information({
   // useVehiclePolling), so reading it here only re-renders when a variant gains/loses a vehicle — used
   // to decide whether an unscheduled variant (no static services) still has a live service to show.
   const liveShapeIds = React.useContext(LiveShapesContext);
+  /** The same, for trams only TramTracker can see — layovers already excluded. See trackerShapeIds. */
+  const trackerShapeIds = React.useContext(TrackerShapesContext);
   // Fleet numbers the sweep placed rather than the feed — tells a sweep-sourced vehicle from a reported
   // one, which is what the debug trip-provenance rows below turn on.
   const approximateIds = React.useContext(ApproximateVehiclesContext);
@@ -426,8 +429,11 @@ export const Information = React.memo(function Information({
   // direction of its own, but TramTracker states it, and the route-level rep trip is direction-blind:
   // route 70 resolves to its Docklands-bound pattern, which shares not one stop with a city-bound tram,
   // so the overlay below can't anchor and the entire wrong-way route renders as scheduled.
+  // Same rule as ttRunDirection below, which is declared after this: a direction is evidence only when
+  // the run has stops AND TramTracker stated one.
+  const ttRunUp = ttRun.stops.length > 0 ? ttRun.up : null;
   const repTripDirection =
-    direction_id ?? (ttRun.stops.length > 0 ? (ttRun.up ? 1 : 0) : null);
+    direction_id ?? (ttRunUp == null ? null : ttRunUp ? 1 : 0);
   const gtfsTripId =
     tripId ??
     (routeId
@@ -458,21 +464,27 @@ export const Information = React.memo(function Information({
   // true↔1), so only overlay while both still match the selected trip. This reads the tram
   // directly, so it holds even when the GTFS-R feed lags on the trip_id. Suppress only on a
   // positive mismatch — missing route/direction data leaves the overlay on.
-  // `up` is only evidence when the run HAS stops. The endpoint reports it as a plain boolean, so a tram
-  // it knows nothing about — no stops, no board, the "no run" population — comes back `up: false`, which
-  // means unknown and reads as "down". Tram 6063 was running its 22:23 Toorak trip (direction_id 1,
-  // scheduled today) with an empty run behind it, so this test failed on a direction TramTracker never
-  // stated, and the follow-the-tram effect below re-anchored the panel onto a down-direction
-  // representative trip. That trip is in no Services row, so no service date resolved and the whole stop
-  // list rendered untimed until a service was clicked.
+  // `up` is only evidence when TramTracker actually STATED a direction, which is why it is nullable (see
+  // TramTrackerRun.up). It used to be a plain boolean, so a tram nothing could place came back `up:
+  // false` — unknown, reading as "down". Two trams show what that cost:
+  //
+  //  · 6063, running its 22:23 Toorak trip (direction_id 1) with an empty run behind it. Handled at the
+  //    time by ignoring `up` on a run with no stops, which is the `ttRunHasStops` test below.
+  //  · 2075, which has eight stops AND an unknown direction — the sighting that found it was at a stop
+  //    serving both ways. So the stops test did not save it: the panel judged a direction-1 trip against
+  //    "down", dropped every TramTracker estimate, and the follow effect below re-anchored it onto a
+  //    direction-0 representative trip with no service date, leaving the stop list untimed.
+  //
+  // Hence both guards. Suppress only on a positive mismatch — a direction never stated cannot be one.
   const ttRunHasStops = ttRun.stops.length > 0;
+  const ttRunDirection = ttRunUp;
   const onSelectedTrip =
     ttRun.routeNo === "" ||
     ((route?.route_short_name == null ||
       routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
       (direction_id == null ||
-        !ttRunHasStops ||
-        ttRun.up === (Number(direction_id) === 1)));
+        ttRunDirection == null ||
+        ttRunDirection === (Number(direction_id) === 1)));
   // The tram's run as an ordered list, which makes TramTracker authoritative for the STOP
   // PATTERN, not just the times: it can mark a GTFS stop the tram skips, and add one GTFS is missing.
   // Gated on the same `onSelectedTrip` match — a tram that has moved on to another service must not
@@ -514,16 +526,27 @@ export const Information = React.memo(function Information({
   const followFleet =
     !!selected.fleet || (!!selected.vehicle && !selected.departure);
   React.useEffect(() => {
-    // Needs a real run to follow: `ttRun.up` is what picks the direction here, and an empty run's `up` is
-    // a default rather than a statement (see ttRunHasStops above).
-    if (!followFleet || !ttRun.routeNo || onSelectedTrip || !ttRunHasStops)
+    // Needs a real run to follow, and a direction TramTracker actually stated: `ttRun.up` is what picks
+    // the direction here, so re-anchoring on an unstated one moves the panel to a trip on no evidence
+    // at all (see ttRunDirection above).
+    if (
+      !followFleet ||
+      !ttRun.routeNo ||
+      onSelectedTrip ||
+      ttRunDirection == null
+    )
       return;
-    const hit = findTramRun(ttRun.routeNo, ttRun.up, routeMap, shapeMetaMap);
+    const hit = findTramRun(
+      ttRun.routeNo,
+      ttRunDirection,
+      routeMap,
+      shapeMetaMap,
+    );
     if (!hit) return;
     const { routeId: nextRouteId, shapeId: nextShapeId, meta } = hit;
     // Already on it (the mismatch was something else) — don't loop.
     if (trip?.trip_id === meta.trip_id) return;
-    const directionId = (ttRun.up ? 1 : 0) as Direction;
+    const directionId = (ttRunDirection ? 1 : 0) as Direction;
     setSelected((prev) => ({
       ...prev,
       trip: {
@@ -552,7 +575,7 @@ export const Information = React.memo(function Information({
     onSelectedTrip,
     ttRunHasStops,
     ttRun.routeNo,
-    ttRun.up,
+    ttRunDirection,
     routeMap,
     shapeMetaMap,
     trip?.trip_id,
@@ -595,7 +618,7 @@ export const Information = React.memo(function Information({
         route_id: routeId as Trip["route_id"],
         shape_id: ms,
         trip_headsign: shapeMetaMap?.get(ms)?.headsign ?? "",
-        direction_id: (ttRun.up ? 1 : 0) as Direction,
+        direction_id: (ttRunDirection ? 1 : 0) as Direction,
         service_id: "",
       },
     }));
@@ -741,8 +764,16 @@ export const Information = React.memo(function Information({
       : undefined;
   // A live vehicle running this variant but with NO static service today (a fully-unscheduled variant):
   // shapeTrips is empty, yet ServicesBoard will inject the live run, so the section must still show.
+  //
+  // BOTH evidence sets, the same pair the variant's own status dot is built from (see app/lib/status.ts).
+  // Testing only the GTFS-R one meant a variant whose live service TramTracker alone could see lit an
+  // unscheduled dot in the filter and then opened with no Services section at all — route 67a to
+  // Melbourne University at 20:01 on 11/09, whose trams the tram feed was not carrying.
   const hasLiveOnVariant =
-    isRouteSelection && !!serviceShapeIds?.some((id) => liveShapeIds.has(id));
+    isRouteSelection &&
+    !!serviceShapeIds?.some(
+      (id) => liveShapeIds.has(id) || trackerShapeIds.has(id),
+    );
   const { data: shapeTrips, loading: shapeTripsLoading } =
     useShapeTrips(serviceShapeIds);
   // A selected live vehicle shows ITS OWN run chain instead — the trips in the GTFS block its current
@@ -801,6 +832,9 @@ export const Information = React.memo(function Information({
         scheduled: t.scheduled,
         // A Services row's `scheduled` IS the trip's origin, so its running window is [scheduled, end].
         endScheduled: t.end,
+        // The stop that origin time belongs to, so the board can pair it with a live estimate for the
+        // same stop — see ServicesBoard.
+        originStopId: t.originStopId ?? null,
         serviceDate: t.serviceDate,
         estimated: null,
         // A vehicle's current trip that isn't scheduled today → UNSCHEDULED dot (amber), not LIVE.

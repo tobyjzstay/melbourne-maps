@@ -144,6 +144,15 @@ export type TramSighting = {
    *
    *  Goes false as soon as the plan puts a stop behind the tram (see TramTrack.atLayover). */
   atLayover: boolean;
+  /** The tram has not STARTED its run: nothing TramTracker knows about it is behind it, and its first
+   *  call is still minutes away (see awaitingRunStart). The sibling of `atLayover` — TramTracker's flag
+   *  covers the trams it calls parked, this covers the ones that are just as stationary without it — and
+   *  the map hides both the same way, so a tram that will not move for a quarter of an hour is not drawn
+   *  as though it were running.
+   *
+   *  Recomputed with the positions rather than fixed at sweep time, since it is a statement about now:
+   *  a tram waiting at 20:01 for a 20:14 departure starts running without the boards being re-read. */
+  awaitingRun: boolean;
   /** True when the accumulated estimates begin at the START of this run — i.e. the sweep watched the tram
    *  change runs rather than finding it mid-journey. Only then can the stop-pattern match anchor where the
    *  run began, which is what tells a truncated working from the full-length pattern that contains it

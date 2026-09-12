@@ -3,6 +3,7 @@ import React from "react";
 import { InfoChip } from "../components/InfoChip";
 import { num } from "../lib/num";
 import { ApproximateVehiclesContext, Selected, VehicleContext } from "../maps";
+import { useNow } from "../useClock";
 
 // Live "Xm Ys" counter since the selected vehicle last reported its position. Reads the vehicle's live
 // entry from VehicleContext itself (keyed the same way as the map/markers), so only THIS chip re-renders
@@ -32,14 +33,10 @@ export function LastUpdated({
   const timestamp = reported?.timestamp;
   const tsNum = num(timestamp);
 
-  const [now, setNow] = React.useState(Date.now);
-  React.useEffect(() => {
-    if (timestamp == null || tsNum === 0) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [timestamp, tsNum]);
+  // Aged against the app clock, not the wall clock: under time travel every position in a snapshot is
+  // days old by the real clock, which says something true about the archive and nothing at all about how
+  // fresh that position was when it was taken.
+  const now = useNow(1000);
   if (timestamp == null || tsNum === 0) return null;
   const elapsed = Math.floor(now / 1000 - tsNum);
   if (elapsed <= 0) return null;

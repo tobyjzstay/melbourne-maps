@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { tramDb } from "@/app/lib/tram-db";
 import { sweepLiveTrams } from "@/app/api/tram-sweep";
+import { emptySweep, sweepFromArchive } from "@/app/api/history-sweep";
 import { getFleet } from "@/app/lib/fleet";
 import { RouteType } from "@/types/gtfs";
 
@@ -33,15 +34,23 @@ const dayLabel = (day: string) =>
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
+  // Debug time travel: with `at` the page is asking what we HAD at that instant, so the clock and the
+  // sweep both come from the archive instead of the wire. Everything else — the recorded runs, the
+  // schedule — is already historical and unaffected. See app/useHistory.ts.
+  const atRaw = Number(params.get("at"));
+  const at = Number.isFinite(atRaw) && atRaw > 0 ? atRaw : null;
   const fleet = Number(params.get("fleet"));
-  const now = Date.now();
+  const now = at ?? Date.now();
   if (!fleet)
     return Response.json(
       { now, error: "Pass ?fleet=<number>" },
       { status: 400 },
     );
 
-  const sweep = await sweepLiveTrams();
+  const sweep =
+    at == null
+      ? await sweepLiveTrams()
+      : ((await sweepFromArchive(at)) ?? emptySweep(at));
   const liveTram = sweep.trams.find((tram) => tram.vehicleNo === fleet);
 
   const rows = tramDb()
@@ -149,7 +158,12 @@ export async function GET(request: Request) {
     lastAt: number;
   };
   const groups = new Map<string, Group>();
-  const group = (day: string, routeNo: string, firstAt: number, lastAt: number) => {
+  const group = (
+    day: string,
+    routeNo: string,
+    firstAt: number,
+    lastAt: number,
+  ) => {
     const key = `${day}|${routeNo}`;
     let found = groups.get(key);
     if (!found)

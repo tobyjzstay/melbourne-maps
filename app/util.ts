@@ -470,7 +470,14 @@ export type ShapeTrip = {
   tripId: string;
   destination: string;
   directionId: number | null;
+  /** UTC ISO of the trip's FIRST-stop departure, from the static timetable — `COALESCE(departure_time,
+   *  arrival_time)` at the lowest stop_sequence, placed on the service day the trip belongs to. This is
+   *  what a Services row shows. GTFS-R has no equivalent: it publishes a start_time (unreliable for trams
+   *  here) and per-stop delays, not a scheduled origin. */
   scheduled: string;
+  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
+   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
+  originStopId?: string | null;
   end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string;
   // The trip's own shape + route — set for a block (per-vehicle) list, where consecutive trips can run
@@ -530,9 +537,13 @@ export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
 // See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
 export async function getTripStopDelays(
   tripId: string,
+  at?: number | null,
 ): Promise<{ stopSequence: number; delay: number | null }[]> {
+  const trip = encodeURIComponent(tripId);
   const res = await tryFetch(
-    `/api/gtfs/tripupdates?trip_id=${encodeURIComponent(tripId)}`,
+    at == null
+      ? `/api/gtfs/tripupdates?trip_id=${trip}`
+      : `/api/history/tripupdates?at=${at}&trip_id=${trip}`,
   );
   if (!res?.ok) return [];
   const data = (await res.json()) as {
@@ -547,11 +558,15 @@ export async function getTripStopDelays(
 export async function getTramTrackerRun(
   tramNo: string,
   routeId?: string | null,
+  /** Frozen clock: read the tram's run out of the archive instead of asking TramTracker what it is
+   *  doing NOW. Without this a snapshot's stop timeline ran tonight's stops onto last night's run. */
+  at?: number | null,
 ): Promise<{
   stops: { stopId: string; estimated: string }[];
   suffix: string;
   routeNo: string;
-  up: boolean;
+  /** Null when neither source stated a direction — see TramTrackerRun.up. */
+  up: boolean | null;
   matchedTripId: string | null;
   matchedShapeId: string | null;
   // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
@@ -570,7 +585,7 @@ export async function getTramTrackerRun(
     stops: [],
     suffix: "",
     routeNo: "",
-    up: false,
+    up: null,
     matchedTripId: null,
     matchedShapeId: null,
     lowFloor: null,
@@ -583,13 +598,18 @@ export async function getTramTrackerRun(
   };
   const q = new URLSearchParams({ tram_no: tramNo });
   if (routeId) q.set("route_id", routeId);
-  const res = await tryFetch(`/api/tramtracker/run?${q}`);
+  if (at != null) q.set("at", String(at));
+  const res = await tryFetch(
+    at == null
+      ? `/api/tramtracker/run?${q}`
+      : `/api/history/tramtracker-run?${q}`,
+  );
   if (!res?.ok) return empty;
   const data = (await res.json()) as {
     stops?: { stopId: string; estimated: string }[];
     suffix?: string;
     routeNo?: string;
-    up?: boolean;
+    up?: boolean | null;
     matchedTripId?: string | null;
     matchedShapeId?: string | null;
     lowFloor?: boolean | null;
@@ -620,8 +640,14 @@ export async function getTramTrackerRun(
 // Every tram currently running, from the stop-board sweep (see app/api/tram-sweep.ts) — the live
 // picture that doesn't depend on the GTFS-R tram feed. Empty on failure, so a caller degrades to
 // whatever static data it has rather than blanking.
-export async function getLiveTrams(): Promise<TramSweep | null> {
-  const res = await tryFetch("/api/tramtracker/live");
+export async function getLiveTrams(
+  at?: number | null,
+): Promise<TramSweep | null> {
+  // `at` set = the debug time-travel picker is holding an archived instant, so the sweep comes from the
+  // archive instead of the wire. Same payload type either way (see app/api/history/tram-sweep).
+  const res = await tryFetch(
+    at == null ? "/api/tramtracker/live" : `/api/history/tram-sweep?at=${at}`,
+  );
   if (!res?.ok) return null;
   try {
     return (await res.json()) as TramSweep;
@@ -654,9 +680,13 @@ export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
 // Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
 export async function getStopDepartures(
   stopId: string,
+  at?: number | null,
 ): Promise<import("@/types/departures").StopDeparturesResponse | null> {
+  const stop = encodeURIComponent(stopId);
   const res = await tryFetch(
-    `/api/departures?stop_id=${encodeURIComponent(stopId)}`,
+    at == null
+      ? `/api/departures?stop_id=${stop}`
+      : `/api/history/departures?at=${at}&stop_id=${stop}`,
   );
   if (!res?.ok) return null;
   return res.json();
@@ -665,9 +695,13 @@ export async function getStopDepartures(
 // Merged departures across all platforms of a rail station. See /api/departures/station.
 export async function getStationDepartures(
   stopIds: string[],
+  at?: number | null,
 ): Promise<import("@/types/departures").StationDeparturesResponse | null> {
+  const ids = encodeURIComponent(stopIds.join(","));
   const res = await tryFetch(
-    `/api/departures/station?stop_ids=${encodeURIComponent(stopIds.join(","))}`,
+    at == null
+      ? `/api/departures/station?stop_ids=${ids}`
+      : `/api/history/departures/station?at=${at}&stop_ids=${ids}`,
   );
   if (!res?.ok) return null;
   return res.json();

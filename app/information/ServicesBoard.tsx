@@ -2,11 +2,14 @@ import { StopDeparture } from "@/types/departures";
 import { Route } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
+import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
+import { useLiveTrams } from "../lib/live-trams";
 import { MapContext, SelectedContext, VehicleContext } from "../maps";
 import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
+import { useNow } from "../useClock";
 
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
 // still the "next", not yet passed.
@@ -55,13 +58,12 @@ export function ServicesBoard({
   // this board already re-renders each poll (useSelectDeparture reads VehicleContext), so no new cost.
   const vehicleMap = React.useContext(VehicleContext);
   const { tripShapeMap } = React.useContext(MapContext);
+  // Subscribe only — the map is already sweeping if there are trams to inject, and a board must never
+  // start ~300 upstream calls by being mounted. See useLiveTrams.
+  const sweptTrams = useLiveTrams(false);
 
-  // "now" in state (ticked) so past/next advances as time passes without Date.now() in render.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  // The app clock, ticked, so "past" and "next" advance without a Date.now() in render.
+  const now = useNow(30_000);
 
   // Live vehicles running a trip on this variant that ISN'T in the scheduled rows (an off-schedule /
   // added run, or one whose static reissue the rows missed). Their realtime start_time is unreliable
@@ -70,6 +72,7 @@ export function ServicesBoard({
     if (!variantShapeIds?.length || !vehicleMap?.size)
       return [] as {
         tid: string;
+        tripId: string | null;
         sid: string;
         routeId: string | null | undefined;
         directionId: number | null | undefined;
@@ -77,41 +80,69 @@ export function ServicesBoard({
       }[];
     const shapeSet = new Set(variantShapeIds);
     const seen = new Set(rows.map((r) => r.tripId));
+    // The shape a vehicle is on, resolved the way the marker and the status dot resolve it: the feed's
+    // trip first, so all three land on the same variant, then the sweep's own matched shape — which is
+    // the ONLY one a tram the GTFS-R feed can't see has. tripShapeMap is grown by walking that feed, so
+    // a sweep-only tram has no entry in it at all. Route 67a at 20:01 on 11/09 was exactly that: its
+    // variant lit an unscheduled dot off a tram TramTracker alone could see, and this list, looking the
+    // shape up through the feed only, found nothing to put in it.
+    const shapeOf = (
+      vehicle: transit_realtime.IVehiclePosition,
+      tripId: string,
+    ) =>
+      tripShapeMap?.get(tripId) ??
+      sweptTrams.byFleet.get(String(vehicle.vehicle?.id ?? ""))?.shapeId ??
+      undefined;
     const out: {
       tid: string;
+      tripId: string | null;
       sid: string;
       routeId: string | null | undefined;
       directionId: number | null | undefined;
       fallbackMs: number;
     }[] = [];
-    vehicleMap.forEach((v) => {
+    vehicleMap.forEach((v, key) => {
       const tid = v.trip?.tripId;
-      if (!tid || seen.has(tid)) return;
-      const sid = tripShapeMap?.get(tid);
+      // A tram with a SHAPE but no trip still belongs here. The sweep drops the trip when nothing
+      // scheduled fitted the run (see coherentShapeForTrip's Infinity rule) and keeps the variant it
+      // scored — which is the definition of an unscheduled run, and exactly what the variant's dot is
+      // lit for. Keying the injection on a trip id meant those trams could never be injected, so the
+      // section rendered its heading over an empty list: route 11 to Docklands, tram 6022, whose match
+      // scored 34 on the stop pattern with no scheduled trip within the horizon.
+      //
+      // Keyed by the map key instead, so the row is still unique per vehicle.
+      const fleetNumber = String(v.vehicle?.id ?? key);
+      const sid = tid
+        ? shapeOf(v, tid)
+        : sweptTrams.byFleet.get(fleetNumber)?.shapeId;
       if (!sid || !shapeSet.has(sid)) return; // not running this variant
+      const rowKey = tid ?? `live:${fleetNumber}`;
+      if (seen.has(rowKey)) return;
       const startMs =
         v.trip?.startDate && v.trip?.startTime
           ? parseDateTime(v.trip.startDate, v.trip.startTime)?.getTime()
           : undefined;
       out.push({
-        tid,
+        tid: rowKey,
+        // No trip means no origin to resolve and no schedule to claim — the row shows the run itself.
+        tripId: tid ?? null,
         sid,
         routeId: v.trip?.routeId,
         directionId: v.trip?.directionId,
         // Only used until the real origin resolves (or for a trip absent from the static feed).
         fallbackMs: startMs ?? (v.timestamp ? Number(v.timestamp) * 1000 : now),
       });
-      seen.add(tid);
+      seen.add(rowKey);
     });
     return out;
-  }, [rows, variantShapeIds, vehicleMap, tripShapeMap, now]);
+  }, [rows, variantShapeIds, vehicleMap, tripShapeMap, sweptTrams, now]);
 
   // Resolve the injected trips' real GTFS origins, keyed by the id set so it refetches only when the set
   // changes — not every poll. The map also carries the true scheduled/unscheduled status per trip.
   const injectKey = React.useMemo(
     () =>
       injectCandidates
-        .map((c) => c.tid)
+        .flatMap((c) => (c.tripId ? [c.tripId] : []))
         .sort()
         .join(","),
     [injectCandidates],
@@ -145,16 +176,17 @@ export function ServicesBoard({
   // back to the realtime start only until the origin resolves). A run scheduled today reads LIVE; a
   // genuinely off-schedule one stays UNSCHEDULED — matching the filter's variant dot.
   const allRows = React.useMemo(() => {
-    if (injectCandidates.length === 0) return rows;
     const extras: StopDeparture[] = [];
+    // Empty for a vehicle's own services — there is no variant to inject onto — which is why the
+    // estimate pass below must not sit behind an early return for it.
     for (const c of injectCandidates) {
       const meta = shapeMetaMap?.get(c.sid);
       const rid = c.routeId ?? meta?.route_id;
       if (!rid) continue;
       const r = routeMap?.get(rid);
-      const origin = originMap.get(c.tid);
+      const origin = c.tripId ? originMap.get(c.tripId) : undefined;
       extras.push({
-        tripId: c.tid,
+        tripId: c.tripId ?? "",
         routeId: rid,
         routeType: r?.route_type ?? -1,
         routeNumber: r?.route_short_name ?? "",
@@ -169,16 +201,40 @@ export function ServicesBoard({
         shapeId: c.sid,
         scheduled: origin?.scheduled ?? new Date(c.fallbackMs).toISOString(),
         endScheduled: origin?.end,
+        originStopId: origin?.originStopId ?? null,
         estimated: null,
-        // Real origin known → its true status; before it resolves (or trip absent) → UNSCHEDULED.
+        // Real origin known → its true status; before it resolves, or with no trip at all → UNSCHEDULED,
+        // which also stops the row printing a scheduled time it hasn't got (see DeparturesBoard).
         unscheduled: origin ? origin.unscheduled : true,
       });
     }
-    if (!extras.length) return rows;
-    return [...rows, ...extras].sort((a, b) =>
-      a.scheduled.localeCompare(b.scheduled),
-    );
-  }, [rows, injectCandidates, originMap, shapeMetaMap, routeMap]);
+    const all = extras.length
+      ? [...rows, ...extras].sort((a, b) =>
+          a.scheduled.localeCompare(b.scheduled),
+        )
+      : rows;
+
+    // A row's `scheduled` is its trip's FIRST-stop departure (see ShapeTrip.scheduled). Where a tram is
+    // running that trip and TramTracker has said something about that same stop, show the two together —
+    // schedule struck through, estimate beside it — which is exactly how the stop timeline renders a row
+    // it has both for. Without it a service the map could see running late still read as its timetable.
+    //
+    // Only the tram's OWN trip qualifies. A scheduled service no tram has been assigned has nothing to
+    // estimate from, and inventing one from a nearby vehicle would be a guess.
+    const estimateFor = new Map<string, Map<string, string>>();
+    for (const tram of sweptTrams.byFleet.values())
+      if (tram.tripId)
+        estimateFor.set(
+          tram.tripId,
+          new Map(tram.estimates.map((e) => [e.stopId, e.estimated])),
+        );
+    if (estimateFor.size === 0) return all;
+    return all.map((row) => {
+      if (row.estimatedTt || !row.tripId || !row.originStopId) return row;
+      const estimated = estimateFor.get(row.tripId)?.get(row.originStopId);
+      return estimated ? { ...row, estimatedTt: estimated } : row;
+    });
+  }, [rows, injectCandidates, originMap, shapeMetaMap, routeMap, sweptTrams]);
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
 

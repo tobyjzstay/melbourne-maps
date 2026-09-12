@@ -44,8 +44,15 @@ export async function GET(request: Request) {
 
   if (!query) return Response.json({ tables, columns: [], rows: [] });
 
-  const first = query.replace(/^\s*(--[^\n]*\n\s*)*/, "").slice(0, 6).toUpperCase();
-  if (first !== "SELECT" && first !== "WITH  ".slice(0, 6) && !first.startsWith("WITH"))
+  const first = query
+    .replace(/^\s*(--[^\n]*\n\s*)*/, "")
+    .slice(0, 6)
+    .toUpperCase();
+  if (
+    first !== "SELECT" &&
+    first !== "WITH  ".slice(0, 6) &&
+    !first.startsWith("WITH")
+  )
     return Response.json(
       { tables, error: "Only SELECT and WITH are allowed here." },
       { status: 400 },
@@ -56,7 +63,9 @@ export async function GET(request: Request) {
     // Wrapped rather than trusting the caller to add a LIMIT: a stray `SELECT * FROM call` is 265,000
     // rows, and the wrap bounds it whatever the inner query does.
     const rows = db()
-      .prepare(`SELECT * FROM (${query.replace(/;\s*$/, "")}) LIMIT ${MAX_ROWS}`)
+      .prepare(
+        `SELECT * FROM (${query.replace(/;\s*$/, "")}) LIMIT ${MAX_ROWS}`,
+      )
       .all() as Record<string, unknown>[];
     return Response.json({
       tables,

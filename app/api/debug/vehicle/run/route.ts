@@ -4,7 +4,7 @@ import { getStopNames, stopTimesForTrip } from "@/app/api/util";
 import { stopTimesForTripInArchives } from "@/app/api/gtfs-archive";
 import { getTramStopNames } from "@/app/api/tramtracker";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
-import { mainPatternPositions } from "@/app/api/tram-runs";
+import { mainPatternPositions, orderRunStops } from "@/app/api/tram-runs";
 import { tramDb } from "@/app/lib/tram-db";
 
 // One run's detail: the stops TramTracker recorded, and the schedule of the trip it was matched to.
@@ -49,26 +49,31 @@ export async function GET(request: Request) {
 
   // The run's own calls. Bounded by the run's span on its own route, which is how the run was defined in
   // the first place — its start and end ARE the first and last call it holds.
-  const stops = (
-    tramDb()
-      .prepare(
-        `SELECT stop_id AS stopId, at, heard_at AS heardAt, source
+  // Ordered by the same rule the builder uses, not by the query alone: `ORDER BY at` leaves stops sharing
+  // a time in the store's order, which on a run descending the axis is backwards — and this chart is
+  // exactly where that showed, as a spike at every tied minute. See orderRunStops.
+  const stops = orderRunStops(
+    (
+      tramDb()
+        .prepare(
+          `SELECT stop_id AS stopId, at, heard_at AS heardAt, source
            FROM call
           WHERE vehicle_no = ? AND route_no = ? AND at BETWEEN ? AND ?
           ORDER BY at, heard_at`,
-      )
-      .all(fleet, run.routeNo, run.startAt, run.endAt) as {
-      stopId: string;
-      at: number;
-      heardAt: number;
-      source: string;
-    }[]
-  ).map((stop) => ({
-    ...stop,
-    name: nameOf(stop.stopId),
-    position: positionOf(stop.stopId),
-    source: stop.source === "plan" ? "plan" : "board",
-  }));
+        )
+        .all(fleet, run.routeNo, run.startAt, run.endAt) as {
+        stopId: string;
+        at: number;
+        heardAt: number;
+        source: string;
+      }[]
+    ).map((stop) => ({
+      ...stop,
+      name: nameOf(stop.stopId),
+      position: positionOf(stop.stopId),
+      source: stop.source === "plan" ? "plan" : "board",
+    })),
+  );
 
   // The matched trip's schedule as real instants. The service day is already settled, so unlike the
   // builder this doesn't have to work out which day the trip belongs to.

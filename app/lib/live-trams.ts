@@ -51,6 +51,11 @@ const REFRESH_MS = 30_000;
 // REFRESH_MS, so a store with no batch to measure against still asks on the same beat.
 const WATCHDOG_MS = 30_000;
 
+// The archived instant the store is showing, or null for the live sweep. Module-level like the rest of
+// the store: every consumer must see the same moment, and a snapshot that only some of them had would be
+// worse than no snapshot at all. Debug-only — see HistoryContext.
+let historyAt: number | null = null;
+
 let state: LiveTrams = EMPTY;
 const listeners = new Set<() => void>();
 let pollers = 0;
@@ -66,7 +71,10 @@ async function refresh() {
   if (inflight) return;
   inflight = true;
   try {
-    const sweep = await getLiveTrams();
+    const askedFor = historyAt;
+    const sweep = await getLiveTrams(askedFor);
+    // The picker moved while this was in flight; the answer is about the wrong moment now.
+    if (askedFor !== historyAt) return;
     if (sweep) {
       state = {
         byFleet: new Map(
@@ -102,7 +110,8 @@ async function refresh() {
 function scheduleNext() {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (pollers === 0) return;
+  // A past instant does not change, so there is nothing to poll for — one fetch answers it forever.
+  if (pollers === 0 || historyAt != null) return;
   const age = state.positionsAt
     ? Date.now() - Date.parse(state.positionsAt)
     : null;
@@ -136,13 +145,33 @@ function addListener(listener: () => void) {
  *  A no-op with no polling consumer, so a page that never asked for live trams still never triggers a
  *  sweep. */
 export function refreshFromVehicleBatch() {
-  if (pollers === 0) return;
+  if (pollers === 0 || historyAt != null) return;
   if (
     state.positionsAt &&
     Date.now() - Date.parse(state.positionsAt) < REFRESH_MS
   )
     return;
   void refresh();
+}
+
+/**
+ * Point the store at an archived instant, or back at the live sweep.
+ *
+ * Clears the picture first rather than letting the old one linger under the new timestamp: the two
+ * describe different moments, and a tram from the live sweep sitting in a 2pm-last-Tuesday snapshot
+ * until the fetch lands is a marker that was never there. `loading` goes true with it, so callers that
+ * distinguish "no trams" from "not yet" keep doing so across the switch.
+ */
+export function setTramHistoryAt(at: number | null) {
+  if (at === historyAt) return;
+  historyAt = at;
+  state = EMPTY;
+  emit();
+  if (pollers > 0) void refresh();
+  else if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
 }
 
 function requestPolling() {

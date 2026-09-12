@@ -28,6 +28,7 @@ import { useStationDepartures, useStopDepartures } from "./hooks";
 import { StopTimes } from "./StopTimes";
 import { useResizableSecondary } from "./useResizableSecondary";
 import { useSelectDeparture } from "./useSelectDeparture";
+import { useNow } from "../useClock";
 
 export function DepartureRow({
   d,
@@ -331,13 +332,8 @@ function DeparturesView({
       .forEach((el) => (el.scrollTop = 0));
   }, [resetKey]);
 
-  // "now" (ticked) drives the SCHEDULED (ongoing) dot without a Date.now() in render — same as the
-  // Services board.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  // The app clock, ticked, drives the SCHEDULED (ongoing) dot — same as the Services board.
+  const now = useNow(30_000);
 
   // On the merged layouts (tablet + mobile sheet) swap the draggable Departures/Arrivals split for tabs,
   // plus a "Connections" tab last when the info panel supplies one.

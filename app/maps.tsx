@@ -28,6 +28,8 @@ import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
 import { useVehicleFollow } from "./useVehicleFollow";
+import { appNow } from "./useClock";
+import { HistoryContext, useHistory } from "./useHistory";
 import { useVehiclePolling } from "./useVehiclePolling";
 import { PatternSchedule, ShapeMeta } from "./util";
 import { Vehicles } from "./vehicles";
@@ -107,8 +109,9 @@ export const VehicleContext = React.createContext<
 export const LiveShapesContext = React.createContext<Set<string>>(new Set());
 /** Shapes TramTracker currently places a tram on, layovers excluded — see trackerShapeIds. */
 export const TrackerShapesContext = React.createContext<Set<string>>(new Set());
-/** Fleet numbers TramTracker reports as parked at a layover — see layoverIds. Their markers are hidden,
- *  so nothing may count them as live evidence either. */
+/** Fleet numbers that are parked rather than running — TramTracker's own layover flag, or a run that
+ *  hasn't started (see layoverIds). Their markers are hidden, so nothing may count them as live evidence
+ *  either. */
 export const LayoverVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
@@ -154,6 +157,12 @@ function Maps() {
   const settings = useMapSettings();
   const { debugMode, networkModes, nightMode, showArrows, showRouteLabels } =
     settings;
+  // Debug time travel: while this holds an instant, the vehicle poll and the tram sweep both read the
+  // archive instead of the wire, and the status dots are evaluated against that moment rather than now.
+  // See app/useHistory.ts.
+  const history = useHistory(
+    process.env.NODE_ENV === "development" && debugMode,
+  );
   // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
   // Active disruptions (service alerts), indexed by route_id / stop_id — polled once here, shared via
@@ -360,6 +369,7 @@ function Maps() {
     tripShapeMap,
     setTripShapeMap,
     setLiveShapeIds,
+    historyAt: history.at,
   });
 
   // The Vic GTFS-R tram feed reports only a FRACTION of the fleet — measured at 28 trams against the
@@ -388,24 +398,10 @@ function Maps() {
   // can draw those as the approximations they are. Collected during the merge rather than taken from the
   // sweep wholesale, because a tram GTFS-R also reports keeps its real position and is not approximate.
   const { vehicleMapWithTrams, sweptIds } = React.useMemo(() => {
-    const source = settings.vehicleSource;
-    const none = new Set<string>();
-    if (source === "gtfsr")
-      return { vehicleMapWithTrams: vehicleMap, sweptIds: none };
-    // Nothing to add, and nothing to strip unless we're isolating the sweep.
-    if (sweptTrams.byFleet.size === 0 && source !== "tramtracker")
-      return { vehicleMapWithTrams: vehicleMap, sweptIds: none };
+    if (sweptTrams.byFleet.size === 0)
+      return { vehicleMapWithTrams: vehicleMap, sweptIds: new Set<string>() };
     const merged = new Map(vehicleMap);
     const swept = new Set<string>();
-    // Debug "TramTracker only": drop the feed's trams so the sweep supplies every one, which is what
-    // makes the two comparable — same map, same markers, one source. Other modes are left alone; this
-    // is about where TRAM positions come from.
-    if (source === "tramtracker" && routeMap)
-      for (const [id, vehicle] of merged) {
-        const routeId = vehicle.trip?.routeId;
-        if (routeId && routeMap.get(routeId)?.route_type === RouteType.Tram)
-          merged.delete(id);
-      }
     // When these POSITIONS were computed, not when the boards behind them were read. The two differ: the
     // sweep reads boards every 30s, while the positions are re-interpolated every 15s, so a marker
     // stamped with `sweptAt` sat there visibly moving while its own last-updated badge aged past half a
@@ -438,8 +434,9 @@ function Maps() {
     };
     // Read in this memo rather than passed in: it recomputes on every vehicle poll, which is the only
     // cadence staleness is measured at — the same reasoning as the staleness check in the Vehicles layer.
-    // eslint-disable-next-line react-hooks/purity
-    const nowSeconds = Math.floor(Date.now() / 1000);
+    // The APP clock, so a frozen snapshot weighs its archived fixes against their own moment; against the
+    // wall clock every one of them is stale and the sweep's estimate wins by default.
+    const nowSeconds = Math.floor(appNow() / 1000);
     const selectedFleetNumber = selected.vehicle?.vehicle?.id ?? null;
     for (const [fleetNumber, tram] of sweptTrams.byFleet) {
       if (!tram.routeId || tram.lat == null || tram.lon == null) continue;
@@ -567,13 +564,7 @@ function Maps() {
       });
     }
     return { vehicleMapWithTrams: merged, sweptIds: swept };
-  }, [
-    vehicleMap,
-    sweptTrams,
-    settings.vehicleSource,
-    selected.vehicle,
-    routeMap,
-  ]);
+  }, [vehicleMap, sweptTrams, selected.vehicle]);
 
   // The running variant per swept tram, from its headboard ("3a" → "a", "57" → ""). Without this the
   // Vehicles layer falls back to assuming an unresolvable tram is a variant, which would suffix every
@@ -643,17 +634,23 @@ function Maps() {
     return out;
   }, [sweptTrams]);
 
-  // Trams parked at a layover — sitting at the origin of a run they haven't started (see
-  // TramSighting.atLayover). The boards name them, so the sweep places them, but they aren't going
-  // anywhere: ~8% of the fleet stacked on termini. The layer skips them unless one is the selection, so
-  // they stay findable — this set never leaves the render path, and search indexes the vehicle map.
+  // Trams that are not going anywhere yet — sitting at the origin of a run they haven't started. The
+  // boards name them, so the sweep places them, but a marker for a stationary tram is clutter: ~8% of
+  // the fleet stacked on termini. The layer skips them unless one is the selection, so they stay
+  // findable — this set never leaves the render path, and search indexes the vehicle map.
   //
-  // Keyed by FLEET NUMBER, not by map key, because the tram is at a layover whichever source drew it:
-  // the same number hides the sweep's estimate and the feed's own entry for a tram idling at a terminus.
+  // TWO reasons, unioned into one set on purpose. `atLayover` is TramTracker's own flag; `awaitingRun`
+  // is the same state it does not flag — nothing behind the tram and its first call minutes away (see
+  // awaitingRunStart). They mean the same thing to every surface that reads this, and keeping them as
+  // one set is what stops the map, the status dots and the search rows disagreeing about which trams
+  // count as running.
+  //
+  // Keyed by FLEET NUMBER, not by map key, because the tram is parked whichever source drew it: the same
+  // number hides the sweep's estimate and the feed's own entry for a tram idling at a terminus.
   const layoverIds = React.useMemo(() => {
     const out = new Set<string>();
     for (const [fleetNumber, tram] of sweptTrams.byFleet)
-      if (tram.atLayover) out.add(fleetNumber);
+      if (tram.atLayover || tram.awaitingRun) out.add(fleetNumber);
     return out;
   }, [sweptTrams]);
 
@@ -852,44 +849,49 @@ function Maps() {
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>
-            {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
+            <HistoryContext.Provider value={history}>
+              {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
                 sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
                 filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
-            <DisruptionsContext.Provider value={disruptions}>
-              <LiveShapesContext.Provider value={gtfsrShapeIds}>
-                <TrackerShapesContext.Provider value={trackerShapeIds}>
-                  <LayoverVehiclesContext.Provider value={layoverIds}>
-                    <ApproximateVehiclesContext.Provider value={sweptIds}>
-                      <VehicleContext.Provider value={vehicleMapWithTrams}>
-                        <ResponsiveLayout selected={selected} />
-                      </VehicleContext.Provider>
-                    </ApproximateVehiclesContext.Provider>
-                  </LayoverVehiclesContext.Provider>
-                </TrackerShapesContext.Provider>
-              </LiveShapesContext.Provider>
-            </DisruptionsContext.Provider>
-            <RailTrack />
-            <TramTrack />
-            <Stops />
-            <RailStations />
-            <MarkersMapContext.Provider value={markersMapRef}>
-              <div ref={mapContainer} className="absolute inset-0 z-0 h-full" />
-              <Vehicles
-                map={map}
-                routeMap={routeMap}
-                shapesMap={vehicleShapesMap}
-                tripShapeMap={tripShapeMap}
-                shapeMetaMap={shapeMetaMap}
-                vehicleMap={vehicleMapWithTrams}
-                vehicleSuffixes={sweptSuffixes}
-                approximateIds={sweptIds}
-                layoverIds={layoverIds}
-                getVisibility={getVisibility}
-                selectedVehicleId={selectedVehicleId}
-                selectedShapeId={selectedShapeId}
-                setSelected={setSelected}
-              />
-            </MarkersMapContext.Provider>
+              <DisruptionsContext.Provider value={disruptions}>
+                <LiveShapesContext.Provider value={gtfsrShapeIds}>
+                  <TrackerShapesContext.Provider value={trackerShapeIds}>
+                    <LayoverVehiclesContext.Provider value={layoverIds}>
+                      <ApproximateVehiclesContext.Provider value={sweptIds}>
+                        <VehicleContext.Provider value={vehicleMapWithTrams}>
+                          <ResponsiveLayout selected={selected} />
+                        </VehicleContext.Provider>
+                      </ApproximateVehiclesContext.Provider>
+                    </LayoverVehiclesContext.Provider>
+                  </TrackerShapesContext.Provider>
+                </LiveShapesContext.Provider>
+              </DisruptionsContext.Provider>
+              <RailTrack />
+              <TramTrack />
+              <Stops />
+              <RailStations />
+              <MarkersMapContext.Provider value={markersMapRef}>
+                <div
+                  ref={mapContainer}
+                  className="absolute inset-0 z-0 h-full"
+                />
+                <Vehicles
+                  map={map}
+                  routeMap={routeMap}
+                  shapesMap={vehicleShapesMap}
+                  tripShapeMap={tripShapeMap}
+                  shapeMetaMap={shapeMetaMap}
+                  vehicleMap={vehicleMapWithTrams}
+                  vehicleSuffixes={sweptSuffixes}
+                  approximateIds={sweptIds}
+                  layoverIds={layoverIds}
+                  getVisibility={getVisibility}
+                  selectedVehicleId={selectedVehicleId}
+                  selectedShapeId={selectedShapeId}
+                  setSelected={setSelected}
+                />
+              </MarkersMapContext.Provider>
+            </HistoryContext.Provider>
           </MapSettingsContext.Provider>
         </MapContext.Provider>
       </SelectedContext.Provider>

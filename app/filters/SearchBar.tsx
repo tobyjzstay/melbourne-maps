@@ -38,6 +38,7 @@ import {
   SearchResult,
 } from "./search";
 import { routeStatus, variantStatus } from "./status";
+import { useFrozenAt, useNow } from "../useClock";
 
 type RouteResult = Extract<SearchResult, { kind: "route" }>;
 type StationResult = Extract<SearchResult, { kind: "station" }>;
@@ -127,6 +128,9 @@ export function SearchBar({
     mainShapeIds,
     shapelessTripIds,
   } = React.useContext(MapContext);
+  // Passed to buildVehicleIndex so the index is rebuilt against the new instant when the picker freezes
+  // or clears. Null means live, which is what the app clock reads anyway.
+  const frozenAt = useFrozenAt();
   const { setSelected } = React.useContext(SelectedContext);
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
   const liveShapeIds = React.useContext(LiveShapesContext);
@@ -186,12 +190,8 @@ export function SearchBar({
     keys: Set<string>;
   }>({ q: "", keys: new Set() });
 
-  // Wall-clock ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  // Ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
+  const now = useNow(30_000);
 
   // Built once the base data lands (stable thereafter), so a keystroke just scans it.
   const index = React.useMemo(
@@ -290,6 +290,7 @@ export function SearchBar({
         tramRuns,
         approximateIds,
         layoverIds,
+        at: frozenAt,
       }),
     [
       vehicleMap,
@@ -302,6 +303,7 @@ export function SearchBar({
       tramRuns,
       approximateIds,
       layoverIds,
+      frozenAt,
     ],
   );
   // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and

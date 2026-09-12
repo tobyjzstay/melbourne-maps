@@ -11,6 +11,7 @@ import type { HistoryStop } from "@/app/api/tram-history";
 import {
   mainPatternPositions,
   matchRecordedRun,
+  runDirection,
   splitRecordedRuns,
   type StopPositions,
 } from "@/app/api/tram-runs";
@@ -68,19 +69,19 @@ export type TripRow = {
 };
 
 function commonest<T extends string | boolean | null>(values: T[]): T | null {
-const counts = new Map<T, number>();
-for (const value of values) {
-  if (value === "" || value == null) continue;
-  counts.set(value, (counts.get(value) ?? 0) + 1);
-}
-let best: T | null = null;
-let most = 0;
-for (const [value, count] of counts)
-  if (count > most) {
-    best = value;
-    most = count;
+  const counts = new Map<T, number>();
+  for (const value of values) {
+    if (value === "" || value == null) continue;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
   }
-return best;
+  let best: T | null = null;
+  let most = 0;
+  for (const [value, count] of counts)
+    if (count > most) {
+      best = value;
+      most = count;
+    }
+  return best;
 }
 
 /**
@@ -102,7 +103,8 @@ export async function tripRowBuilder(): Promise<
     ttNames[stopId] ?? gtfsNames.get(stopId) ?? stopId;
   const positions = new Map<string, StopPositions>();
   const positionsOf = (routeNo: string) => {
-    if (!positions.has(routeNo)) positions.set(routeNo, mainPatternPositions(routeNo));
+    if (!positions.has(routeNo))
+      positions.set(routeNo, mainPatternPositions(routeNo));
     return positions.get(routeNo)!;
   };
 
@@ -145,15 +147,24 @@ export async function tripRowBuilder(): Promise<
     const melbourne = new Date(near).toLocaleDateString("en-CA", {
       timeZone: "Australia/Melbourne",
     });
-    const yesterday = new Date(near - 24 * 3_600_000).toLocaleDateString("en-CA", {
-      timeZone: "Australia/Melbourne",
-    });
+    const yesterday = new Date(near - 24 * 3_600_000).toLocaleDateString(
+      "en-CA",
+      {
+        timeZone: "Australia/Melbourne",
+      },
+    );
     const resolve = (dateStr: string) => ({
       day: dateStr.replace(/-/g, ""),
       calls: times.flatMap((stop) => {
         const iso = gtfsLocalToUtcIso(dateStr.replace(/-/g, ""), stop.time);
         return iso
-          ? [{ stopId: stop.stopId, name: nameOf(stop.stopId), at: Date.parse(iso) }]
+          ? [
+              {
+                stopId: stop.stopId,
+                name: nameOf(stop.stopId),
+                at: Date.parse(iso),
+              },
+            ]
           : [];
       }),
     });
@@ -168,26 +179,22 @@ export async function tripRowBuilder(): Promise<
     );
   };
 
-  /** Which way along the route a run travels: +1 climbing the positions, −1 descending them. Positions
-   *  come from the OUTBOUND pattern, so an inbound run descends them, and reading that as disorder called
-   *  every inbound run dozens of stops out of order. */
-  const outOfOrderCount = (stops: { position: number | null }[]) => {
-    let direction = 0;
-    let previous: number | null = null;
-    for (const stop of stops) {
-      if (stop.position == null) continue;
-      if (previous != null && stop.position !== previous) {
-        direction = Math.sign(stop.position - previous);
-        break;
-      }
-      previous = stop.position;
-    }
+  /** Stops that land behind one the run has already passed, counted against the run's own direction.
+   *  Positions come from the OUTBOUND pattern, so an inbound run descends them, and reading that as
+   *  disorder called every inbound run dozens of stops out of order. The direction comes from the shared
+   *  rule (see runDirection) rather than this function's own first-pair guess, which a single early
+   *  anomaly could flip — and did, on tram 2075's 05:49 run. */
+  const outOfOrderCount = (
+    stops: { at: number; position: number | null }[],
+  ) => {
+    const direction = runDirection(stops);
     if (direction === 0) return 0;
     let count = 0;
     let furthest: number | null = null;
     for (const stop of stops) {
       if (stop.position == null) continue;
-      if (furthest != null && (stop.position - furthest) * direction < 0) count++;
+      if (furthest != null && (stop.position - furthest) * direction < 0)
+        count++;
       else furthest = stop.position;
     }
     return count;
@@ -214,85 +221,85 @@ export async function tripRowBuilder(): Promise<
   };
 
   return (stops: HistoryStop[]): TripRow[] => {
-  const runs: TripRow[] = [];
-  for (const run of splitRecordedRuns(stops, positionsOf)) {
-    const match = matchRecordedRun(run);
-    const stops = run.stops.map((stop) => ({
-      stopId: stop.stopId,
-      name: nameOf(stop.stopId),
-      at: stop.at,
-      heardAt: stop.heardAt,
-      position: stop.position,
-      source: stop.source,
-    }));
-    const previous = runs[runs.length - 1];
-    // Only CONSECUTIVE pieces join. Two runs hours apart resolving to one trip is the matcher being
-    // wrong, and folding them together would hide exactly the mistake this page exists to show.
-    if (
-      previous &&
-      match?.tripId &&
-      previous.tripId === match.tripId &&
-      previous.routeNo === run.routeNo
-    ) {
-      previous.stops.push(...stops);
-      previous.stops.sort((a, b) => a.at - b.at || a.heardAt - b.heardAt);
-      previous.startAt = previous.stops[0].at;
-      previous.endAt = previous.stops[previous.stops.length - 1].at;
-      previous.segments++;
-      previous.outOfOrder = outOfOrderCount(previous.stops);
-      continue;
+    const runs: TripRow[] = [];
+    for (const run of splitRecordedRuns(stops, positionsOf)) {
+      const match = matchRecordedRun(run);
+      const stops = run.stops.map((stop) => ({
+        stopId: stop.stopId,
+        name: nameOf(stop.stopId),
+        at: stop.at,
+        heardAt: stop.heardAt,
+        position: stop.position,
+        source: stop.source,
+      }));
+      const previous = runs[runs.length - 1];
+      // Only CONSECUTIVE pieces join. Two runs hours apart resolving to one trip is the matcher being
+      // wrong, and folding them together would hide exactly the mistake this page exists to show.
+      if (
+        previous &&
+        match?.tripId &&
+        previous.tripId === match.tripId &&
+        previous.routeNo === run.routeNo
+      ) {
+        previous.stops.push(...stops);
+        previous.stops.sort((a, b) => a.at - b.at || a.heardAt - b.heardAt);
+        previous.startAt = previous.stops[0].at;
+        previous.endAt = previous.stops[previous.stops.length - 1].at;
+        previous.segments++;
+        previous.outOfOrder = outOfOrderCount(previous.stops);
+        continue;
+      }
+      const schedule = scheduleFor(match?.tripId ?? null, run.from);
+      // TramTracker's own labels for the run: the value it gave MOST OFTEN across the run's stops.
+      //
+      // Not the last, and not the first. TramTracker flips a tram's destination and direction while it is
+      // still finishing the previous run, so both ends of a run carry the neighbour's label — reading the
+      // last one gave tram 176 the opposite destination on every leg of route 57. The disagreement is tiny
+      // and always at a boundary: measured across those legs, 36–37 stops agreed and 1–2 dissented, so the
+      // mode is unambiguous.
+      // And from the BOARDS where they said anything, because the per-tram endpoint mangles a suffixed
+      // headboard into a number: every route 57 run of tram 2088 came back as "50" from the plan and "57a"
+      // from the boards — the same corruption already recorded for "69" against 6a. Direction is the other
+      // way round: only the per-tram endpoint states it, so that one is taken over every stop.
+      const seenOnBoards = run.stops.filter((stop) => stop.source === "board");
+      const stated = {
+        headboard:
+          commonest(seenOnBoards.map((stop) => stop.headboard)) ??
+          commonest(run.stops.map((stop) => stop.headboard)) ??
+          "",
+        headsign:
+          commonest(seenOnBoards.map((stop) => stop.headsign)) ??
+          commonest(run.stops.map((stop) => stop.headsign)) ??
+          "",
+        up: commonest(run.stops.map((stop) => stop.up)),
+      };
+      runs.push({
+        scheduled: schedule.calls,
+        serviceDay: schedule.day,
+        outOfOrder: outOfOrderCount(stops),
+        routeNo: run.routeNo,
+        ttHeadboard: stated.headboard,
+        ttHeadsign: stated.headsign,
+        tripId: match?.tripId ?? null,
+        shapeId: match?.shapeId ?? null,
+        gtfsHeadboard: match?.tripId ? run.routeNo : "",
+        destination:
+          tripHeadsign(match?.shapeId ?? null, match?.tripId ?? null) ||
+          headsignOf(run.routeNo, match?.shapeId ?? null) ||
+          schedule.calls[schedule.calls.length - 1]?.name ||
+          "",
+        // TramTracker's own direction where it gave one, else the direction the match earned.
+        up: stated.up ?? match?.up ?? null,
+        via: match?.via ?? null,
+        tier: match?.tier ?? null,
+        score: match?.score ?? null,
+        deltaMs: match?.deltaMs ?? null,
+        startAt: run.from,
+        endAt: run.to,
+        segments: 1,
+        stops,
+      });
     }
-    const schedule = scheduleFor(match?.tripId ?? null, run.from);
-    // TramTracker's own labels for the run: the value it gave MOST OFTEN across the run's stops.
-    //
-    // Not the last, and not the first. TramTracker flips a tram's destination and direction while it is
-    // still finishing the previous run, so both ends of a run carry the neighbour's label — reading the
-    // last one gave tram 176 the opposite destination on every leg of route 57. The disagreement is tiny
-    // and always at a boundary: measured across those legs, 36–37 stops agreed and 1–2 dissented, so the
-    // mode is unambiguous.
-    // And from the BOARDS where they said anything, because the per-tram endpoint mangles a suffixed
-    // headboard into a number: every route 57 run of tram 2088 came back as "50" from the plan and "57a"
-    // from the boards — the same corruption already recorded for "69" against 6a. Direction is the other
-    // way round: only the per-tram endpoint states it, so that one is taken over every stop.
-    const seenOnBoards = run.stops.filter((stop) => stop.source === "board");
-    const stated = {
-      headboard:
-        commonest(seenOnBoards.map((stop) => stop.headboard)) ??
-        commonest(run.stops.map((stop) => stop.headboard)) ??
-        "",
-      headsign:
-        commonest(seenOnBoards.map((stop) => stop.headsign)) ??
-        commonest(run.stops.map((stop) => stop.headsign)) ??
-        "",
-      up: commonest(run.stops.map((stop) => stop.up)),
-    };
-    runs.push({
-      scheduled: schedule.calls,
-      serviceDay: schedule.day,
-      outOfOrder: outOfOrderCount(stops),
-      routeNo: run.routeNo,
-      ttHeadboard: stated.headboard,
-      ttHeadsign: stated.headsign,
-      tripId: match?.tripId ?? null,
-      shapeId: match?.shapeId ?? null,
-      gtfsHeadboard: match?.tripId ? run.routeNo : "",
-      destination:
-        tripHeadsign(match?.shapeId ?? null, match?.tripId ?? null) ||
-        headsignOf(run.routeNo, match?.shapeId ?? null) ||
-        schedule.calls[schedule.calls.length - 1]?.name ||
-        "",
-      // TramTracker's own direction where it gave one, else the direction the match earned.
-      up: stated.up ?? match?.up ?? null,
-      via: match?.via ?? null,
-      tier: match?.tier ?? null,
-      score: match?.score ?? null,
-      deltaMs: match?.deltaMs ?? null,
-      startAt: run.from,
-      endAt: run.to,
-      segments: 1,
-      stops,
-    });
-  }
     return runs;
   };
 }

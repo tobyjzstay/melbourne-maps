@@ -142,6 +142,10 @@ export function parseDotNetDate(
 /** How far ahead a per-tram run may START and still be the run the tram is on now. Beyond this the
  *  endpoint is describing a later shift — see the check in getTramTrackerRun. */
 const RUN_HORIZON_MS = 90 * 60_000;
+/** How far in the past a per-tram run may END and still be the run the tram is on now. A tram running
+ *  late is minutes behind its own predictions; a run finished a quarter of an hour ago is a different
+ *  journey. See the check in getTramTrackerRun. */
+const RUN_STALE_MS = 15 * 60_000;
 
 export function sameDayAs(iso: string | null, now: number): string | null {
   if (!iso) return null;
@@ -268,7 +272,11 @@ async function fetchStopPredictions(
 
 // Merge predictions from several StopNos of the same physical stop, dropping the
 // duplicates the two StopNos share (same tram/route/arrival), sorted by time.
-function mergePredictions(lists: TtStopPrediction[][]): TtStopPrediction[] {
+/** Dedupe a stop's predictions across its StopNos (a stop can map to several) and sort by time. Exported
+ *  so a replayed board is reduced identically — see archivedStopBoardAt. */
+export function mergePredictions(
+  lists: TtStopPrediction[][],
+): TtStopPrediction[] {
   const seen = new Map<string, TtStopPrediction>();
   for (const p of lists.flat()) {
     const key = p.vehicleNo
@@ -314,7 +322,8 @@ export type TramTrackerRun = {
   // predictions still belong to the selected trip. TramTracker's Up maps exactly to GTFS
   // direction_id (Up=false ↔ 0, Up=true ↔ 1); routeNo is the bare route (no variant suffix).
   routeNo: string;
-  up: boolean;
+  /** Null when TramTracker stated no direction — NOT the same as "down". See the derivation. */
+  up: boolean | null;
   // The tram's scheduled variant, matched from its live stop sequence when its GTFS trip is absent (see
   // matchVariantByTramRun): a representative trip + shape of that variant, so the panel/map can recover
   // the route shape, stop timeline and variant. Null when there's no confident match.
@@ -396,7 +405,21 @@ export async function getTramTrackerRun(
       ? Math.min(...stops.map((stop) => Date.parse(stop.estimated)))
       : null;
     if (soonest != null && soonest - now > RUN_HORIZON_MS) return null;
-    const up = Boolean(obj?.Up);
+    // And the mirror of it: a run whose LAST stop is already behind us is one the tram has finished, not
+    // the one it is on. The endpoint serves these — tram 6022 at 15:06 came back with a run of 35 stops
+    // running 13:57 to 14:42, an hour done — and nothing rejected them, so the panel overlaid an hour-old
+    // set of times on a tram that was still going and showed nothing ahead of it.
+    //
+    // The same loose threshold, for the same reason: a stop a few minutes behind is a tram running late
+    // through it, not a finished run.
+    const latest = stops.length
+      ? Math.max(...stops.map((stop) => Date.parse(stop.estimated)))
+      : null;
+    if (latest != null && now - latest > RUN_STALE_MS) return null;
+    // NULL when TramTracker did not state a direction, which is not the same as "down". Coercing the
+    // two together is what let a tram running direction 1 be judged against direction 0 — see the
+    // `onSelectedTrip` test in the info panel, and tram 2075.
+    const up = obj?.Up == null ? null : obj.Up === true;
 
     // Live low-floor / air-con for this physical tram. The run endpoint omits them, but the stop board
     // (GetNextPredictedRoutesCollection) carries them per prediction — so query the tram's FIRST upcoming
@@ -432,7 +455,10 @@ export async function getTramTrackerRun(
     // were each claimed by two trams. Falls back to a solo match when the sweep hasn't placed this tram
     // (it isn't running, or the sweep hasn't reached it yet).
     const assigned = assignedTramTrip(String(tramNo));
-    const match = assigned ?? matchVariantByTramRun(routeId, up, stops);
+    // The variant match needs a concrete direction; with none stated it takes the default rather than
+    // refusing, since the stop list still carries most of the evidence.
+    const match =
+      assigned ?? matchVariantByTramRun(routeId, up ?? false, stops);
 
     let lowFloor: boolean | null = null;
     let airConditioned: boolean | null = null;

@@ -4,6 +4,7 @@ import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
+import { ETA_QUANTUM_MS } from "@/app/lib/tram-progress";
 import { COLORS } from "../constants";
 import {
   Bearing,
@@ -1819,7 +1820,15 @@ export type ShapeTrip = {
   tripId: string;
   destination: string; // headsign
   directionId: number | null;
-  scheduled: string; // UTC ISO of the trip's first-stop departure
+  /** UTC ISO of the trip's FIRST-stop departure, from the static timetable — `COALESCE(departure_time,
+   *  arrival_time)` at the lowest stop_sequence, placed on the service day the trip belongs to. This is
+   *  what a Services row shows. GTFS-R has no equivalent: it publishes a start_time (unreliable for trams
+   *  here) and per-stop delays, not a scheduled origin. */
+  scheduled: string;
+  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
+   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
+  originStopId?: string | null;
+  // UTC ISO of the trip's first-stop departure
   end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string; // the GTFS service day this trip anchors to (YYYYMMDD)
   // Per-trip shape + route — set for a block (per-vehicle) list, where consecutive trips can run
@@ -1895,6 +1904,8 @@ export function getShapeTrips(
               t.service_id AS service_id, t.feed AS feed, t.shape_id AS shape_id,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
                  WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT s3.stop_id FROM stop_times s3
+                 WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
               (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
                  WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
        FROM trips t WHERE t.shape_id IN (${shapeIds.map(() => "?").join(",")})`,
@@ -1907,6 +1918,7 @@ export function getShapeTrips(
     feed: string;
     shape_id: string | null;
     dep: string | null;
+    origin: string | null;
     arr: string | null;
   }>;
 
@@ -1945,6 +1957,7 @@ export function getShapeTrips(
         destination: (row.th ?? "").trim(),
         directionId: row.direction_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        originStopId: row.origin,
         end:
           endSec != null
             ? melbServiceTimeToUtc(frame.dateStr, endSec)
@@ -1993,6 +2006,8 @@ export function getBlockTrips(
               t.route_id AS route_id,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
                  WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT s3.stop_id FROM stop_times s3
+                 WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
               (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
                  WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
        FROM trips t WHERE t.block_id = ?`,
@@ -2008,6 +2023,7 @@ export function getBlockTrips(
     shape_id: string | null;
     route_id: string | null;
     dep: string | null;
+    origin: string | null;
     arr: string | null;
   }>;
 
@@ -2043,6 +2059,7 @@ export function getBlockTrips(
         destination: (row.th ?? "").trim(),
         directionId: row.direction_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        originStopId: row.origin,
         end:
           endSec != null
             ? melbServiceTimeToUtc(frame.dateStr, endSec)
@@ -2073,6 +2090,8 @@ export function getBlockTrips(
                 t.service_id AS service_id, t.feed AS feed,
                 (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
                    WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+                (SELECT s3.stop_id FROM stop_times s3
+                   WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
                 (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
                    WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
          FROM trips t WHERE t.trip_id = ?`,
@@ -2087,6 +2106,7 @@ export function getBlockTrips(
           service_id: string | null;
           feed: string;
           dep: string | null;
+          origin: string | null;
           arr: string | null;
         }
       | undefined;
@@ -2120,6 +2140,7 @@ export function getBlockTrips(
         destination: (cur.th ?? "").trim(),
         directionId: cur.direction_id ?? null,
         scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+        originStopId: cur.origin,
         end:
           endSec != null
             ? melbServiceTimeToUtc(frame.dateStr, endSec)
@@ -2168,6 +2189,8 @@ export function getTripOrigins(
               t.service_id AS service_id, t.feed AS feed,
               (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
                  WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
+              (SELECT s3.stop_id FROM stop_times s3
+                 WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
               (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
                  WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
        FROM trips t WHERE t.trip_id IN (${placeholders})`,
@@ -2181,6 +2204,7 @@ export function getTripOrigins(
     service_id: string | null;
     feed: string;
     dep: string | null;
+    origin: string | null;
     arr: string | null;
   }>;
 
@@ -2608,6 +2632,11 @@ export function matchTramTrip(
   ttStops: { stopId: string; estimated: string }[],
   opts: {
     minStops?: number;
+    /** The instant to resolve SERVICE DAYS against. Defaults to now; a replay of an archived sweep
+     *  passes the snapshot's own instant, without which every candidate is a day or more from the tram's
+     *  predictions and falls outside MATCH_HORIZON_MS — measured, a replay four days back matched 0 of
+     *  276 trams. See app/api/history-sweep.ts. */
+    at?: number;
   } = {},
 ): {
   /** The variant the tram's own stops scored highest — the shape to DRAW. Null when no variant survived
@@ -2632,7 +2661,7 @@ export function matchTramTrip(
   // How many of the tram's stops the pattern had to contain, i.e. the evidence the match rests on.
   planStops: number;
 } | null {
-  const { minStops = 3 } = opts;
+  const { minStops = 3, at } = opts;
   if (!routeId || ttStops.length < minStops) return null;
   const dir = up ? 1 : 0;
 
@@ -2666,15 +2695,23 @@ export function matchTramTrip(
   // and a strict subsequence rejected every pattern the tram was plainly running, leaving those trams with
   // no trip. Matching equal-time stops as an unordered group keeps us strict wherever TramTracker does
   // state an order, and declines to read one where it doesn't.
+  // Grouped by the MINUTE they fall in, not by an identical timestamp. The reasoning above is that
+  // TramTracker predicts to the minute — but its ISO strings carry seconds, so two stops it placed three
+  // seconds apart compared as ordered and one inversion rejected the pattern. Tram 2119 on route 57a was
+  // exactly that: pattern 1722 contained all fifteen of its stops, and was thrown out because Flemington
+  // Racecourse (13:48:00) and Smithfield Rd (13:48:03) came back the wrong way round. With no pattern and
+  // no trip, the panel had no direction to show and the map drew the route's representative line instead.
+  //
+  // Each group spans at most one quantum from its OWN first stop, so a run of stops a few seconds apart
+  // can't chain into one unordered blob — the bound is absolute, not relative to the previous stop.
   const groups: string[][] = [];
-  let groupTime: string | null = null;
+  let previousAt = -Infinity;
   for (const stop of ttStops) {
-    if (stop.estimated === groupTime && groups.length > 0)
+    const at = Date.parse(stop.estimated);
+    if (groups.length > 0 && at - previousAt < ETA_QUANTUM_MS)
       groups[groups.length - 1].push(stop.stopId);
-    else {
-      groups.push([stop.stopId]);
-      groupTime = stop.estimated;
-    }
+    else groups.push([stop.stopId]);
+    previousAt = at;
   }
   // The run must END where the variant does. Under a tie that's "somewhere in the final group", since
   // which of those stops comes last is precisely what TramTracker isn't telling us.
@@ -2817,19 +2854,7 @@ export function matchTramTrip(
   // is then correct but the scheduled times come from an expired service day. Acceptable because the
   // timeline overlays TramTracker's live times over them and truncates at its last stop.
   const db = getDb();
-  const now = new Date();
-  const today = melbParts(now);
-  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
-  const frames = [
-    {
-      dateStr: today.dateStr,
-      services: activeServices(today.dateStr, today.weekday),
-    },
-    {
-      dateStr: yesterday.dateStr,
-      services: activeServices(yesterday.dateStr, yesterday.weekday),
-    },
-  ];
+  const frames = serviceDayFrames(at);
   const refStop = stopIds[0];
   const refInstant = new Date(ttStops[0].estimated).getTime();
   const trips = db
@@ -2897,6 +2922,31 @@ type ServiceTripRow = {
   sched: string | null;
 };
 
+/**
+ * The two GTFS service days an instant can belong to: its own, and the previous one — whose ≥24:00 tail
+ * is still physically running. Every "which scheduled trip is this?" question resolves through these.
+ *
+ * Takes an anchor rather than reading the clock so an archived sweep can be matched against the service
+ * days IT ran on. Defaults to now, which is every live caller.
+ */
+function serviceDayFrames(
+  at?: number,
+): { dateStr: string; services: Set<string> }[] {
+  const now = at != null ? new Date(at) : new Date();
+  const today = melbParts(now);
+  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
+  return [
+    {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+    },
+    {
+      dateStr: yesterday.dateStr,
+      services: activeServices(yesterday.dateStr, yesterday.weekday),
+    },
+  ];
+}
+
 type ServiceCall = {
   tripId: string;
   shapeId: string | null;
@@ -2912,23 +2962,18 @@ type ServiceCall = {
 // the date is. Resolving it per query was the whole cost of a stop board: matching one vehicle-less
 // prediction walks every trip on the route, and a busy stop has ~20 predictions over a handful of routes,
 // so the same few hundred date conversions ran twenty times over (780ms a board, now ~1ms).
-function serviceCallsAt(routeId: string, gtfsStopId: string): ServiceCall[] {
-  const key = `tram-service-calls:v1:${melbParts(new Date()).dateStr}:${routeId}|${gtfsStopId}`;
+function serviceCallsAt(
+  routeId: string,
+  gtfsStopId: string,
+  at?: number,
+): ServiceCall[] {
+  // The anchor is part of the key: a replay's frames are a different pair of service days, and caching
+  // them under today's date would hand the live board a past day's calls.
+  const anchor = melbParts(at != null ? new Date(at) : new Date()).dateStr;
+  const key = `tram-service-calls:v1:${anchor}:${routeId}|${gtfsStopId}`;
   const hit = cache.get(key) as ServiceCall[] | null;
   if (hit) return hit;
-  const now = new Date();
-  const today = melbParts(now);
-  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
-  const frames = [
-    {
-      dateStr: today.dateStr,
-      services: activeServices(today.dateStr, today.weekday),
-    },
-    {
-      dateStr: yesterday.dateStr,
-      services: activeServices(yesterday.dateStr, yesterday.weekday),
-    },
-  ];
+  const frames = serviceDayFrames(at);
   const rows = getDb()
     .prepare(
       `SELECT t.trip_id AS tid, t.shape_id AS sid, t.direction_id AS dir,
@@ -3084,6 +3129,96 @@ export function stopTimesForTrip(
   return out;
 }
 
+/**
+ * The stop-pattern a trip belongs to, via its shape. Null when the trip or its shape is unknown.
+ *
+ * Used to check that a tram's assigned trip and the shape drawn for it describe the SAME variant. They
+ * can disagree: a catalogue-tier match scores a variant that isn't in today's timetable, and then takes
+ * its candidate trips from the whole route+direction rather than from that pattern — so the tram ends up
+ * filed under one variant and running another's trip. See matchTramTrip's catalogue branch.
+ */
+export function patternForTrip(tripId: string): number | null {
+  const key = `trip-pattern:v1:${melbParts(new Date()).dateStr}:${tripId}`;
+  const hit = cache.get(key) as { pattern: number | null } | null;
+  if (hit) return hit.pattern;
+  const row = getDb()
+    .prepare(
+      `SELECT sh.pattern AS pattern, sh.shape_id AS shape_id
+         FROM trips t JOIN shapes sh ON sh.shape_id = t.shape_id
+        WHERE t.trip_id = ?`,
+    )
+    .get(tripId) as { pattern: number | null; shape_id: string } | undefined;
+  const pattern = row?.pattern ?? null;
+  cache.put(key, { pattern }, ONE_DAY);
+  return pattern;
+}
+
+/** The shape_id a trip runs, or null when the trip is unknown. Cached for the day (static GTFS). */
+export function shapeIdForTrip(tripId: string): string | null {
+  const key = `trip-shape:v1:${melbParts(new Date()).dateStr}:${tripId}`;
+  const hit = cache.get(key) as { shapeId: string | null } | null;
+  if (hit) return hit.shapeId;
+  const row = getDb()
+    .prepare("SELECT shape_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as { shape_id: string | null } | undefined;
+  const shapeId = row?.shape_id ?? null;
+  cache.put(key, { shapeId }, ONE_DAY);
+  return shapeId;
+}
+
+/**
+ * The shape for a tram that has been ASSIGNED a trip: the trip's own.
+ *
+ * The stop-pattern match scores a variant from the tram's own stops, which is the right answer while the
+ * trip is unknown. Once a trip is settled the trip states the variant outright, so the scored shape only
+ * survives where the trip carries none. The `stop + time` tier already worked this way — its shape comes
+ * off the matched trip — so this makes the two tiers say the same kind of thing.
+ *
+ * It fixes two visible problems, one per kind of disagreement. Measured over a full snapshot of 226
+ * trams with a trip:
+ *
+ *  · A DIFFERENT PATTERN (10, every one of them catalogue-tier). Route 67a at 20:01 on 11/09: tram 2006
+ *    was filed under a Sunday-only variant whose service period had not begun, while running a normal
+ *    Friday 67 trip that fitted it to two minutes. Its variant's dot read UNSCHEDULED — that variant has
+ *    no Friday service — and its Services row read 19:44, the trip's real scheduled origin. One tram
+ *    described as two things at once.
+ *  · THE SAME PATTERN under a reissued shape_id (110). PTV files one variant under many shape_ids across
+ *    service periods, and the scored shape and the trip's are then different names for one thing — but
+ *    only one of them is shown at a time. Selecting tram 6063 from the map gave 3-30-vpt-9.2.H and
+ *    selecting its service gave 3-30-vpt-8.2.H: same pattern (1702), same geometry (657), two readouts.
+ *
+ * Taking the trip's shape is safe for what is DRAWN: in none of those 110 did the geometry differ. It
+ * can in principle — 165 of 3846 patterns carry more than one geometry — but not for any tram the sweep
+ * has placed, and where it did, the trip's own line is the more truthful one to draw anyway.
+ */
+export function coherentShapeForTrip(
+  scoredShapeId: string | null,
+  tripId: string,
+): string | null {
+  return pickCoherentShape(scoredShapeId, shapeIdForTrip(tripId));
+}
+
+/** The rule itself, without the lookups — see coherentShapeForTrip. */
+export function pickCoherentShape(
+  scoredShapeId: string | null,
+  tripShapeId: string | null,
+): string | null {
+  return tripShapeId ?? scoredShapeId;
+}
+
+/** A shape's stop-pattern id. Null when the shape is unknown or unclassified. */
+export function patternForShape(shapeId: string): number | null {
+  const key = `shape-pattern:v1:${melbParts(new Date()).dateStr}:${shapeId}`;
+  const hit = cache.get(key) as { pattern: number | null } | null;
+  if (hit) return hit.pattern;
+  const row = getDb()
+    .prepare("SELECT pattern FROM shapes WHERE shape_id = ?")
+    .get(shapeId) as { pattern: number | null } | undefined;
+  const pattern = row?.pattern ?? null;
+  cache.put(key, { pattern }, ONE_DAY);
+  return pattern;
+}
+
 // A trip's stops as stop_id → 0-based position along it. Static GTFS, cached for the day: the sweep asks
 // this of every tram it placed, every 30s, to tell one lap of a loop route from the next.
 export function stopOrderForTrip(tripId: string): Map<string, number> {
@@ -3159,7 +3294,10 @@ export function matchTramServiceTrip(
   routeId: string,
   gtfsStopId: string,
   atIso: string,
-  toleranceMs = 10 * 60 * 1000,
+  {
+    toleranceMs = 10 * 60 * 1000,
+    at,
+  }: { toleranceMs?: number; at?: number } = {},
 ): {
   tripId: string;
   shapeId: string | null;
@@ -3170,7 +3308,7 @@ export function matchTramServiceTrip(
   deltaMs: number;
 } | null {
   return (
-    matchTramServiceTrips(routeId, gtfsStopId, atIso, { toleranceMs })[0] ??
+    matchTramServiceTrips(routeId, gtfsStopId, atIso, { toleranceMs, at })[0] ??
     null
   );
 }
@@ -3189,7 +3327,11 @@ export function matchTramServiceTrips(
   routeId: string,
   gtfsStopId: string,
   atIso: string,
-  { toleranceMs = 10 * 60 * 1000, limit = 4 } = {},
+  {
+    toleranceMs = 10 * 60 * 1000,
+    limit = 4,
+    at,
+  }: { toleranceMs?: number; limit?: number; at?: number } = {},
 ): {
   tripId: string;
   shapeId: string | null;
@@ -3200,7 +3342,7 @@ export function matchTramServiceTrips(
   const target = Date.parse(atIso);
   if (!Number.isFinite(target)) return [];
   const within: { call: ServiceCall; deltaMs: number }[] = [];
-  for (const call of serviceCallsAt(routeId, gtfsStopId)) {
+  for (const call of serviceCallsAt(routeId, gtfsStopId, at)) {
     const deltaMs = Math.abs(call.instant - target);
     if (deltaMs < toleranceMs) within.push({ call, deltaMs });
   }

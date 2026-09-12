@@ -43,6 +43,10 @@ export type StopDeparture = {
    *  service is actually en route — matching the Services board (there a row's `scheduled` IS the
    *  origin). Absent for rows built without a schedule (pure TramTracker predictions). */
   originScheduled?: string;
+  /** The stop `scheduled` belongs to, on a Services row — the trip's first. Lets the board pair the
+   *  scheduled origin with a live estimate for the SAME stop, so the row reads like a stop-timeline row
+   *  (struck-through schedule, estimate beside it) rather than a bare timetable time. */
+  originStopId?: string | null;
   /** The trip's terminus (last-stop) arrival, ISO UTC. Bounds the running window precisely per trip —
    *  the board shows the running dot only while now ∈ [origin, end]. Preferred over origin+duration,
    *  which uses the variant's representative duration and so misfires for a merged variant's longer or

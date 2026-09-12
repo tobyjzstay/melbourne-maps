@@ -20,6 +20,7 @@ export function useVehiclePolling({
   tripShapeMap,
   setTripShapeMap,
   setLiveShapeIds,
+  historyAt = null,
 }: {
   routeMap: Map<string, Route> | null;
   shapesMap: Map<string, Shape[]> | null;
@@ -29,6 +30,10 @@ export function useVehiclePolling({
     React.SetStateAction<Map<string, string> | null>
   >;
   setLiveShapeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  /** Debug time travel: an archived instant to read positions FOR, instead of the live feed. Everything
+   *  downstream — trip→shape resolution, marker pruning, liveShapeIds — is unchanged; only the URL moves.
+   *  See app/useHistory.ts. */
+  historyAt?: number | null;
 }) {
   const [vehicleMap, setVehicleMap] = React.useState<
     Map<string, transit_realtime.IVehiclePosition>
@@ -74,7 +79,11 @@ export function useVehiclePolling({
       // per-vehicle resolution entirely (the Vehicles layer unmounts its markers).
       if (activeFeedsRef.current.size === 0) return;
       try {
-        const response = await fetch("/api/gtfs/vehiclepositions");
+        const response = await fetch(
+          historyAt == null
+            ? "/api/gtfs/vehiclepositions"
+            : `/api/history/vehiclepositions?at=${historyAt}`,
+        );
         const feed: transit_realtime.IFeedMessage = await response.json();
 
         const currentShapeIds = new Set<string>();
@@ -208,9 +217,12 @@ export function useVehiclePolling({
 
     updateRef.current = update;
     update();
+    // A past instant does not change, so it is fetched once. Re-running the effect on `historyAt` is
+    // what re-fetches when the picker moves.
+    if (historyAt != null) return;
     const interval = setInterval(update, UPDATE_INTERVAL);
     return () => clearInterval(interval);
-  }, [routeMap, shapesMap, setTripShapeMap, setLiveShapeIds]);
+  }, [routeMap, shapesMap, setTripShapeMap, setLiveShapeIds, historyAt]);
 
   // Refresh immediately when zones go from all-off to something visible, so vehicles
   // reappear at once rather than after the next poll tick.

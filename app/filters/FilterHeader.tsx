@@ -18,12 +18,12 @@ import React from "react";
 import { Divider } from "../components/Divider";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
-import { Select } from "../components/Select";
 import { Summary } from "../components/Summary";
+import { HistoryPicker } from "./HistoryPicker";
 import { MAP } from "../constants";
 import { MapContext, SelectedContext } from "../maps";
 import { SheetContext } from "../SheetContext";
-import { MapSettingsContext, VehicleSource } from "../useMapSettings";
+import { MapSettingsContext } from "../useMapSettings";
 
 // The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
 // rail-network selector and "collapse all". Reads its toggles straight from
@@ -51,7 +51,6 @@ export function FilterHeader({
     showVehicleType,
     showVehicleUpdated,
     debugMode,
-    vehicleSource,
     nightMode,
     showRouteLabels,
     showArrows,
@@ -226,33 +225,18 @@ export function FilterHeader({
             >
               <Icon icon={TrainTrack} />
             </IconButton>
-            {/* Debug only: which source supplies tram markers. Sits behind the bug toggle because it's a
-                diagnostic — the normal map always combines both. See MapSettings.vehicleSource. */}
-            {process.env.NODE_ENV === "development" && debugMode && (
-              <>
-                <Divider orientation="vertical" />
-                <Select
-                  value={vehicleSource}
-                  onChange={(value) =>
-                    update({ vehicleSource: value as VehicleSource })
-                  }
-                  options={[
-                    { value: "both", label: "Both" },
-                    { value: "gtfsr", label: "GTFS-R" },
-                    { value: "tramtracker", label: "TramTracker" },
-                  ]}
-                  icon={Car}
-                  aria-label="Tram position source"
-                />
-              </>
-            )}
           </div>
         </div>
       </div>
       {/* Collapse all: only where modes expand IN PLACE. A drill-in panel navigates to a mode page
-          instead, so there is no inline accordion for this to act on. */}
+          instead, so there is no inline accordion for this to act on. The time-travel picker shares the
+          row, taking the slack the right-aligned button leaves — it needs the width, and it is behind
+          the same bug toggle as everything else diagnostic. */}
       {!drillIn && (
-        <div className="flex justify-end">
+        <div className="flex items-center justify-end gap-2 compact:gap-1">
+          {process.env.NODE_ENV === "development" && debugMode && (
+            <HistoryPicker />
+          )}
           <IconButton onClick={onCollapseAll} label="Collapse all">
             <Icon icon={ListCollapse} />
           </IconButton>

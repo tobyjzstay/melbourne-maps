@@ -33,6 +33,7 @@ import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
+import { useNow } from "../useClock";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
 // panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.
@@ -152,13 +153,9 @@ export function Filters({
     // the grouping is a function of both. `routes` is derived from routeMap, so this adds no renders.
   }, [routes, routeMap]);
 
-  // Wall-clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
+  // The app clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
   // passes (and rolls over midnight) without a reload. One value drives every row.
-  const [now, setNow] = React.useState(() => Date.now());
-  React.useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
-  }, []);
+  const now = useNow(30_000);
   const toggleNetwork = (id: string) =>
     update((s) => {
       const next = new Set(s.networkModes);

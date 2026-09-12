@@ -1,6 +1,7 @@
 import { bearing as bearingBetween } from "@/app/lib/geo";
 import {
   advanceProgress,
+  awaitingRunStart,
   currentLeg,
   currentRunEstimates,
   runPlanEnd,
@@ -27,6 +28,7 @@ import { TramService, TramSighting, TramSweep } from "@/types/tram-sweep";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { TRAM_STOP_MAP, TRAM_SWEEP_STOPS } from "@/app/lib/tram-stops";
 import {
+  coherentShapeForTrip,
   getRouteIdByNumber,
   getStopCoords,
   matchTramServiceTrip,
@@ -234,6 +236,94 @@ export async function getTramRouteDirections(): Promise<TramRouteDirection[]> {
   return (await getTramDirectory()).directions;
 }
 
+/**
+ * The route a board row says the tram is RUNNING.
+ *
+ * HeadBoardRouteNo is what the tram is physically displaying ("72a"); RouteNo is the bare service number
+ * TramTracker files the departure under, and the two disagree on a tram that has changed service
+ * mid-shift — one board can still call it a 16 while its headboard already reads 72a. The headboard is
+ * what a rider sees, so it wins; RouteNo is the fallback when there's no headboard, and an unresolvable
+ * number falls through to no route at all (the map then can't attribute the tram and won't draw it,
+ * which is better than drawing it wrong).
+ */
+export function sweepRouteNo(row: {
+  RouteNo: string;
+  HeadBoardRouteNo: string;
+}): string {
+  return (
+    String(row.HeadBoardRouteNo ?? "").replace(/\D.*$/, "") ||
+    String(row.RouteNo ?? "")
+  );
+}
+
+/**
+ * What the network's shape tells us about a sighting: which way a stop faces, and which way a tram
+ * approaching it is pointing.
+ *
+ * Extracted from the sweep so a REPLAY of archived boards derives both the same way (see
+ * app/api/history-sweep.ts) — two readings of the same board must not disagree about direction just
+ * because one came off the wire and the other off disk.
+ */
+export function sweepGeometry(
+  directions: TramRouteDirection[],
+  points: Map<number, TramStopPoint>,
+) {
+  // Which directions each stop serves, so a sighting can be given one. A stop on both is ambiguous.
+  const stopDirections = new Map<number, Set<boolean>>();
+  for (const direction of directions)
+    for (const stopNo of direction.stopNos) {
+      let set = stopDirections.get(stopNo);
+      if (!set) stopDirections.set(stopNo, (set = new Set()));
+      set.add(direction.up);
+    }
+
+  // route|direction → its stops in order, for the bearing below.
+  const orderByDirection = new Map<string, number[]>(
+    directions.map((direction) => [
+      `${direction.routeNo}|${direction.up ? 1 : 0}`,
+      direction.stopNos,
+    ]),
+  );
+  // Heading along the segment the tram is on: it is approaching `stopNo`, so that's the leg into it
+  // (previous → next). At the first stop of a run there's no such leg yet, so take the one it's about
+  // to start.
+  //
+  // A "has it already passed this stop?" variant (about a third of predictions are in the past, so the
+  // leg out would arguably be the right one) was measured against the feed's real GPS bearings on the
+  // same trams at the same instant and was indistinguishable — p50 7deg either way, 16/20 within
+  // 45deg — so this keeps the simpler rule.
+  const headingAt = (
+    routeNo: string,
+    up: boolean | null,
+    stopNo: number,
+  ): number | null => {
+    if (up === null) return null; // ambiguous direction — a bearing would be a coin flip
+    const order = orderByDirection.get(`${routeNo}|${up ? 1 : 0}`);
+    if (!order) return null;
+    const index = order.indexOf(stopNo);
+    if (index < 0) return null;
+    const from = points.get(order[index - 1] ?? -1) ?? points.get(stopNo);
+    const to =
+      index > 0 ? points.get(stopNo) : points.get(order[index + 1] ?? -1);
+    if (!from || !to || (from.lat === to.lat && from.lon === to.lon))
+      return null;
+    // Normalised to GTFS-RT's 0-360 clockwise-from-north; the helper returns -180..180.
+    const degrees = bearingBetween(
+      { latitude: from.lat, longitude: from.lon },
+      { latitude: to.lat, longitude: to.lon },
+    );
+    return Math.round(((degrees % 360) + 360) % 360);
+  };
+
+  /** The single direction this stop serves, or null where it serves both (CBD/Docklands loops). */
+  const directionAt = (stopNo: number): boolean | null => {
+    const here = stopDirections.get(stopNo);
+    return here && here.size === 1 ? [...here][0] : null;
+  };
+
+  return { stopDirections, directionAt, headingAt };
+}
+
 // Per-tram tracking state, kept BETWEEN sweeps — the whole point of interpolation is that it accumulates.
 // Module-level rather than cached: it's derived state we own, not a copy of an upstream response, and it
 // has to survive the sweep's own 30s cache expiry.
@@ -430,6 +520,20 @@ const sightedHeadboards = new Map<
  *  ("Holmes & Moreland Rds") and GTFS's real 6a variant all agree were running 6a, and "1" for a route-6
  *  tram between runs. "69" isn't a route, and its numeric base survives the suffix strip, so the panel
  *  rendered a bare "6" while the map — fed the board's value — correctly showed 6a. */
+/** One tram's accumulated stop estimates from the LAST sweep, or null when it wasn't in it.
+ *
+ *  The sweep's list is the better answer than a fresh per-tram call: it accumulates over the run, is cut
+ *  to the current one, and a board reading outranks the plan on any stop both describe. The per-tram
+ *  endpoint is a single call that can come back describing a journey the tram has already finished. */
+export function sweptTramEstimates(
+  vehicleNo: string,
+): { stopId: string; estimated: string }[] | null {
+  const tram = lastSweep?.trams.find(
+    (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
+  );
+  return tram?.estimates.length ? tram.estimates : null;
+}
+
 export function sweptTramHeadboard(vehicleNo: string): string | null {
   return sightedHeadboards.get(vehicleNo)?.headboard ?? null;
 }
@@ -551,6 +655,9 @@ export function refreshTramPositions(): void {
   for (const tram of sweep.trams) {
     const track = tracks.get(tram.vehicleNo);
     if (track) advanceTram(tram, track, directory.points, now);
+    // Recomputed here, not fixed at sweep time: a tram waiting at 20:01 for a 20:14 departure becomes a
+    // running tram at 20:09 without the boards being re-read. See awaitingRunStart.
+    tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
   }
   sweep.positionsAt = new Date(now).toISOString();
   positionsComputedAt = now;
@@ -578,64 +685,11 @@ function startSweep(): Promise<TramSweep> {
   const run = (async (): Promise<TramSweep> => {
     const started = Date.now();
     const { directions, points } = await getTramDirectory();
-    // Which directions each stop serves, so a sighting can be given one. A stop on both is ambiguous.
-    const stopDirections = new Map<number, Set<boolean>>();
-    for (const direction of directions)
-      for (const stopNo of direction.stopNos) {
-        let set = stopDirections.get(stopNo);
-        if (!set) stopDirections.set(stopNo, (set = new Set()));
-        set.add(direction.up);
-      }
+    const { stopDirections, headingAt } = sweepGeometry(directions, points);
 
     // TramTracker reports route NUMBERS; the map needs a GTFS route_id to attribute a tram to a route.
     const routeIdByNumber = getRouteIdByNumber(RouteType.Tram);
-    // The route a board row says the tram is RUNNING. HeadBoardRouteNo is what the tram is physically
-    // displaying ("72a"); RouteNo is the bare service number TramTracker files the departure under, and
-    // the two disagree on a tram that has changed service mid-shift — one board can still call it a 16
-    // while its headboard already reads 72a. The headboard is what a rider sees, so it wins; RouteNo is
-    // the fallback when there's no headboard, and an unresolvable number falls through to no route at all
-    // (the map then can't attribute the tram and won't draw it, which is better than drawing it wrong).
-    const routeNoOf = (row: { RouteNo: string; HeadBoardRouteNo: string }) =>
-      String(row.HeadBoardRouteNo ?? "").replace(/\D.*$/, "") ||
-      String(row.RouteNo ?? "");
-
-    // route|direction → its stops in order, for the bearing below.
-    const orderByDirection = new Map<string, number[]>(
-      directions.map((direction) => [
-        `${direction.routeNo}|${direction.up ? 1 : 0}`,
-        direction.stopNos,
-      ]),
-    );
-    // Heading along the segment the tram is on: it is approaching `stopNo`, so that's the leg into it
-    // (previous → next). At the first stop of a run there's no such leg yet, so take the one it's about
-    // to start.
-    //
-    // A "has it already passed this stop?" variant (about a third of predictions are in the past, so the
-    // leg out would arguably be the right one) was measured against the feed's real GPS bearings on the
-    // same trams at the same instant and was indistinguishable — p50 7deg either way, 16/20 within
-    // 45deg — so this keeps the simpler rule.
-    const headingAt = (
-      routeNo: string,
-      up: boolean | null,
-      stopNo: number,
-    ): number | null => {
-      if (up === null) return null; // ambiguous direction — a bearing would be a coin flip
-      const order = orderByDirection.get(`${routeNo}|${up ? 1 : 0}`);
-      if (!order) return null;
-      const index = order.indexOf(stopNo);
-      if (index < 0) return null;
-      const from = points.get(order[index - 1] ?? -1) ?? points.get(stopNo);
-      const to =
-        index > 0 ? points.get(stopNo) : points.get(order[index + 1] ?? -1);
-      if (!from || !to || (from.lat === to.lat && from.lon === to.lon))
-        return null;
-      // Normalised to GTFS-RT's 0-360 clockwise-from-north; the helper returns -180..180.
-      const degrees = bearingBetween(
-        { latitude: from.lat, longitude: from.lon },
-        { latitude: to.lat, longitude: to.lon },
-      );
-      return Math.round(((degrees % 360) + 360) % 360);
-    };
+    const routeNoOf = sweepRouteNo;
     // The hand-maintained list, not a rule (see app/lib/tram-stops.ts). Deduped because the groups
     // are allowed to overlap — a StopNo can be an origin AND next to a crossover, and polling it twice
     // would just cost a call.
@@ -730,6 +784,8 @@ function startSweep(): Promise<TramSweep> {
             feedTripReplaced: false,
             // Set from the tram's track once its plan is captured, below.
             atLayover: false,
+            // Both set with the positions below, which is where the clock lives.
+            awaitingRun: false,
             // Set with the trip match below, once the run history is consulted.
             runStartKnown: false,
             // Set once plans are captured, below.
@@ -846,6 +902,7 @@ function startSweep(): Promise<TramSweep> {
             bearing: headingAt(capture.routeNo, capture.up, first.stopNo),
             feedTripReplaced: false,
             atLayover: capture.atLayover,
+            awaitingRun: false,
             runStartKnown: false,
             planKnown: true,
             sightings: 0,
@@ -1075,15 +1132,21 @@ function startSweep(): Promise<TramSweep> {
       // claim that its clock belongs to this tram. The trip is not published to tripAssignments either,
       // so the GTFS-R rewrite does not put it on the vehicle feed.
       const fits = Number.isFinite(at.deltaMs);
+      // A tram's shape and its trip must describe the same variant, or everything downstream disagrees
+      // about which one it is on — see coherentShapeForTrip. Only consulted where a trip is actually
+      // assigned; without one the scored shape stands alone, which is the whole point of the fallback.
+      const shapeId = fits
+        ? coherentShapeForTrip(at.shapeId, at.tripId)
+        : at.shapeId;
       if (fits)
         tripAssignments.set(String(vehicleNo), {
           tripId: at.tripId,
-          shapeId: at.shapeId,
+          shapeId,
         });
       const tram = trams.get(vehicleNo);
       if (tram) {
         tram.tripId = fits ? at.tripId : null;
-        tram.shapeId = at.shapeId;
+        tram.shapeId = shapeId;
         tram.tripMatch = {
           via: "stop pattern",
           planStops: at.planStops,
@@ -1549,6 +1612,10 @@ function startSweep(): Promise<TramSweep> {
     // stays the one thing that builds a sighting.
     for (const tram of trams.values())
       tram.feedTripReplaced = tripWasReplaced(String(tram.vehicleNo));
+
+    // Seeded here so the very first response carries it; refreshTramPositions keeps it current after.
+    for (const tram of trams.values())
+      tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
 
     const sweep: TramSweep = {
       trams: [...trams.values()].sort((a, b) => a.vehicleNo - b.vehicleNo),

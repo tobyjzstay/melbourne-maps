@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { getTramTrackerRun } from "@/app/api/tramtracker";
-import { sweptTramHeadboard } from "@/app/api/tram-sweep";
+import { sweptTramEstimates, sweptTramHeadboard } from "@/app/api/tram-sweep";
 import cache from "memory-cache";
 
 // Predicted arrival (ISO UTC) at each upcoming GTFS stop for a physical tram, from
@@ -14,7 +14,7 @@ export async function GET(request: Request) {
   const tramNo = p.get("tram_no");
   const routeId = p.get("route_id");
   if (!tramNo)
-    return Response.json({ stops: [], suffix: "", routeNo: "", up: false });
+    return Response.json({ stops: [], suffix: "", routeNo: "", up: null });
 
   // Keyed by tram + route so the variant match (route-dependent) isn't served for the wrong route.
   const key = `tramtracker:run:${tramNo}:${routeId ?? ""}`;
@@ -26,11 +26,20 @@ export async function GET(request: Request) {
     routeId,
     sweptTramHeadboard(tramNo),
   );
+  // The SWEEP's accumulated stops where it has them, the per-tram call's otherwise. Two reasons, and the
+  // replay endpoint already works this way (see app/api/history/tramtracker-run):
+  //
+  //  · They are the same stops the map's markers and status dots are built from, so the panel cannot
+  //    describe a tram differently from the marker beside it.
+  //  · They are accumulated over the run and cut to it, where a single per-tram call is whatever
+  //    TramTracker felt like returning — for tram 6022 at 15:06 that was a run of 35 stops ending at
+  //    14:42, an hour finished, which the timeline then overlaid instead of the tram's real position.
+  const swept = sweptTramEstimates(tramNo);
   const body = {
-    stops: run?.stops ?? [],
+    stops: swept ?? run?.stops ?? [],
     suffix: run?.suffix ?? "",
     routeNo: run?.routeNo ?? "",
-    up: run?.up ?? false,
+    up: run?.up ?? null,
     matchedTripId: run?.matchedTripId ?? null,
     matchedShapeId: run?.matchedShapeId ?? null,
     // Live per-vehicle low-floor / air-con (from the stop board) + raw upstream JSON for the debug panel.
