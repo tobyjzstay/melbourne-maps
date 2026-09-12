@@ -149,7 +149,6 @@ export function Mode({
         >
           <Icon
             icon={ChevronRight}
-            control
             className={cn("transition", expanded && "rotate-90")}
           />
         </span>

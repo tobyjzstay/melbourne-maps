@@ -4,60 +4,47 @@ import { COLORS } from "../constants";
 import { cn } from "../lib/cn";
 import { Icon } from "./Icon";
 
-// PTV "hatch device" (Master Style Guide 4.0, 10.2.9.x): white 45° hatches on the alert colour, above a
-// solid coloured bar with a label (+ chevron when it's an expandable accordion header). `count` drives the
-// label — "<count> disruptions" (pluralised for the count), or the bare "Disruption" category label when
-// there are none. With none there's nothing to open, so the chevron is hidden regardless of the `chevron`
-// prop, and the caller passes no `onClick` (it renders as a static div, not a button). `open` rotates the
-// chevron; `chevron` (default true) hides it where tapping selects a tab rather than expanding (merged).
-//
-// `upcoming` = nothing in the count is affecting services YET (all scheduled for later). The alert colour
-// is reserved for things happening now, so the device drops to grey and the label says so ("3 upcoming
-// disruptions") — the banner still informs, but stops competing with live alerts for attention.
-// Deliberately NOT "planned": across PTV, transport.vic and V/Line "planned" means planned WORKS (the
-// nature of the disruption, as opposed to an unplanned incident), which is a different axis from whether
-// it has started. "Upcoming" leaves that word free to mean what riders already read it as.
 const VARIANTS = {
   disruption: {
     color: "var(--color-alert-disruption)",
-    zeroLabel: "Disruption",
-    noun: "disruption",
+    countLabel: "disruption",
+    titleLabel: "Disruption",
   },
   "special-event": {
     color: "var(--color-alert-special-event)",
-    zeroLabel: "Special Event",
-    noun: "special event",
+    countLabel: "special event",
+    titleLabel: "Special Event",
   },
 } as const;
 
-// Grey stand-in for the alert colour when nothing in the count has started yet (see `upcoming`).
+const ALTERNATE_COLOR = COLORS.white;
 const UPCOMING_COLOR = "var(--color-ptv-mid-grey)";
 
 const SIZE = 12;
 
-export function Hatch({
+export function Alert({
+  chevron = true,
   className,
   count,
-  variant,
-  open,
   onClick,
-  chevron = true,
+  open,
   upcoming = false,
+  variant,
 }: {
+  chevron?: boolean;
   className?: string;
   count: number;
-  variant: keyof typeof VARIANTS;
-  open?: boolean;
   onClick?: () => void;
-  chevron?: boolean;
+  open?: boolean;
   upcoming?: boolean;
+  variant: keyof typeof VARIANTS;
 }) {
-  const { color: alertColor, zeroLabel, noun } = VARIANTS[variant];
-  const color = upcoming ? UPCOMING_COLOR : alertColor;
+  const { color, countLabel, titleLabel } = VARIANTS[variant];
+  const backgroundColor = upcoming ? UPCOMING_COLOR : color;
   const label =
     count === 0
-      ? zeroLabel
-      : `${count} ${upcoming ? "upcoming " : ""}${noun}${count === 1 ? "" : "s"}`;
+      ? titleLabel
+      : `${count} ${upcoming ? "upcoming " : ""}${countLabel}${count === 1 ? "" : "s"}`;
   const ref = React.useRef<HTMLDivElement>(null);
   const [width, setWidth] = React.useState(0);
 
@@ -79,7 +66,7 @@ export function Hatch({
       <polygon
         key="start"
         points={`0,0 ${SIZE},0 0,${SIZE}`}
-        fill={COLORS.white}
+        fill={ALTERNATE_COLOR}
       />,
     );
     for (let j = 1; j <= tiles - 2; j += 2) {
@@ -88,7 +75,7 @@ export function Hatch({
         <polygon
           key={j}
           points={`${r - SIZE},${SIZE} ${r},0 ${r + SIZE},0 ${r},${SIZE}`}
-          fill={COLORS.white}
+          fill={ALTERNATE_COLOR}
         />,
       );
     }
@@ -99,31 +86,31 @@ export function Hatch({
   const content = (
     <>
       <div
-        ref={ref}
         aria-hidden
         className="w-full"
-        style={{ height: SIZE, backgroundColor: color }}
+        ref={ref}
+        style={{ height: SIZE, backgroundColor }}
       >
         <svg
-          width={width}
-          height={SIZE}
-          viewBox={`0 0 ${width} ${SIZE}`}
           className="block"
+          height={SIZE}
+          width={width}
+          viewBox={`0 0 ${width} ${SIZE}`}
         >
           {stripes}
         </svg>
       </div>
       <div
         className="flex items-center gap-1 px-2 py-1 text-white"
-        style={{ backgroundColor: color }}
+        style={{ backgroundColor }}
       >
         <span className="flex-grow truncate text-left compact:text-sm font-semibold">
           {label}
         </span>
         {showChevron && (
           <Icon
-            icon={ChevronRight}
             className={cn("shrink-0 transition", open && "rotate-90")}
+            icon={ChevronRight}
           />
         )}
       </div>

@@ -793,7 +793,6 @@ function RouteHeaderRow({
       <Marquee className="w-0 flex-1">{route.name ?? route.label}</Marquee>
       <Icon
         icon={ChevronRight}
-        control
         className={cn("shrink-0 transition", expanded && "rotate-90")}
       />
       <StatusDot
@@ -992,7 +991,6 @@ function RowButton({
         >
           <Icon
             icon={ChevronRight}
-            control
             className={cn("transition", expanded && "rotate-90")}
           />
         </span>

@@ -3548,6 +3548,7 @@ export async function getGtfsTripContext(tripId: string): Promise<{
   startTime: string;
   routeType: number;
   originPtvId: number | null;
+  schedule: Map<number, string>;
 } | null> {
   const trip = getDb()
     .prepare("SELECT route_id, headsign FROM trips WHERE trip_id = ?")
@@ -3582,7 +3583,26 @@ export async function getGtfsTripContext(tripId: string): Promise<{
     // PTV run: a City Loop metro run's PTV "direction origin" (e.g. Southern Cross) differs from where the
     // GTFS trip starts (Flinders St), so matching there by start time missed ~half of metro runs.
     originPtvId: firstStop?.stop_id ? getStopPtvId(firstStop.stop_id) : null,
+    // The whole timetable in the same currency, so resolveRunPattern's coherence guard can measure the
+    // run PTV hands back against the one we already hold. Stops with no PTV url simply don't take part.
+    schedule: ptvScheduleForTrip(tripId),
   };
+}
+
+/** A trip's scheduled times (GTFS local, may exceed 24h) keyed by PTV Timetable stop id. Cached for the
+ *  day with the stop times it reads. A loop service visits a stop twice and keeps the later time, which
+ *  the one caller — a median over the whole pattern — is built to tolerate. */
+function ptvScheduleForTrip(tripId: string): Map<number, string> {
+  const key = `trip-ptv-schedule:v1:${melbParts(new Date()).dateStr}:${tripId}`;
+  const hit = cache.get(key) as Map<number, string> | null;
+  if (hit) return hit;
+  const schedule = new Map<number, string>();
+  for (const { stopId, time } of stopTimesForTrip(tripId)) {
+    const ptvId = getStopPtvId(stopId);
+    if (ptvId != null) schedule.set(ptvId, time);
+  }
+  cache.put(key, schedule, ONE_DAY);
+  return schedule;
 }
 
 // Fallback PTV-run context from a route_id + run start time, for live trips absent
@@ -3599,6 +3619,7 @@ export function getRouteRunContext(
   startTime: string;
   routeType: number;
   originPtvId: number | null;
+  schedule: Map<number, string>;
 } | null {
   const route = getDb()
     .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
@@ -3612,7 +3633,8 @@ export function getRouteRunContext(
     startTime,
     routeType: route?.route_type ?? 3,
     // No static trip (V/Line live-only), so no GTFS origin stop — resolveRunPattern falls back to PTV's
-    // canonical direction origin.
+    // canonical direction origin, and has no timetable of ours to check the run it finds against.
     originPtvId: null,
+    schedule: new Map(),
   };
 }

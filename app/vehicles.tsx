@@ -149,6 +149,7 @@ export const Vehicles = React.memo(function Vehicles({
   getVisibility,
   selectedVehicleId,
   selectedShapeId,
+  selectedVehicleShapeId,
   setSelected,
 }: {
   map: maplibregl.Map | null;
@@ -188,6 +189,11 @@ export const Vehicles = React.memo(function Vehicles({
   // shape's pattern (see below). Both null → normal browse view.
   selectedVehicleId: string | null;
   selectedShapeId: string | null;
+  /** The shape the selected VEHICLE is running (resolved in useSelection — the sweep's answer first, then
+   *  its trip's). Null unless a live vehicle is selected. A pinned vehicle keeps the rest of its merged
+   *  variant on the map through this: route 59's two mains are one row in the filter, so isolating to the
+   *  one tram you clicked would hide trams the list counts as the same variant. */
+  selectedVehicleShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }) {
   const { activeFeeds, mainShapeIds, shapelessTripIds } =
@@ -247,10 +253,12 @@ export const Vehicles = React.memo(function Vehicles({
 
   // Variant key of the selected shape (its merge group, else its pattern). null when nothing/ungroupable
   // is selected. Every shape sharing this key belongs to the same (possibly merged) variant, so all of
-  // its vehicles show — across service-period reissues AND the express/all-stops shapes we merged.
+  // its vehicles show — across service-period reissues AND the express/all-stops shapes we merged. A
+  // selected VEHICLE pins the same key (via its own shape), so it too shows its variant-mates.
+  const pinnedShapeId = selectedShapeId ?? selectedVehicleShapeId;
   const selectedVariantKey =
-    selectedShapeId != null && shapeMetaMap
-      ? variantKeyOf(selectedShapeId, shapeMetaMap)
+    pinnedShapeId != null && shapeMetaMap
+      ? variantKeyOf(pinnedShapeId, shapeMetaMap)
       : null;
 
   return (
@@ -464,18 +472,25 @@ export const Vehicles = React.memo(function Vehicles({
               networkModes.has(routeFeed) && !isReplacementBus(route)
               ? MODE_COLORS.get(routeFeed)
               : undefined;
-        // Selection overrides browse visibility (like the stops/ticks): a pinned vehicle shows only
-        // itself; a selected route/variant shows only vehicles running that variant — the vehicle's
-        // shape shares the selected shape's variant key (its merge group or pattern, catching the exact
-        // shape, service-period reissues, AND the express/all-stops shapes merged into one variant);
-        // otherwise browse.
-        const visible =
-          selectedVehicleId != null
-            ? fleetNumber === selectedVehicleId
+        // Selection overrides browse visibility (like the stops/ticks): a selection shows the vehicles
+        // running its variant — the vehicle's shape shares the selected shape's variant key (its merge
+        // group or pattern, catching the exact shape, service-period reissues, AND the express/all-stops
+        // shapes merged into one variant); otherwise browse.
+        //
+        // That now includes a pinned VEHICLE, which used to isolate the map to its own marker. It still
+        // isolates when there is nothing to fan out to — a vehicle whose shape we couldn't resolve, or a
+        // clicked departure (selectedVehicleShapeId is null for both) — and its variant-mates are only
+        // ever an ADDITION: they still have to pass the layer's own gates below, so they stay hidden when
+        // the vehicle layer is off or their mode is unchecked, where the selected vehicle shows anyway.
+        const onSelectedVariant =
+          selectedVariantKey != null &&
+          variantKeyOf(shapeId, shapeMetaMap) === selectedVariantKey;
+        const visible = isSelected
+          ? true
+          : selectedVehicleId != null
+            ? showVehicles && onSelectedVariant
             : selectedShapeId != null
-              ? shapeId === selectedShapeId ||
-                (selectedVariantKey != null &&
-                  variantKeyOf(shapeId, shapeMetaMap) === selectedVariantKey)
+              ? shapeId === selectedShapeId || onSelectedVariant
               : getVisibility(route.route_id);
         // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
         // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so

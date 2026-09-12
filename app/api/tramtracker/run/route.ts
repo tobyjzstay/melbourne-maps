@@ -1,7 +1,11 @@
 export const dynamic = "force-dynamic";
 
 import { getTramTrackerRun } from "@/app/api/tramtracker";
-import { sweptTramEstimates, sweptTramHeadboard } from "@/app/api/tram-sweep";
+import {
+  sweptTramAssignment,
+  sweptTramEstimates,
+  sweptTramHeadboard,
+} from "@/app/api/tram-sweep";
 import cache from "memory-cache";
 
 // Predicted arrival (ISO UTC) at each upcoming GTFS stop for a physical tram, from
@@ -35,13 +39,19 @@ export async function GET(request: Request) {
   //    TramTracker felt like returning — for tram 6022 at 15:06 that was a run of 35 stops ending at
   //    14:42, an hour finished, which the timeline then overlaid instead of the tram's real position.
   const swept = sweptTramEstimates(tramNo);
+  // And the sweep's TRIP verdict, for the same reason. Where it knows the tram its answer wins outright,
+  // including "no trip" — otherwise the client re-acquires the representative trip this endpoint offers
+  // for shape recovery and prints its schedule as if it were the run's. See sweptTramAssignment.
+  const assigned = sweptTramAssignment(tramNo);
   const body = {
     stops: swept ?? run?.stops ?? [],
     suffix: run?.suffix ?? "",
     routeNo: run?.routeNo ?? "",
     up: run?.up ?? null,
-    matchedTripId: run?.matchedTripId ?? null,
-    matchedShapeId: run?.matchedShapeId ?? null,
+    matchedTripId: assigned ? assigned.tripId : (run?.matchedTripId ?? null),
+    matchedShapeId: assigned
+      ? (assigned.shapeId ?? run?.matchedShapeId ?? null)
+      : (run?.matchedShapeId ?? null),
     // Live per-vehicle low-floor / air-con (from the stop board) + raw upstream JSON for the debug panel.
     lowFloor: run?.lowFloor ?? null,
     airConditioned: run?.airConditioned ?? null,

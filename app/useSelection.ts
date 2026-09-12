@@ -8,7 +8,7 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
 import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
-import { mergeGroupShapeIds } from "./lib/variants";
+import { fansOutToVariant, mergeGroupShapeIds } from "./lib/variants";
 import { BOX } from "./route-icon";
 import type { Selected } from "./maps";
 import { countActiveDisruptions } from "./lib/disruptions";
@@ -154,39 +154,6 @@ export function useSelection({
     };
   }, [liveShapeIds]);
 
-  // A VARIANT selection (route/variant from the list — not an individual trip/vehicle) highlights its
-  // WHOLE parent-group's geometry. Fetch any of those shapes not already held (main shapes are in
-  // shapesMap) so each polyline draws — with its own ticks (route-ticks emits for the same drawable set).
-  // Individual trips (vehicle/departure) draw only their own shape, loaded by the fit effect below.
-  React.useEffect(() => {
-    if (selected.vehicle || selected.departure) return;
-    const shapeId = selected.trip?.shape_id;
-    if (!shapeId || !shapeMetaMap) return;
-    const group = mergeGroupShapeIds(shapeId, shapeMetaMap);
-    const missing = group.filter(
-      (id) =>
-        !shapesMapRef.current?.has(id) &&
-        !liveShapeGeomRef.current.has(id) &&
-        !loadingShapeIdsRef.current.has(id),
-    );
-    if (missing.length === 0) return;
-    missing.forEach((id) => loadingShapeIdsRef.current.add(id));
-    let cancelled = false;
-    getShapesByIds(missing).then((loaded) => {
-      missing.forEach((id) => loadingShapeIdsRef.current.delete(id));
-      if (cancelled || loaded.size === 0) return;
-      setLiveShapeGeom((prev) => {
-        const next = new Map(prev);
-        for (const [id, shapes] of loaded)
-          if (!next.has(id)) next.set(id, shapes);
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selected.trip, selected.vehicle, selected.departure, shapeMetaMap]);
-
   // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
   // live variants loaded above. Rendering keeps using main-only shapesMap.
   const vehicleShapesMap = React.useMemo(() => {
@@ -252,6 +219,39 @@ export function useSelection({
         : undefined)
     );
   }, [selected, tripShapeMap, routeRepShape, liveTrams]);
+
+  // A selection that stands for a whole merged VARIANT — a route/variant row, or a live vehicle running
+  // it (see fansOutToVariant) — highlights every shape in the group. Fetch any of those not already held
+  // (main shapes are in shapesMap) so each polyline draws, with its own ticks (route-ticks emits for the
+  // same drawable set). A clicked departure draws only its own shape, loaded by the fit effect below.
+  React.useEffect(() => {
+    if (!shapeMetaMap || !fansOutToVariant(selected)) return;
+    if (!selectedShapeId) return;
+    const group = mergeGroupShapeIds(selectedShapeId, shapeMetaMap);
+    const missing = group.filter(
+      (id) =>
+        !shapesMapRef.current?.has(id) &&
+        !liveShapeGeomRef.current.has(id) &&
+        !loadingShapeIdsRef.current.has(id),
+    );
+    if (missing.length === 0) return;
+    missing.forEach((id) => loadingShapeIdsRef.current.add(id));
+    let cancelled = false;
+    getShapesByIds(missing).then((loaded) => {
+      missing.forEach((id) => loadingShapeIdsRef.current.delete(id));
+      if (cancelled || loaded.size === 0) return;
+      setLiveShapeGeom((prev) => {
+        const next = new Map(prev);
+        for (const [id, shapes] of loaded)
+          if (!next.has(id)) next.set(id, shapes);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, selectedShapeId, shapeMetaMap]);
+
   const selectedRouteId =
     selected.trip?.route_id ??
     (selectedShapeId
@@ -286,13 +286,11 @@ export function useSelection({
       return;
     }
 
-    // A VARIANT selection (a route/variant from the list — trip set, no vehicle/departure) highlights the
-    // whole parent-group (express + all-stops + reissues + platform variants). An INDIVIDUAL TRIP (a live
-    // vehicle, or a service/departure row) highlights ONLY its own shape. Ticks follow the same split.
-    const isVariant =
-      !!selected.trip && !selected.vehicle && !selected.departure;
+    // A VARIANT selection — a route/variant from the list, or a live vehicle running one — highlights the
+    // whole parent-group (express + all-stops + reissues + platform variants). A clicked DEPARTURE keeps
+    // to its own shape: it names one service, not the variant. Ticks follow the same split.
     const groupShapeIds =
-      isVariant && shapeMetaMap
+      shapeMetaMap && fansOutToVariant(selected)
         ? mergeGroupShapeIds(shapeId, shapeMetaMap)
         : [shapeId];
 
@@ -523,12 +521,12 @@ export function useSelection({
       if (routeIds.length === 0) return;
       const geometry = feature.geometry;
       if (geometry.type !== "Point") return;
-      const centre = map.project(
-        geometry.coordinates as [number, number],
-      );
+      const centre = map.project(geometry.coordinates as [number, number]);
       // icon-rotation-alignment is "map", so the icon turns with the map as well as by its own
       // icon-rotate. Screen angle is the sum; bearing is 0 today but costs nothing to respect.
-      const angle = ((feature.properties.rotate as number) + map.getBearing()) * (Math.PI / 180);
+      const angle =
+        ((feature.properties.rotate as number) + map.getBearing()) *
+        (Math.PI / 180);
       const dx = e.point.x - centre.x;
       const dy = e.point.y - centre.y;
       // Rotate the click back into the label's frame (inverse of a clockwise screen rotation).
@@ -644,5 +642,7 @@ export function useSelection({
     };
   }, [map, setSelected]);
 
-  return { vehicleShapesMap };
+  // selectedShapeId goes out so the vehicle layer can pin itself to the same variant this draws — a
+  // vehicle's shape is resolved here (sweep first, then its trip), and nowhere else knows it.
+  return { vehicleShapesMap, selectedShapeId };
 }

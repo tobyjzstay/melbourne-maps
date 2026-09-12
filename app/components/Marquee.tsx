@@ -3,33 +3,33 @@ import { cn } from "../lib/cn";
 import { useIsOverflowing } from "./util";
 
 export function Marquee({
+  auto = false,
   children,
   className,
-  auto = false,
 }: {
+  auto?: boolean;
   children: ReactNode;
   className?: string;
-  auto?: boolean;
 }) {
-  const { ref, overflowing, animationKey } = useIsOverflowing<HTMLSpanElement>([
+  const { animationKey, overflowing, ref } = useIsOverflowing<HTMLSpanElement>([
     children,
   ]);
 
   return (
     <span
-      ref={ref}
       className={cn(
         "relative truncate",
         !auto && "group-hover:text-clip",
         className,
       )}
+      ref={ref}
     >
       <span
-        key={animationKey}
         className={cn(
           "marquee",
           overflowing && (auto ? "animate-auto" : "animate"),
         )}
+        key={animationKey}
       >
         {children}
       </span>

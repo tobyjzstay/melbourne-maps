@@ -46,7 +46,8 @@ export function StatusDot({
   return (
     <span
       title={title}
-      className="relative flex size-1.5 shrink-0 items-center justify-center m-1"
+      // 8px for a finger, 6px for a mouse. The ping layer is inset-0, so it follows this on its own.
+      className="relative flex size-2 compact:size-1.5 shrink-0 items-center justify-center m-1"
     >
       {live && (
         <span
@@ -58,7 +59,7 @@ export function StatusDot({
       )}
       <span
         className={cn(
-          "relative size-1.5 rounded-full",
+          "relative size-2 compact:size-1.5 rounded-full",
           live && "animate-pulse",
           ring ? "border-[1.5px] border-live" : className,
         )}

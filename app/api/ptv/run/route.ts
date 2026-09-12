@@ -53,6 +53,7 @@ export async function GET(request: Request) {
       startTime: ctx.startTime,
       ptvRouteType: gtfsToPtvRouteType(ctx.routeType),
       originPtvId: ctx.originPtvId,
+      schedule: ctx.schedule,
     });
     const body = JSON.stringify({ pattern });
     cache.put(cacheKey, body, CACHE_MS);

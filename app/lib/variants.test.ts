@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { mergeGroupShapeIds, variantKeyOf, variantKeys } from "./variants";
+import {
+  fansOutToVariant,
+  mergeGroupShapeIds,
+  variantKeyOf,
+  variantKeys,
+} from "./variants";
 
 type Meta =
   Parameters<typeof variantKeys>[0] extends Map<string, infer V> ? V : never;
@@ -142,5 +147,32 @@ describe("mergeGroupShapeIds", () => {
 
   test("returns nothing for no shape", () => {
     assert.deepEqual(mergeGroupShapeIds(null, mapOf({})), []);
+  });
+});
+
+// Which selections stand for a whole merged variant. Route 59's express and all-stops mains are ONE row
+// in the filter list, so a tram selected on either has to bring the other's line, ticks and trams with it.
+describe("fansOutToVariant", () => {
+  const trip = { trip_id: "t" };
+  const vehicle = { vehicle: { id: "2119" } };
+  const departure = { tripId: "t" };
+
+  test("a route/variant row fans out", () => {
+    assert.equal(fansOutToVariant({ trip }), true);
+  });
+
+  test("59: a selected vehicle fans out to the variant it is running", () => {
+    assert.equal(fansOutToVariant({ vehicle }), true);
+    assert.equal(fansOutToVariant({ trip, vehicle }), true);
+  });
+
+  test("a clicked departure keeps to its own service", () => {
+    assert.equal(fansOutToVariant({ departure }), false);
+    assert.equal(fansOutToVariant({ trip, departure }), false);
+    assert.equal(fansOutToVariant({ vehicle, departure }), false);
+  });
+
+  test("a stop-only selection has no variant to fan out to", () => {
+    assert.equal(fansOutToVariant({}), false);
   });
 });

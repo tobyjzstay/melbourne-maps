@@ -73,6 +73,7 @@ export function ServicesBoard({
       return [] as {
         tid: string;
         tripId: string | null;
+        fleetNumber: string;
         sid: string;
         routeId: string | null | undefined;
         directionId: number | null | undefined;
@@ -96,6 +97,7 @@ export function ServicesBoard({
     const out: {
       tid: string;
       tripId: string | null;
+      fleetNumber: string;
       sid: string;
       routeId: string | null | undefined;
       directionId: number | null | undefined;
@@ -124,6 +126,7 @@ export function ServicesBoard({
           : undefined;
       out.push({
         tid: rowKey,
+        fleetNumber,
         // No trip means no origin to resolve and no schedule to claim — the row shows the run itself.
         tripId: tid ?? null,
         sid,
@@ -203,6 +206,14 @@ export function ServicesBoard({
         endScheduled: origin?.end,
         originStopId: origin?.originStopId ?? null,
         estimated: null,
+        // The vehicle this row IS. Without it the row is inert: clicking a departure pins the live
+        // vehicle by `vehicleRef`/`vehicleNo` (see useSelectDeparture), and the row's status dot is read
+        // off that vehicle's own evidence — so an injected run with neither could not be selected and
+        // carried no dot, which is what tram 6018's unscheduled 86a row did.
+        vehicleRef: c.fleetNumber || null,
+        vehicleNo: Number.isNaN(Number(c.fleetNumber))
+          ? null
+          : Number(c.fleetNumber),
         // Real origin known → its true status; before it resolves, or with no trip at all → UNSCHEDULED,
         // which also stops the row printing a scheduled time it hasn't got (see DeparturesBoard).
         unscheduled: origin ? origin.unscheduled : true,

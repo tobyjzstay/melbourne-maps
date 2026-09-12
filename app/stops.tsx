@@ -9,7 +9,7 @@ import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
-import { mergeGroupShapeIds } from "./lib/variants";
+import { fansOutToVariant, mergeGroupShapeIds } from "./lib/variants";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { useTramPattern } from "./lib/tram-pattern";
@@ -337,15 +337,14 @@ export function Stops() {
     trip?.shape_id ??
     vehicleShapeId ??
     (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
-  // The shapes the selection highlights — mirrors useSelection: a VARIANT (route/variant from the list —
-  // trip set, no vehicle/departure) fans out to its whole parent-group; an INDIVIDUAL TRIP (vehicle or
-  // service/departure) is just its own shape. The DB geometry ids of those shapes drive the tick filter,
-  // so ticks match the drawn polylines exactly (reissues share a geom id → the deduped tick still matches).
+  // The shapes the selection highlights — mirrors useSelection, through the same predicate: a VARIANT (a
+  // route/variant row, or a live vehicle running one) fans out to its whole parent-group; a clicked
+  // DEPARTURE is just its own shape. The DB geometry ids of those shapes drive the tick filter, so ticks
+  // match the drawn polylines exactly (reissues share a geom id → the deduped tick still matches).
   const selectedGeoms = React.useMemo(() => {
     if (!resolvedShapeId) return [];
-    const isVariant = !!trip && !vehicle && !departure;
     const ids =
-      isVariant && shapeMetaMap
+      shapeMetaMap && fansOutToVariant({ trip, vehicle, departure })
         ? mergeGroupShapeIds(resolvedShapeId, shapeMetaMap)
         : [resolvedShapeId];
     const geoms = new Set<number>();

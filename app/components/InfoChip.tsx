@@ -12,8 +12,6 @@ export function InfoChip({
   children: React.ReactNode;
 }) {
   return (
-    // min-w-0 + max-w-full so a long chip shrinks/caps to the row instead of overflowing; the icon stays
-    // shrink-0 (see Icon) and the label truncates with an ellipsis.
     <div className="flex min-w-0 max-w-full items-center gap-1" title={title}>
       <Icon icon={icon} />
       <span className="truncate">{children}</span>

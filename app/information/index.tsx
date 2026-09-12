@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 import React from "react";
-import { Hatch } from "../components/Hatch";
+import { Alert } from "../components/Hatch";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
@@ -53,14 +53,18 @@ import {
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
-import { mergeGroupShapeIds, variantSuffix } from "../lib/variants";
+import {
+  fansOutToVariant,
+  mergeGroupShapeIds,
+  variantSuffix,
+} from "../lib/variants";
 import {
   ApproximateVehiclesContext,
   LiveShapesContext,
-  TrackerShapesContext,
   MapContext,
   Selected,
   SelectedContext,
+  TrackerShapesContext,
 } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { SheetContext } from "../SheetContext";
@@ -757,11 +761,18 @@ export const Information = React.memo(function Information({
   // departure, not a stop): show the shape's upcoming "Services". Clicking one opens that trip (via
   // onSelectDeparture, which sets a `departure`), so this flips off and the trip's timeline takes over.
   const isRouteSelection = !!trip && !vehicle && !departure && !stop;
-  // A merged variant's services combine every shape in its group (express + all-stops + reissues).
-  const serviceShapeIds =
-    isRouteSelection && shapeId
+  // Every shape in the selection's merged variant (express + all-stops + reissues) — the same fan-out the
+  // map draws, so the debug chips name the whole variant a selected vehicle belongs to rather than the
+  // single shape it happens to be running.
+  const groupShapeIds =
+    shapeId && fansOutToVariant({ trip, vehicle, departure })
       ? mergeGroupShapeIds(shapeId, shapeMetaMap ?? new Map())
-      : undefined;
+      : shapeId
+        ? [shapeId]
+        : [];
+  // A merged variant's services combine every shape in its group. Only for a bare route/variant selection
+  // — a selected vehicle shows its own run chain instead (see vehicleBlockTripId below).
+  const serviceShapeIds = isRouteSelection ? groupShapeIds : undefined;
   // A live vehicle running this variant but with NO static service today (a fully-unscheduled variant):
   // shapeTrips is empty, yet ServicesBoard will inject the live run, so the section must still show.
   //
@@ -1657,21 +1668,15 @@ export const Information = React.memo(function Information({
                   {routeId}
                 </InfoChip>
               )}
-              {/* For a merged variant, join every shape in the group and each shape's representative
-                  trip (mergeGroupShapeIds) with ", "; otherwise the single selected shape/trip. */}
-              {(() => {
-                const shapeIds =
-                  isRouteSelection && serviceShapeIds?.length
-                    ? serviceShapeIds
-                    : shapeId
-                      ? [shapeId]
-                      : [];
-                return shapeIds.length ? (
-                  <InfoChip icon={Bug} title="Shape ID">
-                    {joinIds(shapeIds)}
-                  </InfoChip>
-                ) : null;
-              })()}
+              {/* For a merged variant, join every shape in the group with ", " — including for a
+                  selected vehicle, whose one shape doesn't tell you which filter row it came from. The
+                  trip chip stays the vehicle's OWN trip: the group's other trips are not the one it is
+                  running. A bare route/variant selection lists each shape's representative trip. */}
+              {groupShapeIds.length ? (
+                <InfoChip icon={Bug} title="Shape ID">
+                  {joinIds(groupShapeIds)}
+                </InfoChip>
+              ) : null}
               {stopId && (
                 <InfoChip icon={Bug} title="Stop ID">
                   {stopId}
@@ -1732,7 +1737,7 @@ export const Information = React.memo(function Information({
               }
               {...accordionProps("disruptions")}
             >
-              <Hatch
+              <Alert
                 variant="disruption"
                 count={panelDisruptions.length}
                 upcoming={disruptionsUpcoming}
@@ -1758,7 +1763,7 @@ export const Information = React.memo(function Information({
               }
               {...accordionProps("special-event")}
             >
-              <Hatch
+              <Alert
                 variant="special-event"
                 count={specialEventCount}
                 chevron={alertsExpand}

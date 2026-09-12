@@ -520,6 +520,24 @@ const sightedHeadboards = new Map<
  *  ("Holmes & Moreland Rds") and GTFS's real 6a variant all agree were running 6a, and "1" for a route-6
  *  tram between runs. "69" isn't a route, and its numeric base survives the suffix strip, so the panel
  *  rendered a bare "6" while the map — fed the board's value — correctly showed 6a. */
+/** The trip and shape the LAST sweep settled on for a tram, or null when it wasn't in that sweep.
+ *
+ *  `tripId` is null there when the sweep deliberately declined one: a pattern matched, but nothing
+ *  scheduled fitted the run inside the match horizon, so the shape is kept and the trip is not (see the
+ *  `Number.isFinite(deltaMs)` rule in the settlement). That verdict has to reach the client intact —
+ *  matchVariantByTramRun answers the per-tram endpoint with a REPRESENTATIVE trip of the variant, which
+ *  is the right way to recover a shape and the wrong thing to print a timetable from. Tram 6018 on 86a
+ *  was unscheduled at 20:16 and the panel showed it running the 05:12, because that is the representative
+ *  trip of 3-86-vpt-8.5.R. */
+export function sweptTramAssignment(
+  vehicleNo: string,
+): { tripId: string | null; shapeId: string | null } | null {
+  const tram = lastSweep?.trams.find(
+    (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
+  );
+  return tram ? { tripId: tram.tripId, shapeId: tram.shapeId } : null;
+}
+
 /** One tram's accumulated stop estimates from the LAST sweep, or null when it wasn't in it.
  *
  *  The sweep's list is the better answer than a fresh per-tram call: it accumulates over the run, is cut

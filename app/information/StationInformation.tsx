@@ -2,7 +2,7 @@ import { RouteType, Stop } from "@/types/gtfs";
 import { Bug, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { Hatch } from "../components/Hatch";
+import { Alert } from "../components/Hatch";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { InfoChip } from "../components/InfoChip";
@@ -191,7 +191,7 @@ export function StationInformation({
                 : undefined
             }
           >
-            <Hatch
+            <Alert
               variant="disruption"
               count={stationDisruptions.length}
               upcoming={disruptionsUpcoming}

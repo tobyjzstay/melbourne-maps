@@ -194,6 +194,30 @@ export function mergeGroupShapeIds(
   return out.length ? out : [shapeId];
 }
 
+/**
+ * Does this selection stand for a whole merged VARIANT, or only for the one service it names?
+ *
+ * A route/variant row and a live vehicle both answer "this variant". The merge is precisely the statement
+ * that those shapes are one thing — route 59's express and its all-stops twin are a single row in the
+ * filter list — so a tram selected on one of them has to reveal the other's line, its ticks and the trams
+ * running it. Otherwise the map quietly contradicts the list that sent you there: one entry to click, and
+ * clicking a vehicle on it shows you half of what it stands for.
+ *
+ * A clicked DEPARTURE is the exception. That is one specific service on one specific trip, chosen from a
+ * list of them, so it keeps its own shape and its own vehicle.
+ *
+ * The one place this rule is written down — the highlight, its geometry fetch, the direction ticks, the
+ * vehicle markers and the debug chips all ask here, so they cannot drift apart.
+ */
+export function fansOutToVariant(selection: {
+  trip?: unknown;
+  vehicle?: unknown;
+  departure?: unknown;
+}): boolean {
+  if (selection.departure) return false;
+  return !!selection.trip || !!selection.vehicle;
+}
+
 /** Suffix appended to a route number for a variant. The main route (`isMain`) gets no suffix; a
  *  depot variant keeps "d"; anything else is an alternative and gets "a". Only trams are suffixed;
  *  other modes return "". */
