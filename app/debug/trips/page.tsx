@@ -14,39 +14,39 @@ import React from "react";
 // around 7,000 runs, which is too many to ship on every keystroke and far too many to render.
 
 type Row = {
-  vehicleNo: number;
-  routeNo: string;
-  serviceDay: string;
-  startAt: number;
+  deltaMs: number | null;
+  destination: string;
   endAt: number;
-  stops: number;
+  firstStop: string;
+  gtfsHeadboard: string;
+  lastStop: string;
+  outOfOrder: number;
+  routeNo: string;
+  score: number | null;
   segments: number;
+  serviceDay: string;
+  shapeId: string | null;
+  startAt: number;
+  stops: number;
+  tier: string | null;
+  tripId: string | null;
   ttHeadboard: string;
   ttHeadsign: string;
   up: boolean | null;
-  tripId: string | null;
-  shapeId: string | null;
-  gtfsHeadboard: string;
-  destination: string;
+  vehicleNo: number;
   via: string | null;
-  tier: string | null;
-  score: number | null;
-  deltaMs: number | null;
-  firstStop: string;
-  lastStop: string;
-  outOfOrder: number;
 };
 
 type Payload = {
-  now: number;
   builtAt: number | null;
-  total: number;
-  page: number;
-  size: number;
-  rows: Row[];
   days: { day: string; runs: number }[];
+  now: number;
+  page: number;
   routes: { route: string; runs: number }[];
-  vias: { via: string; runs: number }[];
+  rows: Row[];
+  size: number;
+  total: number;
+  vias: { runs: number; via: string }[];
 };
 
 const hhmm = (ms: number) =>
@@ -87,18 +87,44 @@ type Filter =
 
 /** Heading, the sort key the API knows it by, how the cell is drawn, and how the column filters. */
 const COLUMNS: {
-  label: string;
-  sort: string;
+  cell: (row: Row) => React.ReactNode;
+  className?: string;
+  filter?: Filter;
   /** The key the API knows this column by for filtering; absent means the column can't be filtered. */
   filterKey?: string;
-  filter?: Filter;
-  className?: string;
-  cell: (row: Row) => React.ReactNode;
+  label: string;
+  sort: string;
 }[] = [
-  { label: "Route", sort: "route", filterKey: "route", filter: { kind: "exact", options: "routes" }, className: "font-medium", cell: (row) => row.routeNo },
-  { label: "Tram", sort: "vehicle", filterKey: "vehicle", filter: { kind: "text" }, className: "tabular-nums", cell: (row) => row.vehicleNo },
-  { label: "Headboard (TT)", sort: "headboard", filterKey: "ttHeadboard", filter: { kind: "text" }, cell: (row) => row.ttHeadboard },
-  { label: "Headsign (TT)", sort: "headsign", filterKey: "ttHeadsign", filter: { kind: "text" }, cell: (row) => row.ttHeadsign },
+  {
+    label: "Route",
+    sort: "route",
+    filterKey: "route",
+    filter: { kind: "exact", options: "routes" },
+    className: "font-medium",
+    cell: (row) => row.routeNo,
+  },
+  {
+    label: "Tram",
+    sort: "vehicle",
+    filterKey: "vehicle",
+    filter: { kind: "text" },
+    className: "tabular-nums",
+    cell: (row) => row.vehicleNo,
+  },
+  {
+    label: "Headboard (TT)",
+    sort: "headboard",
+    filterKey: "ttHeadboard",
+    filter: { kind: "text" },
+    cell: (row) => row.ttHeadboard,
+  },
+  {
+    label: "Headsign (TT)",
+    sort: "headsign",
+    filterKey: "ttHeadsign",
+    filter: { kind: "text" },
+    cell: (row) => row.ttHeadsign,
+  },
   {
     label: "Direction",
     sort: "direction",
@@ -144,7 +170,8 @@ const COLUMNS: {
     filterKey: "via",
     filter: { kind: "exact", options: "vias" },
     className: "text-gray-500",
-    cell: (row) => `${row.via ?? ""}${row.tier === "catalogue" ? " · catalogue" : ""}`,
+    cell: (row) =>
+      `${row.via ?? ""}${row.tier === "catalogue" ? " · catalogue" : ""}`,
   },
   { label: "From", sort: "from", cell: (row) => hhmm(row.startAt) },
   { label: "To", sort: "to", cell: (row) => hhmm(row.endAt) },
@@ -183,7 +210,11 @@ const COLUMNS: {
     filterKey: "outOfOrder",
     filter: { kind: "number" },
     cell: (row) =>
-      row.outOfOrder ? <span className="text-amber-800">{row.outOfOrder}</span> : "",
+      row.outOfOrder ? (
+        <span className="text-amber-800">{row.outOfOrder}</span>
+      ) : (
+        ""
+      ),
   },
   {
     label: "First stop",
@@ -253,10 +284,12 @@ export default function TripsPage() {
 
   // Any change to what is being asked for starts again at the first page; a change to the ordering
   // doesn't have to, but a page of results from a different filter would be meaningless.
-  const change = <T,>(set: (value: T) => void) => (value: T) => {
-    set(value);
-    setPage(0);
-  };
+  const change =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      set(value);
+      setPage(0);
+    };
 
   const setFilter = (key: string, value: string) => {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -269,24 +302,26 @@ export default function TripsPage() {
     <main className="min-h-full bg-white p-6 font-sans text-sm text-black">
       <h1 className="text-lg font-semibold">Fleet trips</h1>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        Every trip the fleet ran on a service day, as the matcher makes of it. A row is a claim to judge:
-        TramTracker&apos;s account of the tram on the left, the matcher&apos;s on the right, and how far
-        apart they ended up. Built by `pnpm build:tram-runs` from the archive — the page only reads.
+        Every trip the fleet ran on a service day, as the matcher makes of it. A
+        row is a claim to judge: TramTracker&apos;s account of the tram on the
+        left, the matcher&apos;s on the right, and how far apart they ended up.
+        Built by `pnpm build:tram-runs` from the archive — the page only reads.
       </p>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        The day is a GTFS SERVICE day, not a calendar one. It runs past midnight and overlaps the next:
-        5 Sep&apos;s last trip arrived at 04:32 while 6 Sep&apos;s first departed at 01:56, so a run
-        belongs to the day of the trip it was matched to rather than the day its clock says.
+        The day is a GTFS SERVICE day, not a calendar one. It runs past midnight
+        and overlaps the next: 5 Sep&apos;s last trip arrived at 04:32 while 6
+        Sep&apos;s first departed at 01:56, so a run belongs to the day of the
+        trip it was matched to rather than the day its clock says.
       </p>
 
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Service day</span>
           <select
-            value={day}
-            onChange={(e) => change(setDay)(e.target.value)}
-            className="rounded border border-gray-300 px-2 py-1 text-xs"
             aria-label="Service day"
+            className="rounded border border-gray-300 px-2 py-1 text-xs"
+            onChange={(e) => change(setDay)(e.target.value)}
+            value={day}
           >
             <option value="">all days</option>
             {data?.days.map((option) => (
@@ -299,10 +334,10 @@ export default function TripsPage() {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Route</span>
           <select
-            value={route}
-            onChange={(e) => change(setRoute)(e.target.value)}
-            className="rounded border border-gray-300 px-2 py-1 text-xs"
             aria-label="Route"
+            className="rounded border border-gray-300 px-2 py-1 text-xs"
+            onChange={(e) => change(setRoute)(e.target.value)}
+            value={route}
           >
             <option value="">all routes</option>
             {data?.routes.map((option) => (
@@ -315,10 +350,10 @@ export default function TripsPage() {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Match</span>
           <select
-            value={matched}
-            onChange={(e) => change(setMatched)(e.target.value)}
-            className="rounded border border-gray-300 px-2 py-1 text-xs"
             aria-label="Match"
+            className="rounded border border-gray-300 px-2 py-1 text-xs"
+            onChange={(e) => change(setMatched)(e.target.value)}
+            value={matched}
           >
             <option value="">matched or not</option>
             <option value="yes">matched only</option>
@@ -328,11 +363,11 @@ export default function TripsPage() {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Search</span>
           <input
-            value={query}
-            onChange={(e) => change(setQuery)(e.target.value)}
-            className="w-72 rounded border border-gray-300 px-2 py-1 text-xs"
             aria-label="Search trips"
+            className="w-72 rounded border border-gray-300 px-2 py-1 text-xs"
+            onChange={(e) => change(setQuery)(e.target.value)}
             placeholder="tram, trip id, stop, destination…"
+            value={query}
           />
         </label>
         {error && <span className="text-xs text-red-700">{error}</span>}
@@ -348,12 +383,12 @@ export default function TripsPage() {
         </span>
         {active > 0 && (
           <button
-            type="button"
             className="rounded border border-gray-300 px-2 py-0.5"
             onClick={() => {
               setFilters({});
               setPage(0);
             }}
+            type="button"
           >
             clear {active} column filter{active > 1 ? "s" : ""}
           </button>
@@ -361,19 +396,19 @@ export default function TripsPage() {
         {pages > 1 && (
           <span className="flex items-center gap-2">
             <button
-              type="button"
               className="rounded border border-gray-300 px-2 py-0.5 disabled:opacity-40"
               disabled={page === 0}
               onClick={() => setPage((current) => current - 1)}
+              type="button"
             >
               ←
             </button>
             page {page + 1} of {pages}
             <button
-              type="button"
               className="rounded border border-gray-300 px-2 py-0.5 disabled:opacity-40"
               disabled={page + 1 >= pages}
               onClick={() => setPage((current) => current + 1)}
+              type="button"
             >
               →
             </button>
@@ -389,18 +424,24 @@ export default function TripsPage() {
                 const active = sort === column.sort;
                 return (
                   <th
-                    key={column.label}
+                    aria-sort={
+                      active
+                        ? dir === "desc"
+                          ? "descending"
+                          : "ascending"
+                        : "none"
+                    }
                     className="py-1 pr-3 font-medium text-gray-600"
-                    aria-sort={active ? (dir === "desc" ? "descending" : "ascending") : "none"}
+                    key={column.label}
                   >
                     <button
-                      type="button"
                       className="cursor-pointer hover:text-black"
                       onClick={() => {
                         setDir(active && dir === "asc" ? "desc" : "asc");
                         setSort(column.sort);
                         setPage(0);
                       }}
+                      type="button"
                     >
                       {column.label}
                       <span className="text-gray-400">
@@ -416,22 +457,26 @@ export default function TripsPage() {
                 day selector and the search box do. */}
             <tr className="border-b border-gray-200 align-top">
               {COLUMNS.map((column) => (
-                <th key={column.label} className="py-1 pr-3 font-normal">
+                <th className="py-1 pr-3 font-normal" key={column.label}>
                   {column.filter?.kind === "text" && (
                     <input
-                      value={filters[column.filterKey!] ?? ""}
-                      onChange={(e) => setFilter(column.filterKey!, e.target.value)}
-                      className="w-full min-w-16 rounded border border-gray-200 px-1 py-0.5 text-xs"
                       aria-label={`Filter ${column.label}`}
+                      className="w-full min-w-16 rounded border border-gray-200 px-1 py-0.5 text-xs"
+                      onChange={(e) =>
+                        setFilter(column.filterKey!, e.target.value)
+                      }
                       placeholder="contains"
+                      value={filters[column.filterKey!] ?? ""}
                     />
                   )}
                   {column.filter?.kind === "bool" && (
                     <select
-                      value={filters[column.filterKey!] ?? ""}
-                      onChange={(e) => setFilter(column.filterKey!, e.target.value)}
-                      className="w-full rounded border border-gray-200 px-1 py-0.5 text-xs"
                       aria-label={`Filter ${column.label}`}
+                      className="w-full rounded border border-gray-200 px-1 py-0.5 text-xs"
+                      onChange={(e) =>
+                        setFilter(column.filterKey!, e.target.value)
+                      }
+                      value={filters[column.filterKey!] ?? ""}
                     >
                       <option value="">any</option>
                       <option value="inbound">inbound</option>
@@ -441,10 +486,12 @@ export default function TripsPage() {
                   )}
                   {column.filter?.kind === "exact" && (
                     <select
-                      value={filters[column.filterKey!] ?? ""}
-                      onChange={(e) => setFilter(column.filterKey!, e.target.value)}
-                      className="w-full rounded border border-gray-200 px-1 py-0.5 text-xs"
                       aria-label={`Filter ${column.label}`}
+                      className="w-full rounded border border-gray-200 px-1 py-0.5 text-xs"
+                      onChange={(e) =>
+                        setFilter(column.filterKey!, e.target.value)
+                      }
+                      value={filters[column.filterKey!] ?? ""}
                     >
                       <option value="">any</option>
                       {(column.filter.options === "routes"
@@ -461,15 +508,18 @@ export default function TripsPage() {
                     <span className="flex gap-1">
                       {(["min", "max"] as const).map((bound) => (
                         <input
-                          key={bound}
-                          value={filters[`${column.filterKey}_${bound}`] ?? ""}
-                          onChange={(e) =>
-                            setFilter(`${column.filterKey}_${bound}`, e.target.value)
-                          }
-                          className="w-12 rounded border border-gray-200 px-1 py-0.5 text-xs"
                           aria-label={`${column.label} ${bound}`}
-                          placeholder={bound}
+                          className="w-12 rounded border border-gray-200 px-1 py-0.5 text-xs"
                           inputMode="numeric"
+                          key={bound}
+                          onChange={(e) =>
+                            setFilter(
+                              `${column.filterKey}_${bound}`,
+                              e.target.value,
+                            )
+                          }
+                          placeholder={bound}
+                          value={filters[`${column.filterKey}_${bound}`] ?? ""}
                         />
                       ))}
                     </span>
@@ -481,13 +531,16 @@ export default function TripsPage() {
           <tbody>
             {data.rows.map((row) => (
               <tr
-                key={`${row.vehicleNo}-${row.startAt}`}
                 className={`border-b border-gray-100 hover:bg-gray-50 ${
                   row.outOfOrder > 0 ? "bg-amber-50" : ""
                 }`}
+                key={`${row.vehicleNo}-${row.startAt}`}
               >
                 {COLUMNS.map((column) => (
-                  <td key={column.label} className={`py-1 pr-3 ${column.className ?? ""}`}>
+                  <td
+                    className={`py-1 pr-3 ${column.className ?? ""}`}
+                    key={column.label}
+                  >
                     {column.cell(row)}
                   </td>
                 ))}

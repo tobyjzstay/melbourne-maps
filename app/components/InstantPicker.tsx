@@ -32,12 +32,12 @@ export function InstantPicker({
   className = "",
 }: {
   at: number | null;
-  setAt: (at: number | null) => void;
+  className?: string;
+  clearLabel?: string;
   coverage: ArchiveCoverage;
   /** What this picker governs, for the accessible name — the map, or one debug page. */
   label?: string;
-  clearLabel?: string;
-  className?: string;
+  setAt: (at: number | null) => void;
 }) {
   // An empty input means "live". Anything else is read as local time, which is what the control shows and
   // what the user means by it — the archive is in UTC and the conversion is Date's.
@@ -51,29 +51,29 @@ export function InstantPicker({
     <div className={`flex min-w-0 items-center gap-1 ${className}`}>
       <label className="relative flex min-h-8 min-w-0 flex-1 items-center rounded bg-ptv-black-20">
         <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center">
-          <Icon icon={History} className={at == null ? "opacity-50" : ""} />
+          <Icon className={at == null ? "opacity-50" : ""} icon={History} />
         </span>
         <input
-          type="datetime-local"
           // Seconds resolution would be false precision: the boards behind a snapshot are read every
           // ~2 minutes, so two instants a few seconds apart are the same reading.
-          step={60}
-          value={at == null ? "" : toInstantInputValue(at)}
-          min={coverage ? toInstantInputValue(coverage.from) : undefined}
-          max={coverage ? toInstantInputValue(coverage.to) : undefined}
-          onChange={(event) => onChange(event.target.value)}
+          aria-label={label}
+          className="min-w-0 w-full cursor-pointer self-stretch bg-transparent pl-8 pr-2 text-sm outline-none compact:text-xs"
           disabled={!coverage}
+          max={coverage ? toInstantInputValue(coverage.to) : undefined}
+          min={coverage ? toInstantInputValue(coverage.from) : undefined}
+          onChange={(event) => onChange(event.target.value)}
+          step={60}
           title={
             coverage
               ? `${label}. Archived ${new Date(coverage.from).toLocaleString()} – ${new Date(coverage.to).toLocaleString()}.`
               : "No archive on this machine"
           }
-          aria-label={label}
-          className="min-w-0 w-full cursor-pointer self-stretch bg-transparent pl-8 pr-2 text-sm outline-none compact:text-xs"
+          type="datetime-local"
+          value={at == null ? "" : toInstantInputValue(at)}
         />
       </label>
       {at != null && (
-        <IconButton onClick={() => setAt(null)} label={clearLabel}>
+        <IconButton label={clearLabel} onClick={() => setAt(null)}>
           <Icon icon={X} />
         </IconButton>
       )}

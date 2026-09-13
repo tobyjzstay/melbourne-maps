@@ -78,7 +78,10 @@ describe("applyTramTrackerPattern", () => {
 
   test("drops a GTFS stop BETWEEN two named stops rather than muting it", () => {
     const rows = [row("a"), row("b"), row("c")];
-    assert.equal(ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)), "a c");
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)),
+      "a c",
+    );
   });
 
   test("keeps the named stops in the pattern's order", () => {
@@ -133,7 +136,10 @@ describe("applyTramTrackerPattern", () => {
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopMap)), "a b c");
     // Watched from the start, the same input is just "c".
-    assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopMap, true)), "c");
+    assert.equal(
+      ids(applyTramTrackerPattern(rows, tt("c"), stopMap, true)),
+      "c",
+    );
   });
 
   test("drops the passed-through stop and the tail alike", () => {

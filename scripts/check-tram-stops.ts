@@ -77,9 +77,9 @@ function gtfsTramStops(db: Db): Map<string, string> {
 }
 
 const stopName = (db: Db, stopId: string): string | null => {
-  const row = db.prepare("SELECT json FROM stops WHERE stop_id = ?").get(stopId) as
-    | { json: string }
-    | undefined;
+  const row = db
+    .prepare("SELECT json FROM stops WHERE stop_id = ?")
+    .get(stopId) as { json: string } | undefined;
   if (!row) return null;
   try {
     return (JSON.parse(row.json).stop_name as string) ?? stopId;
@@ -91,9 +91,9 @@ const stopName = (db: Db, stopId: string): string | null => {
 // Scan TramTracker's whole internal route directory (both directions), returning, per StopNo, the
 // set of directions it appears in and its name. Unknown internal route numbers 500 and self-filter.
 async function scanTramTrackerDirections(): Promise<
-  Map<number, { up: Set<boolean>; name: string }>
+  Map<number, { name: string; up: Set<boolean> }>
 > {
-  const byStopNo = new Map<number, { up: Set<boolean>; name: string }>();
+  const byStopNo = new Map<number, { name: string; up: Set<boolean> }>();
   let live = 0;
   for (let route = 1; route <= MAX_INTERNAL_ROUTE; route++) {
     let hit = false;
@@ -102,7 +102,10 @@ async function scanTramTrackerDirections(): Promise<
         const stops = await getTramTrackerRouteStops(String(route), up);
         if (stops.length) hit = true;
         for (const s of stops) {
-          const entry = byStopNo.get(s.stopNo) ?? { up: new Set(), name: s.name };
+          const entry = byStopNo.get(s.stopNo) ?? {
+            up: new Set(),
+            name: s.name,
+          };
           entry.up.add(up);
           byStopNo.set(s.stopNo, entry);
         }
@@ -120,20 +123,20 @@ async function scanTramTrackerDirections(): Promise<
 }
 
 type Report = {
-  unmappedGtfs: { stopId: string; name: string }[];
-  staleValues: { stopNo: number; stopId: string; reason: string }[];
+  ambiguous: { gtfsStopId: string; stopNo: number; ttName: string }[];
   directionMismatches: {
-    stopNo: number;
-    ttName: string;
-    ttDir: number;
-    gtfsStopId: string;
-    gtfsName: string | null;
     gtfsDir: number;
+    gtfsName: string | null;
+    gtfsStopId: string;
+    stopNo: number;
+    ttDir: number;
+    ttName: string;
   }[];
-  ambiguous: { stopNo: number; gtfsStopId: string; ttName: string }[];
   newStopNos: number[];
   removedStopNos: number[];
   scanned: boolean;
+  staleValues: { reason: string; stopId: string; stopNo: number }[];
+  unmappedGtfs: { name: string; stopId: string }[];
 };
 
 async function main() {
@@ -232,7 +235,9 @@ function printReport(r: Report) {
   const dir = (d: number) => (d === 1 ? "1 (citybound)" : "0 (outbound)");
   console.log("\n================ tram-stop bridge audit ================");
 
-  console.log(`\nDirection mismatches (swaps): ${r.directionMismatches.length}`);
+  console.log(
+    `\nDirection mismatches (swaps): ${r.directionMismatches.length}`,
+  );
   for (const m of r.directionMismatches)
     console.log(
       `  ✗ StopNo ${m.stopNo} "${m.ttName}" is TramTracker dir=${dir(m.ttDir)}, ` +

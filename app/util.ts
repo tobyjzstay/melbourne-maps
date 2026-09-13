@@ -210,18 +210,18 @@ export async function getFeedGeometry(
 }
 
 export async function getMainShapes(feeds?: Iterable<string>): Promise<{
-  shapesMap: Map<string, Shape[]>;
   metaMap: Map<string, ShapeMeta>;
   patternSchedule: PatternSchedule;
+  shapesMap: Map<string, Shape[]>;
 } | null> {
   const response = await tryFetch(mainShapesQuery(feeds));
   if (!response?.ok) return null;
   try {
     const payload = (await response.json()) as {
       g?: number[][];
-      s?: Record<string, number>;
       m?: Record<string, ShapeMeta>;
       p?: Record<string, number[][]>;
+      s?: Record<string, number>;
     };
     const shapesMap = decodeCompactShapes(payload);
     const metaMap = new Map<string, ShapeMeta>();
@@ -366,42 +366,25 @@ export async function getTripMap() {
 }
 
 export type ShapeMeta = {
-  route_id: string;
-  trip_id: string;
-  headsign: string;
-  direction: number;
-  kind: VariantKind;
-  // Stop-pattern id (from ingest): shapes with the same ordered stop sequence share
-  // it. The filter groups variants by this so every unique stopping pattern shows.
-  // -1 when the server didn't supply one (older payload / shape without stop_times).
-  pattern: number;
-  // Per-variant rollups (shared by every shape of the pattern): total trips and a
-  // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
-  trips: number;
   // All-time weekday footprint (union of every service period, from ingest's pat_days) — the day badge.
   days: number;
-  // Service validity window (YYYYMMDD): earliest start … latest end across the pattern's service_ids.
-  // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
-  validFrom?: string | null;
-  validTo?: string | null;
+  direction: number;
   // Representative trip's scheduled span (first→last stop, seconds). start time + duration estimates a
   // vehicle's journey end, so a long-finished vehicle can be hidden. Optional: synthetic (future-rail)
   // shapes omit it.
   duration?: number;
+  // Geometry id (DB geom_idx) — the stable key shared with route-ticks' `geom` property. Shapes that are
+  // reissues of the same physical path share it; used to match a selection's drawn shapes to their ticks.
+  geom?: number;
+  headsign: string;
   // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
   // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
   isMain: boolean;
-  // Whether this variant SKIPS stops — its stop pattern runs a "skip edge" (from the skips table),
-  // passing stations an all-stops pattern serves (an express/limited). false for all-stops patterns
-  // and for modes without skips (trams/buses). Drives the "all-stops shapes" debug view.
-  skips?: boolean;
+  kind: VariantKind;
   // Whether this shape is drawn on the default map: the is_main winner, or a canonical-line shape (the
   // maximal stopping patterns, subset "shorter versions" dropped) for metro + buses. Only these shapes'
   // geometry is downloaded by default. Drives the routes-line filter + the variant "rendered" badge.
   mainLine?: boolean;
-  // Geometry id (DB geom_idx) — the stable key shared with route-ticks' `geom` property. Shapes that are
-  // reissues of the same physical path share it; used to match a selection's drawn shapes to their ticks.
-  geom?: number;
   // Variant-merge group (from build-skips): the pattern id of the ALL-STOPS member among the patterns
   // that share this one's full physical path (stops with skips reinserted) AND headsign — so an express
   // and the all-stops variant it runs past collapse to one. null when it merges with nothing. Doubles as
@@ -418,6 +401,23 @@ export type ShapeMeta = {
   // sequence, so an express and its all-stops twin land in DIFFERENT parent groups by definition. The
   // two are unioned; see variantKeys in app/lib/variants.ts.
   parentGroup?: number | null;
+  // Stop-pattern id (from ingest): shapes with the same ordered stop sequence share
+  // it. The filter groups variants by this so every unique stopping pattern shows.
+  // -1 when the server didn't supply one (older payload / shape without stop_times).
+  pattern: number;
+  route_id: string;
+  // Whether this variant SKIPS stops — its stop pattern runs a "skip edge" (from the skips table),
+  // passing stations an all-stops pattern serves (an express/limited). false for all-stops patterns
+  // and for modes without skips (trams/buses). Drives the "all-stops shapes" debug view.
+  skips?: boolean;
+  trip_id: string;
+  // Per-variant rollups (shared by every shape of the pattern): total trips and a
+  // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
+  trips: number;
+  // Service validity window (YYYYMMDD): earliest start … latest end across the pattern's service_ids.
+  // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
+  validFrom?: string | null;
+  validTo?: string | null;
 };
 
 // Fetch stop-time rows for a single trip on demand.
@@ -449,9 +449,9 @@ export type TripSkip = {
   afterStopSequence: number;
   stops: {
     stop_id: string;
-    stop_name: string;
     stop_lat: number | null;
     stop_lon: number | null;
+    stop_name: string;
     wheelchair_boarding: number | null;
   }[];
 };
@@ -467,24 +467,24 @@ export async function getSkipsForTrip(tripId: string): Promise<TripSkip[]> {
 // Upcoming scheduled trips running a shape (variant) — the "trip list" for a selected variant.
 // On-demand: fetched only when a shape is selected, so nothing is held resident. See getShapeTrips.
 export type ShapeTrip = {
-  tripId: string;
   destination: string;
   directionId: number | null;
+  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
+  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
+   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
+  originStopId?: string | null;
+  routeId?: string | null;
   /** UTC ISO of the trip's FIRST-stop departure, from the static timetable — `COALESCE(departure_time,
    *  arrival_time)` at the lowest stop_sequence, placed on the service day the trip belongs to. This is
    *  what a Services row shows. GTFS-R has no equivalent: it publishes a start_time (unreliable for trams
    *  here) and per-stop delays, not a scheduled origin. */
   scheduled: string;
-  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
-   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
-  originStopId?: string | null;
-  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string;
   // The trip's own shape + route — set for a block (per-vehicle) list, where consecutive trips can run
   // different variants AND different lines (a train works one route inbound, another outbound). Omitted
   // for a shape (per-variant) list, where every trip shares the caller's known shape/route.
   shapeId?: string | null;
-  routeId?: string | null;
+  tripId: string;
   // True when this is a vehicle's CURRENT trip that isn't scheduled today (an off-schedule / added run) —
   // the Services row then reads UNSCHEDULED (amber), not LIVE. Only ever set by getBlockTrips' fallback.
   unscheduled?: boolean;
@@ -538,7 +538,7 @@ export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
 export async function getTripStopDelays(
   tripId: string,
   at?: number | null,
-): Promise<{ stopSequence: number; delay: number | null }[]> {
+): Promise<{ delay: number | null; stopSequence: number }[]> {
   const trip = encodeURIComponent(tripId);
   const res = await tryFetch(
     at == null
@@ -547,7 +547,7 @@ export async function getTripStopDelays(
   );
   if (!res?.ok) return [];
   const data = (await res.json()) as {
-    updates?: { stopSequence: number; delay: number | null }[];
+    updates?: { delay: number | null; stopSequence: number }[];
   };
   return data.updates ?? [];
 }
@@ -562,24 +562,24 @@ export async function getTramTrackerRun(
    *  doing NOW. Without this a snapshot's stop timeline ran tonight's stops onto last night's run. */
   at?: number | null,
 ): Promise<{
-  stops: { stopId: string; estimated: string }[];
-  suffix: string;
-  routeNo: string;
-  /** Null when neither source stated a direction — see TramTrackerRun.up. */
-  up: boolean | null;
-  matchedTripId: string | null;
-  matchedShapeId: string | null;
-  // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
-  lowFloor: boolean | null;
   airConditioned: boolean | null;
   // The tram's headboard destination, from the stop board (null when unavailable).
   destination: string | null;
   // Live service-alert flags (disruption ranks higher than special event).
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
-  specialEventMessage: string | null;
+  // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
+  lowFloor: boolean | null;
+  matchedShapeId: string | null;
+  matchedTripId: string | null;
   // Raw upstream TramTracker JSON for the debug panel.
-  raw: { run: unknown; board: unknown } | null;
+  raw: { board: unknown; run: unknown } | null;
+  routeNo: string;
+  specialEventMessage: string | null;
+  stops: { estimated: string; stopId: string }[];
+  suffix: string;
+  /** Null when neither source stated a direction — see TramTrackerRun.up. */
+  up: boolean | null;
 }> {
   const empty = {
     stops: [],
@@ -606,19 +606,19 @@ export async function getTramTrackerRun(
   );
   if (!res?.ok) return empty;
   const data = (await res.json()) as {
-    stops?: { stopId: string; estimated: string }[];
-    suffix?: string;
-    routeNo?: string;
-    up?: boolean | null;
-    matchedTripId?: string | null;
-    matchedShapeId?: string | null;
-    lowFloor?: boolean | null;
     airConditioned?: boolean | null;
     destination?: string | null;
     hasDisruption?: boolean;
     hasSpecialEvent?: boolean;
+    lowFloor?: boolean | null;
+    matchedShapeId?: string | null;
+    matchedTripId?: string | null;
+    raw?: { board: unknown; run: unknown } | null;
+    routeNo?: string;
     specialEventMessage?: string | null;
-    raw?: { run: unknown; board: unknown } | null;
+    stops?: { estimated: string; stopId: string }[];
+    suffix?: string;
+    up?: boolean | null;
   };
   return {
     stops: data.stops ?? [],

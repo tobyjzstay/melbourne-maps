@@ -34,9 +34,7 @@ export function RailTrack() {
       try {
         // The endpoint already returns drawable GeoJSON ([lng, lat] LineStrings, operational rail only) —
         // hand it straight to the source.
-        const data: TrackLayout = await (
-          await fetch("/api/rail-track")
-        ).json();
+        const data: TrackLayout = await (await fetch("/api/rail-track")).json();
         if (cancelled || builtRef.current) return;
 
         map.addSource(SOURCE, { type: "geojson", data });

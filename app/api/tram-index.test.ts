@@ -68,16 +68,16 @@ function stints(sightings: Sighting[]) {
          FROM sighting ORDER BY first_at, routeNo`,
     )
     .all() as {
-    vehicleNo: number;
-    routeNo: string;
+    atLayover: number;
     day: string;
     firstAt: number;
-    lastAt: number;
-    scans: number;
-    withStops: number;
-    up: number | null;
     headboard: string;
-    atLayover: number;
+    lastAt: number;
+    routeNo: string;
+    scans: number;
+    up: number | null;
+    vehicleNo: number;
+    withStops: number;
   }[];
 }
 
@@ -153,10 +153,7 @@ describe("mergeSightings", () => {
   test("keeps each tram's stints apart", () => {
     const rows = stints([scan(START), scan(START, { vehicleNo: 7006 })]);
     assert.equal(rows.length, 2);
-    assert.deepEqual(
-      rows.map((row) => row.vehicleNo).sort(),
-      [7002, 7006],
-    );
+    assert.deepEqual(rows.map((row) => row.vehicleNo).sort(), [7002, 7006]);
   });
 
   test("counts the scans that also produced calls", () => {

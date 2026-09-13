@@ -59,18 +59,18 @@ export function RouteIcon({
   routeType,
   code,
 }: {
+  // Overrides the badge text — e.g. a station code ("MCE") when there's no route.
+  code?: string;
   // Optional: with no route (e.g. a not-live "dummy" fleet vehicle, or a station) the badge takes the mode's
   // colour — pass `routeType` so it knows which mode (else it falls back to the unknown-route colour).
   route?: Route;
-  size?: IconSize;
+  routeType?: RouteType;
   showNightRoute?: boolean;
   showVehicleId?: boolean;
   showVehicleLabel?: boolean;
+  size?: IconSize;
   suffix?: string;
   vehicle?: transit_realtime.IVehiclePosition["vehicle"];
-  routeType?: RouteType;
-  // Overrides the badge text — e.g. a station code ("MCE") when there's no route.
-  code?: string;
 }) {
   const { color: backgroundColor, textColor } = getRouteColors(
     route,

@@ -23,9 +23,7 @@ export function addBlockId(db: DatabaseSync): { populated: number } {
   db.exec("BEGIN");
   // json_extract returns null for trips whose blob has no block_id (trams/buses/regional), leaving them
   // null — exactly what getBlockTrips expects.
-  db.exec(
-    "UPDATE trips SET block_id = json_extract(json, '$.block_id')",
-  );
+  db.exec("UPDATE trips SET block_id = json_extract(json, '$.block_id')");
   db.exec("COMMIT");
   db.exec("CREATE INDEX IF NOT EXISTS idx_trips_block ON trips(block_id)");
 

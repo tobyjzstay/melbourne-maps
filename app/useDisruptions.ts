@@ -8,8 +8,8 @@ import { getServiceAlerts } from "./util";
 export type DisruptionIndex = {
   all: Disruption[];
   byRouteId: Map<string, Disruption[]>;
-  byStopId: Map<string, Disruption[]>;
   byRouteType: Map<number, Disruption[]>;
+  byStopId: Map<string, Disruption[]>;
 };
 
 const EMPTY: DisruptionIndex = {

@@ -45,8 +45,7 @@ const STATION_RANK = MODE_RANK.get(Feed.Train) ?? UNRANKED;
 
 // One badge in the grid: either a route or a railway station.
 export type IconEntry =
-  | { kind: "route"; route: Route }
-  | { kind: "station"; stopId: string };
+  { kind: "route"; route: Route } | { kind: "station"; stopId: string };
 
 function rankOf(entry: IconEntry): number {
   return entry.kind === "station" ? STATION_RANK : modeRank(entry.route);

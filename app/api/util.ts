@@ -45,21 +45,21 @@ function getDb(): DatabaseSync {
 // in their name — and the "… Railway Station" suffix is trimmed to the suburb name.
 // Cached — the scan parses the whole stops table.
 export function getRailStations(): {
-  name: string;
   lat: number;
   lon: number;
+  name: string;
 }[] {
   const key = "rail-stations:v2"; // bump when the selection/cleaning below changes
   const hit = cache.get(key) as
-    { name: string; lat: number; lon: number }[] | null;
+    { lat: number; lon: number; name: string }[] | null;
   if (hit) return hit;
-  const out: { name: string; lat: number; lon: number }[] = [];
+  const out: { lat: number; lon: number; name: string }[] = [];
   for (const row of getDb().prepare("SELECT json FROM stops").iterate()) {
     const s = JSON.parse((row as { json: string }).json) as {
-      stop_name?: string;
+      location_type?: number | string;
       stop_lat?: number;
       stop_lon?: number;
-      location_type?: number | string;
+      stop_name?: string;
     };
     if (!s.stop_name || s.stop_lat == null || s.stop_lon == null) continue;
     if (String(s.location_type) !== "1") continue;
@@ -187,10 +187,10 @@ export function getStopIdsByPtvId(): Map<number, string[]> {
   for (const row of getDb()
     .prepare("SELECT stop_id, json FROM stops")
     .iterate()) {
-    const r = row as { stop_id: string; json: string };
+    const r = row as { json: string; stop_id: string };
     const stop = JSON.parse(r.json) as {
-      stop_url?: string;
       parent_station?: string;
+      stop_url?: string;
     };
     const m = /\/stop\/(\d+)\//.exec(String(stop.stop_url ?? ""));
     if (!m) continue;
@@ -377,14 +377,14 @@ export async function getAllShapesData(): Promise<Response> {
   for (const row of db
     .prepare("SELECT idx, coords FROM geometries ORDER BY idx")
     .iterate()) {
-    const r = row as { idx: number; coords: string };
+    const r = row as { coords: string; idx: number };
     g[r.idx] = wireGeometry(r.coords);
   }
   const s: Record<string, number> = {};
   for (const row of db
     .prepare("SELECT shape_id, geom_idx FROM shapes")
     .iterate()) {
-    const r = row as { shape_id: string; geom_idx: number };
+    const r = row as { geom_idx: number; shape_id: string };
     s[r.shape_id] = r.geom_idx;
   }
   const buf = await gzip(JSON.stringify({ g, s }));
@@ -477,7 +477,7 @@ function routeFeeds(): Map<string, string> {
   for (const row of getDb()
     .prepare("SELECT route_id, route_type, json FROM routes")
     .iterate()) {
-    const r = row as { route_id: string; route_type: number; json: string };
+    const r = row as { json: string; route_id: string; route_type: number };
     let feed = String(r.route_type);
     try {
       feed = (JSON.parse(r.json) as { feed?: string }).feed ?? feed;
@@ -535,7 +535,7 @@ async function buildMainShapes() {
   for (const row of db
     .prepare("SELECT idx, coords FROM geometries")
     .iterate()) {
-    const r = row as { idx: number; coords: string };
+    const r = row as { coords: string; idx: number };
     geomByIdx.set(r.idx, wireGeometry(r.coords));
   }
 
@@ -554,10 +554,10 @@ async function buildMainShapes() {
       db
         .prepare("SELECT route_id, route_type, short_name, json FROM routes")
         .all() as {
+        json: string;
         route_id: string;
         route_type: number;
         short_name: string | null;
-        json: string;
       }[]
     ).map((r) => {
       let feed = String(r.route_type);
@@ -587,9 +587,9 @@ async function buildMainShapes() {
       "SELECT route_id, direction, pattern, MIN(trip_id) AS tid FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL GROUP BY route_id, direction, pattern",
     )
     .all() as Array<{
-    route_id: string;
     direction: number;
     pattern: number;
+    route_id: string;
     tid: string;
   }>;
   const nodeSeqStmt = db.prepare(
@@ -603,9 +603,9 @@ async function buildMainShapes() {
     .prepare("SELECT route_id, direction, from_stop, to_stop FROM skips")
     .iterate()) {
     const r = row as {
-      route_id: string;
       direction: number;
       from_stop: string;
+      route_id: string;
       to_stop: string;
     };
     const key = `${r.route_id}|${r.direction}`;
@@ -648,15 +648,15 @@ async function buildMainShapes() {
       "SELECT sh.shape_id AS shape_id, sh.geom_idx AS geom_idx, sh.route_id AS route_id, sh.direction AS direction, sh.pattern AS pattern, sh.is_main AS is_main, sh.pat_trips AS pat_trips, sh.headsign AS headsign, r.route_type AS route_type FROM shapes sh JOIN routes r ON r.route_id = sh.route_id WHERE sh.kind IS NOT NULL",
     )
     .all() as Array<{
-    shape_id: string;
-    geom_idx: number;
-    route_id: string;
     direction: number;
-    pattern: number;
+    geom_idx: number;
+    headsign: string | null;
     is_main: number;
     pat_trips: number | null;
-    headsign: string | null;
+    pattern: number;
+    route_id: string;
     route_type: number;
+    shape_id: string;
   }>;
 
   // "Canonical line" shapes — the maximal stopping patterns that match a line map (full branch + City
@@ -688,15 +688,15 @@ async function buildMainShapes() {
   const canonicalLine = new Set<string>(); // representative shape_ids
   {
     type Group = {
-      gid: number;
-      set: Set<string>;
       bestShape: string;
       bestTrips: number;
+      gid: number;
       headsign: string;
+      set: Set<string>;
     };
     const byRouteDir = new Map<
       string,
-      { routeType: number; gids: Map<number, Group> }
+      { gids: Map<number, Group>; routeType: number }
     >();
     for (const r of shapeRows) {
       if (!CANONICAL_LINE_MODES.has(r.route_type)) continue;
@@ -768,9 +768,9 @@ async function buildMainShapes() {
   // keep already covers its stops). Metro keeps is_main OR canonical (unchanged); every other mode is
   // is_main only (not a canonical-line mode, so canonicalLine.has is false → is_main).
   const isMainLine = (r: {
-    shape_id: string;
     is_main: number;
     route_type: number;
+    shape_id: string;
   }) =>
     ROAD_MODES.has(r.route_type)
       ? canonicalLine.has(r.shape_id)
@@ -808,23 +808,23 @@ async function buildMainShapes() {
   const m: Record<
     string,
     {
-      route_id: string;
-      trip_id: string;
-      headsign: string;
-      direction: number;
-      kind: string;
-      pattern: number;
-      trips: number;
       days: number;
-      validFrom: string | null;
-      validTo: string | null;
+      direction: number;
       duration: number;
-      isMain: boolean;
-      skips: boolean;
-      mainLine: boolean;
       geom: number;
+      headsign: string;
+      isMain: boolean;
+      kind: string;
+      mainLine: boolean;
       mergeGroup: number | null;
       parentGroup: number | null;
+      pattern: number;
+      route_id: string;
+      skips: boolean;
+      trip_id: string;
+      trips: number;
+      validFrom: string | null;
+      validTo: string | null;
     }
   > = {};
   for (const row of db
@@ -833,18 +833,18 @@ async function buildMainShapes() {
     )
     .iterate()) {
     const r = row as {
-      shape_id: string;
-      route_id: string | null;
-      trip_id: string | null;
-      headsign: string | null;
       direction: number | null;
-      kind: string;
-      pattern: number | null;
-      pat_trips: number | null;
-      pat_days: number | null;
-      is_main: number | null;
       geom_idx: number;
+      headsign: string | null;
+      is_main: number | null;
+      kind: string;
       merge_group: number | null;
+      pat_days: number | null;
+      pat_trips: number | null;
+      pattern: number | null;
+      route_id: string | null;
+      shape_id: string;
+      trip_id: string | null;
     };
     m[r.shape_id] = {
       route_id: r.route_id ?? "",
@@ -957,10 +957,10 @@ async function buildMainShapes() {
     )
     .iterate()) {
     const r = row as {
-      pattern: number;
-      feed: string;
-      sid: string;
       dep: string | null;
+      feed: string;
+      pattern: number;
+      sid: string;
     };
     const sec = gtfsTimeToSec(r.dep);
     if (sec == null) continue;
@@ -999,7 +999,7 @@ async function buildMainShapes() {
        GROUP BY sh.pattern`,
     )
     .iterate()) {
-    const r = row as { pattern: number; mn: string | null; mx: string | null };
+    const r = row as { mn: string | null; mx: string | null; pattern: number };
     if (r.mn && r.mx) patternValidity.set(r.pattern, { mn: r.mn, mx: r.mx });
   }
   for (const meta of Object.values(m)) {
@@ -1033,7 +1033,7 @@ export async function getRouteTicks(): Promise<Response> {
   for (const row of db
     .prepare("SELECT idx, coords FROM geometries")
     .iterate()) {
-    const r = row as { idx: number; coords: string };
+    const r = row as { coords: string; idx: number };
     geomByIdx.set(r.idx, JSON.parse(r.coords));
   }
   // Route colour + feed (mode) per route_id. `feed` is derived exactly as buildRoutesGeoJSON does
@@ -1046,16 +1046,16 @@ export async function getRouteTicks(): Promise<Response> {
     .prepare("SELECT route_id, route_type, json FROM routes")
     .iterate()) {
     const r = row as {
+      json: string;
       route_id: string;
       route_type: number | string;
-      json: string;
     };
     let color: string = COLORS.unknown.color;
     let feed = String(r.route_type);
     try {
       const j = JSON.parse(r.json) as {
-        route_color?: string;
         feed?: string | number;
+        route_color?: string;
       };
       if (j.route_color)
         color = j.route_color.startsWith("#")
@@ -1089,18 +1089,18 @@ export async function getRouteTicks(): Promise<Response> {
       "SELECT shape_id, geom_idx, route_id, trip_id, is_main FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL",
     )
     .all() as Array<{
-    shape_id: string;
     geom_idx: number;
-    route_id: string | null;
-    trip_id: string | null;
     is_main: number;
+    route_id: string | null;
+    shape_id: string;
+    trip_id: string | null;
   }>;
 
   const features: object[] = [];
   // Per-stop label direction: the cardinal the name label is placed (away from the line, toward the
   // stop) so it sits opposite the tick — PTV MSG p.162. Keyed by stop_id, taken from the top-priority
   // (visible, highest sortKey) route's tick at that stop so it matches the tick actually drawn.
-  const stopDir = new Map<string, { sortKey: number; bearing: number }>();
+  const stopDir = new Map<string, { bearing: number; sortKey: number }>();
   for (const sh of shapes) {
     if (!sh.trip_id) continue;
     const info = sh.route_id ? routeInfo.get(sh.route_id) : undefined;
@@ -1119,8 +1119,8 @@ export async function getRouteTicks(): Promise<Response> {
       (routeZ.get(sh.route_id ?? "") ?? routeZ.size)
     );
     const stopRows = stopsForTrip.all(sh.trip_id) as Array<{
-      stop_id: string;
       json: string;
+      stop_id: string;
     }>;
     for (let idx = 0; idx < stopRows.length; idx++) {
       const stop = JSON.parse(stopRows[idx].json) as {
@@ -1242,9 +1242,9 @@ export async function getShapesByIdsData(
        WHERE sh.shape_id IN (${placeholders})`,
     )
     .all(...shapeIds) as Array<{
-    shape_id: string;
-    geom_idx: number;
     coords: string;
+    geom_idx: number;
+    shape_id: string;
   }>;
   const g: number[][] = [];
   const posByGeom = new Map<number, number>();
@@ -1307,19 +1307,19 @@ export async function getStopTimeData(request: Request): Promise<Response> {
 // existing timeline consumes it unchanged.
 export function getVariantStops(
   shapeIds: string[],
-): { trip_id: string; stop_id: string; stop_sequence: number }[] {
+): { stop_id: string; stop_sequence: number; trip_id: string }[] {
   const db = getDb();
   const metaStmt = db.prepare(
     "SELECT route_id, direction, pattern FROM shapes WHERE shape_id = ?",
   );
   // Distinct patterns across the input shapes = the merged variant's patterns.
-  const patterns = new Map<number, { routeId: string; direction: number }>();
+  const patterns = new Map<number, { direction: number; routeId: string }>();
   for (const sid of shapeIds) {
     const r = metaStmt.get(sid) as
       | {
-          route_id: string | null;
           direction: number | null;
           pattern: number | null;
+          route_id: string | null;
         }
       | undefined;
     if (
@@ -1425,7 +1425,7 @@ export function getSkipsData(request: Request): Response {
   const trip = db
     .prepare("SELECT route_id, direction_id FROM trips WHERE trip_id = ?")
     .get(tripId) as
-    { route_id: string; direction_id: number | null } | undefined;
+    { direction_id: number | null; route_id: string } | undefined;
   if (!trip || trip.direction_id == null) return json([]);
 
   const served = db
@@ -1456,9 +1456,9 @@ export function getSkipsData(request: Request): Response {
     afterStopSequence: number;
     stops: Array<{
       stop_id: string;
-      stop_name: string;
       stop_lat: number | null;
       stop_lon: number | null;
+      stop_name: string;
       wheelchair_boarding: number | null;
     }>;
   }> = [];
@@ -1472,10 +1472,10 @@ export function getSkipsData(request: Request): Response {
     const stops = (JSON.parse(row.skipped) as string[]).map((id) => {
       const s = stationStmt.get(id) as
         | {
-            stop_name: string | null;
+            json: string | null;
             stop_lat: number | null;
             stop_lon: number | null;
-            json: string | null;
+            stop_name: string | null;
           }
         | undefined;
       let wheelchair: number | null = null;
@@ -1637,9 +1637,9 @@ function activeServices(dateStr: string, weekday: string): Set<string> {
       `SELECT feed, service_id, exception_type FROM calendar_dates WHERE date = ?`,
     )
     .all(dateStr) as Array<{
+    exception_type: number;
     feed: string;
     service_id: string;
-    exception_type: number;
   }>) {
     const serviceKey = `${r.feed}|${r.service_id}`;
     if (r.exception_type === 1) active.add(serviceKey);
@@ -1650,22 +1650,22 @@ function activeServices(dateStr: string, weekday: string): Set<string> {
 }
 
 type StopTimeRow = {
-  trip_id: string;
-  dep: string | null;
   arr: string | null;
-  sh: string | null;
-  route_id: string;
-  th: string | null;
-  service_id: string | null;
-  feed: string; // GTFS feed-folder id (disambiguates service_ids across feeds) — NOT a mode Feed
+  dep: string | null;
   direction_id: number | null;
-  shape_id: string | null;
-  route_type: number | null;
-  short_name: string | null;
-  seq: number | null; // this call's stop_sequence
-  max_seq: number | null; // the trip's final stop_sequence — equal ⇒ terminus (drop-off only)
+  feed: string; // GTFS feed-folder id (disambiguates service_ids across feeds) — NOT a mode Feed
   first_dep: string | null; // the trip's origin (first-stop) departure time — for the "active" flag
   last_arr: string | null; // the trip's terminus (last-stop) arrival time — bounds its running window
+  max_seq: number | null; // the trip's final stop_sequence — equal ⇒ terminus (drop-off only)
+  route_id: string;
+  route_type: number | null;
+  seq: number | null; // this call's stop_sequence
+  service_id: string | null;
+  sh: string | null;
+  shape_id: string | null;
+  short_name: string | null;
+  th: string | null;
+  trip_id: string;
 };
 
 /**
@@ -1703,7 +1703,7 @@ export function dropOffOnlyRoutes(stopId: string): Set<string> {
         WHERE st.stop_id = ?
         GROUP BY t.route_id`,
     )
-    .all(stopId) as { route_id: string; departures: number }[];
+    .all(stopId) as { departures: number; route_id: string }[];
   const out = new Set(
     rows.filter((row) => !row.departures).map((row) => row.route_id),
   );
@@ -1713,7 +1713,7 @@ export function dropOffOnlyRoutes(stopId: string): Set<string> {
 
 export function getStopDepartures(
   stopId: string,
-  opts: { now?: Date; windowMin?: number; limit?: number } = {},
+  opts: { limit?: number; now?: Date; windowMin?: number } = {},
 ): import("@/types/departures").StopDeparture[] {
   const now = opts.now ?? new Date();
   const windowSec = (opts.windowMin ?? 120) * 60;
@@ -1751,8 +1751,8 @@ export function getStopDepartures(
   // day back, so those trips land in this morning). A trip belongs to exactly one.
   const frames: Array<{
     dateStr: string;
-    services: Set<string>;
     offsetSec: number;
+    services: Set<string>;
   }> = [
     {
       dateStr: today.dateStr,
@@ -1817,24 +1817,24 @@ export function getStopDepartures(
 }
 
 export type ShapeTrip = {
-  tripId: string;
   destination: string; // headsign
   directionId: number | null;
+  // UTC ISO of the trip's first-stop departure
+  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
+  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
+   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
+  originStopId?: string | null;
+  routeId?: string | null;
   /** UTC ISO of the trip's FIRST-stop departure, from the static timetable — `COALESCE(departure_time,
    *  arrival_time)` at the lowest stop_sequence, placed on the service day the trip belongs to. This is
    *  what a Services row shows. GTFS-R has no equivalent: it publishes a start_time (unreliable for trams
    *  here) and per-stop delays, not a scheduled origin. */
   scheduled: string;
-  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
-   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
-  originStopId?: string | null;
-  // UTC ISO of the trip's first-stop departure
-  end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
   serviceDate: string; // the GTFS service day this trip anchors to (YYYYMMDD)
   // Per-trip shape + route — set for a block (per-vehicle) list, where consecutive trips can run
   // different variants AND different lines; omitted for a shape (per-variant) list.
   shapeId?: string | null;
-  routeId?: string | null;
+  tripId: string;
   // A vehicle's current trip that isn't scheduled today (off-schedule / added) — Services shows it
   // UNSCHEDULED, not LIVE. Only set by getBlockTrips' current-trip fallback.
   unscheduled?: boolean;
@@ -1846,7 +1846,7 @@ export type ShapeTrip = {
 // day (past + upcoming) — the client greys already-departed rows and scrolls to the next one.
 export function getShapeTrips(
   shapeIdOrIds: string | string[],
-  opts: { now?: Date; limit?: number } = {},
+  opts: { limit?: number; now?: Date } = {},
 ): ShapeTrip[] {
   const now = opts.now ?? new Date();
   const limit = opts.limit ?? 200;
@@ -1872,9 +1872,9 @@ export function getShapeTrips(
   for (const sid of inputs) {
     const meta = metaStmt.get(sid) as
       | {
-          route_id: string | null;
           direction: number | null;
           pattern: number | null;
+          route_id: string | null;
         }
       | undefined;
     if (
@@ -1911,21 +1911,21 @@ export function getShapeTrips(
        FROM trips t WHERE t.shape_id IN (${shapeIds.map(() => "?").join(",")})`,
     )
     .all(...shapeIds) as Array<{
-    trip_id: string;
-    th: string | null;
-    direction_id: number | null;
-    service_id: string | null;
-    feed: string;
-    shape_id: string | null;
-    dep: string | null;
-    origin: string | null;
     arr: string | null;
+    dep: string | null;
+    direction_id: number | null;
+    feed: string;
+    origin: string | null;
+    service_id: string | null;
+    shape_id: string | null;
+    th: string | null;
+    trip_id: string;
   }>;
 
   const frames: Array<{
     dateStr: string;
-    services: Set<string>;
     offsetSec: number;
+    services: Set<string>;
   }> = [
     {
       dateStr: today.dateStr,
@@ -1981,7 +1981,7 @@ export function getShapeTrips(
 // yesterday's after-midnight tail, whole day (client greys past rows and scrolls to the next).
 export function getBlockTrips(
   tripId: string,
-  opts: { now?: Date; limit?: number } = {},
+  opts: { limit?: number; now?: Date } = {},
 ): ShapeTrip[] {
   const now = opts.now ?? new Date();
   const limit = opts.limit ?? 200;
@@ -2015,22 +2015,22 @@ export function getBlockTrips(
           .all(blockId)
       : []
   ) as Array<{
-    trip_id: string;
-    th: string | null;
-    direction_id: number | null;
-    service_id: string | null;
-    feed: string;
-    shape_id: string | null;
-    route_id: string | null;
-    dep: string | null;
-    origin: string | null;
     arr: string | null;
+    dep: string | null;
+    direction_id: number | null;
+    feed: string;
+    origin: string | null;
+    route_id: string | null;
+    service_id: string | null;
+    shape_id: string | null;
+    th: string | null;
+    trip_id: string;
   }>;
 
   const frames: Array<{
     dateStr: string;
-    services: Set<string>;
     offsetSec: number;
+    services: Set<string>;
   }> = [
     {
       dateStr: today.dateStr,
@@ -2098,16 +2098,16 @@ export function getBlockTrips(
       )
       .get(tripId) as
       | {
-          trip_id: string;
-          th: string | null;
+          arr: string | null;
+          dep: string | null;
           direction_id: number | null;
-          shape_id: string | null;
+          feed: string;
+          origin: string | null;
           route_id: string | null;
           service_id: string | null;
-          feed: string;
-          dep: string | null;
-          origin: string | null;
-          arr: string | null;
+          shape_id: string | null;
+          th: string | null;
+          trip_id: string;
         }
       | undefined;
     const sec = cur ? gtfsTimeToSec(cur.dep) : null;
@@ -2196,16 +2196,16 @@ export function getTripOrigins(
        FROM trips t WHERE t.trip_id IN (${placeholders})`,
     )
     .all(...tripIds) as Array<{
-    trip_id: string;
-    th: string | null;
+    arr: string | null;
+    dep: string | null;
     direction_id: number | null;
-    shape_id: string | null;
+    feed: string;
+    origin: string | null;
     route_id: string | null;
     service_id: string | null;
-    feed: string;
-    dep: string | null;
-    origin: string | null;
-    arr: string | null;
+    shape_id: string | null;
+    th: string | null;
+    trip_id: string;
   }>;
 
   const out: ShapeTrip[] = [];
@@ -2276,10 +2276,10 @@ function embeddedTripId(tripId: string): string | null {
 export function resolveTripId(
   tripId: string,
   opts: {
-    routeId?: string | null;
-    startTime?: string | null;
-    startDate?: string | null;
     directionId?: number | null;
+    routeId?: string | null;
+    startDate?: string | null;
+    startTime?: string | null;
   },
 ): string {
   const { routeId, startTime, startDate, directionId } = opts;
@@ -2341,10 +2341,10 @@ export function resolveTripId(
           )
           .all(...routeIds)
   ) as Array<{
-    trip_id: string;
+    direction_id: number | null;
     feed: string;
     service_id: string | null;
-    direction_id: number | null;
+    trip_id: string;
   }>;
   const firstDep = db.prepare(
     "SELECT COALESCE(departure_time, arrival_time) AS dep FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1",
@@ -2393,12 +2393,12 @@ export function resolveTripId(
 // remaining stops (as GTFS stop_ids). The unique active-today variant on the same route+direction whose
 // stop sequence contains those stops (ending at the same terminus) IS the tram's scheduled variant.
 type TramVariant = {
-  tripId: string; // a representative active trip of the variant (drives the timeline)
-  shapeId: string;
-  pattern: number;
-  isMain: boolean;
   direction: number;
+  isMain: boolean;
+  pattern: number;
+  shapeId: string;
   stops: string[]; // ordered GTFS stop_ids
+  tripId: string; // a representative active trip of the variant (drives the timeline)
   trips: number; // active-today trip count — the tie-break when no hit is is_main (weekends)
 };
 
@@ -2449,7 +2449,7 @@ function tramVariantIndex(activeOnly = true): Map<string, TramVariant[]> {
        FROM shapes sh JOIN routes r ON r.route_id = sh.route_id
        WHERE r.route_type = 0 AND sh.is_main = 1`,
     )
-    .all() as Array<{ rid: string; dir: number; pat: number }>) {
+    .all() as Array<{ dir: number; pat: number; rid: string }>) {
     mainKeys.add(`${row.rid}|${row.dir}|${row.pat}`);
   }
   // ORDER BY is_main DESC so the representative trip/shape for a pattern is its canonical (main) shape when
@@ -2466,13 +2466,13 @@ function tramVariantIndex(activeOnly = true): Map<string, TramVariant[]> {
     )
     .iterate()) {
     const r = row as {
-      tid: string;
-      sid: string;
-      feed: string;
-      svc: string | null;
       dir: number;
-      rid: string;
+      feed: string;
       pat: number;
+      rid: string;
+      sid: string;
+      svc: string | null;
+      tid: string;
     };
     const isActive = r.svc != null && active.has(`${r.feed}|${r.svc}`);
     if (activeOnly && !isActive) continue;
@@ -2611,9 +2611,9 @@ export function tramRouteStops(
 export function matchVariantByTramRun(
   routeId: string | null | undefined,
   up: boolean,
-  ttStops: { stopId: string; estimated: string }[],
+  ttStops: { estimated: string; stopId: string }[],
   minStops = 3,
-): { tripId: string; shapeId: string | null } | null {
+): { shapeId: string | null; tripId: string } | null {
   const match = matchTramTrip(routeId, up, ttStops, { minStops });
   const best = match?.candidates[0];
   return best ? { tripId: best.tripId, shapeId: match!.shapeId } : null;
@@ -2629,20 +2629,19 @@ export function matchVariantByTramRun(
 export function matchTramTrip(
   routeId: string | null | undefined,
   up: boolean,
-  ttStops: { stopId: string; estimated: string }[],
+  ttStops: { estimated: string; stopId: string }[],
   opts: {
-    minStops?: number;
     /** The instant to resolve SERVICE DAYS against. Defaults to now; a replay of an archived sweep
      *  passes the snapshot's own instant, without which every candidate is a day or more from the tram's
      *  predictions and falls outside MATCH_HORIZON_MS — measured, a replay four days back matched 0 of
      *  276 trams. See app/api/history-sweep.ts. */
     at?: number;
+    minStops?: number;
   } = {},
 ): {
-  /** The variant the tram's own stops scored highest — the shape to DRAW. Null when no variant survived
-   *  scoring, i.e. every one of them carries stops AHEAD of the tram that TramTracker says it won't call
-   *  at; callers fall back to the GTFS trip's shape and then the route's main pattern. */
-  shapeId: string | null;
+  candidates: { deltaMs: number; tripId: string }[];
+  // How many of the tram's stops the pattern had to contain, i.e. the evidence the match rests on.
+  planStops: number;
   /** The winning variant's score, `scoreAhead + scoreBehind`. May be negative: only the ahead half
    *  rejects. Null when no variant was scored at all (nothing contained the tram's stops in order, or
    *  nothing survived). */
@@ -2653,13 +2652,14 @@ export function matchTramTrip(
   /** The same over the stops behind the tram, from the last prediction TramTracker gave for each. Goes
    *  negative for a run we didn't watch from its start, and only ranks. */
   scoreBehind: number | null;
-  candidates: { tripId: string; deltaMs: number }[];
+  /** The variant the tram's own stops scored highest — the shape to DRAW. Null when no variant survived
+   *  scoring, i.e. every one of them carries stops AHEAD of the tram that TramTracker says it won't call
+   *  at; callers fall back to the GTFS trip's shape and then the route's main pattern. */
+  shapeId: string | null;
   // Which index the stop pattern was found in — today's timetable, or the whole catalogue (a variant that
   // exists but isn't scheduled today, whose trips are therefore from an expired service day). Surfaced so
   // the debug panel can say how strong the match behind a tram's trip actually is.
   tier: "today" | "catalogue";
-  // How many of the tram's stops the pattern had to contain, i.e. the evidence the match rests on.
-  planStops: number;
 } | null {
   const { minStops = 3, at } = opts;
   if (!routeId || ttStops.length < minStops) return null;
@@ -2877,12 +2877,12 @@ export function matchTramTrip(
         ? [refStop, routeId, dir]
         : [refStop, routeId, dir, pick.pattern]),
     ) as Array<{
-    tid: string;
     feed: string;
-    svc: string | null;
     sched: string | null;
+    svc: string | null;
+    tid: string;
   }>;
-  const candidates: { tripId: string; deltaMs: number }[] = [];
+  const candidates: { deltaMs: number; tripId: string }[] = [];
   for (const t of trips) {
     if (t.svc == null) continue;
     const sec = gtfsTimeToSec(t.sched);
@@ -2914,12 +2914,12 @@ export function matchTramTrip(
 }
 
 type ServiceTripRow = {
-  tid: string;
-  sid: string | null;
   dir: number | null;
   feed: string;
-  svc: string | null;
   sched: string | null;
+  sid: string | null;
+  svc: string | null;
+  tid: string;
 };
 
 /**
@@ -2948,11 +2948,11 @@ function serviceDayFrames(
 }
 
 type ServiceCall = {
-  tripId: string;
-  shapeId: string | null;
   directionId: number | null;
-  serviceDate: string;
   instant: number;
+  serviceDate: string;
+  shapeId: string | null;
+  tripId: string;
 };
 
 // Every call a route makes at a stop today, as real instants: each active trip's scheduled time there,
@@ -3010,13 +3010,13 @@ function serviceCallsAt(
  *  is the sequence a rider sees in the info panel, rather than by its index in TramTracker's own stop
  *  list. The two agree for 36 of 48 route-directions and differ for the rest — 8 by length, 4 in order. */
 export function getMainTramShapes(): {
+  direction: number;
   shapeId: string;
   shortName: string;
-  direction: number;
 }[] {
   const key = "main-tram-shapes:v1";
   const hit = cache.get(key) as
-    { shapeId: string; shortName: string; direction: number }[] | null;
+    { direction: number; shapeId: string; shortName: string }[] | null;
   if (hit) return hit;
   const rows = getDb()
     .prepare(
@@ -3024,7 +3024,7 @@ export function getMainTramShapes(): {
          FROM shapes sh JOIN routes r ON r.route_id = sh.route_id
         WHERE sh.is_main = 1 AND r.route_type = 0 AND sh.direction IS NOT NULL`,
     )
-    .all() as { shapeId: string; shortName: string; direction: number }[];
+    .all() as { direction: number; shapeId: string; shortName: string }[];
   cache.put(key, rows, ONE_DAY);
   return rows;
 }
@@ -3038,13 +3038,13 @@ export function getRouteVariants(
   routeId: string,
   direction: number,
 ): {
+  headsign: string;
+  isMain: boolean;
+  kind: string;
   pattern: number;
+  patTrips: number;
   shapeId: string;
   tripId: string;
-  headsign: string;
-  kind: string;
-  isMain: boolean;
-  patTrips: number;
 }[] {
   const key = `route-variants:v1:${melbParts(new Date()).dateStr}:${routeId}|${direction}`;
   const hit = cache.get(key) as ReturnType<typeof getRouteVariants> | null;
@@ -3058,13 +3058,13 @@ export function getRouteVariants(
         ORDER BY pattern, pat_trips DESC`,
     )
     .all(routeId, direction) as {
+    headsign: string | null;
+    isMain: number;
+    kind: string | null;
     pattern: number;
+    patTrips: number;
     shapeId: string;
     tripId: string;
-    headsign: string | null;
-    kind: string | null;
-    isMain: number;
-    patTrips: number;
   }[];
   // One entry per pattern — the reissues share a stopping pattern, so the busiest stands for the rest.
   //
@@ -3273,7 +3273,7 @@ export function getStopCoords(): Map<string, { lat: number; lon: number }> {
   for (const row of getDb()
     .prepare("SELECT stop_id, json FROM stops")
     .iterate()) {
-    const { stop_id, json } = row as { stop_id: string; json: string };
+    const { stop_id, json } = row as { json: string; stop_id: string };
     const parsed = JSON.parse(json) as { stop_lat?: number; stop_lon?: number };
     if (parsed.stop_lat != null && parsed.stop_lon != null)
       out.set(stop_id, { lat: parsed.stop_lat, lon: parsed.stop_lon });
@@ -3297,15 +3297,15 @@ export function matchTramServiceTrip(
   {
     toleranceMs = 10 * 60 * 1000,
     at,
-  }: { toleranceMs?: number; at?: number } = {},
+  }: { at?: number; toleranceMs?: number } = {},
 ): {
-  tripId: string;
-  shapeId: string | null;
-  directionId: number | null;
-  serviceDate: string;
   // How far the trip's scheduled call is from the asked-for time. Lets a caller resolving MANY runs at
   // once settle the closest fits first and hand out each trip only once (see the sweep's later runs).
   deltaMs: number;
+  directionId: number | null;
+  serviceDate: string;
+  shapeId: string | null;
+  tripId: string;
 } | null {
   return (
     matchTramServiceTrips(routeId, gtfsStopId, atIso, { toleranceMs, at })[0] ??
@@ -3331,13 +3331,13 @@ export function matchTramServiceTrips(
     toleranceMs = 10 * 60 * 1000,
     limit = 4,
     at,
-  }: { toleranceMs?: number; limit?: number; at?: number } = {},
+  }: { at?: number; limit?: number; toleranceMs?: number } = {},
 ): {
-  tripId: string;
-  shapeId: string | null;
+  deltaMs: number;
   directionId: number | null;
   serviceDate: string;
-  deltaMs: number;
+  shapeId: string | null;
+  tripId: string;
 }[] {
   const target = Date.parse(atIso);
   if (!Number.isFinite(target)) return [];
@@ -3403,7 +3403,7 @@ export function getPlatformSiblings(stopId: string): string[] {
   if (!parent) return [stopId];
   const rows = getDb()
     .prepare("SELECT stop_id, json FROM stops WHERE parent_station = ?")
-    .all(parent) as { stop_id: string; json: string }[];
+    .all(parent) as { json: string; stop_id: string }[];
   const siblings = rows
     .filter((r) => {
       const code = String(
@@ -3447,11 +3447,11 @@ const DIRECTION_MODE_PRIORITY: Record<number, number> = {
 };
 
 type StopDirectionRow = {
+  dir: number;
+  n: number;
+  pos: string; // 'T' through | 'O' origin | 'D' destination
   route_id: string;
   route_type: number;
-  dir: number;
-  pos: string; // 'T' through | 'O' origin | 'D' destination
-  n: number;
 };
 
 // A stop's single travel direction (GTFS direction_id 0 Outbound / 1 Inbound), or null when it has
@@ -3507,7 +3507,7 @@ function getStopDirection(stopId: string): 0 | 1 | null {
   // Per route: the set of directions it runs THROUGH the stop, and ORIGINATES from it.
   const perRoute = new Map<
     string,
-    { through: Set<0 | 1>; origin: Set<0 | 1> }
+    { origin: Set<0 | 1>; through: Set<0 | 1> }
   >();
   for (const row of rows) {
     if ((DIRECTION_MODE_PRIORITY[row.route_type] ?? 99) !== primaryRank)
@@ -3543,17 +3543,17 @@ export function getPlatformDirections(
 
 // Resolves a GTFS trip_id to the params resolveRunPattern needs (PTV bridge).
 export async function getGtfsTripContext(tripId: string): Promise<{
-  routeNumber: string;
   headsign: string;
-  startTime: string;
-  routeType: number;
   originPtvId: number | null;
+  routeNumber: string;
+  routeType: number;
   schedule: Map<number, string>;
+  startTime: string;
 } | null> {
   const trip = getDb()
     .prepare("SELECT route_id, headsign FROM trips WHERE trip_id = ?")
     .get(tripId) as
-    { route_id: string | null; headsign: string | null } | undefined;
+    { headsign: string | null; route_id: string | null } | undefined;
   if (!trip || !trip.route_id) return null;
   const route = getDb()
     .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
@@ -3567,9 +3567,9 @@ export async function getGtfsTripContext(tripId: string): Promise<{
     )
     .get(tripId) as
     | {
-        stop_id: string | null;
-        departure_time: string | null;
         arrival_time: string | null;
+        departure_time: string | null;
+        stop_id: string | null;
       }
     | undefined;
   const startTime = firstStop?.departure_time ?? firstStop?.arrival_time ?? "";
@@ -3614,12 +3614,12 @@ export function getRouteRunContext(
   startTime: string,
   headsign = "",
 ): {
-  routeNumber: string;
   headsign: string;
-  startTime: string;
-  routeType: number;
   originPtvId: number | null;
+  routeNumber: string;
+  routeType: number;
   schedule: Map<number, string>;
+  startTime: string;
 } | null {
   const route = getDb()
     .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")

@@ -15,16 +15,16 @@ import { getLiveTrams } from "../util";
 /** Keyed by fleet number as a STRING, because that's what a search result and a GTFS-RT vehicle id are. */
 export type LiveTrams = {
   byFleet: Map<string, TramSighting>;
+  /** True until the first response lands, so a caller can hold off on "not running" for an unknown tram. */
+  loading: boolean;
+  /** When the server last recomputed the interpolated positions. Drives when to ask again — see
+   *  refreshFromVehicleBatch. */
+  positionsAt: string | null;
   /** Trams the boards named earlier but not in this sweep — their last known identity (see
    *  RememberedTram). Every surface falls back to this, so a tram TramTracker has stopped describing
    *  keeps the route, variant and destination it last showed instead of each surface guessing its own. */
   remembered: Map<string, RememberedTram>;
   sweptAt: string | null;
-  /** When the server last recomputed the interpolated positions. Drives when to ask again — see
-   *  refreshFromVehicleBatch. */
-  positionsAt: string | null;
-  /** True until the first response lands, so a caller can hold off on "not running" for an unknown tram. */
-  loading: boolean;
 };
 
 const EMPTY: LiveTrams = {

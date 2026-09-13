@@ -2,27 +2,27 @@ import { Point } from "@/app/lib/geo";
 
 export type OsmNode = {
   id: number;
-  point: Point;
   isSwitch: boolean;
+  point: Point;
 };
 
 export type OsmWay = {
-  id: number;
-  nodes: number[];
-  /** traversable in node order */
-  forward: boolean;
   /** traversable in reverse node order */
   backward: boolean;
-  service?: string;
-  /** km/h, if tagged */
-  maxspeed?: number;
+  /** traversable in node order */
+  forward: boolean;
   /** rail only: raw OSM tags used to categorise the network */
   gauge?: string;
-  usage?: string;
-  /** raw `railway` tag ("rail" for existing; "construction"/"proposed" for future lines like the SRL) */
-  railway?: string;
+  id: number;
+  /** km/h, if tagged */
+  maxspeed?: number;
   /** OSM `name` tag, kept for future lines so SRL segments can be identified */
   name?: string;
+  nodes: number[];
+  /** raw `railway` tag ("rail" for existing; "construction"/"proposed" for future lines like the SRL) */
+  railway?: string;
+  service?: string;
+  usage?: string;
 };
 
 export type TramTracks = {
@@ -34,12 +34,12 @@ export type TramTracks = {
 // The exact payload /api/tram-track returns and TramTrack draws (no per-way properties: the map only
 // renders the lines; direction/service live in the raw TramTracks used by the routing graph).
 export type TrackLayout = {
-  type: "FeatureCollection";
   features: {
-    type: "Feature";
+    geometry: { coordinates: [number, number][]; type: "LineString" };
     properties: Record<string, never>;
-    geometry: { type: "LineString"; coordinates: [number, number][] };
+    type: "Feature";
   }[];
+  type: "FeatureCollection";
 };
 
 // Heavy-rail (/api/rail-track) shares the tram TrackLayout shape: plain drawable LineStrings, no per-way

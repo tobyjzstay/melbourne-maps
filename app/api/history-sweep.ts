@@ -243,8 +243,8 @@ const RUN_HISTORY_MS = 3 * 60 * 60_000;
  */
 function recordedRunStops(
   at: number,
-): Map<number, { stopId: string; estimated: string }[]> {
-  const out = new Map<number, { stopId: string; estimated: string }[]>();
+): Map<number, { estimated: string; stopId: string }[]> {
+  const out = new Map<number, { estimated: string; stopId: string }[]>();
   const positions = new Map<string, ReturnType<typeof mainPatternPositions>>();
   const positionsOf = (routeNo: string) => {
     if (!positions.has(routeNo))
@@ -442,22 +442,22 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   // The whole-fleet settlement the live sweep does, for the same reason: a trip is run by exactly one
   // vehicle, and a tram matching on its own has no way to know another has already claimed its best fit.
   const offers: {
-    vehicleNo: number;
-    shapeId: string | null;
+    candidates: number;
+    deltaMs: number;
+    marginMs: number | null;
+    planStops: number;
+    rank: number;
     score: number | null;
     scoreAhead: number | null;
     scoreBehind: number | null;
-    tripId: string;
-    deltaMs: number;
+    shapeId: string | null;
     tier: "today" | "catalogue";
-    planStops: number;
-    candidates: number;
-    rank: number;
-    marginMs: number | null;
+    tripId: string;
+    vehicleNo: number;
   }[] = [];
   const planStopsById = new Map<
     number,
-    { stopId: string; estimated: string }[]
+    { estimated: string; stopId: string }[]
   >();
   // Every stop the archive holds for the run each tram is on now, which is what the live sweep keeps in
   // memory as it goes (TramSighting.estimates: "ACCUMULATED over the life of the run"). The replay had
@@ -493,7 +493,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     // not reached yet, which is the newest minute or two. Taking one or the other lost whichever end the
     // loser held — picking the archive dropped the stops ahead of the tram, and that is the half a
     // timeline is mostly about.
-    const byStop = new Map<string, { stopId: string; estimated: string }>();
+    const byStop = new Map<string, { estimated: string; stopId: string }>();
     for (const stop of fromFrames) byStop.set(stop.stopId, stop);
     for (const stop of recorded.get(tram.vehicleNo) ?? [])
       byStop.set(stop.stopId, stop);
@@ -584,11 +584,11 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     unplaced.map((tram) => tram.nextStopNo),
   );
   const byStopTime: {
-    vehicleNo: number;
+    candidates: number;
+    marginMs: number | null;
     match: ReturnType<typeof matchTramServiceTrips>[number];
     rank: number;
-    marginMs: number | null;
-    candidates: number;
+    vehicleNo: number;
   }[] = [];
   unplaced.forEach((tram, index) => {
     const gtfsStopId = unplacedStops[index];

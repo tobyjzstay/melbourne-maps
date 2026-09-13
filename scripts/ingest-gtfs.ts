@@ -419,7 +419,7 @@ async function ingest(archivePath: string) {
     log(`Found ${futureFolders.length} synthetic feed folders:`, futureFolders.join(", ")); // prettier-ignore
   }
 
-  const jobs: { folder: string; archive: Archive; feedOverride?: string }[] = [
+  const jobs: { archive: Archive; feedOverride?: string; folder: string }[] = [
     ...folders.map((folder) => ({ folder, archive: outer })),
     ...futureFolders.map((folder) => ({
       folder,
@@ -829,14 +829,14 @@ function isTail(sub: string[], full: string[]): boolean {
 }
 
 type ShapeMeta = {
-  route_id: string;
-  trip_id: string;
-  headsign: string;
   direction: number;
+  headsign: string;
   kind: ShapeKind;
   pattern: number;
-  patternTrips: number; // total trips across all shapes sharing this pattern
   patternDays: number; // weekday bitmask (bit0=Mon … bit6=Sun) the pattern runs
+  patternTrips: number; // total trips across all shapes sharing this pattern
+  route_id: string;
+  trip_id: string;
 };
 
 // Per-shape variant classification, computed from trips + stop_times:
@@ -850,7 +850,7 @@ function classifyShapes(
   // Routes whose variants should be split by headsign as well as stop sequence (the synthetic
   // SRL/MAR feed, where alternative alignments share stops but not headsign).
   futureRouteIds: Set<string>,
-): { meta: Map<string, ShapeMeta>; mainIds: Set<string> } {
+): { mainIds: Set<string>; meta: Map<string, ShapeMeta> } {
   // Trip count per (route_id, direction, shape_id) → the main shape per route+dir.
   const counts = db
     .prepare(
@@ -858,12 +858,12 @@ function classifyShapes(
        WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY route_id, dir, shape_id`,
     )
     .all() as Array<{
-    route_id: string;
-    dir: number;
-    shape_id: string;
     c: number;
+    dir: number;
+    route_id: string;
+    shape_id: string;
   }>;
-  const bestByRouteDir = new Map<string, { shape_id: string; c: number }>();
+  const bestByRouteDir = new Map<string, { c: number; shape_id: string }>();
   for (const row of counts) {
     const key = `${row.route_id}:${row.dir}`;
     const cur = bestByRouteDir.get(key);
@@ -884,11 +884,11 @@ function classifyShapes(
        WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`,
     )
     .all() as Array<{
-    shape_id: string;
-    route_id: string;
     dir: number;
-    trip_id: string;
     headsign: string | null;
+    route_id: string;
+    shape_id: string;
+    trip_id: string;
   }>;
 
   // Stop-pattern id per shape: hash the representative trip's ordered stop_ids and
@@ -964,7 +964,7 @@ function classifyShapes(
     .prepare(
       `SELECT shape_id, COUNT(*) AS c FROM trips WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`,
     )
-    .all() as Array<{ shape_id: string; c: number }>)
+    .all() as Array<{ c: number; shape_id: string }>)
     tripsByShape.set(row.shape_id, row.c);
 
   // service_id repeats across feeds, so key by feed|service_id (trips.feed matches
@@ -994,7 +994,7 @@ function classifyShapes(
        WHERE shape_id IS NOT NULL AND shape_id != '' AND service_id IS NOT NULL
        GROUP BY shape_id, feed, service_id`,
     )
-    .all() as Array<{ shape_id: string; feed: string; service_id: string }>) {
+    .all() as Array<{ feed: string; service_id: string; shape_id: string }>) {
     const d = daysByService.get(`${r.feed}|${r.service_id}`) ?? 0;
     daysByShape.set(r.shape_id, (daysByShape.get(r.shape_id) ?? 0) | d);
   }
@@ -1028,8 +1028,8 @@ function classifyShapes(
 // drop rogue spike points.
 function correctShapes(db: DatabaseSync) {
   const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{
-    idx: number;
     coords: string;
+    idx: number;
   }>;
   const upd = db.prepare(`UPDATE geometries SET coords = ? WHERE idx = ?`);
   const samePts = (a: Point[], b: Point[]) =>

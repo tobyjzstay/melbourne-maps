@@ -45,9 +45,9 @@ let lastEtag: string | null = null;
 let lastEtagAt = -1;
 
 interface FeedConfig {
-  url: string;
   key: string | undefined;
   keyHeader: string;
+  url: string;
 }
 
 function getFeedConfigs(): FeedConfig[] {
@@ -423,7 +423,7 @@ function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
 // Keyed by `${tramNo}|${absentTripId}` so a new run (new absent trip) re-matches; the TTL bounds
 // staleness and retries a failed/absent match. A cached `null` means "checked, no match" (skip re-work).
 const TRAM_MATCH_TTL_MS = 2 * 60_000;
-const tramMatchCache = new Map<string, { trip: string | null; at: number }>();
+const tramMatchCache = new Map<string, { at: number; trip: string | null }>();
 let tramMatchPending = false;
 
 // Rewrite absent-trip trams to their matched scheduled trip using only the cache (synchronous).
@@ -495,7 +495,7 @@ async function refreshTramMatches(
 ): Promise<void> {
   if (tramMatchPending) return; // one refresh in flight at a time
   const now = Date.now();
-  const todo: { key: string; tramNo: string; routeId: string }[] = [];
+  const todo: { key: string; routeId: string; tramNo: string }[] = [];
   try {
     for (const { vehicle } of entities) {
       const trip = vehicle?.trip;

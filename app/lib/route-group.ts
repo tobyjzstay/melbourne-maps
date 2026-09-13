@@ -48,10 +48,10 @@ export function routeIdBody(routeId: string): string | null {
 
 /** What the grouping needs to know about a route. */
 export type RouteGroupInput = {
-  routeId: string;
   feed: string;
-  shortName: string;
   longName: string;
+  routeId: string;
+  shortName: string;
 };
 
 /** The name half of the key, and the group key a route falls back to when nothing unions it. */

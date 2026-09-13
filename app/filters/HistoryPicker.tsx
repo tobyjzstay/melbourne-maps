@@ -11,9 +11,9 @@ export function HistoryPicker() {
   return (
     <InstantPicker
       at={at}
-      setAt={setAt}
       coverage={coverage}
       label="Show the map at a past instant"
+      setAt={setAt}
     />
   );
 }

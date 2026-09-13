@@ -34,8 +34,8 @@ export const dateTimeShort = (sec: number): string => {
 // The window to show for a disruption: the currently-active period, else the first. undefined when there
 // are no periods (open-ended / always active).
 export function disruptionWindow(
-  periods: { start?: number; end?: number }[],
-): { start?: number; end?: number } | undefined {
+  periods: { end?: number; start?: number }[],
+): { end?: number; start?: number } | undefined {
   if (!periods.length) return undefined;
   const nowSec = Date.now() / 1000;
   return (
@@ -117,10 +117,9 @@ export function servicePeriodStatus(
   from: string | null | undefined,
   to: string | null | undefined,
   today: string,
-): { starting: boolean; ended: boolean; date: string } | null {
+): { date: string; ended: boolean; starting: boolean } | null {
   const dm = (d: string) => `${d.slice(6, 8)}/${d.slice(4, 6)}`;
-  if (to && to < today)
-    return { starting: false, ended: true, date: dm(to) }; // expired
+  if (to && to < today) return { starting: false, ended: true, date: dm(to) }; // expired
   if (from && from > today)
     return { starting: true, ended: false, date: dm(from) }; // upcoming
   if (to) return { starting: false, ended: false, date: dm(to) }; // active

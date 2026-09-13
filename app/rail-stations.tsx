@@ -258,7 +258,11 @@ export function RailStations() {
     map.setFilter(
       FILL,
       selId
-        ? (["!=", ["get", "station_id"], selId] as maplibregl.FilterSpecification)
+        ? ([
+            "!=",
+            ["get", "station_id"],
+            selId,
+          ] as maplibregl.FilterSpecification)
         : undefined,
     );
   }, [map, activeFeeds, stations, selected, showStops]);
@@ -266,9 +270,7 @@ export function RailStations() {
   // ─── Station name size follows the density switch, like every stop label ─────
   React.useEffect(() => {
     if (!map || !map.getLayer(LABEL)) return;
-    const { label } = compact
-      ? MAP.stroke.stop.compact
-      : MAP.stroke.stop.roomy;
+    const { label } = compact ? MAP.stroke.stop.compact : MAP.stroke.stop.roomy;
     for (const layer of [LABEL, LABEL_SEL])
       if (map.getLayer(layer)) map.setLayoutProperty(layer, "text-size", label);
   }, [map, compact, stations]);

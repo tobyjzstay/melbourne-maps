@@ -3,7 +3,7 @@ import React from "react";
 import { cn } from "../lib/cn";
 import { Icon } from "./Icon";
 
-export type SelectOption = { value: string; label: string };
+export type SelectOption = { label: string; value: string };
 
 // A native <select> dressed as one of the app's grey rounded "fields", with an optional leading icon
 // adornment. The icon is absolutely positioned so the <select> can span the FULL field width — that way the
@@ -20,15 +20,15 @@ export function Select({
   className = "",
   ...props
 }: {
-  value: string;
-  onChange: (value: string) => void;
-  options: SelectOption[];
+  className?: string;
   // Optional leading glyph, e.g. the rail-network or search-category icon.
   icon?: LucideIcon;
   // Extra classes for the icon (e.g. the rail selector dims it when nothing is selected). Opacity lives
   // here, not in a base class, so callers can override it without losing to same-property CSS ordering.
   iconClassName?: string;
-  className?: string;
+  onChange: (value: string) => void;
+  options: SelectOption[];
+  value: string;
 } & Omit<
   React.SelectHTMLAttributes<HTMLSelectElement>,
   "value" | "onChange" | "children"
@@ -42,18 +42,18 @@ export function Select({
     >
       {icon && (
         <span className="pointer-events-none absolute inset-y-0 left-2 flex items-center">
-          <Icon icon={icon} className={iconClassName} />
+          <Icon className={iconClassName} icon={icon} />
         </span>
       )}
       <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        // w-full + self-stretch so the select fills the field (full width → full-width popup; full height →
-        // full click target). pl-8 clears the overlaid icon; without one, normal px-2.
         className={cn(
           "min-w-0 w-full cursor-pointer self-stretch bg-transparent text-sm outline-none compact:text-xs",
           icon ? "pl-8 pr-2" : "px-2",
         )}
+        onChange={(e) => onChange(e.target.value)}
+        // w-full + self-stretch so the select fills the field (full width → full-width popup; full height →
+        // full click target). pl-8 clears the overlaid icon; without one, normal px-2.
+        value={value}
         {...props}
       >
         {options.map((o) => (

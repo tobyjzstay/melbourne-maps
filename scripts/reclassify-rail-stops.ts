@@ -55,7 +55,7 @@ export function reclassifyRailStopModes(db: DatabaseSync): {
          FROM stop_times st JOIN _rail_trips rt ON rt.trip_id = st.trip_id
          GROUP BY st.stop_id, rt.feed`,
     )
-    .iterate() as Iterable<{ sid: string; feed: string }>) {
+    .iterate() as Iterable<{ feed: string; sid: string }>) {
     let s = served.get(row.sid);
     if (!s) served.set(row.sid, (s = new Set()));
     s.add(String(row.feed));
@@ -68,8 +68,8 @@ export function reclassifyRailStopModes(db: DatabaseSync): {
   for (const row of db
     .prepare("SELECT stop_id, json FROM stops")
     .iterate() as Iterable<{
-    stop_id: string;
     json: string;
+    stop_id: string;
   }>) {
     const s = JSON.parse(row.json) as { modes?: string[] };
     const existing = Array.isArray(s.modes) ? s.modes.map(String) : [];

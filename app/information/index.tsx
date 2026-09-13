@@ -106,7 +106,7 @@ import { useResizableSecondary } from "./useResizableSecondary";
 import { useTimelineStops } from "./useTimelineStops";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
-const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
+const EMPTY_TT_STOPS: { estimated: string; stopId: string }[] = [];
 const EMPTY_TT_BY_STOP: Map<string, string> = new Map();
 
 // Debug-chip formatting: ids of a merged variant share a long prefix (e.g. many "3-59-vpt-…" shapes),
@@ -140,10 +140,10 @@ function FocusButton({
   focusPosition,
   focusShape,
 }: {
-  isVehicle: boolean;
-  hasPosition: boolean;
   focusPosition: () => void;
   focusShape: () => void;
+  hasPosition: boolean;
+  isVehicle: boolean;
 }) {
   const { autoFocus, setAutoFocus, refocus } =
     React.useContext(SelectedContext);
@@ -161,6 +161,7 @@ function FocusButton({
   };
   return (
     <IconButton
+      active={isVehicle ? autoFocus : undefined}
       label={
         isVehicle
           ? autoFocus
@@ -169,7 +170,6 @@ function FocusButton({
           : "Focus"
       }
       onClick={onClick}
-      active={isVehicle ? autoFocus : undefined}
     >
       <Icon icon={Focus} />
     </IconButton>
@@ -186,12 +186,12 @@ export const Information = React.memo(function Information({
   bare = false,
   fill = false,
 }: {
-  selected: Selected;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
   // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
   // pinned to both insets. The desktop cards take only the height their content needs.
   fill?: boolean;
+  selected: Selected;
 }) {
   const {
     map,
@@ -304,7 +304,7 @@ export const Information = React.memo(function Information({
   // is worse than useless: none of the tram's stops appear in it, so the TramTracker overlay finds no
   // anchor and silently leaves the whole wrong-way route rendered as-is.
   const routeRepTrip = React.useMemo(() => {
-    const best = new Map<string, { trip: string; score: number }>();
+    const best = new Map<string, { score: number; trip: string }>();
     const consider = (key: string, trip: string, score: number) => {
       const cur = best.get(key);
       if (!cur || score > cur.score) best.set(key, { trip, score });
@@ -341,7 +341,7 @@ export const Information = React.memo(function Information({
   if (isBareVariant && selGroup != null && shapeMetaMap) {
     const byPattern = new Map<
       number,
-      { trips: number; days: number; from: string | null; to: string | null }
+      { days: number; from: string | null; to: string | null; trips: number }
     >();
     for (const m of shapeMetaMap.values()) {
       if (m.parentGroup !== selGroup) continue;
@@ -1538,7 +1538,7 @@ export const Information = React.memo(function Information({
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {route && <RouteIcon route={route} size="xl" suffix={iconSuffix} />}
-          {stop && <StopIcon stop={stop} className="size-6 shrink-0" />}
+          {stop && <StopIcon className="size-6 shrink-0" stop={stop} />}
           <div className="group min-w-0 flex-1">
             <Marquee
               auto
@@ -1553,10 +1553,10 @@ export const Information = React.memo(function Information({
           <div className="flex gap-1">
             {(vehicle || latLng || (trip && shapeGeom)) && (
               <FocusButton
-                isVehicle={!!vehicle}
-                hasPosition={!!latLng}
                 focusPosition={focusPosition}
                 focusShape={focusShape}
+                hasPosition={!!latLng}
+                isVehicle={!!vehicle}
               />
             )}
             <IconButton label="Close" onClick={() => setSelected({})}>
@@ -1654,8 +1654,8 @@ export const Information = React.memo(function Information({
           {(shelter || ytShelter) && <Icon icon={Umbrella} label="Shelter" />}
           {false && (
             <IconButton
-              onClick={() => url && window.open(url, "_blank")}
               label="URL"
+              onClick={() => url && window.open(url, "_blank")}
             >
               <Icon icon={ExternalLink} />
             </IconButton>
@@ -1708,15 +1708,15 @@ export const Information = React.memo(function Information({
         {image && (
           <div className="flex w-fit items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image} alt={label} className="block h-8 select-none" />
+            <img alt={label} className="block h-8 select-none" src={image} />
           </div>
         )}
       </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
-      {bare && <div data-snap="peek" aria-hidden />}
+      {bare && <div aria-hidden data-snap="peek" />}
       <div
-        ref={bodyRef}
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
+        ref={bodyRef}
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
         {/* Disruptions + special-events summary — each banner renders only when there's something (any
@@ -1738,12 +1738,12 @@ export const Information = React.memo(function Information({
               {...accordionProps("disruptions")}
             >
               <Alert
-                variant="disruption"
-                count={panelDisruptions.length}
-                upcoming={disruptionsUpcoming}
                 chevron={alertsExpand}
-                open={openAlerts === "disruptions"}
+                count={panelDisruptions.length}
                 onClick={() => toggleAlert("disruptions")}
+                open={openAlerts === "disruptions"}
+                upcoming={disruptionsUpcoming}
+                variant="disruption"
               />
               {openAlerts === "disruptions" && alertsExpand && (
                 <div className="min-h-0 flex-1 overflow-y-auto pt-2">
@@ -1764,15 +1764,15 @@ export const Information = React.memo(function Information({
               {...accordionProps("special-event")}
             >
               <Alert
-                variant="special-event"
-                count={specialEventCount}
                 chevron={alertsExpand}
-                open={openAlerts === "special-event"}
+                count={specialEventCount}
                 onClick={
                   specialEventCount > 0
                     ? () => toggleAlert("special-event")
                     : undefined
                 }
+                open={openAlerts === "special-event"}
+                variant="special-event"
               />
               {openAlerts === "special-event" &&
                 alertsExpand &&
@@ -1875,14 +1875,11 @@ export const Information = React.memo(function Information({
             // data-snap="sections": the sheet's mid snap measures from here (below the Hatch banners) so a
             // full 5 rows show at mid instead of the banners eating into them.
             <div
-              data-snap="sections"
               className="flex min-h-0 flex-1 flex-col gap-1"
+              data-snap="sections"
             >
               {bareTabs.length > 1 ? (
                 <SegmentTabs
-                  tabs={bareTabs}
-                  value={bareTab}
-                  onChange={selectBareTab}
                   // Only the two data-backed tabs load; the alert tabs render from data already in hand.
                   loading={
                     bareTab === "stops"
@@ -1891,6 +1888,9 @@ export const Information = React.memo(function Information({
                         ? servicesLoading
                         : false
                   }
+                  onChange={selectBareTab}
+                  tabs={bareTabs}
+                  value={bareTab}
                 />
               ) : (
                 <Heading
@@ -1904,26 +1904,26 @@ export const Information = React.memo(function Information({
               {bareTab === "stops" ? (
                 <StopTimeline
                   bare={bare}
-                  stops={timelineStops}
+                  color={routeColor}
+                  focusKey={tripId ?? ""}
                   hasTimes={hasTimes}
                   loading={stopsBadgeLoading}
-                  focusKey={tripId ?? ""}
-                  color={routeColor}
-                  textColor={routeTextColor}
                   onFocus={onFocusStop}
+                  stops={timelineStops}
+                  textColor={routeTextColor}
                 />
               ) : bareTab === "services" ? (
                 <ServicesBoard
                   bare={bare}
-                  loading={servicesLoading}
-                  rows={serviceRows}
-                  routeMap={routeMap}
-                  shapeMetaMap={shapeMetaMap}
-                  mainShapeIds={mainShapeIds}
                   focusKey={shapeId ?? ""}
-                  variantShapeIds={serviceShapeIds}
                   hideAccessibility={!!vehicle}
+                  loading={servicesLoading}
+                  mainShapeIds={mainShapeIds}
                   recenterOnResize
+                  routeMap={routeMap}
+                  rows={serviceRows}
+                  shapeMetaMap={shapeMetaMap}
+                  variantShapeIds={serviceShapeIds}
                 />
               ) : bareTab === "disruptions" ? (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2">
@@ -1941,20 +1941,20 @@ export const Information = React.memo(function Information({
             <>
               {hasStops && (
                 <div
-                  ref={stopsSectionRef}
                   className="flex min-h-0 flex-1 flex-col gap-1"
+                  ref={stopsSectionRef}
                   style={stopsStyle}
                 >
                   <Heading loading={stopsBadgeLoading}>Stops</Heading>
                   <StopTimeline
                     bare={bare}
-                    stops={timelineStops}
+                    color={routeColor}
+                    focusKey={tripId ?? ""}
                     hasTimes={hasTimes}
                     loading={stopsBadgeLoading}
-                    focusKey={tripId ?? ""}
-                    color={routeColor}
-                    textColor={routeTextColor}
                     onFocus={onFocusStop}
+                    stops={timelineStops}
+                    textColor={routeTextColor}
                   />
                 </div>
               )}
@@ -1968,22 +1968,22 @@ export const Information = React.memo(function Information({
                     />
                   )}
                   <div
-                    ref={servicesSectionRef}
                     className="flex min-h-0 shrink-0 flex-col gap-1"
+                    ref={servicesSectionRef}
                     style={servicesStyle}
                   >
                     <Heading loading={servicesLoading}>Services</Heading>
                     <ServicesBoard
                       bare={bare}
-                      loading={servicesLoading}
-                      rows={serviceRows}
-                      routeMap={routeMap}
-                      shapeMetaMap={shapeMetaMap}
-                      mainShapeIds={mainShapeIds}
                       focusKey={shapeId ?? ""}
-                      variantShapeIds={serviceShapeIds}
                       hideAccessibility={!!vehicle}
+                      loading={servicesLoading}
+                      mainShapeIds={mainShapeIds}
                       recenterOnResize={!servicesManual}
+                      routeMap={routeMap}
+                      rows={serviceRows}
+                      shapeMetaMap={shapeMetaMap}
+                      variantShapeIds={serviceShapeIds}
                     />
                   </div>
                 </>
@@ -2002,37 +2002,37 @@ export const Information = React.memo(function Information({
           // makes the desktop disruptions accordion's cap (alertsMax) compute for a stop, so it grows into
           // spare space but leaves the board its floor (with Connections reserved above), instead of a flat
           // 50/50 flex split. On the merged layouts alertsRef isn't set, so this stays inert (no cap).
-          <div ref={stopsSectionRef} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 flex-col" ref={stopsSectionRef}>
             <DeparturesBoard
-              stopId={stopId}
-              routeMap={routeMap}
-              shapeMetaMap={shapeMetaMap}
-              mainShapeIds={mainShapeIds}
+              activeTab={
+                bare && openAlerts === "disruptions" ? "disruptions" : undefined
+              }
               connections={
                 // Stations count too — a stop can connect to a station without any resolvable line.
                 bare &&
                 connectionRoutes(stopInfo, routeMap).length +
                   connectionStations(stopInfo).length >
                   0 ? (
-                  <Connections info={stopInfo} routeMap={routeMap} bare />
+                  <Connections bare info={stopInfo} routeMap={routeMap} />
                 ) : undefined
               }
               disruptions={
                 bare && panelDisruptions.length > 0 ? (
                   <div
-                    data-snap-list
                     className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+                    data-snap-list
                   >
                     <Disruptions items={panelDisruptions} routeMap={routeMap} />
                   </div>
                 ) : undefined
               }
-              activeTab={
-                bare && openAlerts === "disruptions" ? "disruptions" : undefined
-              }
+              mainShapeIds={mainShapeIds}
               onTabChange={(t) =>
                 setOpenAlerts(t === "disruptions" ? "disruptions" : null)
               }
+              routeMap={routeMap}
+              shapeMetaMap={shapeMetaMap}
+              stopId={stopId}
             />
           </div>
         )}
@@ -2044,11 +2044,11 @@ export const Information = React.memo(function Information({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
     <Panel
-      flow
       className={cn(
         "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
         fill && "h-full",
       )}
+      flow
     >
       {body}
     </Panel>

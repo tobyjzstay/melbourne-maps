@@ -36,19 +36,16 @@ export function buildTrackLayout(tracks: TramTracks): TrackLayout {
       const coordinates: [number, number][] = [];
       for (const id of way.nodes) {
         const node = tracks.nodes.get(id);
-        if (node)
-          coordinates.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
+        if (node) coordinates.push([node.point.longitude, node.point.latitude]); // GeoJSON: [lng, lat]
       }
       return coordinates;
     })
     .filter((coordinates) => coordinates.length >= 2)
-    .map(
-      (coordinates): TrackLayout["features"][number] => ({
-        type: "Feature",
-        properties: {},
-        geometry: { type: "LineString", coordinates },
-      }),
-    );
+    .map((coordinates): TrackLayout["features"][number] => ({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates },
+    }));
 
   return { type: "FeatureCollection", features };
 }
@@ -130,7 +127,7 @@ export async function getTramTracks(): Promise<TramTracks> {
   return pending;
 }
 
-function parseOneway(value?: string): { forward: boolean; backward: boolean } {
+function parseOneway(value?: string): { backward: boolean; forward: boolean } {
   if (value === "yes" || value === "true" || value === "1")
     return { forward: true, backward: false };
   if (value === "-1" || value === "reverse")
@@ -147,12 +144,12 @@ function parseMaxspeed(value?: string): number | undefined {
 
 function parse(json: {
   elements?: Array<{
-    type: string;
     id: number;
     lat?: number;
     lon?: number;
     nodes?: number[];
     tags?: Record<string, string>;
+    type: string;
   }>;
 }): TramTracks {
   const nodes = new Map<number, OsmNode>();

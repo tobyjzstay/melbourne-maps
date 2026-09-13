@@ -18,14 +18,14 @@ export function SegmentTabs<T extends string>({
   onChange,
   loading = false,
 }: {
-  tabs: { key: T; label: string }[];
-  value: T;
-  onChange: (key: T) => void;
   // The active tab's content is still arriving — the merged-layout equivalent of Heading's spinner, since
   // this row IS the section header here. Safe to sit in the row (unlike the source badge that used to):
   // it's a fixed 12px glyph, so it can't widen the row into the two-line wrap that used to resize the
   // sheet on a tab switch.
   loading?: boolean;
+  onChange: (key: T) => void;
+  tabs: { key: T; label: string }[];
+  value: T;
 }) {
   return (
     // Two boxes, deliberately: the SCROLLER holds only the tabs, and the spinner sits outside it. Putting
@@ -37,17 +37,17 @@ export function SegmentTabs<T extends string>({
       <div className="scrollbar-none flex min-w-0 items-center gap-3 overflow-x-auto">
         {tabs.map((tab) => (
           <button
-            key={tab.key}
-            type="button"
-            onClick={() => onChange(tab.key)}
-            // uppercase on the button itself: form controls reset text-transform, so they don't inherit the
-            // row's. shrink-0/nowrap so labels stay whole and scroll rather than compressing.
             className={cn(
               "shrink-0 cursor-pointer whitespace-nowrap uppercase transition-colors",
               value === tab.key
                 ? "text-heading"
                 : "text-subheading hover:text-heading",
             )}
+            key={tab.key}
+            onClick={() => onChange(tab.key)}
+            // uppercase on the button itself: form controls reset text-transform, so they don't inherit the
+            // row's. shrink-0/nowrap so labels stay whole and scroll rather than compressing.
+            type="button"
           >
             {tab.label}
           </button>

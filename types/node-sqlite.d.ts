@@ -17,9 +17,9 @@ declare module "node:sqlite" {
   }
 
   export interface DatabaseSyncOptions {
+    enableForeignKeyConstraints?: boolean;
     open?: boolean;
     readOnly?: boolean;
-    enableForeignKeyConstraints?: boolean;
   }
 
   export class DatabaseSync {

@@ -11,10 +11,10 @@ export function SectionDivider({
 }) {
   return (
     <div
-      role="separator"
       aria-orientation="horizontal"
-      onPointerDown={onPointerDown}
       className="group -my-1 flex shrink-0 cursor-row-resize touch-none items-center py-1.5"
+      onPointerDown={onPointerDown}
+      role="separator"
     >
       <Divider className="transition-colors group-hover:bg-hover" />
     </div>

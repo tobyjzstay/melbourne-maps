@@ -32,10 +32,10 @@ export function Panel({
   flow = false,
   ...props
 }: {
+  children: React.ReactNode;
   className?: string;
   /** Lay out in normal flow instead of absolutely — for a panel whose position its parent owns. */
   flow?: boolean;
-  children: React.ReactNode;
 } & React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div

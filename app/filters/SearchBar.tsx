@@ -55,8 +55,8 @@ type Row =
   | {
       key: string;
       kind: "stationPlatform";
-      station: StationResult;
       platform: PlatformHit;
+      station: StationResult;
     }
   | { key: string; kind: "routeHeader"; route: RouteResult }
   | {
@@ -101,11 +101,6 @@ export function SearchBar({
   barRef,
   className,
 }: {
-  // Focus is owned by FloatingSearch so it can switch the mobile layout to a full-screen search on focus.
-  focused: boolean;
-  setFocused: (v: boolean) => void;
-  // Results fill the available height (mobile full-screen) rather than a bounded dropdown (desktop panel).
-  fill?: boolean;
   // The INPUT ROW only, not the whole card. FloatingSearch reserves this height from map fits so a
   // focused stop can't be panned underneath the search (see getFitPadding), and it wants the bar's
   // height whether or not the results are open — the row is `shrink-0` and always rendered, so it is
@@ -116,6 +111,11 @@ export function SearchBar({
   // is a text field; the in-sheet (mobile) call site deliberately doesn't, so the sheet keeps its own
   // selection rules — a press-drag there must start a sheet drag, not a text selection.
   className?: string;
+  // Results fill the available height (mobile full-screen) rather than a bounded dropdown (desktop panel).
+  fill?: boolean;
+  // Focus is owned by FloatingSearch so it can switch the mobile layout to a full-screen search on focus.
+  focused: boolean;
+  setFocused: (v: boolean) => void;
 }) {
   const {
     map,
@@ -186,8 +186,8 @@ export function SearchBar({
   // auto default (see `expanded` below), tagged with the query they were made for so they reset when the
   // query changes and the auto behaviour takes over again.
   const [expandOverride, setExpandOverride] = React.useState<{
-    q: string;
     keys: Set<string>;
+    q: string;
   }>({ q: "", keys: new Set() });
 
   // Ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
@@ -222,9 +222,9 @@ export function SearchBar({
       string,
       {
         destination: string;
-        suffix: string;
-        routeNo: string;
         routeId: string | null;
+        routeNo: string;
+        suffix: string;
       }
     >();
     for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
@@ -259,7 +259,7 @@ export function SearchBar({
   const liveFleet = React.useMemo(() => {
     const out = new Map<
       string,
-      { route: GtfsRoute | undefined; suffix: string; destination: string }
+      { destination: string; route: GtfsRoute | undefined; suffix: string }
     >();
     if (!routeMap || liveTramsForIndex.byFleet.size === 0) return out;
     const tramRoutesByCode = new Map<string, GtfsRoute>();
@@ -537,16 +537,16 @@ export function SearchBar({
     if (row.kind === "routeHeader")
       return (
         <RouteHeaderRow
-          id={id}
-          route={row.route}
           active={i === active}
-          onMouseMove={(e) => hoverRow(i, e)}
-          onMouseLeave={leaveRow}
           expanded={expanded.has(row.route.key)}
-          onToggle={() => toggleCollapse(row.route.key)}
+          id={id}
           liveShapeIds={liveShapeIds}
-          trackerShapeIds={trackerShapeIds}
           now={now}
+          onMouseLeave={leaveRow}
+          onMouseMove={(e) => hoverRow(i, e)}
+          onToggle={() => toggleCollapse(row.route.key)}
+          route={row.route}
+          trackerShapeIds={trackerShapeIds}
         />
       );
     let stationExpanded: boolean | undefined;
@@ -558,25 +558,25 @@ export function SearchBar({
     }
     return (
       <RowButton
+        active={i === active}
+        expanded={stationExpanded}
         id={id}
         level={level}
-        row={row}
-        active={i === active}
-        onMouseMove={(e) => hoverRow(i, e)}
-        onMouseLeave={leaveRow}
-        onSelect={() => selectRow(row)}
-        expanded={stationExpanded}
-        onToggle={stationToggle}
-        liveShapeIds={liveShapeIds}
-        trackerShapeIds={trackerShapeIds}
-        now={now}
         liveFleet={liveFleet}
+        liveShapeIds={liveShapeIds}
+        now={now}
+        onMouseLeave={leaveRow}
+        onMouseMove={(e) => hoverRow(i, e)}
+        onSelect={() => selectRow(row)}
+        onToggle={stationToggle}
+        row={row}
+        trackerShapeIds={trackerShapeIds}
       />
     );
   };
   // <li role="none"> — the treeitem role lives on the inner button so aria-activedescendant can target it.
   const rowLi = (row: Row, i: number) => (
-    <li key={row.key} role="none" ref={i === active ? activeRef : undefined}>
+    <li key={row.key} ref={i === active ? activeRef : undefined} role="none">
       {renderInner(row, i)}
     </li>
   );
@@ -622,13 +622,16 @@ export function SearchBar({
       }}
     >
       <div
-        ref={barRef}
         className="flex w-full shrink-0 items-center gap-2 px-4 pb-2 md:pt-2"
+        ref={barRef}
       >
         {/* Category select + search box — both the light-grey ptv field colour, like the other fields. The
             category icon sits inside its field the same way the search icon sits inside the input. */}
         <Select
-          value={category}
+          aria-label="Search category"
+          className="shrink-0 compact:min-h-7"
+          icon={CATEGORY_ICONS[category]}
+          iconClassName="opacity-60"
           onChange={(v) => {
             setCategory(v as Category);
             setActive(-1);
@@ -637,46 +640,43 @@ export function SearchBar({
             value: c,
             label: CATEGORY_LABELS[c],
           }))}
-          aria-label="Search category"
-          icon={CATEGORY_ICONS[category]}
-          iconClassName="opacity-60"
-          className="shrink-0 compact:min-h-7"
+          value={category}
         />
         <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded bg-ptv-black-20 px-2 py-1.5 compact:min-h-7">
-          <Icon icon={Search} className="shrink-0 opacity-60" />
+          <Icon className="shrink-0 opacity-60" icon={Search} />
           <input
-            ref={inputRef}
-            type="search"
-            value={query}
+            aria-activedescendant={
+              open && active >= 0 ? optId(active) : undefined
+            }
+            aria-autocomplete="list"
+            aria-controls={open ? listId : undefined}
+            aria-expanded={open}
+            aria-haspopup="tree"
+            aria-label="Search"
+            className="w-full truncate bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey compact:text-xs [&::-webkit-search-cancel-button]:hidden"
             onChange={(e) => {
               setQuery(e.target.value);
               setActive(-1);
               setFocused(true); // typing re-opens after a selection closed it
             }}
-            onFocus={() => setFocused(true)}
             onClick={() => setFocused(true)} // clicking back into it re-opens the dropdown
-            onKeyDown={onKeyDown}
-            placeholder={`Search ${CATEGORY_LABELS[category].toLowerCase()}s…`}
-            aria-label="Search"
+            onFocus={() => setFocused(true)}
             // Combobox with a tree popup: focus stays in this input; a "virtual focus" (aria-
             // activedescendant) tracks the highlighted row so ↑↓/←→/Enter drive the tree while typing
             // still lands here. See the WAI-ARIA Combobox + Tree View patterns.
+            onKeyDown={onKeyDown}
+            placeholder={`Search ${CATEGORY_LABELS[category].toLowerCase()}s…`}
+            ref={inputRef}
             role="combobox"
-            aria-autocomplete="list"
-            aria-haspopup="tree"
-            aria-expanded={open}
-            aria-controls={open ? listId : undefined}
-            aria-activedescendant={
-              open && active >= 0 ? optId(active) : undefined
-            }
+            type="search"
             // truncate so a long placeholder/value ellipsises instead of overflowing when the input is
             // narrow (v4: `truncate`, not the dead standalone `text-ellipsis` — see the Marquee note).
-            className="w-full truncate bg-transparent text-sm outline-none placeholder:text-ptv-mid-grey compact:text-xs [&::-webkit-search-cancel-button]:hidden"
+            value={query}
           />
           {(query || fill) && (
             <button
-              type="button"
               aria-label={query ? "Clear search" : "Close search"}
+              className="shrink-0 opacity-60 hover:opacity-100"
               // preventDefault keeps focus on the input. With a query, clear it; when it's already empty
               // (only shown in the mobile full-screen mode, where `fill` is set), close the search instead.
               onMouseDown={(e) => {
@@ -689,7 +689,7 @@ export function SearchBar({
                   inputRef.current?.blur();
                 }
               }}
-              className="shrink-0 opacity-60 hover:opacity-100"
+              type="button"
             >
               <Icon icon={X} />
             </button>
@@ -699,9 +699,13 @@ export function SearchBar({
 
       {open && (
         <ul
-          id={listId}
-          role="tree"
           aria-label="Search results"
+          className={`flex min-h-0 flex-col overflow-y-auto overscroll-contain gap-1 p-2 pt-0 ${
+            fill
+              ? "flex-1"
+              : "max-h-[calc(10*var(--list-row-h)+9*var(--spacing))]"
+          }`}
+          id={listId}
           // Capped at a WHOLE number of rows, like every other list in the app (--list-row-h, and the
           // `calc(var(--list-rows) * var(--list-row-h))` placeholders in globals.css). This was `max-h-72`
           // — a flat 288px that knows nothing about the row height or the gap-1 between rows, so at 24px
@@ -709,16 +713,12 @@ export function SearchBar({
           // list never showed that because it uses `flex-1` and ends wherever the sheet does.
           //
           // Ten rows, which is about where the old cap sat. `- 1` gap because n rows have n−1 between them.
-          className={`flex min-h-0 flex-col overflow-y-auto overscroll-contain gap-1 p-2 pt-0 ${
-            fill
-              ? "flex-1"
-              : "max-h-[calc(10*var(--list-row-h)+9*var(--spacing))]"
-          }`}
+          role="tree"
         >
           {rows.length === 0 ? (
             <li
-              role="none"
               className="flex justify-center p-2 text-subheading text-base compact:text-sm"
+              role="none"
             >
               No matches
             </li>
@@ -747,53 +747,53 @@ function RouteHeaderRow({
   trackerShapeIds,
   now,
 }: {
-  id: string;
-  route: RouteResult;
   active: boolean;
-  onMouseMove: (e: React.MouseEvent) => void;
-  onMouseLeave: (e: React.MouseEvent) => void;
   expanded: boolean;
-  onToggle: () => void;
+  id: string;
   liveShapeIds: Set<string>;
-  trackerShapeIds: Set<string>;
   now: number;
+  onMouseLeave: (e: React.MouseEvent) => void;
+  onMouseMove: (e: React.MouseEvent) => void;
+  onToggle: () => void;
+  route: RouteResult;
+  trackerShapeIds: Set<string>;
 }) {
   // Steps with the row's own text — same rule as the Filters RouteRow this mirrors.
   const iconSize = useRowIconSize();
   return (
     <button
-      type="button"
+      // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
+      // :hover — so only ever one row is highlighted at a time.
+      aria-expanded={expanded}
       // Combobox popup item: role=treeitem + id (aria-activedescendant target), tabIndex=-1 so Tab moves
       // out of the widget rather than into each row — the input keeps focus. aria-selected mirrors the
       // virtual-focus highlight; aria-expanded exposes the collapsible variants.
-      id={id}
-      role="treeitem"
-      tabIndex={-1}
       aria-level={1}
       aria-selected={active}
-      aria-expanded={expanded}
+      className={`group flex min-h-(--list-row-h) w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold compact:text-xs ${active ? "bg-hover" : ""}`}
+      id={id}
       // onMouseDown (not onClick) + preventDefault so toggling doesn't blur the input and close the list.
       onMouseDown={(e) => {
         e.preventDefault();
         onToggle();
       }}
-      onMouseMove={onMouseMove}
       onMouseLeave={onMouseLeave}
-      // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
-      // :hover — so only ever one row is highlighted at a time.
-      className={`group flex min-h-(--list-row-h) w-full cursor-pointer items-center gap-1 rounded px-2 pl-3 text-left text-sm font-semibold compact:text-xs ${active ? "bg-hover" : ""}`}
+      onMouseMove={onMouseMove}
+      role="treeitem"
+      tabIndex={-1}
+      type="button"
     >
       {/* w-10 rather than w-9 once the badge steps up: an lg badge is 38.5px, so the narrower slot would
           have it overflowing into the 4px gap before the headsign. */}
       <span className="flex w-10 shrink-0 justify-center compact:w-9">
         {/* The parent shows the route's main icon (no variant suffix) with its night-route marker if any,
             like the Filters RouteRow; the per-variant suffix is shown on the variant rows below. */}
-        <RouteIcon route={route.route} size={iconSize} showNightRoute />
+        <RouteIcon route={route.route} showNightRoute size={iconSize} />
       </span>
       <Marquee className="w-0 flex-1">{route.name ?? route.label}</Marquee>
       <Icon
-        icon={ChevronRight}
         className={cn("shrink-0 transition", expanded && "rotate-90")}
+        icon={ChevronRight}
       />
       <StatusDot
         status={routeStatus(
@@ -822,26 +822,26 @@ function RowButton({
   now,
   liveFleet,
 }: {
-  id: string;
-  level: number;
-  row: Exclude<Row, { kind: "routeHeader" | "separator" }>;
   active: boolean;
-  onMouseMove: (e: React.MouseEvent) => void;
-  onMouseLeave: (e: React.MouseEvent) => void;
-  onSelect: () => void;
   // Set only for a collapsible parent (a station header with platforms): renders a chevron that
   // expands/collapses its children without triggering the row's own select.
   expanded?: boolean;
-  onToggle?: () => void;
-  liveShapeIds: Set<string>;
-  trackerShapeIds: Set<string>;
-  now: number;
+  id: string;
+  level: number;
   // Running trams by fleet number, so a not-in-GTFS-R tram row can show its route and destination
   // without being clicked. Empty until the first sweep lands.
   liveFleet: Map<
     string,
-    { route: GtfsRoute | undefined; suffix: string; destination: string }
+    { destination: string; route: GtfsRoute | undefined; suffix: string }
   >;
+  liveShapeIds: Set<string>;
+  now: number;
+  onMouseLeave: (e: React.MouseEvent) => void;
+  onMouseMove: (e: React.MouseEvent) => void;
+  onSelect: () => void;
+  onToggle?: () => void;
+  row: Exclude<Row, { kind: "routeHeader" | "separator" }>;
+  trackerShapeIds: Set<string>;
 }) {
   // Child rows are indented (pl-8) under their parent header — route variants under a route, platform rows
   // under a station — mirroring the Filters panel's route→variant indent (RouteVariants' pl-8). Top-level
@@ -879,8 +879,8 @@ function RowButton({
     // Station route-badge: its code (e.g. "MCE") in the metro colour with white text.
     icon = (
       <RouteIcon
-        routeType={RouteType.UrbanRail}
         code={stationCode(row.station.station.id)}
+        routeType={RouteType.UrbanRail}
         size={iconSize}
       />
     );
@@ -889,7 +889,7 @@ function RowButton({
     const pf = row.platform.stop;
     const feed =
       MODES.find((m) => pf.modes?.includes(m.feed))?.feed ?? Feed.Train;
-    icon = <StopIcon feed={feed} className="size-5 compact:size-4" />;
+    icon = <StopIcon className="size-5 compact:size-4" feed={feed} />;
     primary = row.platform.label;
   } else if (row.result.kind === "vehicle") {
     // A tram from the TramTracker sweep has no trip, so the index can't derive its headsign or variant.
@@ -921,46 +921,46 @@ function RowButton({
       live?.route !== undefined ? (
         <RouteIcon route={live.route} size={iconSize} suffix={live.suffix} />
       ) : (
-        <RouteIcon size={iconSize} routeType={row.result.routeType} />
+        <RouteIcon routeType={row.result.routeType} size={iconSize} />
       );
     primary = live?.destination || row.result.primary || "N/A";
     secondary = row.result.secondary;
   } else {
     const { stop } = row.result;
-    icon = <StopIcon stop={stop} className="size-5 compact:size-4" />;
+    icon = <StopIcon className="size-5 compact:size-4" stop={stop} />;
     primary = row.result.label;
     secondary = row.result.sub;
   }
 
   return (
     <button
-      type="button"
-      // Combobox popup item — see RouteHeaderRow. aria-expanded is set only for a collapsible parent (a
-      // station header with platforms); it's undefined (unrendered) for leaf rows.
-      id={id}
-      role="treeitem"
-      tabIndex={-1}
-      aria-level={level}
-      aria-selected={active}
-      aria-expanded={expanded}
-      // Select before the input's blur closes the list.
-      onMouseDown={(e) => {
-        e.preventDefault();
-        onSelect();
-      }}
-      onMouseMove={onMouseMove}
-      onMouseLeave={onMouseLeave}
       // Single-line rows are one list row tall (--list-row-h) + py-1/compact:py-0.5, matching every list row.
       // A row with a subtext stacks primary + secondary and is sized independently — 48px mobile / 40px
       // desktop isn't a whole multiple of the row height, so it keeps its own min-h-12/compact:min-h-10.
       // Child rows indent under their parent header (pl-8).
       // Highlight is driven solely by `active` (keyboard or hover, whichever moved last) — NOT a CSS
       // :hover — so only ever one row is highlighted at a time.
+      aria-expanded={expanded}
+      // Combobox popup item — see RouteHeaderRow. aria-expanded is set only for a collapsible parent (a
+      // station header with platforms); it's undefined (unrendered) for leaf rows.
+      aria-level={level}
+      aria-selected={active}
       className={`group flex w-full items-center gap-1 rounded px-2 text-left text-sm font-semibold compact:text-xs ${
         secondary
           ? "min-h-12 py-1 compact:min-h-10 compact:py-0.5"
           : "min-h-(--list-row-h) py-1 compact:py-0.5"
       } ${nested ? "pl-8" : "pl-3"} ${active ? "bg-hover" : ""}`}
+      id={id}
+      // Select before the input's blur closes the list.
+      onMouseDown={(e) => {
+        e.preventDefault();
+        onSelect();
+      }}
+      onMouseLeave={onMouseLeave}
+      onMouseMove={onMouseMove}
+      role="treeitem"
+      tabIndex={-1}
+      type="button"
     >
       <span className="flex w-9 shrink-0 justify-center">{icon}</span>
       {secondary ? (
@@ -978,20 +978,20 @@ function RowButton({
           // A nested toggle inside the selectable station row: stopPropagation so tapping the chevron
           // expands/collapses instead of selecting the station. onMouseDown (like the row) fires before
           // the input's blur closes the list.
-          role="button"
-          tabIndex={-1}
-          aria-label={expanded ? "Collapse" : "Expand"}
           aria-expanded={expanded}
+          aria-label={expanded ? "Collapse" : "Expand"}
+          className="flex shrink-0 items-center"
           onMouseDown={(e) => {
             e.preventDefault();
             e.stopPropagation();
             onToggle();
           }}
-          className="flex shrink-0 items-center"
+          role="button"
+          tabIndex={-1}
         >
           <Icon
-            icon={ChevronRight}
             className={cn("transition", expanded && "rotate-90")}
+            icon={ChevronRight}
           />
         </span>
       )}

@@ -40,16 +40,16 @@ export function useRouteLabels({
   showRouteLabels,
   selectedRoute,
 }: {
-  map: maplibregl.Map | null;
-  routeMap: Map<string, Route> | null;
-  shapesMap: Map<string, Shape[]> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
   hiddenIds: Set<string>;
-  nightMode: boolean;
+  map: maplibregl.Map | null;
   networkModes: Set<string>;
-  showRouteLabels: boolean;
+  nightMode: boolean;
+  routeMap: Map<string, Route> | null;
   // A route/vehicle/trip is selected → the base lines are hidden, so hide their labels too.
   selectedRoute: boolean;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  showRouteLabels: boolean;
 }) {
   // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
   const labelSpecsRef = React.useRef<Map<string, LabelSpec[]>>(new Map());

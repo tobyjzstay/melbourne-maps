@@ -22,18 +22,18 @@ export function useVehiclePolling({
   setLiveShapeIds,
   historyAt = null,
 }: {
-  routeMap: Map<string, Route> | null;
-  shapesMap: Map<string, Shape[]> | null;
   activeFeeds: Set<string>;
-  tripShapeMap: Map<string, string> | null;
-  setTripShapeMap: React.Dispatch<
-    React.SetStateAction<Map<string, string> | null>
-  >;
-  setLiveShapeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Debug time travel: an archived instant to read positions FOR, instead of the live feed. Everything
    *  downstream — trip→shape resolution, marker pruning, liveShapeIds — is unchanged; only the URL moves.
    *  See app/useHistory.ts. */
   historyAt?: number | null;
+  routeMap: Map<string, Route> | null;
+  setLiveShapeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  setTripShapeMap: React.Dispatch<
+    React.SetStateAction<Map<string, string> | null>
+  >;
+  shapesMap: Map<string, Shape[]> | null;
+  tripShapeMap: Map<string, string> | null;
 }) {
   const [vehicleMap, setVehicleMap] = React.useState<
     Map<string, transit_realtime.IVehiclePosition>
@@ -155,10 +155,10 @@ export function useVehiclePolling({
           const next = new Map(prev);
 
           type Entry = {
-            id: string;
-            vehicle: transit_realtime.IVehiclePosition;
             cars: string[];
+            id: string;
             ts: number;
+            vehicle: transit_realtime.IVehiclePosition;
           };
           const entries: Entry[] = [];
           feed.entity?.forEach(({ vehicle }) => {

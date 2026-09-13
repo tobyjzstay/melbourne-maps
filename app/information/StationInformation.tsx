@@ -31,12 +31,12 @@ export function StationInformation({
   bare = false,
   fill = false,
 }: {
-  station: NonNullable<Selected["station"]>;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
   // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
   // pinned to both insets. The desktop cards take only the height their content needs.
   fill?: boolean;
+  station: NonNullable<Selected["station"]>;
 }) {
   const { map, routeMap, shapeMetaMap, mainShapeIds } =
     React.useContext(MapContext);
@@ -129,8 +129,8 @@ export function StationInformation({
         <div className="flex items-center gap-2">
           {/* Station route-badge: its code (e.g. "MCE") in the metro (train) colour with white text. */}
           <RouteIcon
-            routeType={RouteType.UrbanRail}
             code={stationCode(station.id)}
+            routeType={RouteType.UrbanRail}
             size="xl"
           />
           <div className="min-w-0 flex-1">
@@ -164,10 +164,10 @@ export function StationInformation({
         )}
       </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
-      {bare && <div data-snap="peek" aria-hidden />}
+      {bare && <div aria-hidden data-snap="peek" />}
       <div
-        ref={bodyRef}
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
+        ref={bodyRef}
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
         {/* Disruptions summary — rendered only when there are any, labelled with the count. Interactive:
@@ -177,7 +177,6 @@ export function StationInformation({
             a banner above the fold on a phone, and the board's Disruptions tab still carries it. */}
         {stationDisruptions.length > 0 && !(bare && disruptionsUpcoming) && (
           <div
-            ref={disruptionsOpen && !bare ? alertsRef : undefined}
             className={cn(
               disruptionsOpen && !bare
                 ? alertsMax != null
@@ -185,6 +184,7 @@ export function StationInformation({
                   : "flex min-h-0 flex-1 flex-col"
                 : "shrink-0",
             )}
+            ref={disruptionsOpen && !bare ? alertsRef : undefined}
             style={
               disruptionsOpen && !bare && alertsMax != null
                 ? { maxHeight: alertsMax }
@@ -192,14 +192,14 @@ export function StationInformation({
             }
           >
             <Alert
-              variant="disruption"
-              count={stationDisruptions.length}
-              upcoming={disruptionsUpcoming}
               chevron={!bare}
-              open={disruptionsOpen}
+              count={stationDisruptions.length}
               onClick={() =>
                 bare ? setDisruptionsOpen(true) : setDisruptionsOpen((o) => !o)
               }
+              open={disruptionsOpen}
+              upcoming={disruptionsUpcoming}
+              variant="disruption"
             />
             {disruptionsOpen && !bare && (
               <div className="min-h-0 flex-1 overflow-y-auto pt-2">
@@ -212,36 +212,36 @@ export function StationInformation({
             stop); the merged layout folds Platforms AND (when there are any) Disruptions into the board as
             tabs, with the Hatch banner above switching to the Disruptions tab. */}
         {!bare && platforms.length > 0 && (
-          <Platforms stops={station.stops} onSelect={selectPlatform} />
+          <Platforms onSelect={selectPlatform} stops={station.stops} />
         )}
         {/* Wrapped so the accordion's cap can measure the board as its primary (keep-a-floor) content. */}
-        <div ref={boardRef} className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1 flex-col" ref={boardRef}>
           <StationDeparturesBoard
-            stopIds={station.stopIds}
-            routeMap={routeMap}
-            shapeMetaMap={shapeMetaMap}
-            mainShapeIds={mainShapeIds}
-            platforms={
-              bare && platforms.length > 0 ? (
-                <Platforms
-                  stops={station.stops}
-                  onSelect={selectPlatform}
-                  bare
-                />
-              ) : undefined
-            }
+            activeTab={bare && disruptionsOpen ? "disruptions" : undefined}
             disruptions={
               bare && stationDisruptions.length > 0 ? (
                 <div
-                  data-snap-list
                   className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+                  data-snap-list
                 >
                   <Disruptions items={stationDisruptions} routeMap={routeMap} />
                 </div>
               ) : undefined
             }
-            activeTab={bare && disruptionsOpen ? "disruptions" : undefined}
+            mainShapeIds={mainShapeIds}
             onTabChange={(t) => setDisruptionsOpen(t === "disruptions")}
+            platforms={
+              bare && platforms.length > 0 ? (
+                <Platforms
+                  bare
+                  onSelect={selectPlatform}
+                  stops={station.stops}
+                />
+              ) : undefined
+            }
+            routeMap={routeMap}
+            shapeMetaMap={shapeMetaMap}
+            stopIds={station.stopIds}
           />
         </div>
       </div>
@@ -252,11 +252,11 @@ export function StationInformation({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
     <Panel
-      flow
       className={cn(
         "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
         fill && "h-full",
       )}
+      flow
     >
       {body}
     </Panel>

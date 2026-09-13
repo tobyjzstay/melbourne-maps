@@ -81,9 +81,9 @@ export function makeLabelImage(specs: LabelSpec[]): ImageData {
 // generated as a small tileable raster and applied to the landcover_wetland layer
 // (e.g. Skeleton Creek), replacing Liberty's wetland_bg_11 grass-icon fill-pattern.
 export function makeSwampPattern(): {
-  width: number;
-  height: number;
   data: Uint8Array;
+  height: number;
+  width: number;
 } {
   const size = 16; // @pixelRatio 2 → an 8px tile → a fine, even dot grid when repeated
   const base = [215, 247, 176]; // openLand1 #d7f7b0
@@ -134,9 +134,9 @@ function segmentDistance(
 // scale grows it for the outer arrow. Emitted as an SDF (distance in the alpha channel, edge at
 // 0.5) so the arrow layers can tint it per-route via icon-color; RGB is ignored by SDF rendering.
 export function makeArrowImage(): {
-  width: number;
-  height: number;
   data: Uint8Array;
+  height: number;
+  width: number;
 } {
   const w = Math.max(1, Math.round(MAP.stroke.arrow.width * ARROW_SS));
   const h = Math.max(1, Math.round(MAP.stroke.arrow.height * ARROW_SS));

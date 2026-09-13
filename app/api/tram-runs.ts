@@ -24,12 +24,12 @@ import type { HistoryStop } from "@/app/api/tram-history";
 export type PlacedStop = HistoryStop & { position: number | null };
 
 export type RecordedRun = {
-  routeNo: string;
   /** Predicted time of the first and last stop of the run. */
   from: number;
-  to: number;
+  routeNo: string;
   /** In the order the tram called at them (predicted time), not the order they were heard in. */
   stops: PlacedStop[];
+  to: number;
 };
 
 /** A stop's place along a route, or null when the route's main pattern doesn't reach it. */
@@ -263,23 +263,23 @@ export function splitRecordedRuns(
 }
 
 export type RunMatch = {
-  tripId: string;
+  /** How far the matched trip's schedule sits from the run — its first prediction for a pattern match,
+   *  the mean over the naming stops for stop + time. */
+  deltaMs: number;
+  /** Stops the match rests on: the whole run for a pattern match, the stops that named the winning trip
+   *  for a stop + time one. */
+  planStops: number;
+  score: number | null;
+  scoreAhead: number | null;
+  scoreBehind: number | null;
   shapeId: string | null;
+  tier: "today" | "catalogue" | null;
+  tripId: string;
   /** Which direction the run was matched as — earned by the match rather than assumed, and null when the
    *  match didn't turn on direction at all (stop + time doesn't). */
   up: boolean | null;
   /** Which matcher answered — the same two the live sweep uses, in the same order. */
   via: "stop pattern" | "stop + time";
-  tier: "today" | "catalogue" | null;
-  score: number | null;
-  scoreAhead: number | null;
-  scoreBehind: number | null;
-  /** Stops the match rests on: the whole run for a pattern match, the stops that named the winning trip
-   *  for a stop + time one. */
-  planStops: number;
-  /** How far the matched trip's schedule sits from the run — its first prediction for a pattern match,
-   *  the mean over the naming stops for stop + time. */
-  deltaMs: number;
 };
 
 /** How far a stop's recorded prediction may sit from a scheduled call for that call to be a candidate.
@@ -327,8 +327,8 @@ export function matchRecordedRun(run: RecordedRun): RunMatch | null {
       (
         attempt,
       ): attempt is {
-        up: boolean;
         match: NonNullable<ReturnType<typeof matchTramTrip>>;
+        up: boolean;
       } => attempt.match != null && attempt.match.candidates.length > 0,
     );
   // Best total score, then the one whose trip sits closest in time — the tie-break only matters for a run
@@ -369,10 +369,10 @@ export function matchRecordedRun(run: RecordedRun): RunMatch | null {
   const votes = new Map<
     string,
     {
-      hits: number;
-      totalDelta: number;
-      shapeId: string | null;
       directionId: number | null;
+      hits: number;
+      shapeId: string | null;
+      totalDelta: number;
     }
   >();
   for (const stop of run.stops)

@@ -31,10 +31,10 @@ export function StatusDot({
   // no vehicle at all and is a still dot.
   live = status === Status.LIVE || status === Status.UNSCHEDULED,
 }: {
+  live?: boolean;
   /** null renders nothing. Every producer returns it (see statusOf), so callers need no guard of their
    *  own and "no dot" cannot accidentally become a dim one. */
   status: Status | null;
-  live?: boolean;
 }) {
   if (status == null) return null;
   const { className, title } = getStatusClassName(status);
@@ -45,9 +45,9 @@ export function StatusDot({
 
   return (
     <span
-      title={title}
       // 8px for a finger, 6px for a mouse. The ping layer is inset-0, so it follows this on its own.
       className="relative flex size-2 compact:size-1.5 shrink-0 items-center justify-center m-1"
+      title={title}
     >
       {live && (
         <span

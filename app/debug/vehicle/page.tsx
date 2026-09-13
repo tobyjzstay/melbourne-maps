@@ -13,112 +13,112 @@ import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
 // matcher's doing, and what the live sweep BELIEVES is kept separately at the top.
 
 type Stop = {
-  stopId: string;
-  name: string;
   at: number;
+  name: string;
   position: number | null;
   /** Which TramTracker endpoint the time came from: the tram's own stop predictions, or a stop's board. */
   source: "plan" | "board";
+  stopId: string;
 };
-type Scheduled = { stopId: string; name: string; at: number };
+type Scheduled = { at: number; name: string; stopId: string };
 type Run = {
-  routeNo: string;
-  startAt: number;
+  /** How far the matched trip's schedule sits from what was recorded. */
+  deltaMs: number | null;
+  destination: string;
   endAt: number;
-  /** What TramTracker said the tram was displaying and where it said it was going. */
-  ttHeadboard: string;
-  ttHeadsign: string;
+  firstStop: string;
   /** The GTFS route the match was made against — always the base number, since GTFS has no suffixed
    *  tram routes at all, which is the point of showing it beside TramTracker's headboard. */
   gtfsHeadboard: string;
-  /** The trip the run was matched to, by the same matcher the live sweep uses. Null when nothing fit. */
-  tripId: string | null;
+  lastStop: string;
+  /** Stops that land before one the run already passed, counted against the run's own direction. */
+  outOfOrder: number;
+  routeNo: string;
+  score: number | null;
+  /** Recorded runs joined into this row. More than one means the reading was cut and put back. */
+  segments: number;
   /** The variant the match scored — the pattern the tram was driving, which on a catalogue-tier match is
    *  deliberately not the same pattern the times came from. */
   shapeId: string | null;
-  destination: string;
-  up: boolean | null;
-  via: string | null;
-  tier: string | null;
-  score: number | null;
-  /** How far the matched trip's schedule sits from what was recorded. */
-  deltaMs: number | null;
-  /** Recorded runs joined into this row. More than one means the reading was cut and put back. */
-  segments: number;
+  startAt: number;
   /** How many stops the run holds. The stops themselves are detail, fetched when a row is opened. */
   stops: number;
-  /** Stops that land before one the run already passed, counted against the run's own direction. */
-  outOfOrder: number;
-  firstStop: string;
-  lastStop: string;
+  tier: string | null;
+  /** The trip the run was matched to, by the same matcher the live sweep uses. Null when nothing fit. */
+  tripId: string | null;
+  /** What TramTracker said the tram was displaying and where it said it was going. */
+  ttHeadboard: string;
+  ttHeadsign: string;
+  up: boolean | null;
+  via: string | null;
 };
 
 /** What a row's chart needs, fetched only when it is opened. */
-type RunDetail = { stops: Stop[]; scheduled: Scheduled[] };
+type RunDetail = { scheduled: Scheduled[]; stops: Stop[] };
 
 type Block = {
-  routeNo: string;
-  startAt: number;
   endAt: number;
+  routeNo: string;
   runs: Run[];
+  startAt: number;
 };
 
 type Day = {
+  blocks: Block[];
   day: string;
+  endAt: number;
   label: string;
-  trips: number;
   matched: number;
   routes: string[];
   startAt: number;
-  endAt: number;
-  blocks: Block[];
+  trips: number;
 };
 /** A route the tram was SEEN on, from the sightings — which exist whether or not a trip was built from
  *  them. `runs` is how many built runs cover this group, so 0 means "seen here, no trip to show". */
 type RouteSeen = {
-  routeNo: string;
-  day: string;
   /** Stop calls: the tram placed at a stop, which needs a prediction to exist. */
   calls: number;
+  day: string;
+  firstAt: number;
+  lastAt: number;
+  routeNo: string;
+  runs: number;
   /** Fleet scans: TramTracker answering for the number at all, prediction or not. */
   scans: number;
   /** How many of those scans also produced a call. scans > 0 with withStops 0 is a tram seen all day
    *  and never once placeable — see sighting_row. */
   withStops: number;
-  firstAt: number;
-  lastAt: number;
-  runs: number;
 };
 
 type Payload = {
-  now: number;
+  builtAt?: number | null;
+  days?: Day[];
+  error?: string;
   fleet?: number;
   fleetClass?: string | null;
-  builtAt?: number | null;
-  trips?: number;
-  days?: Day[];
-  routesSeen?: RouteSeen[];
   live?: {
-    routeNo: string;
-    headBoardRouteNo: string;
-    destination: string;
-    up: boolean | null;
-    nextStopName: string;
-    prevStopName: string;
-    tripId: string | null;
-    shapeId: string | null;
-    via: string | null;
-    tier: string | null;
-    score: number | null;
-    deltaMs: number | null;
-    planKnown: boolean;
-    runStartKnown: boolean;
     atLayover: boolean;
-    sightings: number;
+    deltaMs: number | null;
+    destination: string;
     estimates: number;
+    headBoardRouteNo: string;
+    nextStopName: string;
+    planKnown: boolean;
+    prevStopName: string;
+    routeNo: string;
+    runStartKnown: boolean;
+    score: number | null;
+    shapeId: string | null;
+    sightings: number;
+    tier: string | null;
+    tripId: string | null;
+    up: boolean | null;
+    via: string | null;
   } | null;
+  now: number;
+  routesSeen?: RouteSeen[];
   sweptAt?: string;
-  error?: string;
+  trips?: number;
 };
 
 const hhmm = (ms: number) =>
@@ -143,12 +143,12 @@ const offset = (ms: number | null) =>
 /** A column: its heading, what it sorts on, and what it draws. Defined once so the header and the cells
  *  cannot drift apart — with seventeen columns, two parallel lists would. */
 type Column = {
+  cell: (run: Run) => React.ReactNode;
+  className?: string;
   label: string;
   /** The value this column sorts on. Null sorts last whichever way the column points, so the rows with
    *  nothing to say don't crowd the top of the one you just clicked. */
   sort: (run: Run) => number | string | null;
-  className?: string;
-  cell: (run: Run) => React.ReactNode;
 };
 
 const COLUMNS: Column[] = [
@@ -317,7 +317,7 @@ const TICK_STEPS_MS = [
 const TIME_BAND_PX = 32;
 
 type Pt = { x: number; y: number };
-type Segment = { from: Pt; c1: Pt; c2: Pt; to: Pt };
+type Segment = { c1: Pt; c2: Pt; from: Pt; to: Pt };
 
 /** How finely the curve is walked when working out where it crosses the on-time line. Two pixels is
  *  below what the eye resolves, so the fill and the stroke can't visibly disagree. */
@@ -466,7 +466,7 @@ function bandsOf(
  * Zero is the schedule. An even band at +7 is a trip running seven minutes late; a band that opens out,
  * pinches shut or crosses over is a run matched to the wrong trip, and that shape is the reason to look.
  */
-function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
+function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
   const recorded = new Map(detail.stops.map((stop) => [stop.stopId, stop]));
   const offPattern = detail.stops.filter(
     (stop) => !detail.scheduled.some((call) => call.stopId === stop.stopId),
@@ -615,28 +615,28 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
           room, and a container narrower than that scales BOTH axes uniformly, which is the one kind of
           squeeze that keeps a minute across equal to a minute up. */}
       <svg
+        aria-label={`Trip ${run.tripId ?? "unmatched"}: minutes late or early against the timetable`}
+        className="max-w-full"
+        height={height}
+        role="img"
         viewBox={`0 0 ${width} ${height}`}
         width={width}
-        height={height}
-        className="max-w-full"
-        role="img"
-        aria-label={`Trip ${run.tripId ?? "unmatched"}: minutes late or early against the timetable`}
       >
         {ticks.map((at) => (
           <g key={at}>
             <line
-              x1={CHART.pad.left}
-              y1={y(at)}
-              x2={CHART.pad.left + plotW}
-              y2={y(at)}
               stroke={at === 0 ? "var(--color-ptv-black-20)" : "#f3f4f6"}
+              x1={CHART.pad.left}
+              x2={CHART.pad.left + plotW}
+              y1={y(at)}
+              y2={y(at)}
             />
             <text
-              x={CHART.pad.left - 5}
-              y={y(at) + 3}
-              textAnchor="end"
               className="fill-gray-500"
               fontSize={LABEL_FONT}
+              textAnchor="end"
+              x={CHART.pad.left - 5}
+              y={y(at) + 3}
             >
               {at === 0 ? "on time" : deviation(at)}
             </text>
@@ -644,14 +644,14 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
         ))}
         {bands.map((band, index) => (
           <polygon
-            key={index}
-            points={band.points}
             fill={
               band.late
                 ? "var(--color-alert-disruption)"
                 : "var(--color-metro-train)"
             }
+            key={index}
             opacity={0.16}
+            points={band.points}
           />
         ))}
         <path d={pathOf(segments)} fill="none" stroke={color} strokeWidth={2} />
@@ -666,10 +666,10 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
               <circle
                 cx={xs[index]}
                 cy={y(point.off)}
-                r={2.4}
                 fill={
                   point.source === "plan" ? color : "var(--color-ptv-white)"
                 }
+                r={2.4}
                 stroke={color}
                 strokeWidth={1.2}
               />
@@ -679,26 +679,26 @@ function TripChart({ run, detail }: { run: Run; detail: RunDetail }) {
                 and however tight together the stops are. */}
             {labelled.has(index) && (
               <text
-                x={xs[index]}
-                y={CHART.pad.top + plotH + 5}
-                transform={`rotate(-90 ${xs[index]} ${CHART.pad.top + plotH + 5})`}
-                textAnchor="end"
                 className="fill-gray-400 tabular-nums"
                 fontSize={LABEL_FONT}
+                textAnchor="end"
+                transform={`rotate(-90 ${xs[index]} ${CHART.pad.top + plotH + 5})`}
+                x={xs[index]}
+                y={CHART.pad.top + plotH + 5}
               >
                 {hhmm(point.scheduled)}
               </text>
             )}
             {labelled.has(index) && (
               <text
-                x={xs[index]}
-                y={CHART.pad.top + plotH + 5 + TIME_BAND_PX}
-                transform={`rotate(-90 ${xs[index]} ${CHART.pad.top + plotH + 5 + TIME_BAND_PX})`}
-                textAnchor="end"
                 className={
                   point.off == null ? "fill-gray-400" : "fill-gray-600"
                 }
                 fontSize={LABEL_FONT}
+                textAnchor="end"
+                transform={`rotate(-90 ${xs[index]} ${CHART.pad.top + plotH + 5 + TIME_BAND_PX})`}
+                x={xs[index]}
+                y={CHART.pad.top + plotH + 5 + TIME_BAND_PX}
               >
                 {point.name}
               </text>
@@ -855,27 +855,27 @@ export default function VehiclePage() {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Fleet number</span>
           <input
-            value={fleet}
-            onChange={(e) => setFleet(e.target.value)}
-            className="w-28 rounded border border-gray-300 px-2 py-1"
             aria-label="Fleet number"
+            className="w-28 rounded border border-gray-300 px-2 py-1"
+            onChange={(e) => setFleet(e.target.value)}
             placeholder="6071"
+            value={fleet}
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">As at</span>
           <InstantPicker
             at={at}
-            setAt={onInstantChange}
+            className="w-64"
             coverage={coverage}
             label="Show what the sweep had at a past instant"
-            className="w-64"
+            setAt={onInstantChange}
           />
         </label>
         <button
-          type="submit"
           className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50"
           disabled={loading}
+          type="submit"
         >
           {loading ? "Loading…" : "Show"}
         </button>
@@ -883,11 +883,11 @@ export default function VehiclePage() {
           <label className="flex flex-col gap-1">
             <span className="text-xs text-gray-600">Filter runs</span>
             <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="w-72 rounded border border-gray-300 px-2 py-1 text-xs"
               aria-label="Filter trips"
+              className="w-72 rounded border border-gray-300 px-2 py-1 text-xs"
+              onChange={(e) => setQuery(e.target.value)}
               placeholder="trip id, destination, stop, direction…"
+              value={query}
             />
           </label>
         ) : null}
@@ -999,8 +999,8 @@ export default function VehiclePage() {
                       "Trips",
                     ].map((heading) => (
                       <th
-                        key={heading}
                         className="py-1 pr-3 font-medium text-gray-600"
+                        key={heading}
                       >
                         {heading}
                       </th>
@@ -1010,8 +1010,8 @@ export default function VehiclePage() {
                 <tbody>
                   {data.routesSeen.map((seen) => (
                     <tr
-                      key={`${seen.day}-${seen.routeNo}`}
                       className="border-b border-gray-100"
+                      key={`${seen.day}-${seen.routeNo}`}
                     >
                       <td className="py-1 pr-3 tabular-nums">{seen.day}</td>
                       <td className="py-1 pr-3 font-medium">
@@ -1062,7 +1062,7 @@ export default function VehiclePage() {
 
           {data.days?.length ? (
             data.days.map((day) => (
-              <section key={`${day.day}-${day.startAt}`} className="mt-6">
+              <section className="mt-6" key={`${day.day}-${day.startAt}`}>
                 <h3 className="border-b border-gray-300 pb-1 font-semibold">
                   {day.label}
                   <span className="ml-2 text-xs font-normal text-gray-600">
@@ -1080,8 +1080,8 @@ export default function VehiclePage() {
                   if (runs.length === 0) return null;
                   return (
                     <div
-                      key={`${block.routeNo}-${block.startAt}`}
                       className="mt-3"
+                      key={`${block.routeNo}-${block.startAt}`}
                     >
                       <div className="text-xs font-medium">
                         <span className="rounded bg-gray-100 px-1.5 py-0.5">
@@ -1102,8 +1102,6 @@ export default function VehiclePage() {
                               const active = sortBy?.column === index;
                               return (
                                 <th
-                                  key={column.label}
-                                  className="py-1 pr-3 font-medium text-gray-600"
                                   aria-sort={
                                     active
                                       ? sortBy.descending
@@ -1111,9 +1109,10 @@ export default function VehiclePage() {
                                         : "ascending"
                                       : "none"
                                   }
+                                  className="py-1 pr-3 font-medium text-gray-600"
+                                  key={column.label}
                                 >
                                   <button
-                                    type="button"
                                     className="cursor-pointer hover:text-black"
                                     onClick={() =>
                                       setSortBy(
@@ -1125,6 +1124,7 @@ export default function VehiclePage() {
                                             },
                                       )
                                     }
+                                    type="button"
                                   >
                                     {column.label}
                                     <span className="text-gray-400">
@@ -1153,8 +1153,8 @@ export default function VehiclePage() {
                                 >
                                   {COLUMNS.map((column) => (
                                     <td
-                                      key={column.label}
                                       className={`py-1 pr-3 ${column.className ?? ""}`}
+                                      key={column.label}
                                     >
                                       {column.cell(run)}
                                     </td>
@@ -1163,13 +1163,13 @@ export default function VehiclePage() {
                                 {open === key && (
                                   <tr className="border-b border-gray-100">
                                     <td
-                                      colSpan={COLUMNS.length}
                                       className="py-2 pl-3"
+                                      colSpan={COLUMNS.length}
                                     >
                                       {detail[key] ? (
                                         <TripChart
-                                          run={run}
                                           detail={detail[key]}
+                                          run={run}
                                         />
                                       ) : (
                                         <span className="text-xs text-gray-600">

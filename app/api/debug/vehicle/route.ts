@@ -65,10 +65,10 @@ export async function GET(request: Request) {
          FROM trip_run WHERE vehicle_no = ? ORDER BY from_at`,
     )
     .all(fleet) as (Record<string, unknown> & {
+    endAt: number;
     routeNo: string;
     serviceDay: string;
     startAt: number;
-    endAt: number;
     up: number | null;
   })[];
 
@@ -76,16 +76,16 @@ export async function GET(request: Request) {
   // change ends a block; coming back to the same route later starts another, which is the point — the
   // blocks are the tram's shifts, not a grouping by route.
   type Run = Omit<(typeof rows)[number], "up"> & { up: boolean | null };
-  type Block = { routeNo: string; startAt: number; endAt: number; runs: Run[] };
+  type Block = { endAt: number; routeNo: string; runs: Run[]; startAt: number };
   type Day = {
+    blocks: Block[];
     day: string;
+    endAt: number;
     label: string;
-    trips: number;
     matched: number;
     routes: string[];
     startAt: number;
-    endAt: number;
-    blocks: Block[];
+    trips: number;
   };
   const days: Day[] = [];
   for (const row of rows) {
@@ -149,13 +149,13 @@ export async function GET(request: Request) {
   // whole file assumes AEST, see dayLabel — wrong for the DST half of the year, and worth fixing in one
   // place.)
   type Group = {
-    day: string;
-    routeNo: string;
     calls: number;
-    scans: number;
-    withStops: number;
+    day: string;
     firstAt: number;
     lastAt: number;
+    routeNo: string;
+    scans: number;
+    withStops: number;
   };
   const groups = new Map<string, Group>();
   const group = (

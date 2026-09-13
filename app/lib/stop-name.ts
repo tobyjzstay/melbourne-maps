@@ -8,7 +8,11 @@ export const isRailReplacementStop = (stop: {
 
 // Road-mode feeds whose passenger stop number is the PTV "Stop ID" printed on the flag (not a tram
 // number). Trams carry their own number in the name ("#45"); trains use platforms instead.
-const BUS_FLAG_FEEDS = new Set<string>([Feed.Bus, Feed.RegionalBus, Feed.Coach]);
+const BUS_FLAG_FEEDS = new Set<string>([
+  Feed.Bus,
+  Feed.RegionalBus,
+  Feed.Coach,
+]);
 
 // A bus/coach stop's passenger number: the PTV Timetable stop id parsed from its stop_url
 // (…/stop/{id}/…) — the "Stop ID" on the physical flag. Null for non-bus stops or when the stop

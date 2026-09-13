@@ -16,17 +16,17 @@ export type VariantSchedule = {
 };
 
 export type Variant = {
-  direction: Direction;
-  trip: Trip;
-  tripCount: number; // how many trips run this geometry — the standard route runs the most
-  shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
   days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — fallback for the status dot
-  schedules: VariantSchedule[]; // one per merged pattern — drives the time-aware status dot
+  direction: Direction;
   // True when this variant has a real stop-pattern AND its date-accurate timetable was loaded — the
   // status dot then trusts `schedules` (empty ⇒ not running ⇒ INACTIVE, not a false SCHEDULED). False
   // for patternless synthetic shapes, or before the timetable loads — status falls back to the all-time
   // `days` weekday mask. This is the flag that stops out-of-service-period variants lighting the dot.
   hasSchedule: boolean;
+  schedules: VariantSchedule[]; // one per merged pattern — drives the time-aware status dot
+  shapeIds: Shape["shape_id"][]; // all shape_ids sharing this geometry (PTV re-issues per service period)
+  trip: Trip;
+  tripCount: number; // how many trips run this geometry — the standard route runs the most
 };
 
 // Melbourne reissues one real bus route under several dataset partitions, so the
@@ -37,6 +37,6 @@ export type Variant = {
 // so keying on the number alone would wrongly merge unrelated services.
 export type RouteGroup = {
   key: string;
-  route: Route; // representative — every member shares name/colour/type
   memberIds: Route["route_id"][]; // every route_id collapsed into this row
+  route: Route; // representative — every member shares name/colour/type
 };

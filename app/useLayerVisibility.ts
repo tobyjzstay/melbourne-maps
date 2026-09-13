@@ -21,14 +21,14 @@ export function useLayerVisibility({
   showArrows,
   selectedRoute,
 }: {
-  map: maplibregl.Map | null;
   hiddenIds: Set<string>;
+  mainShapeIds: Set<string>;
+  map: maplibregl.Map | null;
   networkModes: Set<string>;
   nightMode: boolean;
-  mainShapeIds: Set<string>;
-  showArrows: boolean;
   // A route/vehicle/trip is selected → collapse the map to just that route's shape.
   selectedRoute: boolean;
+  showArrows: boolean;
 }) {
   // Route-line isolation + direction-arrow toggle. On a selection the whole base route-line family hides
   // (like the vehicle markers isolating to the selected variant); the selected-route highlight layers,
@@ -130,7 +130,10 @@ export function useLayerVisibility({
             [RouteType.Rail, RouteType.LongDistanceRail, RouteType.UrbanRail],
           ],
         ],
-        ["!", ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]]],
+        [
+          "!",
+          ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
+        ],
         notHidden,
         ...nightOnly,
       ] as unknown as FilterExpr);

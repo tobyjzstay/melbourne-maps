@@ -39,11 +39,11 @@ export function Connections({
   routeMap,
   bare = false,
 }: {
-  info: StopInfo | null;
-  routeMap: Map<string, Route> | null | undefined;
   // `bare` drops the Section/heading and returns just the (scrollable) grid — for use as a merged tab,
   // where the tab label already says "Connections".
   bare?: boolean;
+  info: StopInfo | null;
+  routeMap: Map<string, Route> | null | undefined;
 }) {
   const routes = connectionRoutes(info, routeMap);
   const stations = connectionStations(info);
@@ -65,13 +65,13 @@ export function Connections({
   // wherever it appears.
   const cells = orderIcons(routes, stations).map((entry: IconEntry) =>
     entry.kind === "station" ? (
-      <StationBadge key={`s:${entry.stopId}`} stopId={entry.stopId} size={size} />
-    ) : (
-      <RouteIcon
-        key={entry.route.route_id}
-        route={entry.route}
+      <StationBadge
+        key={`s:${entry.stopId}`}
         size={size}
+        stopId={entry.stopId}
       />
+    ) : (
+      <RouteIcon key={entry.route.route_id} route={entry.route} size={size} />
     ),
   );
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;
@@ -82,13 +82,13 @@ export function Connections({
 
   return bare ? (
     <div
-      data-snap-list
       // content-start: a grid defaults to align-content:stretch, which would inflate the auto rows and
       // spread the icons apart — pack them to the top instead.
       // overflow-x-hidden: overflow-y-auto alone lets the x-axis compute to auto and show a spurious
       // horizontal scrollbar; clip it.
       // 8px trailing space (bare tab only), matching the other lists (StopTimeline / ServicesBoard).
       className="grid content-start gap-1 overflow-y-auto overflow-x-hidden"
+      data-snap-list
       style={{
         gridTemplateColumns: columns,
         maxHeight,

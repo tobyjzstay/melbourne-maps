@@ -174,7 +174,7 @@ type GeoJSONData = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
 function makeBarImage(
   len: number,
   width: number = TICK_W,
-): { width: number; height: number; data: Uint8Array } {
+): { data: Uint8Array; height: number; width: number } {
   const w = Math.max(1, Math.round(width * TICK_SS));
   const h = Math.max(1, Math.round(len * TICK_SS));
   const radius = TICK_SS / 2;
@@ -287,7 +287,7 @@ export function Stops() {
   // can't resolve to a specific static trip can still fall back to its route's
   // stopping pattern.
   const routeRepTrip = React.useMemo(() => {
-    const best = new Map<string, { trip: string; score: number }>();
+    const best = new Map<string, { score: number; trip: string }>();
     if (shapeMetaMap)
       for (const meta of shapeMetaMap.values()) {
         if (!meta.route_id || !meta.trip_id) continue;
@@ -368,8 +368,8 @@ export function Stops() {
   // Resolve stop IDs for the selected route/vehicle by fetching the trip's stop
   // times on demand (GTFS stop_times, ordered by sequence) — no upfront map.
   const [stored, setStored] = React.useState<{
-    token: string;
     ids: Set<string>;
+    token: string;
   } | null>(null);
   React.useEffect(() => {
     if (!token || !resolvedTripId) return;
@@ -639,8 +639,8 @@ export function Stops() {
   // has no "follow" state to consult (unlike a vehicle's autoFocus: panning deliberately does NOT clear it
   // here, so the timeline keeps auto-scrolling), so bounding it to one correction is the guard available.
   const focusedStopRef = React.useRef<{
-    stop: Stop;
     corrected: boolean;
+    stop: Stop;
   } | null>(null);
   React.useEffect(() => {
     if (!map || !stop || stop.stop_lat == null || stop.stop_lon == null) return;

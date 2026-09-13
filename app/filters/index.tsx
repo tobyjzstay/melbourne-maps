@@ -57,16 +57,16 @@ export function Filters({
 }: {
   bare?: boolean;
   drillIn?: boolean;
+  onOpenMode: (feed: Feed | null) => void;
+  onOpenRoute: (routeId: string | null) => void;
+  openMode: Feed | null;
+  openRoute: string | null;
   // Focus lives in ResponsiveLayout because the search does: it is ONE instance moved between layouts
   // (see SearchPortal), so the flag that says whether it is open cannot live in whichever panel happens
   // to be hosting it. Read here to raise the sheet and to give the results the list's room.
   searchFocused?: boolean;
   // Where to place that search on mobile. Null/absent in the layouts that host it elsewhere.
   searchSlotRef?: (element: HTMLDivElement | null) => void;
-  openMode: Feed | null;
-  onOpenMode: (feed: Feed | null) => void;
-  openRoute: string | null;
-  onOpenRoute: (routeId: string | null) => void;
 }) {
   const {
     map,
@@ -234,8 +234,8 @@ export function Filters({
       </div>
     ) : (
       <Panel
-        flow
         className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+        flow
       >
         {children}
       </Panel>
@@ -251,7 +251,7 @@ export function Filters({
   // FilterHeader can render straight away: it reads the settings, zoom and selection contexts and none of
   // the route data. onCollapseAll is a no-op here — there are no expanded rows to collapse yet.
   if (!map || routes.length === 0)
-    return shell(<FilterHeader onCollapseAll={() => {}} drillIn={drillIn} />);
+    return shell(<FilterHeader drillIn={drillIn} onCollapseAll={() => {}} />);
 
   // Toggle a whole group at once: if every member is currently shown, hide them
   // all; otherwise show them all (so a partially-hidden group snaps back to on).
@@ -315,21 +315,21 @@ export function Filters({
   // Rows render whether or not the route has variants.
   const renderRow = (group: RouteGroup) => (
     <RouteRow
-      key={group.key}
-      route={group.route}
       checked={group.memberIds.every((id) => !hiddenIds.has(id))}
+      disruptions={groupDisruptions(group)}
       // Mobile drills into the route-variants page (never inline); desktop/tablet expand inline, single-open.
       expanded={drillIn ? false : openRoute === group.route.route_id}
-      variants={displayVariantsByGroup.get(group.key) ?? []}
+      key={group.key}
       liveShapeIds={liveShapeIds}
-      trackerShapeIds={trackerShapeIds}
-      now={now}
-      disruptions={groupDisruptions(group)}
-      shapeMetaMap={shapeMetaMap}
       mainShapeIds={mainShapeIds}
+      now={now}
+      onSelectVariant={selectVariant}
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group.route.route_id)}
-      onSelectVariant={selectVariant}
+      route={group.route}
+      shapeMetaMap={shapeMetaMap}
+      trackerShapeIds={trackerShapeIds}
+      variants={displayVariantsByGroup.get(group.key) ?? []}
     />
   );
 
@@ -371,7 +371,7 @@ export function Filters({
     <>
       {/* Route-variants drill page (mobile): route icon + name, back to the mode page, its variants below. */}
       <Summary className="items-center">
-        <RouteIcon route={drilledGroup.route} size="xl" showNightRoute />
+        <RouteIcon route={drilledGroup.route} showNightRoute size="xl" />
         <Marquee
           auto
           className="min-w-0 flex-1 text-lg compact:text-base font-semibold"
@@ -387,22 +387,22 @@ export function Filters({
         </IconButton>
       </Summary>
       {/* Sheet peek boundary: this header is the summary shown at the smallest snap. */}
-      <div data-snap="peek" aria-hidden />
+      <div aria-hidden data-snap="peek" />
       <div
-        data-snap-list
         className="flex-1 overflow-y-auto px-2"
+        data-snap-list
         style={bare ? { paddingBottom: "4px" } : undefined}
       >
         <RouteVariants
-          route={drilledGroup.route}
-          variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
-          liveShapeIds={liveShapeIds}
-          trackerShapeIds={trackerShapeIds}
-          now={now}
-          shapeMetaMap={shapeMetaMap}
-          mainShapeIds={mainShapeIds}
-          onSelectVariant={selectVariant}
           drill
+          liveShapeIds={liveShapeIds}
+          mainShapeIds={mainShapeIds}
+          now={now}
+          onSelectVariant={selectVariant}
+          route={drilledGroup.route}
+          shapeMetaMap={shapeMetaMap}
+          trackerShapeIds={trackerShapeIds}
+          variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
         />
       </div>
     </>
@@ -417,9 +417,9 @@ export function Filters({
           // offers no benefit here.
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={`/pictograms/${drilled.image}.svg`}
             alt=""
             className="vehicle-pictogram size-8 shrink-0 select-none"
+            src={`/pictograms/${drilled.image}.svg`}
             style={{ backgroundColor: drilled.color }}
           />
         )}
@@ -431,10 +431,10 @@ export function Filters({
         </IconButton>
       </Summary>
       {/* Sheet peek boundary: this header is the summary shown at the smallest snap. */}
-      <div data-snap="peek" aria-hidden />
+      <div aria-hidden data-snap="peek" />
       <div
-        data-snap-list
         className="flex-1 overflow-y-auto px-2"
+        data-snap-list
         style={bare ? { paddingBottom: "4px" } : undefined}
       >
         {(() => {
@@ -451,14 +451,14 @@ export function Filters({
     </>
   ) : (
     <>
-      <FilterHeader onCollapseAll={collapseAll} drillIn={drillIn} />
+      <FilterHeader drillIn={drillIn} onCollapseAll={collapseAll} />
       {/* Mobile: the search lives in the sheet, under the header. It's above the peek marker so it stays
           visible at the smallest snap; focusing it raises the sheet to full and its results fill it. */}
       {drillIn && searchSlotRef && (
-        <div ref={searchSlotRef} className="flex min-h-0 w-full flex-col" />
+        <div className="flex min-h-0 w-full flex-col" ref={searchSlotRef} />
       )}
       {/* Sheet peek boundary: the header (+ mobile search) is the "summary" shown at the smallest snap. */}
-      {bare && <div data-snap="peek" aria-hidden />}
+      {bare && <div aria-hidden data-snap="peek" />}
       {/* px-2: breathing-room inset for the scroll region; mode headers bleed back
           out (-mx-2) to full-bleed dividers, row fills overflow to this edge.
           data-snap-list: the sheet reads this region's scrollHeight for its "full" snap. Hidden while the
@@ -469,8 +469,8 @@ export function Filters({
           claim, and no rows visible at all, once ten collapsed headers no longer fitted. */}
       {!searchOpen && (
         <div
-          data-snap-list
           className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2"
+          data-snap-list
           style={bare ? { paddingBottom: "8px" } : undefined}
         >
           {MODES.map((mode) => {
@@ -500,21 +500,23 @@ export function Filters({
             );
             return (
               <Mode
+                checked={allShown}
+                count={modeGroups.length}
+                expanded={drillIn ? false : openMode === mode.feed}
+                indeterminate={someShown && !allShown}
                 key={mode.feed}
                 name={mode.label}
-                count={modeGroups.length}
-                checked={allShown}
-                indeterminate={someShown && !allShown}
-                onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
-                toggleDisabled={noneShownNow}
                 networkActive={networkModes.has(mode.feed)}
+                onToggle={() =>
+                  onOpenMode(
+                    drillIn || openMode !== mode.feed ? mode.feed : null,
+                  )
+                }
+                onToggleAll={() => setRoutesShown(modeRouteIds, !allShown)}
                 onToggleNetwork={
                   NO_NETWORK_FEEDS.has(mode.feed)
                     ? undefined
                     : () => toggleNetwork(mode.feed)
-                }
-                trackActive={
-                  mode.feed === String(RouteType.Tram) ? tramTrack : undefined
                 }
                 onToggleTrack={
                   mode.feed === String(RouteType.Tram)
@@ -524,11 +526,9 @@ export function Filters({
                 // Mobile: the row drills into the mode page. Wider layouts open it inline as a single-open
                 // accordion (only openMode expanded; tapping the open one again closes it). In drill-in mode
                 // expanded=false leaves the chevron pointing right ("go to page").
-                expanded={drillIn ? false : openMode === mode.feed}
-                onToggle={() =>
-                  onOpenMode(
-                    drillIn || openMode !== mode.feed ? mode.feed : null,
-                  )
+                toggleDisabled={noneShownNow}
+                trackActive={
+                  mode.feed === String(RouteType.Tram) ? tramTrack : undefined
                 }
               >
                 {modeGroups.length > 0 ? (

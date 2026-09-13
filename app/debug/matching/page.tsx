@@ -25,79 +25,77 @@ import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
 type Point = [number, number];
 
 type FeedView = {
-  present: boolean;
-  tripId: string | null;
   agrees: boolean | null;
   fixAgeSec: number | null;
+  present: boolean;
+  tripId: string | null;
 };
 
 type FleetRow = {
-  feed: FeedView;
-  vehicleNo: number;
-  routeNo: string;
-  headBoardRouteNo: string;
-  destination: string;
-  up: boolean | null;
-  tripId: string | null;
   atLayover: boolean;
-  planKnown: boolean;
-  feedTripReplaced: boolean;
-  sightings: number;
-  estimates: number;
-  via: string | null;
-  tier: string | null;
-  rank: number | null;
   candidates: number | null;
-  marginMs: number | null;
   deltaMs: number | null;
+  destination: string;
+  estimates: number;
+  feed: FeedView;
+  feedTripReplaced: boolean;
+  headBoardRouteNo: string;
+  marginMs: number | null;
+  planKnown: boolean;
   planStops: number | null;
+  rank: number | null;
+  routeNo: string;
   score: number | null;
   scoreAhead: number | null;
   scoreBehind: number | null;
+  sightings: number;
+  tier: string | null;
+  tripId: string | null;
+  up: boolean | null;
+  vehicleNo: number;
+  via: string | null;
 };
 
 /** One run the archive recorded, with the trip the matcher makes of it — see app/api/tram-runs.ts. */
 type RecordedRun = {
+  deltaMs: number | null;
   from: number;
-  to: number;
+  planStops: number | null;
+  pts: Point[];
+  score: number | null;
+  scoreAhead: number | null;
+  scoreBehind: number | null;
+  shapeId: string | null;
   /** Stops in the run, including any the drawing skips — the evidence the match rests on. */
   stops: number;
+  tier: string | null;
+  to: number;
+  tripId: string | null;
   /** The direction the match earned, null when nothing matched or the match didn't turn on direction. */
   up: boolean | null;
   /** Which matcher answered — the live vocabulary: "stop pattern" or "stop + time". */
   via: string | null;
-  tripId: string | null;
-  shapeId: string | null;
-  tier: string | null;
-  score: number | null;
-  scoreAhead: number | null;
-  scoreBehind: number | null;
-  planStops: number | null;
-  deltaMs: number | null;
-  pts: Point[];
 };
 
 type Variant = {
+  headsign: string;
+  isMain: boolean;
+  kind: string;
   pattern: number;
+  patTrips: number;
   shapeId: string;
   tripId: string;
-  headsign: string;
-  kind: string;
-  isMain: boolean;
-  patTrips: number;
 };
 
 type Chart = {
-  routeNo: string;
-  axisLength: number;
-  axisSplit: number;
-  axisNames: string[];
-  bothDirections: boolean;
   /** Whether any archived data exists (see app/api/tram-history.ts). */
   archived: boolean;
+  axisLength: number;
+  axisNames: string[];
+  axisSplit: number;
+  bothDirections: boolean;
   offAxis: number;
-  variants: Variant[];
-  trips: { tripId: string; pattern: number; pts: Point[] }[];
+  routeNo: string;
   trams: (FleetRow & {
     pattern: number | null;
     pts: Point[];
@@ -108,28 +106,30 @@ type Chart = {
     /** Runs this tram is about to pick up, on this axis — see the API. Each is one observed point (where
      *  and when a board first named that run) plus the trip resolved for it. */
     upcoming: {
-      tripId: string | null;
-      destination: string;
-      headBoardRouteNo: string;
-      directionId: number | null;
       at: number;
+      destination: string;
+      directionId: number | null;
+      headBoardRouteNo: string;
       /** Its place on this axis, or null when not even the stop name lands on it — see the API. */
       index: number | null;
-      sameDirection: boolean;
       /** The matched trip's own schedule, on this axis. A return leg descends it. */
       pts: Point[];
+      sameDirection: boolean;
+      tripId: string | null;
     }[];
   })[];
+  trips: { pattern: number; pts: Point[]; tripId: string }[];
+  variants: Variant[];
   windowFrom: number;
   windowTo: number;
 };
 
 type Payload = {
-  now: number;
-  sweptAt: string;
-  fleet: FleetRow[];
   chart: Chart | null;
   error?: string;
+  fleet: FleetRow[];
+  now: number;
+  sweptAt: string;
 };
 
 // Two scales that must not be confused: trams are the subject and get strong colours, variants are the
@@ -452,35 +452,35 @@ export default function TripAssignmentDebug() {
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Route</span>
           <input
-            value={routeNo}
-            onChange={(e) => setRouteNo(e.target.value)}
-            className="w-24 rounded border border-gray-300 px-2 py-1"
             aria-label="Route number"
+            className="w-24 rounded border border-gray-300 px-2 py-1"
+            onChange={(e) => setRouteNo(e.target.value)}
+            value={routeNo}
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">Look back (min)</span>
           <input
-            value={before}
-            onChange={(e) => setBefore(e.target.value)}
-            className="w-24 rounded border border-gray-300 px-2 py-1"
             aria-label="Look back minutes"
+            className="w-24 rounded border border-gray-300 px-2 py-1"
+            onChange={(e) => setBefore(e.target.value)}
+            value={before}
           />
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">As at</span>
           <InstantPicker
             at={at}
-            setAt={onInstantChange}
+            className="w-64"
             coverage={coverage}
             label="Plot what the sweep had at a past instant"
-            className="w-64"
+            setAt={onInstantChange}
           />
         </label>
         <button
-          type="submit"
           className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50"
           disabled={loading}
+          type="submit"
         >
           {loading ? "Loading…" : "Plot"}
         </button>
@@ -511,51 +511,51 @@ export default function TripAssignmentDebug() {
       {chart && geom && (
         <>
           <svg
-            viewBox={`0 0 ${W} ${geom.plotH + PAD.top + PAD.bottom}`}
+            aria-label={`Route ${chart.routeNo}: trams against scheduled trips, both directions`}
             className="mt-4 w-full"
             role="img"
-            aria-label={`Route ${chart.routeNo}: trams against scheduled trips, both directions`}
+            viewBox={`0 0 ${W} ${geom.plotH + PAD.top + PAD.bottom}`}
           >
             <defs>
               {/* The plot area. Lines carry their whole trip and are clipped to it rather than having
                   their out-of-window points dropped — see poly. */}
               <clipPath id="plot-area">
                 <rect
+                  height={geom.plotH + 8}
+                  width={W - PAD.left - PAD.right}
                   x={PAD.left}
                   y={PAD.top - 4}
-                  width={W - PAD.left - PAD.right}
-                  height={geom.plotH + 8}
                 />
               </clipPath>
             </defs>
             <line
-              x1={PAD.left}
-              y1={PAD.top}
-              x2={PAD.left}
-              y2={PAD.top + geom.plotH}
               stroke="#d1d5db"
+              x1={PAD.left}
+              x2={PAD.left}
+              y1={PAD.top}
+              y2={PAD.top + geom.plotH}
             />
             <line
-              x1={PAD.left}
-              y1={PAD.top + geom.plotH}
-              x2={W - PAD.right}
-              y2={PAD.top + geom.plotH}
               stroke="#d1d5db"
+              x1={PAD.left}
+              x2={W - PAD.right}
+              y1={PAD.top + geom.plotH}
+              y2={PAD.top + geom.plotH}
             />
             {geom.ticks.map((ms) => (
               <g key={ms}>
                 <line
-                  x1={geom.x(ms)}
-                  y1={PAD.top}
-                  x2={geom.x(ms)}
-                  y2={PAD.top + geom.plotH}
                   stroke="#f3f4f6"
+                  x1={geom.x(ms)}
+                  x2={geom.x(ms)}
+                  y1={PAD.top}
+                  y2={PAD.top + geom.plotH}
                 />
                 <text
+                  className="fill-gray-500 text-[10px]"
+                  textAnchor="middle"
                   x={geom.x(ms)}
                   y={PAD.top + geom.plotH + 16}
-                  textAnchor="middle"
-                  className="fill-gray-500 text-[10px]"
                 >
                   {hhmm(ms)}
                 </text>
@@ -564,14 +564,14 @@ export default function TripAssignmentDebug() {
             {/* Where the inbound block starts on a merged axis — everything above it is outbound. */}
             {chart.axisSplit > 0 && (
               <line
+                className="text-gray-400"
+                stroke="currentColor"
+                strokeDasharray="4 3"
+                strokeWidth={1}
                 x1={PAD.left}
                 x2={W - PAD.right}
                 y1={geom.y(chart.axisSplit - 0.5)}
                 y2={geom.y(chart.axisSplit - 0.5)}
-                stroke="currentColor"
-                className="text-gray-400"
-                strokeWidth={1}
-                strokeDasharray="4 3"
               />
             )}
             {/* The axis is one list of PLACES, shared by both directions: a tram running outbound goes
@@ -583,10 +583,10 @@ export default function TripAssignmentDebug() {
               return (
                 <g key={i}>
                   <text
+                    className="fill-gray-500 text-[7px]"
+                    textAnchor="end"
                     x={PAD.left - 6}
                     y={geom.y(i) + 2.5}
-                    textAnchor="end"
-                    className="fill-gray-500 text-[7px]"
                   >
                     {label}
                   </text>
@@ -594,9 +594,9 @@ export default function TripAssignmentDebug() {
                       — the second column is the same list twice. */}
                   {chart.bothDirections && (
                     <text
+                      className="fill-gray-500 text-[7px]"
                       x={W - PAD.right + 6}
                       y={geom.y(i) + 2.5}
-                      className="fill-gray-500 text-[7px]"
                     >
                       {label}
                     </text>
@@ -607,12 +607,12 @@ export default function TripAssignmentDebug() {
             <g clipPath="url(#plot-area)">
               {chart.trips.map((trip) => (
                 <polyline
-                  key={trip.tripId}
-                  points={geom.poly(trip.pts)}
                   fill="none"
+                  key={trip.tripId}
+                  opacity={0.3}
+                  points={geom.poly(trip.pts)}
                   stroke={colorOf.get(trip.pattern) ?? UNASSIGNED}
                   strokeWidth={1}
-                  opacity={0.3}
                 />
               ))}
               {chart.trams.map((tram, index) => {
@@ -634,11 +634,11 @@ export default function TripAssignmentDebug() {
                   <g key={tram.vehicleNo}>
                     {assigned && (
                       <polyline
-                        points={geom.poly(assigned.pts)}
                         fill="none"
+                        points={geom.poly(assigned.pts)}
                         stroke={color}
-                        strokeWidth={2}
                         strokeDasharray="6 4"
+                        strokeWidth={2}
                       />
                     )}
                     {/* What was RECORDED before now: the tram's earlier runs, read back from the archive,
@@ -656,24 +656,24 @@ export default function TripAssignmentDebug() {
                         <g key={`recorded-${runIndex}`}>
                           {scheduled && (
                             <polyline
-                              points={geom.poly(scheduled)}
                               fill="none"
-                              stroke={color}
-                              strokeWidth={1.25}
-                              strokeDasharray="6 4"
                               opacity={0.55}
+                              points={geom.poly(scheduled)}
+                              stroke={color}
+                              strokeDasharray="6 4"
+                              strokeWidth={1.25}
                             />
                           )}
                           {splitRuns(run.pts)
                             .filter((segment) => segment.length > 1)
                             .map((segment, i) => (
                               <polyline
-                                key={i}
-                                points={geom.poly(segment)}
                                 fill="none"
+                                key={i}
+                                opacity={0.55}
+                                points={geom.poly(segment)}
                                 stroke={color}
                                 strokeWidth={1.5}
-                                opacity={0.55}
                               />
                             ))}
                         </g>
@@ -688,9 +688,9 @@ export default function TripAssignmentDebug() {
                         .filter((run) => run.length > 1)
                         .map((run, i) => (
                           <polyline
+                            fill="none"
                             key={i}
                             points={geom.poly(run)}
-                            fill="none"
                             stroke={color}
                             strokeWidth={2.75}
                           />
@@ -711,37 +711,37 @@ export default function TripAssignmentDebug() {
                         <g key={`${tram.vehicleNo}-${next.tripId ?? next.at}`}>
                           {next.pts.length > 1 && (
                             <polyline
-                              points={geom.poly(next.pts)}
                               fill="none"
+                              points={geom.poly(next.pts)}
                               stroke={color}
-                              strokeWidth={1.75}
                               strokeDasharray="2 3"
+                              strokeWidth={1.75}
                             />
                           )}
                           <rect
-                            x={geom.x(next.at) - 3}
-                            y={geom.y(row) - 3}
-                            width={6}
-                            height={6}
                             fill="none"
+                            height={6}
                             stroke={color}
                             strokeWidth={1.5}
-                            // Rotated into a diamond when the run goes the other way, so a marker that
-                            // can't be placed on the axis doesn't read as one that can.
                             transform={
                               next.sameDirection
                                 ? undefined
                                 : `rotate(45 ${geom.x(next.at)} ${geom.y(row)})`
                             }
+                            width={6}
+                            x={geom.x(next.at) - 3}
+                            // Rotated into a diamond when the run goes the other way, so a marker that
+                            // can't be placed on the axis doesn't read as one that can.
+                            y={geom.y(row) - 3}
                           />
                           {/* The number alone. Everything else the label used to carry — the headboard,
                             the destination, whether a trip resolved — is on the row in the table, and the
                             glyph already says which kind of run this is. */}
                           <text
-                            x={geom.x(next.at) + 6}
-                            y={geom.y(row) + 3}
                             className="text-[10px]"
                             fill={color}
+                            x={geom.x(next.at) + 6}
+                            y={geom.y(row) + 3}
                           >
                             {tram.vehicleNo}
                           </text>
@@ -754,34 +754,34 @@ export default function TripAssignmentDebug() {
                           <circle
                             cx={geom.x(head[0])}
                             cy={geom.y(head[1])}
-                            r={4}
                             fill="none"
+                            r={4}
                             stroke={color}
-                            strokeWidth={1.5}
                             strokeDasharray="2 2"
+                            strokeWidth={1.5}
                           />
                         ) : tram.via === "stop pattern" ? (
                           <circle
                             cx={geom.x(head[0])}
                             cy={geom.y(head[1])}
-                            r={3.5}
                             fill={color}
+                            r={3.5}
                           />
                         ) : (
                           <rect
+                            fill={color}
+                            height={7}
+                            transform={`rotate(45 ${geom.x(head[0])} ${geom.y(head[1])})`}
+                            width={7}
                             x={geom.x(head[0]) - 3.5}
                             y={geom.y(head[1]) - 3.5}
-                            width={7}
-                            height={7}
-                            fill={color}
-                            transform={`rotate(45 ${geom.x(head[0])} ${geom.y(head[1])})`}
                           />
                         )}
                         <text
-                          x={geom.x(head[0]) + 6}
-                          y={geom.y(head[1]) + labelDy}
                           className="text-[10px]"
                           fill={color}
+                          x={geom.x(head[0]) + 6}
+                          y={geom.y(head[1]) + labelDy}
                         >
                           {tram.vehicleNo}
                         </text>
@@ -792,19 +792,19 @@ export default function TripAssignmentDebug() {
               })}
             </g>
             <line
-              x1={geom.x(data!.now)}
-              y1={PAD.top}
-              x2={geom.x(data!.now)}
-              y2={PAD.top + geom.plotH}
               stroke="#b91c1c"
-              strokeWidth={1.5}
               strokeDasharray="3 3"
+              strokeWidth={1.5}
+              x1={geom.x(data!.now)}
+              x2={geom.x(data!.now)}
+              y1={PAD.top}
+              y2={PAD.top + geom.plotH}
             />
           </svg>
 
           <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs">
             {chart.trams.map((t) => (
-              <span key={t.vehicleNo} className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5" key={t.vehicleNo}>
                 <span
                   className="inline-block h-1 w-5"
                   style={{ backgroundColor: tramColor.get(t.vehicleNo) }}
@@ -851,7 +851,7 @@ export default function TripAssignmentDebug() {
           </div>
           <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-600">
             {chart.variants.map((v) => (
-              <span key={v.pattern} className="flex items-center gap-1.5">
+              <span className="flex items-center gap-1.5" key={v.pattern}>
                 <span
                   className="inline-block h-0.5 w-5"
                   style={{ backgroundColor: colorOf.get(v.pattern) }}
@@ -896,7 +896,7 @@ export default function TripAssignmentDebug() {
                 "Trip",
                 "Flags",
               ].map((h) => (
-                <th key={h} className="py-1 pr-3 font-medium text-gray-600">
+                <th className="py-1 pr-3 font-medium text-gray-600" key={h}>
                   {h}
                 </th>
               ))}
@@ -909,8 +909,8 @@ export default function TripAssignmentDebug() {
                 (row.marginMs != null && row.marginMs < 60_000);
               return (
                 <tr
-                  key={row.vehicleNo}
                   className={`cursor-pointer border-b border-gray-100 hover:bg-gray-50 ${weak ? "bg-amber-50" : ""}`}
+                  key={row.vehicleNo}
                   onClick={() => {
                     setRouteNo(row.routeNo);
                     void load(row.routeNo, before, at);

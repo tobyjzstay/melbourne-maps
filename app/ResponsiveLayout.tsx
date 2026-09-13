@@ -72,11 +72,11 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
   // their content, so they leave it off.
   const selectionPanel = (bare: boolean, fill = false) =>
     selected.station ? (
-      <StationInformation station={selected.station} bare={bare} fill={fill} />
+      <StationInformation bare={bare} fill={fill} station={selected.station} />
     ) : selected.fleet && !selected.trip ? (
-      <FleetInformation fleet={selected.fleet} bare={bare} fill={fill} />
+      <FleetInformation bare={bare} fill={fill} fleet={selected.fleet} />
     ) : someSelected ? (
-      <Information selected={selected} bare={bare} fill={fill} />
+      <Information bare={bare} fill={fill} selected={selected} />
     ) : null;
 
   // Mobile is ALWAYS tabbed, however tall the phone: the sheet's snap heights are measured against that
@@ -99,15 +99,15 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
           alive across a breakpoint: on mobile the slot is inside the sheet, otherwise it is the floating
           card. */}
       <SearchPortal
-        target={searchSlot}
+        barRef={searchBarRef}
+        className={mode === "mobile" ? undefined : "select-text"}
+        fill={mode === "mobile" && searchFocused}
         focused={searchFocused}
         setFocused={setSearchFocused}
-        fill={mode === "mobile" && searchFocused}
-        className={mode === "mobile" ? undefined : "select-text"}
-        barRef={searchBarRef}
+        target={searchSlot}
       />
       {mode !== "mobile" && (
-        <FloatingSearch slotRef={setSearchSlot} barRef={searchBarRef} />
+        <FloatingSearch barRef={searchBarRef} slotRef={setSearchSlot} />
       )}
       {mode === "mobile" ? (
         <BottomSheet
@@ -157,8 +157,8 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
               ) : (
                 // Tabbed: the merged view is bare, so the surface comes from here.
                 <Panel
-                  flow
                   className="pointer-events-auto flex h-full w-(--panel-width) shrink-0 flex-col overflow-hidden"
+                  flow
                 >
                   {details}
                 </Panel>
@@ -194,8 +194,8 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
                 someSelected && (
                   // Too short to stack: the tabbed view, which is bare, so the card comes from here.
                   <Panel
-                    flow
                     className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+                    flow
                   >
                     {details}
                   </Panel>

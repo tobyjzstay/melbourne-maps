@@ -104,7 +104,7 @@ const accepts = (declaredType: string, actual: string): boolean => {
   return parts.includes(actual);
 };
 
-type Report = { type: string; path: string; problems: string[]; rows: number };
+type Report = { path: string; problems: string[]; rows: number; type: string };
 
 async function main() {
   const reports: Report[] = [];

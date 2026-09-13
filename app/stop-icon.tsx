@@ -17,9 +17,9 @@ export function StopIcon({
   feed,
   className,
 }: {
-  stop?: Stop;
-  feed?: Feed;
   className?: string;
+  feed?: Feed;
+  stop?: Stop;
 }) {
   const { modes } = stop ?? {};
 

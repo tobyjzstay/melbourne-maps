@@ -56,7 +56,6 @@ export function severityRank(severity: DisruptionSeverity): number {
   return SEVERITY_RANK[severity];
 }
 
-
 // ACTIVE (affecting services right now) vs UPCOMING (scheduled, not started yet) — the split the UI keys
 // off: only an active disruption earns the alert colour, the filter-row icon and the map hatch. True while
 // an active window spans now. PTV's own status is authoritative for its own items: "Planned" is upcoming
@@ -82,7 +81,8 @@ export function isDisruptionActive(
 export function countActiveDisruptions(list: Disruption[]): number {
   const nowSec = Math.floor(Date.now() / 1000);
   let count = 0;
-  for (const disruption of list) if (isDisruptionActive(disruption, nowSec)) count++;
+  for (const disruption of list)
+    if (isDisruptionActive(disruption, nowSec)) count++;
   return count;
 }
 
@@ -105,6 +105,7 @@ export function compareDisruptions(
   nowSec: number = Math.floor(Date.now() / 1000),
 ): number {
   const activeRank =
-    (isDisruptionActive(a, nowSec) ? 0 : 1) - (isDisruptionActive(b, nowSec) ? 0 : 1);
+    (isDisruptionActive(a, nowSec) ? 0 : 1) -
+    (isDisruptionActive(b, nowSec) ? 0 : 1);
   return activeRank || raisedAt(b) - raisedAt(a);
 }

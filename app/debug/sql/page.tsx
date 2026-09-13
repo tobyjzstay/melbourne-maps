@@ -10,12 +10,12 @@ import React from "react";
 // SQLite refuses writes outright.
 
 type Payload = {
-  tables: { name: string; rows: number; columns: string[] }[];
   columns: string[];
-  rows: Record<string, unknown>[];
-  truncated?: boolean;
-  ms?: number;
   error?: string;
+  ms?: number;
+  rows: Record<string, unknown>[];
+  tables: { columns: string[]; name: string; rows: number }[];
+  truncated?: boolean;
 };
 
 const EXAMPLES: { label: string; sql: string }[] = [
@@ -86,21 +86,22 @@ export default function SqlPage() {
     <main className="min-h-full bg-white p-6 font-sans text-sm text-black">
       <h1 className="text-lg font-semibold">Store query</h1>
       <p className="mt-1 max-w-3xl text-xs text-gray-600">
-        Read-only SQL against `data/tram-history.sqlite` — the derived store, not the archive. For the
-        questions that get asked once and don&apos;t deserve a page. The connection is opened read only,
-        so a write is refused by SQLite itself; results are capped at 1,000 rows.
+        Read-only SQL against `data/tram-history.sqlite` — the derived store,
+        not the archive. For the questions that get asked once and don&apos;t
+        deserve a page. The connection is opened read only, so a write is
+        refused by SQLite itself; results are capped at 1,000 rows.
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2 text-xs">
         {EXAMPLES.map((example) => (
           <button
-            key={example.label}
-            type="button"
             className="rounded border border-gray-300 px-2 py-1 hover:bg-gray-50"
+            key={example.label}
             onClick={() => {
               setSql(example.sql);
               void run(example.sql);
             }}
+            type="button"
           >
             {example.label}
           </button>
@@ -115,12 +116,9 @@ export default function SqlPage() {
         }}
       >
         <textarea
-          value={sql}
-          onChange={(e) => setSql(e.target.value)}
-          spellCheck={false}
-          rows={8}
-          className="w-full rounded border border-gray-300 p-2 font-mono text-xs"
           aria-label="SQL"
+          className="w-full rounded border border-gray-300 p-2 font-mono text-xs"
+          onChange={(e) => setSql(e.target.value)}
           // Ctrl/Cmd+Enter runs it, because a textarea's Enter belongs to the query.
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -128,12 +126,15 @@ export default function SqlPage() {
               void run(sql);
             }
           }}
+          rows={8}
+          spellCheck={false}
+          value={sql}
         />
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
           <button
-            type="submit"
             className="rounded bg-black px-3 py-1.5 text-white disabled:opacity-50"
             disabled={loading}
+            type="submit"
           >
             {loading ? "Running…" : "Run (⌘⏎)"}
           </button>
@@ -152,7 +153,10 @@ export default function SqlPage() {
           <thead>
             <tr className="border-b border-gray-300 text-left">
               {data.columns.map((column) => (
-                <th key={column} className="py-1 pr-3 font-medium text-gray-600">
+                <th
+                  className="py-1 pr-3 font-medium text-gray-600"
+                  key={column}
+                >
                   {column}
                 </th>
               ))}
@@ -160,9 +164,12 @@ export default function SqlPage() {
           </thead>
           <tbody>
             {data.rows.map((row, index) => (
-              <tr key={index} className="border-b border-gray-100 hover:bg-gray-50">
+              <tr
+                className="border-b border-gray-100 hover:bg-gray-50"
+                key={index}
+              >
                 {data.columns.map((column) => (
-                  <td key={column} className="py-1 pr-3 tabular-nums">
+                  <td className="py-1 pr-3 tabular-nums" key={column}>
                     {row[column] == null ? (
                       <span className="text-gray-400">null</span>
                     ) : (
@@ -179,7 +186,7 @@ export default function SqlPage() {
       <h2 className="mt-8 text-base font-semibold">What&apos;s in there</h2>
       <div className="mt-2 grid gap-3 text-xs md:grid-cols-2">
         {data?.tables.map((table) => (
-          <div key={table.name} className="rounded border border-gray-200 p-2">
+          <div className="rounded border border-gray-200 p-2" key={table.name}>
             <div className="font-medium">
               {table.name}
               <span className="ml-2 font-normal text-gray-600">

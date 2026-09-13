@@ -60,7 +60,7 @@ const DETAIL_LINES = 4;
 
 // Body text clamped to `lines`, with a Show more/less toggle when it overflows. The toggle only appears
 // once we've measured that the clamped text is actually cut off.
-function ClampText({ text, lines }: { text: string; lines: number }) {
+function ClampText({ text, lines }: { lines: number; text: string }) {
   const [expanded, setExpanded] = React.useState(false);
   const [overflows, setOverflows] = React.useState(false);
   const ref = React.useRef<HTMLParagraphElement>(null);
@@ -72,8 +72,8 @@ function ClampText({ text, lines }: { text: string; lines: number }) {
   return (
     <>
       <p
-        ref={ref}
         className="text-xs text-subheading"
+        ref={ref}
         style={
           expanded
             ? undefined
@@ -89,9 +89,9 @@ function ClampText({ text, lines }: { text: string; lines: number }) {
       </p>
       {overflows && (
         <button
-          type="button"
-          onClick={() => setExpanded((e) => !e)}
           className="self-start text-[11px] text-accent hover:underline"
+          onClick={() => setExpanded((e) => !e)}
+          type="button"
         >
           {expanded ? "Show less" : "Show more"}
         </button>
@@ -183,8 +183,8 @@ function DisruptionCard({
     entry.kind === "station" ? (
       <StationBadge
         key={`s:${entry.stopId}`}
-        stopId={entry.stopId}
         size={affectedSize}
+        stopId={entry.stopId}
       />
     ) : (
       <RouteIcon
@@ -204,9 +204,9 @@ function DisruptionCard({
           glyph tracks the first line of a heading that wraps (most PTV titles do). */}
       <div className="flex items-start gap-1.5">
         <Icon
+          className={active ? "text-alert-disruption" : "text-ptv-mid-grey"}
           icon={EFFECT_ICON[effect]}
           label={effectLabel(effect)}
-          className={active ? "text-alert-disruption" : "text-ptv-mid-grey"}
         />
         <span className="min-w-0 flex-1 text-heading compact:text-sm font-semibold">
           {header}
@@ -254,14 +254,14 @@ function DisruptionCard({
         <Heading>Details</Heading>
         <div className="flex flex-col gap-1">
           {description && description !== header && (
-            <ClampText text={description} lines={DETAIL_LINES} />
+            <ClampText lines={DETAIL_LINES} text={description} />
           )}
           {url && (
             <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
               className="inline-flex w-fit items-center gap-1 text-[11px] underline"
+              href={url}
+              rel="noopener noreferrer"
+              target="_blank"
             >
               More info
               <Icon icon={ExternalLink} />
@@ -293,7 +293,7 @@ export function Disruptions({
   return (
     <div className="flex flex-col gap-4">
       {sorted.map((d) => (
-        <DisruptionCard key={d.id} disruption={d} routeMap={routeMap} />
+        <DisruptionCard disruption={d} key={d.id} routeMap={routeMap} />
       ))}
     </div>
   );

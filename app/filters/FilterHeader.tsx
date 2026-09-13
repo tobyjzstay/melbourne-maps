@@ -40,8 +40,8 @@ export function FilterHeader({
   onCollapseAll,
   drillIn = false,
 }: {
-  onCollapseAll: () => void;
   drillIn?: boolean;
+  onCollapseAll: () => void;
 }) {
   const {
     railTrack,
@@ -97,18 +97,18 @@ export function FilterHeader({
               always inline, so there is nothing to toggle. */}
           {process.env.NODE_ENV === "development" && (
             <IconButton
-              onClick={() => toggle("debugMode")}
               active={debugMode}
               label={`${debugMode ? "Disable" : "Enable"} debug mode`}
+              onClick={() => toggle("debugMode")}
             >
               <Icon icon={Bug} />
             </IconButton>
           )}
           {drillIn && (
             <IconButton
-              onClick={toggleLayers}
               active={showLayers}
               label={showLayers ? "Hide filters" : "Filters"}
+              onClick={toggleLayers}
             >
               <Icon icon={Funnel} />
             </IconButton>
@@ -130,98 +130,98 @@ export function FilterHeader({
               overflowing. */}
           <div className="flex flex-wrap items-center gap-2 compact:gap-1">
             <IconButton
-              onClick={() => toggle("showVehicles")}
               active={showVehicles}
               label="Vehicles"
+              onClick={() => toggle("showVehicles")}
             >
               <Icon icon={Car} />
             </IconButton>
             <IconButton
+              active={showVehicleId}
+              disabled={!showVehicles}
+              label="IDs"
               onClick={() =>
                 update((s) => ({
                   showVehicleLabel: false,
                   showVehicleId: !s.showVehicleId,
                 }))
               }
-              disabled={!showVehicles}
-              active={showVehicleId}
-              label="IDs"
             >
               <Icon icon={IdCard} />
             </IconButton>
             <IconButton
+              active={showVehicleLabel}
+              disabled={!showVehicles}
+              label="Classes"
               onClick={() =>
                 update((s) => ({
                   showVehicleId: false,
                   showVehicleLabel: !s.showVehicleLabel,
                 }))
               }
-              disabled={!showVehicles}
-              active={showVehicleLabel}
-              label="Classes"
             >
               <Icon icon={Shapes} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("showVehicleType")}
-              disabled={!showVehicles}
               active={showVehicleType}
+              disabled={!showVehicles}
               label="Types"
+              onClick={() => toggle("showVehicleType")}
             >
               <Icon icon={Tag} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("showVehicleUpdated")}
-              disabled={!showVehicles}
               active={showVehicleUpdated}
+              disabled={!showVehicles}
               label="Last Updated"
+              onClick={() => toggle("showVehicleUpdated")}
             >
               <Icon icon={CalendarArrowUp} />
             </IconButton>
             <Divider orientation="vertical" />
             <IconButton
-              onClick={() => toggle("showStops")}
               active={showStops}
               label="Stops"
+              onClick={() => toggle("showStops")}
             >
               <Icon icon={CircleSmall} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("showTicks")}
-              disabled={!ticksVisible || (!showStops && !routeSelected)}
               active={showTicks}
+              disabled={!ticksVisible || (!showStops && !routeSelected)}
               label="Ticks"
+              onClick={() => toggle("showTicks")}
             >
               <Icon icon={GitCommitHorizontal} />
             </IconButton>
             <Divider orientation="vertical" />
             <IconButton
-              onClick={() => toggle("showRouteLabels")}
-              disabled={!labelsVisible}
               active={showRouteLabels}
+              disabled={!labelsVisible}
               label="Labels"
+              onClick={() => toggle("showRouteLabels")}
             >
               <Icon icon={Signpost} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("showArrows")}
-              disabled={!arrowsVisible}
               active={showArrows}
+              disabled={!arrowsVisible}
               label="Arrows"
+              onClick={() => toggle("showArrows")}
             >
               <Icon icon={Milestone} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("nightMode")}
               active={nightMode}
               label="Night Network"
+              onClick={() => toggle("nightMode")}
             >
               <Icon icon={Moon} />
             </IconButton>
             <IconButton
-              onClick={() => toggle("railTrack")}
               active={railTrack}
               label="Rail network"
+              onClick={() => toggle("railTrack")}
             >
               <Icon icon={TrainTrack} />
             </IconButton>
@@ -237,7 +237,7 @@ export function FilterHeader({
           {process.env.NODE_ENV === "development" && debugMode && (
             <HistoryPicker />
           )}
-          <IconButton onClick={onCollapseAll} label="Collapse all">
+          <IconButton label="Collapse all" onClick={onCollapseAll}>
             <Icon icon={ListCollapse} />
           </IconButton>
         </div>

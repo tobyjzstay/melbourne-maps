@@ -5,15 +5,15 @@ import { Route } from "@/types/gtfs/route";
 import { Shape } from "@/types/gtfs/shape";
 
 export type Trip = {
+  bikes_allowed?: BikesAllowed;
+  block_id?: Id;
+  direction_id?: Direction;
   route_id: Route["route_id"];
   service_id: Calendar["service_id"] | CalendarDate["service_id"];
-  trip_id: UniqueId;
-  trip_headsign?: Text;
-  direction_id?: Direction;
-  block_id?: Id;
   shape_id?: Shape["shape_id"];
+  trip_headsign?: Text;
+  trip_id: UniqueId;
   wheelchair_accessible?: WheelchairAccessible;
-  bikes_allowed?: BikesAllowed;
 };
 
 export enum Direction {

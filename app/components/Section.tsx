@@ -14,8 +14,8 @@ export function Section({
 }) {
   return (
     <div
-      ref={ref}
       className={cn("flex flex-col gap-1", className)}
+      ref={ref}
       style={style}
     >
       {children}

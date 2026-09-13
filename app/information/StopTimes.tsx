@@ -15,11 +15,11 @@ export function StopTimes({
   passed,
   dot,
 }: {
-  scheduled: string | null;
-  estimatedTt: string | null | undefined;
-  estimatedPtv: string | null | undefined;
-  passed?: boolean;
   dot?: ReactNode;
+  estimatedPtv: string | null | undefined;
+  estimatedTt: string | null | undefined;
+  passed?: boolean;
+  scheduled: string | null;
 }) {
   const estimated = estimatedTt ?? estimatedPtv ?? null;
   if (!scheduled && !estimated) return null;

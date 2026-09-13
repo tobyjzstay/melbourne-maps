@@ -9,19 +9,15 @@ export function IconButton({
   disabled,
   className = "",
 }: {
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-  label: string;
-  children: React.ReactNode;
   active?: boolean;
-  disabled?: boolean;
+  children: React.ReactNode;
   className?: string;
+  disabled?: boolean;
+  label: string;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      title={label}
       aria-label={label}
       aria-pressed={active}
       className={cn(
@@ -32,6 +28,10 @@ export function IconButton({
         active === false && "opacity-50",
         className,
       )}
+      disabled={disabled}
+      onClick={onClick}
+      title={label}
+      type="button"
     >
       {children}
     </button>

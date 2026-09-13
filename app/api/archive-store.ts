@@ -44,14 +44,14 @@ export function blockStartAt(file: string): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-type Listing = { blocks: { path: string; at: number }[]; readAt: number };
+type Listing = { blocks: { at: number; path: string }[]; readAt: number };
 let listing: Listing | null = null;
 
 /** Every stored block, oldest first, with the instant each one opened at. */
-function blocks(): { path: string; at: number }[] {
+function blocks(): { at: number; path: string }[] {
   if (listing && Date.now() - listing.readAt < LISTING_TTL_MS)
     return listing.blocks;
-  const found: { path: string; at: number }[] = [];
+  const found: { at: number; path: string }[] = [];
   if (fs.existsSync(ARCHIVE_DIR))
     for (const day of fs.readdirSync(ARCHIVE_DIR).sort()) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;

@@ -45,7 +45,7 @@ export function buildRoutesGeoJSON(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
-): { type: "FeatureCollection"; features: object[] } {
+): { features: object[]; type: "FeatureCollection" } {
   // Dedup by (route group, geometry): draw each distinct geometry once per route. Victorian GTFS splits
   // one route across several route_ids (operator/contract variants — e.g. "1 Moe - Traralgon" under 3
   // route_ids), all carrying the SAME geometry, which would otherwise draw stacked 3× over. Grouping by
@@ -115,9 +115,9 @@ export function collectCorridorInput(
   routeMap: Map<string, Route>,
   shapesMap: Map<string, Shape[]>,
   shapeMetaMap: Map<string, ShapeMeta>,
-): { routeId: string; coords: [number, number][] }[] {
+): { coords: [number, number][]; routeId: string }[] {
   const seen = new Map<string, Set<Shape[]>>();
-  const out: { routeId: string; coords: [number, number][] }[] = [];
+  const out: { coords: [number, number][]; routeId: string }[] = [];
   for (const [shapeId, shapes] of shapesMap) {
     const meta = shapeMetaMap.get(shapeId);
     // `mainLine`, the SAME predicate the routes-line layer filters on (see the feature props above) —

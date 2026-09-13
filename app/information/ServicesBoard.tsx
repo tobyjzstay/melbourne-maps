@@ -34,19 +34,19 @@ export function ServicesBoard({
   hideAccessibility,
 }: {
   bare?: boolean;
-  rows: StopDeparture[];
+  focusKey: string; // changes when the selection changes → re-scroll to the next service
+  /** Set when every row is the same vehicle (a vehicle's own services) — see DepartureRow. */
+  hideAccessibility?: boolean;
   // The trip list is still being fetched — show a spinner while there's nothing to render yet, so the
   // section doesn't sit blank between selecting a service and its trips arriving.
   loading?: boolean;
-  routeMap: Map<string, Route> | null | undefined;
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   mainShapeIds: Set<string> | null | undefined;
-  /** Set when every row is the same vehicle (a vehicle's own services) — see DepartureRow. */
-  hideAccessibility?: boolean;
-  focusKey: string; // changes when the selection changes → re-scroll to the next service
   // Re-center the next service when the list is resized (the section height settles asynchronously).
   // Disabled once the user drags the divider, so manual resizing doesn't yank the scroll position.
   recenterOnResize?: boolean;
+  routeMap: Map<string, Route> | null | undefined;
+  rows: StopDeparture[];
+  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   // The selected variant's shape_ids (a route/variant selection only) — enables surfacing live vehicles
   // running an UNSCHEDULED trip on this variant (one absent from the static `rows`), so an off-schedule
   // service still appears. Undefined for a vehicle's own block chain or a stop board (no augmenting).
@@ -71,13 +71,13 @@ export function ServicesBoard({
   const injectCandidates = React.useMemo(() => {
     if (!variantShapeIds?.length || !vehicleMap?.size)
       return [] as {
-        tid: string;
-        tripId: string | null;
-        fleetNumber: string;
-        sid: string;
-        routeId: string | null | undefined;
         directionId: number | null | undefined;
         fallbackMs: number;
+        fleetNumber: string;
+        routeId: string | null | undefined;
+        sid: string;
+        tid: string;
+        tripId: string | null;
       }[];
     const shapeSet = new Set(variantShapeIds);
     const seen = new Set(rows.map((r) => r.tripId));
@@ -95,13 +95,13 @@ export function ServicesBoard({
       sweptTrams.byFleet.get(String(vehicle.vehicle?.id ?? ""))?.shapeId ??
       undefined;
     const out: {
-      tid: string;
-      tripId: string | null;
-      fleetNumber: string;
-      sid: string;
-      routeId: string | null | undefined;
       directionId: number | null | undefined;
       fallbackMs: number;
+      fleetNumber: string;
+      routeId: string | null | undefined;
+      sid: string;
+      tid: string;
+      tripId: string | null;
     }[] = [];
     vehicleMap.forEach((v, key) => {
       const tid = v.trip?.tripId;
@@ -338,28 +338,28 @@ export function ServicesBoard({
 
   return (
     <ol
-      ref={listRef}
+      className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
       data-snap-list
+      onTouchMove={() => setAutoFocus(false)}
       // A user scroll of the list exits follow mode so we stop yanking it back to the next service.
       onWheel={() => setAutoFocus(false)}
-      onTouchMove={() => setAutoFocus(false)}
-      className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+      ref={listRef}
       style={bare ? { paddingBottom: "8px" } : undefined}
     >
       {allRows.map((d, i) => (
         <DepartureRow
-          key={`${d.tripId}-${i}`}
           d={d}
-          routeMap={routeMap}
-          shapeMetaMap={shapeMetaMap}
+          hideAccessibility={hideAccessibility}
+          key={`${d.tripId}-${i}`}
           mainShapeIds={mainShapeIds}
-          tripVehicleId={tripVehicleId}
+          now={now}
           onSelect={onSelectDeparture}
           passed={nextIndex < 0 || i < nextIndex}
+          routeMap={routeMap}
           rowRef={i === scrollIndex ? nextRef : undefined}
+          shapeMetaMap={shapeMetaMap}
           statusDot
-          hideAccessibility={hideAccessibility}
-          now={now}
+          tripVehicleId={tripVehicleId}
         />
       ))}
     </ol>

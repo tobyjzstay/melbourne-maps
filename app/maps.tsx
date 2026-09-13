@@ -37,60 +37,60 @@ const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
 
 export type Selected = {
-  stop?: Stop;
-  trip?: Trip;
-  vehicle?: transit_realtime.IVehiclePosition;
   // A TramTracker departure-board row whose tram isn't on the map (no live vehicle,
   // no GTFS trip). Selecting it shows what TramTracker gives us — route, destination,
   // and fleet info from the physical tram number — instead of doing nothing.
   departure?: StopDeparture;
+  // A fleet number searched but not live right now — a "dummy" vehicle. The panel shows its class/image
+  // (via getFleet) and, for trams, locates the physical tram through TramTracker. See FleetInformation.
+  fleet?: { routeType: RouteType; vehicleId: string };
   // A rail station (all platforms of one parent_station) selected by clicking the shaded
   // station hull — shows a merged departures board across every platform. See app/stations.tsx.
   station?: { id: string; name: string; stopIds: string[]; stops: Stop[] };
-  // A fleet number searched but not live right now — a "dummy" vehicle. The panel shows its class/image
-  // (via getFleet) and, for trams, locates the physical tram through TramTracker. See FleetInformation.
-  fleet?: { vehicleId: string; routeType: RouteType };
+  stop?: Stop;
+  trip?: Trip;
+  vehicle?: transit_realtime.IVehiclePosition;
 };
 
 export const SelectedContext = React.createContext<{
-  selected: Selected;
-  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   // Follow mode: while true, the map keeps re-centring on a selected (moving) vehicle and the
   // timeline / services list keeps re-scrolling to the current stop / next service. Turned off by a
   // user pan (vehicle) or a user scroll of the list; re-armed by the Focus button. See useVehicleFollow.
   autoFocus: boolean;
-  setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
   // Bumped by the Focus button (and each new selection) — a one-shot "re-focus now" signal the lists
   // watch to re-scroll even when autoFocus itself didn't change (e.g. a static stop/route re-focus).
   focusNonce: number;
   refocus: () => void;
+  selected: Selected;
+  setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
+  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }>(Object.create(null));
 
 export const MapContext = React.createContext<{
-  map: maplibregl.Map | null;
-  routeMap: Map<string, Route> | null;
-  shapesMap: Map<string, Shape[]> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  tripShapeMap: Map<string, string> | null;
-  stopMap: Map<string, Stop> | null;
-  // pattern id → weekly first-stop departure minutes; drives the filter's time-aware status dot.
-  patternSchedule: PatternSchedule | null;
-  hiddenIds: Set<string>;
+  // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
+  // visibility by mode.
+  activeFeeds: Set<string>;
   getVisibility: (id: string) => boolean;
-  setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
-  // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
-  // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
-  zoom: number;
+  hiddenIds: Set<string>;
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
+  map: maplibregl.Map | null;
+  // pattern id → weekly first-stop departure minutes; drives the filter's time-aware status dot.
+  patternSchedule: PatternSchedule | null;
+  routeMap: Map<string, Route> | null;
+  setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   // trip_ids we asked the static feed about and that have NO shape — the other half of the icon
   // suffix's tri-state (see useVehiclePolling). A trip in neither this set nor tripShapeMap hasn't
   // resolved yet, and its variant is unknown rather than "not main".
   shapelessTripIds: Set<string>;
-  // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
-  // visibility by mode.
-  activeFeeds: Set<string>;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  stopMap: Map<string, Stop> | null;
+  tripShapeMap: Map<string, string> | null;
+  // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
+  // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
+  zoom: number;
 }>(Object.create(null));
 
 // Live vehicle positions (id → position, values carry trip.tripId), refreshed every poll. Kept in its
@@ -579,18 +579,18 @@ function Maps() {
     const out = new Map<
       string,
       {
-        routeNo: string;
-        suffix: string;
+        // True when this came from the REMEMBERED set rather than the current sweep — good enough to
+        // label a marker, not evidence that the tram is running right now. See the Vehicles layer, which
+        // hides a vehicle nothing can describe.
+        fromMemory: boolean;
         routeId: string | null;
+        routeNo: string;
         // The shape the sweep matched this tram to. The fallback when the trip cannot be resolved
         // through tripShapeMap — which for a sweep-only tram is ALWAYS: that map is built from the
         // metadata's representative trips and grown by the vehicle poller, and the poller only walks
         // the GTFS-R feed. A tram the feed cannot see therefore never gets its trip into it.
         shapeId: string | null;
-        // True when this came from the REMEMBERED set rather than the current sweep — good enough to
-        // label a marker, not evidence that the tram is running right now. See the Vehicles layer, which
-        // hides a vehicle nothing can describe.
-        fromMemory: boolean;
+        suffix: string;
       }
     >();
     for (const [fleetNumber, tram] of sweptTrams.byFleet) {
@@ -873,26 +873,26 @@ function Maps() {
               <RailStations />
               <MarkersMapContext.Provider value={markersMapRef}>
                 <div
-                  ref={mapContainer}
                   className="absolute inset-0 z-0 h-full"
+                  ref={mapContainer}
                 />
                 <Vehicles
+                  approximateIds={sweptIds}
+                  getVisibility={getVisibility}
+                  layoverIds={layoverIds}
                   map={map}
                   routeMap={routeMap}
-                  shapesMap={vehicleShapesMap}
-                  tripShapeMap={tripShapeMap}
-                  shapeMetaMap={shapeMetaMap}
-                  vehicleMap={vehicleMapWithTrams}
-                  vehicleSuffixes={sweptSuffixes}
-                  approximateIds={sweptIds}
-                  layoverIds={layoverIds}
-                  getVisibility={getVisibility}
+                  selectedShapeId={selectedShapeId}
                   selectedVehicleId={selectedVehicleId}
                   selectedVehicleShapeId={
                     selected.vehicle ? (selectedVehicleShapeId ?? null) : null
                   }
-                  selectedShapeId={selectedShapeId}
                   setSelected={setSelected}
+                  shapeMetaMap={shapeMetaMap}
+                  shapesMap={vehicleShapesMap}
+                  tripShapeMap={tripShapeMap}
+                  vehicleMap={vehicleMapWithTrams}
+                  vehicleSuffixes={sweptSuffixes}
                 />
               </MarkersMapContext.Provider>
             </HistoryContext.Provider>

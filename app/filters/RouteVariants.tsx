@@ -30,15 +30,15 @@ export function RouteVariants({
   onSelectVariant,
   drill = false,
 }: {
-  route: Route;
-  variants: Variant[];
-  liveShapeIds: Set<string>;
-  trackerShapeIds: Set<string>;
-  now: number;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  mainShapeIds: Set<string>;
-  onSelectVariant: (variant: Variant) => void;
   drill?: boolean;
+  liveShapeIds: Set<string>;
+  mainShapeIds: Set<string>;
+  now: number;
+  onSelectVariant: (variant: Variant) => void;
+  route: Route;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  trackerShapeIds: Set<string>;
+  variants: Variant[];
 }) {
   // Which variant (if any) is the current selection. Matched against the variant's whole shapeIds set,
   // not just its representative trip's shape_id: PTV reissues one geometry under several shape_ids per
@@ -83,12 +83,12 @@ export function RouteVariants({
   const renderVariant = (variant: Variant, i: number) => (
     <VariantButton
       key={variant.trip.shape_id ?? i}
-      route={route}
-      variant={variant}
-      suffix={suffixOf(variant)}
-      status={variantStatus(variant, liveShapeIds, trackerShapeIds, now)}
       onSelect={() => onSelectVariant(variant)}
+      route={route}
       selected={isSelected(variant)}
+      status={variantStatus(variant, liveShapeIds, trackerShapeIds, now)}
+      suffix={suffixOf(variant)}
+      variant={variant}
     />
   );
 
@@ -103,9 +103,9 @@ export function RouteVariants({
     return (
       <Section className="px-2 py-1">
         <SegmentTabs
+          onChange={setTab}
           tabs={sections.map((s) => ({ key: s.label, label: s.label }))}
           value={active.label}
-          onChange={setTab}
         />
         <div className="-mx-2">{active.variants.map(renderVariant)}</div>
       </Section>

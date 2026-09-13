@@ -24,10 +24,10 @@ const started = Date.now();
 
 // ─── Stops (platform → station via parent_station) + coords ──────────────────
 type StopRow = {
-  name: string;
-  parent: string | null;
   lat: number | null;
   lon: number | null;
+  name: string;
+  parent: string | null;
 };
 const stops = new Map<string, StopRow>();
 for (const r of db
@@ -35,11 +35,11 @@ for (const r of db
     "SELECT stop_id, stop_name, parent_station, stop_lat, stop_lon FROM stops",
   )
   .all() as Array<{
-  stop_id: string;
-  stop_name: string | null;
   parent_station: string | null;
+  stop_id: string;
   stop_lat: number | null;
   stop_lon: number | null;
+  stop_name: string | null;
 }>)
   stops.set(r.stop_id, {
     name: r.stop_name ?? r.stop_id,
@@ -83,10 +83,10 @@ function geom(idx: number): [number, number][] {
 
 // ─── Graph + skip detection ──────────────────────────────────────────────────
 type Pattern = {
-  pattern: number;
-  stops: string[];
   geomIdx: number;
   headsign: string;
+  pattern: number;
+  stops: string[];
 };
 
 const patternsStmt = db.prepare(
@@ -101,9 +101,9 @@ const headsignStmt = db.prepare("SELECT headsign FROM trips WHERE trip_id=?");
 function patternsFor(routeId: string, direction: number): Pattern[] {
   return (
     patternsStmt.all(routeId, direction) as Array<{
+      geom_idx: number;
       pattern: number;
       trip_id: string;
-      geom_idx: number;
     }>
   ).map((r) => {
     const raw = (
@@ -268,7 +268,7 @@ const rd = db
   .prepare(
     "SELECT DISTINCT route_id, direction FROM shapes WHERE pattern IS NOT NULL AND pattern>=0 AND direction IS NOT NULL",
   )
-  .all() as Array<{ route_id: string; direction: number }>;
+  .all() as Array<{ direction: number; route_id: string }>;
 
 let routes = 0,
   edges = 0,

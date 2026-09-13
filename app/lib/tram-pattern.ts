@@ -15,7 +15,7 @@ import React from "react";
 //
 // `token` scopes the value to the selection it was computed for, so a stale pattern can't be applied to
 // the next one; readers compare it against their own selection before using `stopIds`.
-type TramPattern = { token: string; stopIds: string[] } | null;
+type TramPattern = { stopIds: string[]; token: string } | null;
 
 let pattern: TramPattern = null;
 const listeners = new Set<() => void>();

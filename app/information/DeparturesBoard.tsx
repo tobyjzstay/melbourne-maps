@@ -45,16 +45,22 @@ export function DepartureRow({
   now,
 }: {
   d: StopDeparture;
-  routeMap: Map<string, Route> | null | undefined;
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
+  // Suppress the accessibility glyph. Every row on a VEHICLE's own service list is that same vehicle, so
+  // the glyph just repeats the accessibility already stated in the panel's info chip, once per row.
+  // A route or stop list still shows it — there the rows are different vehicles.
+  hideAccessibility?: boolean;
   mainShapeIds: Set<string> | null | undefined;
-  // Live vehicle id per GTFS trip_id — lets a row resolve the same vehicle a click would open
-  // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
-  tripVehicleId: Map<string, string> | null | undefined;
+  now?: number;
   onSelect: (d: StopDeparture) => void;
   // Already-departed row (Services trip list): greyed. rowRef targets the "next" row for auto-scroll.
   passed?: boolean;
+  // Platform badge context. "station" → always show (platform varies per row). "single" → show only when
+  // the service moved platform (else redundant with the board you're on). Undefined (e.g. the Services
+  // section) → never show; platform is a departures-board concept, not a trip-list one.
+  platformMode?: "station" | "single";
+  routeMap: Map<string, Route> | null | undefined;
   rowRef?: React.Ref<HTMLLIElement>;
+  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
   // Show the status dot before the time (Services / Departures / Arrivals — same rules everywhere):
   //   LIVE      — a real-time vehicle POSITION matches this trip: exactly the vehicle a click pins
   //               (the assigned vehicle if it's on the live map, even mid a different trip it hasn't
@@ -63,15 +69,9 @@ export function DepartureRow({
   //   none      — otherwise (not started yet, or already completed).
   // `now` (ms, ticked by the parent) drives the ongoing check.
   statusDot?: boolean;
-  // Platform badge context. "station" → always show (platform varies per row). "single" → show only when
-  // the service moved platform (else redundant with the board you're on). Undefined (e.g. the Services
-  // section) → never show; platform is a departures-board concept, not a trip-list one.
-  platformMode?: "station" | "single";
-  // Suppress the accessibility glyph. Every row on a VEHICLE's own service list is that same vehicle, so
-  // the glyph just repeats the accessibility already stated in the panel's info chip, once per row.
-  // A route or stop list still shows it — there the rows are different vehicles.
-  hideAccessibility?: boolean;
-  now?: number;
+  // Live vehicle id per GTFS trip_id — lets a row resolve the same vehicle a click would open
+  // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
+  tripVehicleId: Map<string, string> | null | undefined;
 }) {
   const vehicleMap = React.useContext(VehicleContext);
   // Trams the sweep placed rather than the feed: really running, but their position is interpolated
@@ -180,13 +180,10 @@ export function DepartureRow({
   const select = () => onSelect(d);
   return (
     <li
-      ref={rowRef}
       // px-2 re-insets the content to line up with the padded header; the fill spans full-width
       // because the <ol> is bled past the container p-2 (-mx-2 there).
       // min-h-8 py-1 for a finger / compact:min-h-6 compact:py-0.5 for a mouse — same rule across every list row.
       className={`group flex min-h-(--list-row-h) py-1 compact:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
-      role="button"
-      tabIndex={0}
       onClick={select}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -194,6 +191,9 @@ export function DepartureRow({
           select();
         }
       }}
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
     >
       {route && <RouteIcon route={route} size={iconSize} suffix={suffix} />}
       <Marquee className="min-w-0 flex-1 font-semibold text-sm compact:text-xs">
@@ -215,12 +215,12 @@ export function DepartureRow({
         if (platformMode === "single" && !changed) return null;
         return (
           <Badge
-            variant={changed ? "alert" : "default"}
             title={
               changed
                 ? `Platform changed from ${d.scheduledPlatform} to ${d.platform}`
                 : `Platform ${d.platform}`
             }
+            variant={changed ? "alert" : "default"}
           >
             {d.platform}
           </Badge>
@@ -233,13 +233,13 @@ export function DepartureRow({
         // already refuses to print those (see matchedServiceDate, gated on the same flag) and this is the
         // same claim in the same panel. The row still shows: there IS a vehicle out there, and its live
         // estimate, when it has one, is a real observation and prints as normal.
-        scheduled={d.unscheduled ? null : d.scheduled}
-        estimatedTt={d.estimatedTt}
-        estimatedPtv={d.estimatedPtv}
-        passed={passed}
         dot={
           dotStatus !== undefined ? <StatusDot status={dotStatus} /> : undefined
         }
+        estimatedPtv={d.estimatedPtv}
+        estimatedTt={d.estimatedTt}
+        passed={passed}
+        scheduled={d.unscheduled ? null : d.scheduled}
       />
     </li>
   );
@@ -249,24 +249,24 @@ export function DepartureRow({
 // (boardable here) and Arrivals (drop-off-only, terminating here). Each heading stays fixed while
 // its rows scroll. Fed pre-fetched rows so the same view serves a stop or a merged station board.
 type ViewProps = {
-  routeMap: Map<string, Route> | null | undefined;
-  // Shape metadata (shape_id → meta) — supplies each departure's variant role (meta.kind) so its icon
-  // shows the route variant (e.g. tram "a"/"d").
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
-  // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
-  mainShapeIds: Set<string> | null | undefined;
+  activeTab?: string;
   // Optional "Connections" content — when present (merged layouts) it becomes the last tab; on desktop
   // it is rendered separately by the info panel and left undefined here.
   connections?: React.ReactNode;
-  // Optional "Platforms" content (station selection) — same deal: a last tab in the merged layouts,
-  // rendered as its own section on desktop.
-  platforms?: React.ReactNode;
   // Optional "Disruptions" content — a last tab in the merged layouts (desktop renders it as the info
   // panel's Hatch accordion instead). The host owns the tab selection (its Hatch banner switches to it),
   // so it's a CONTROLLED tab: `activeTab` forces the shown tab and `onTabChange` reports every switch.
   disruptions?: React.ReactNode;
-  activeTab?: string;
+  // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
+  mainShapeIds: Set<string> | null | undefined;
   onTabChange?: (tab: string) => void;
+  // Optional "Platforms" content (station selection) — same deal: a last tab in the merged layouts,
+  // rendered as its own section on desktop.
+  platforms?: React.ReactNode;
+  routeMap: Map<string, Route> | null | undefined;
+  // Shape metadata (shape_id → meta) — supplies each departure's variant role (meta.kind) so its icon
+  // shows the route variant (e.g. tram "a"/"d").
+  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
 };
 
 function DeparturesView({
@@ -284,7 +284,6 @@ function DeparturesView({
   onTabChange,
   stationBoard,
 }: ViewProps & {
-  rows: StopDeparture[];
   loading: boolean;
   // A schedule-first response is showing while the live board builds in the background. Distinct from
   // `loading` (nothing to show yet) — there ARE rows, they're just not the final times — but for the
@@ -292,6 +291,7 @@ function DeparturesView({
   pending?: boolean;
   // Identity of the selected stop/station — resets a manual divider split when the selection changes.
   resetKey: string;
+  rows: StopDeparture[];
   // A whole-station board (platform varies per row) → always show the platform; a single-platform board
   // shows it only when the service has been moved to a different platform (else it's redundant).
   stationBoard?: boolean;
@@ -355,8 +355,8 @@ function DeparturesView({
   const sections: {
     key: string;
     label: string;
-    rows?: StopDeparture[];
     node?: React.ReactNode;
+    rows?: StopDeparture[];
   }[] = [];
   if (departures.length > 0)
     sections.push({ key: "departures", label: "Departures", rows: departures });
@@ -381,16 +381,16 @@ function DeparturesView({
 
   const row = (d: StopDeparture, i: number) => (
     <DepartureRow
-      key={`${d.tripId}-${i}`}
       d={d}
+      key={`${d.tripId}-${i}`}
+      mainShapeIds={mainShapeIds}
+      now={now}
+      onSelect={onSelectDeparture}
+      platformMode={stationBoard ? "station" : "single"}
       routeMap={routeMap}
       shapeMetaMap={shapeMetaMap}
-      mainShapeIds={mainShapeIds}
-      tripVehicleId={tripVehicleId}
-      onSelect={onSelectDeparture}
       statusDot
-      platformMode={stationBoard ? "station" : "single"}
-      now={now}
+      tripVehicleId={tripVehicleId}
     />
   );
 
@@ -398,9 +398,9 @@ function DeparturesView({
     // data-snap="sections": in the merged sheet the mid snap measures from here (below any Hatch banner the
     // host renders above the board) so a full 5 rows show at mid instead of the banner eating into them.
     <div
-      ref={bodyRef}
-      data-snap="sections"
       className="flex min-h-0 flex-1 flex-col gap-2"
+      data-snap="sections"
+      ref={bodyRef}
     >
       {loading ? (
         <div className="flex list-placeholder items-center justify-center">
@@ -414,18 +414,18 @@ function DeparturesView({
         <>
           {narrowTabs ? (
             <SegmentTabs
+              loading={busy}
+              onChange={setTab}
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
               value={active.key}
-              onChange={setTab}
-              loading={busy}
             />
           ) : (
             <Heading loading={busy}>{active.label}</Heading>
           )}
           {active.rows ? (
             <ol
-              data-snap-list
               className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+              data-snap-list
               // Merged tabs are the bare (mobile/tablet) layout — 8px trailing space, matching the other
               // lists (StopTimeline / ServicesBoard). The desktop split below gets none.
               style={{ paddingBottom: "8px" }}
@@ -443,15 +443,15 @@ function DeparturesView({
               Departures is short, in which case it grows past the cap into the freed space. */}
           {departures.length > 0 && (
             <Section
-              ref={departuresRef}
               className="min-h-0 flex-1"
+              ref={departuresRef}
               style={departuresStyle}
             >
               <Heading loading={busy}>Departures</Heading>
               {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
               <ol
-                data-snap-list
                 className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+                data-snap-list
               >
                 {departures.map(row)}
               </ol>
@@ -468,16 +468,16 @@ function DeparturesView({
           {arrivals.length > 0 && (
             // With no Departures above, Arrivals is the only content and fills the panel itself.
             <Section
-              ref={arrivalsRef}
               className={
                 departures.length > 0 ? "min-h-0 shrink-0" : "min-h-0 flex-1"
               }
+              ref={arrivalsRef}
               style={departures.length > 0 ? arrivalsStyle : undefined}
             >
               <Heading loading={busy}>Arrivals</Heading>
               <ol
-                data-snap-list
                 className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+                data-snap-list
               >
                 {arrivals.map(row)}
               </ol>
@@ -497,10 +497,10 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   const { data, loading } = useStopDepartures(stopId);
   return (
     <DeparturesView
-      rows={data?.departures ?? []}
       loading={loading}
       pending={data?.pending}
       resetKey={stopId}
+      rows={data?.departures ?? []}
       {...view}
     />
   );
@@ -515,10 +515,10 @@ export const StationDeparturesBoard = React.memo(
     const { data, loading } = useStationDepartures(stopIds);
     return (
       <DeparturesView
-        rows={data?.departures ?? []}
         loading={loading}
         pending={data?.pending}
         resetKey={stopIds.join(",")}
+        rows={data?.departures ?? []}
         stationBoard
         {...view}
       />

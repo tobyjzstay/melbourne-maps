@@ -22,7 +22,7 @@ import {
 const CACHE_KEY = "gtfs:servicealerts";
 const CACHE_MS = 60_000;
 
-type FeedConfig = { url: string; key: string | undefined; keyHeader: string };
+type FeedConfig = { key: string | undefined; keyHeader: string; url: string };
 
 // Per mode: explicit service-alerts URL env var, the vehicle-positions URL to derive from, key env var.
 const FEED_DEFS: [saEnv: string, vpEnv: string, keyEnv: string][] = [

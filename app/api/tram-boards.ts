@@ -38,28 +38,20 @@ export function getSweptBoard(stopNo: number): TtNextPredictedRoute[] | null {
 }
 
 /** For diagnostics: how many boards are held and how old the reading is. */
-export function sweptBoardStats(): { stops: number; ageMs: number } {
+export function sweptBoardStats(): { ageMs: number; stops: number } {
   return { stops: boards.size, ageMs: Date.now() - readAt };
 }
 
 /** One tram's predicted call at a stop, derived from the tram's own run rather than from that stop's
  *  board. Shaped like the fields a departure row needs, so the stop board can consume it directly. */
 export type PlanCall = {
-  vehicleNo: number;
-  /** Headboard number, which carries the variant suffix ("3a") the bare route drops. */
-  routeNo: string;
+  airConditioned: boolean;
   destination: string;
+  isLowFloor: boolean;
   /** ISO UTC. */
   predicted: string;
-  /** The GTFS trip behind the call — the tram's assigned trip for a "run" call, the matched trip of the
-   *  later service for an "upcoming" one. Null when the sweep couldn't place the run.
-   *
-   *  Carried because it answers two questions no time comparison can. Whether the call TERMINATES here
-   *  (this stop is the trip's last), so the row belongs under Arrivals; and WHICH schedule row it is, so
-   *  the two pair exactly instead of by proximity. */
-  tripId: string | null;
-  isLowFloor: boolean;
-  airConditioned: boolean;
+  /** Headboard number, which carries the variant suffix ("3a") the bare route drops. */
+  routeNo: string;
   /** Where the time came from, because the two are not equally strong.
    *
    *  "run"      — TramTracker's own prediction for this stop, from the tram's current run. Same number
@@ -69,6 +61,14 @@ export type PlanCall = {
    *               shifted onto that sighting. The vehicle attribution is observed, the intermediate
    *               times are projected. */
   source: "run" | "upcoming";
+  /** The GTFS trip behind the call — the tram's assigned trip for a "run" call, the matched trip of the
+   *  later service for an "upcoming" one. Null when the sweep couldn't place the run.
+   *
+   *  Carried because it answers two questions no time comparison can. Whether the call TERMINATES here
+   *  (this stop is the trip's last), so the row belongs under Arrivals; and WHICH schedule row it is, so
+   *  the two pair exactly instead of by proximity. */
+  tripId: string | null;
+  vehicleNo: number;
 };
 
 /** Every stop the tracked fleet expects to reach, and when — keyed by TramTracker StopNo.
@@ -119,9 +119,9 @@ export function getPlanCalls(stopNo: number): PlanCall[] {
 }
 
 export function planCallStats(): {
-  stops: number;
-  calls: number;
   ageMs: number;
+  calls: number;
+  stops: number;
 } {
   let calls = 0;
   for (const list of planCalls.values()) calls += list.length;

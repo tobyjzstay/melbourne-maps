@@ -18,11 +18,11 @@ const NAME_RADIUS_M = 200; // consider name/number matches within this radius
 const NEAREST_FALLBACK_M = 50; // otherwise accept the nearest stop within this radius
 
 type GtfsStop = {
-  stopId: string;
   lat: number;
   lon: number;
-  street: string;
   num: number | null;
+  stopId: string;
+  street: string;
 };
 
 // Normalise a street/place name to lowercase alphanumerics for comparison. "Railway"
@@ -62,7 +62,7 @@ function loadGtfsTramStops(): GtfsStop[] {
        JOIN routes r ON r.route_id = t.route_id
        WHERE r.route_type = 0`,
     )
-    .all() as { stop_id: string; json: string }[];
+    .all() as { json: string; stop_id: string }[];
   const out: GtfsStop[] = [];
   for (const r of rows) {
     const j = JSON.parse(r.json) as {
@@ -95,7 +95,7 @@ const streetsMatch = (a: string, b: string) =>
 function matchStop(
   tt: { lat: number; lon: number; name: string },
   gtfsStops: GtfsStop[],
-): { stopId: string; dist: number } | null {
+): { dist: number; stopId: string } | null {
   const p = parseTtName(tt.name);
   const here = { latitude: tt.lat, longitude: tt.lon };
   const cands = gtfsStops
@@ -196,12 +196,12 @@ async function main() {
   // Full directory with coordinates + the matched GTFS stop and distance, kept for
   // the debug overlay and for bootstrapping the editable TRAM_STOP_MAP.
   const stops: {
-    stopNo: number;
-    name: string;
+    distM: number | null;
+    gtfsStopId: string | null;
     lat: number;
     lon: number;
-    gtfsStopId: string | null;
-    distM: number | null;
+    name: string;
+    stopNo: number;
   }[] = [];
   for (const t of ttStops) {
     const m = matchStop(t, gtfsStops);

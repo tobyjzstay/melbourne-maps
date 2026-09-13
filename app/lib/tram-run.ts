@@ -14,10 +14,10 @@ export function findTramRun(
   up: boolean,
   routeMap: Map<string, Route> | null,
   shapeMetaMap: Map<string, ShapeMeta> | null,
-): { routeId: string; shapeId: string; meta: ShapeMeta } | null {
+): { meta: ShapeMeta; routeId: string; shapeId: string } | null {
   if (!routeNo || !routeMap || !shapeMetaMap) return null;
   const dir = up ? Direction.Inbound : Direction.Outbound;
-  let best: { routeId: string; shapeId: string; meta: ShapeMeta } | null = null;
+  let best: { meta: ShapeMeta; routeId: string; shapeId: string } | null = null;
   let bestScore = -1;
   for (const [shapeId, meta] of shapeMetaMap) {
     if (meta.direction !== dir) continue;

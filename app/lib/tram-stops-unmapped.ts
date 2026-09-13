@@ -12,12 +12,12 @@
 //
 // lat/lon are TramTracker's own and are NOT verified against GTFS — that's the whole point of the list.
 export type UnmappedTramStop = {
-  stopNo: number;
-  name: string;
   lat: number;
   lon: number;
-  routes: string[];
+  name: string;
   reason: "absent" | "null";
+  routes: string[];
+  stopNo: number;
 };
 
 export const UNMAPPED_TRAM_STOPS: UnmappedTramStop[] = [

@@ -64,18 +64,18 @@ export function Alert({
   if (tiles > 0) {
     stripes.push(
       <polygon
+        fill={ALTERNATE_COLOR}
         key="start"
         points={`0,0 ${SIZE},0 0,${SIZE}`}
-        fill={ALTERNATE_COLOR}
       />,
     );
     for (let j = 1; j <= tiles - 2; j += 2) {
       const r = (j + 1) * SIZE;
       stripes.push(
         <polygon
+          fill={ALTERNATE_COLOR}
           key={j}
           points={`${r - SIZE},${SIZE} ${r},0 ${r + SIZE},0 ${r},${SIZE}`}
-          fill={ALTERNATE_COLOR}
         />,
       );
     }
@@ -94,8 +94,8 @@ export function Alert({
         <svg
           className="block"
           height={SIZE}
-          width={width}
           viewBox={`0 0 ${width} ${SIZE}`}
+          width={width}
         >
           {stripes}
         </svg>
@@ -119,16 +119,16 @@ export function Alert({
 
   return onClick ? (
     <button
-      type="button"
-      onClick={onClick}
       aria-expanded={!!open}
-      // Interactive affordance. The bars set their own backgroundColor inline, so a `hover:bg-*` fill on
-      // the button would sit behind them and never show — darken the whole device with a filter instead.
-      // cursor-pointer is explicit because Tailwind v4 gives <button> `cursor: default`.
       className={cn(
         "block w-full cursor-pointer transition hover:brightness-95 focus-visible:brightness-95",
         className,
       )}
+      onClick={onClick}
+      // Interactive affordance. The bars set their own backgroundColor inline, so a `hover:bg-*` fill on
+      // the button would sit behind them and never show — darken the whole device with a filter instead.
+      // cursor-pointer is explicit because Tailwind v4 gives <button> `cursor: default`.
+      type="button"
     >
       {content}
     </button>

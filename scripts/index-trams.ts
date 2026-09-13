@@ -25,10 +25,10 @@ function summarise() {
     .prepare(
       "SELECT COUNT(*) AS n, SUM(with_stops = 0) AS bare FROM sighting_row",
     )
-    .get() as { n: number; bare: number | null };
+    .get() as { bare: number | null; n: number };
   const span = db
     .prepare("SELECT MIN(at) AS lo, MAX(at) AS hi FROM call_row")
-    .get() as { lo: number | null; hi: number | null };
+    .get() as { hi: number | null; lo: number | null };
   const local = (ms: number | null) =>
     ms == null
       ? "—"

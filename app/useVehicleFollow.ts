@@ -18,17 +18,17 @@ export function useVehicleFollow({
   setAutoFocus,
   vehicleMap,
 }: {
+  autoFocus: boolean;
   map: maplibregl.Map | null;
   selected: Selected;
-  autoFocus: boolean;
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }) {
   // Which selection we're following, whether this session has already zoomed in, and the zoom it settled
   // on (re-used by every re-centre so one can't undo the zoom-in — see below).
   const session = React.useRef<{
-    sel: Selected | null;
     focused: boolean;
+    sel: Selected | null;
     zoom: number;
   }>({
     sel: null,

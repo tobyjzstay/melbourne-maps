@@ -29,13 +29,11 @@ export function buildRailLayout(tracks: TramTracks): TrackLayout {
       return coordinates;
     })
     .filter((coordinates) => coordinates.length >= 2)
-    .map(
-      (coordinates): TrackLayout["features"][number] => ({
-        type: "Feature",
-        properties: {},
-        geometry: { type: "LineString", coordinates },
-      }),
-    );
+    .map((coordinates): TrackLayout["features"][number] => ({
+      type: "Feature",
+      properties: {},
+      geometry: { type: "LineString", coordinates },
+    }));
 
   return { type: "FeatureCollection", features };
 }
@@ -145,12 +143,12 @@ export async function getRailNetwork(): Promise<TramTracks> {
 
 function parse(json: {
   elements?: Array<{
-    type: string;
     id: number;
     lat?: number;
     lon?: number;
     nodes?: number[];
     tags?: Record<string, string>;
+    type: string;
   }>;
 }): TramTracks {
   const nodes = new Map<number, OsmNode>();

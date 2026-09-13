@@ -45,7 +45,7 @@ export function useSelectDeparture() {
   const routeRep = React.useMemo(() => {
     const best = new Map<
       string,
-      { trip_id: string; shape_id: string; direction: number; score: number }
+      { direction: number; score: number; shape_id: string; trip_id: string }
     >();
     shapeMetaMap?.forEach((meta, shapeId) => {
       if (!meta.route_id || !meta.trip_id) return;

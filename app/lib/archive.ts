@@ -17,16 +17,16 @@ import zlib from "node:zlib";
 
 /** One archived response: what it came from, when it was received, and the bytes as received. */
 export type ArchiveFrame = {
-  /** Which endpoint produced it, e.g. `tram-vp`, `tram-tu`, `tt-boards`, `tt-fleet`. */
-  source: string;
   /** Receipt time, epoch ms — NOT the feed's own timestamp, which is what it claims about itself. */
   at: number;
   body: Uint8Array;
+  /** Which endpoint produced it, e.g. `tram-vp`, `tram-tu`, `tt-boards`, `tt-fleet`. */
+  source: string;
 };
 
 type BlockHeader = {
+  frames: { at: number; bytes: number; source: string }[];
   v: 1;
-  frames: { source: string; at: number; bytes: number }[];
 };
 
 // zstd has been in node:zlib since Node 22 and this runs on 26, but the pinned @types/node is v20 and
@@ -71,8 +71,7 @@ export function unpackBlock(block: Uint8Array): ArchiveFrame[] {
   const split = body.indexOf(0x0a); // the header's terminating newline
   if (split < 0) throw new Error("archive block: no header");
   const header = JSON.parse(body.subarray(0, split).toString("utf8")) as
-    | BlockHeader
-    | { v: number };
+    BlockHeader | { v: number };
   if (header.v !== 1)
     throw new Error(`archive block: unsupported version ${header.v}`);
   const frames: ArchiveFrame[] = [];

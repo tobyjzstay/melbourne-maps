@@ -15,21 +15,21 @@ import { routeStatus } from "./status";
 import { Variant } from "./types";
 
 type RouteRowProps = {
-  route: Route;
   checked: boolean;
+  disruptions: Disruption[]; // alerts affecting this route group, active or planned (empty when none)
   // Desktop/tablet: whether the route's variants show inline (single-open). Always false on mobile, where
   // the row drills into a route-variants page instead of expanding.
   expanded: boolean;
-  variants: Variant[];
   liveShapeIds: Set<string>;
-  trackerShapeIds: Set<string>;
-  now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
-  disruptions: Disruption[]; // alerts affecting this route group, active or planned (empty when none)
-  shapeMetaMap: Map<string, ShapeMeta> | null;
   mainShapeIds: Set<string>;
+  now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
+  onSelectVariant: (variant: Variant) => void;
   onToggle: () => void;
   onToggleExpanded: () => void;
-  onSelectVariant: (variant: Variant) => void;
+  route: Route;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  trackerShapeIds: Set<string>;
+  variants: Variant[];
 };
 
 export function RouteRow({
@@ -65,19 +65,19 @@ export function RouteRow({
           overlay to the row (not the expanded variants below). One list row tall (--list-row-h) + py-1/compact:py-0.5. */}
       <div className="relative">
         <button
-          type="button"
-          onClick={onToggleExpanded}
-          disabled={!hasVariants}
           className={cn(
             // Disabled (no variants) dims to match disabled IconButtons.
             "group flex min-h-(--list-row-h) w-full items-center gap-2 rounded px-2 py-1 text-left compact:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
             hasVariants && "cursor-pointer hover:bg-hover",
           )}
+          disabled={!hasVariants}
+          onClick={onToggleExpanded}
+          type="button"
         >
           {/* Leading slot the checkbox overlays (variant-less rows keep it as a spacer so content lines up). */}
-          <span className="size-5 shrink-0 compact:size-4" aria-hidden />
+          <span aria-hidden className="size-5 shrink-0 compact:size-4" />
           <span className="flex min-w-0 flex-1 items-center gap-1">
-            <RouteIcon route={route} size={iconSize} showNightRoute />
+            <RouteIcon route={route} showNightRoute size={iconSize} />
             <Marquee className="w-0 flex-1 font-semibold text-sm compact:text-xs">
               {name}
             </Marquee>
@@ -99,8 +99,8 @@ export function RouteRow({
                   )}
                 />
                 <Icon
-                  icon={ChevronRight}
                   className={cn("transition", expanded && "rotate-90")}
+                  icon={ChevronRight}
                 />
               </span>
             )}
@@ -120,14 +120,14 @@ export function RouteRow({
       {expanded && hasVariants && (
         <div className="pb-1">
           <RouteVariants
-            route={route}
-            variants={variants}
             liveShapeIds={liveShapeIds}
-            trackerShapeIds={trackerShapeIds}
-            now={now}
-            shapeMetaMap={shapeMetaMap}
             mainShapeIds={mainShapeIds}
+            now={now}
             onSelectVariant={onSelectVariant}
+            route={route}
+            shapeMetaMap={shapeMetaMap}
+            trackerShapeIds={trackerShapeIds}
+            variants={variants}
           />
         </div>
       )}

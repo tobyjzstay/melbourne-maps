@@ -7,9 +7,9 @@ export function InfoChip({
   title,
   children,
 }: {
+  children: React.ReactNode;
   icon: LucideIcon;
   title?: string;
-  children: React.ReactNode;
 }) {
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1" title={title}>

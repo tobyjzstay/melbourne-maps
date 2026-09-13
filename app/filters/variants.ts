@@ -54,15 +54,15 @@ export function buildVariants(
   const groups = new Map<
     string,
     {
-      trip: Trip;
-      shapeIds: string[];
-      tripCount: number;
-      rank: number;
       days: number;
       // Each merged pattern → the longest representative trip seen for it. PTV reissues one pattern
       // under several shape_ids whose representative trips can differ by a few minutes; the longest is
       // the conservative window, and it stays scoped to the pattern it came from.
       durations: Map<number, number>;
+      rank: number;
+      shapeIds: string[];
+      trip: Trip;
+      tripCount: number;
     }
   >();
   const fpCache = new Map<string, string>();

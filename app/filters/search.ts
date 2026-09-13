@@ -46,9 +46,9 @@ export type StationSel = {
 
 // One of a route's variants, rendered nested under its route wrapper (see SearchResult "route").
 export type RouteVariantHit = {
-  key: string;
-  headsign: string; // the variant's destination — its primary line
   direction: string; // "Inbound" / "Outbound" — the subtext
+  headsign: string; // the variant's destination — its primary line
+  key: string;
   suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
   trip: Trip; // selecting the variant selects/highlights this trip
   variant: Variant; // schedule + shapeIds for the live status dot (variantStatus)
@@ -65,45 +65,45 @@ export type PlatformHit = {
 // wrapper: its `label` (code) drives the icon + ranking, `name` is the header line, and `variants` are its
 // distinct destinations rendered nested under it.
 export type SearchResult =
-  | { kind: "stop"; key: string; label: string; sub: string | null; stop: Stop }
+  | { key: string; kind: "stop"; label: string; stop: Stop; sub: string | null }
   | {
-      kind: "station";
       key: string;
+      kind: "station";
       label: string; // the station name — the wrapper header's line (selectable → merged station board)
-      station: StationSel;
       platforms: PlatformHit[]; // the station's coded platforms, rendered nested under it
+      station: StationSel;
     }
   | {
-      kind: "route";
       key: string;
+      kind: "route";
       label: string; // the route code — drives the icon and the ranking sort key
       name: string | null; // route_long_name — the wrapper header's line (not itself selectable)
       route: Route;
       variants: RouteVariantHit[]; // the route's variants, rendered nested under it
     }
   | {
-      kind: "vehicle";
       key: string;
+      kind: "vehicle";
       label: string; // route code — the icon + the ranking sort key
-      route: Route; // for the route badge
-      suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
-      status: Status | null; // see liveStatus, which routes through the shared statusOf rule
       primary: string; // destination (headsign)
+      route: Route; // for the route badge
       secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
+      status: Status | null; // see liveStatus, which routes through the shared statusOf rule
+      suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
       vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
     }
   | {
+      fleet: Fleet; // class / image / accessibility to display
+      key: string;
       // A fleet number the user typed that isn't live right now — a "dummy" built from fleet.ts alone (no
       // GTFS-RT). Shows the vehicle's class/image; selecting it opens the fleet panel, which for trams
       // locates the physical tram via TramTracker. See dummyFleetEntry / Selected.fleet.
       kind: "fleet";
-      key: string;
       label: string; // the fleet number — the ranking sort key
-      routeType: RouteType; // drives getFleet + whether a TramTracker locate is possible
-      vehicleId: string; // the typed fleet number
-      fleet: Fleet; // class / image / accessibility to display
       primary: string; // the (absent) live headsign — empty, so the row renders N/A like a live vehicle
+      routeType: RouteType; // drives getFleet + whether a TramTracker locate is possible
       secondary: string | null; // fleet identity: class · number, e.g. "Z3 · 213"
+      vehicleId: string; // the typed fleet number
     };
 
 // A searchable term is tagged by field so matching can apply per-field rules — a minimum query length and a
@@ -119,7 +119,7 @@ type TermKind =
   | "vehicleClass"
   | "stopDesignation"; // the tram stop number ("#45"/"D2") — matched only as "#45" / "Stop 45" (see below)
 type MatchMode = "substring" | "prefix" | "exact";
-type Term = { t: string; k: TermKind };
+type Term = { k: TermKind; t: string };
 const TERM_RULES: Record<
   Exclude<TermKind, "stopDesignation">,
   { minLen: number; mode: MatchMode }
@@ -134,7 +134,7 @@ const TERM_RULES: Record<
 };
 
 // An index entry: the tagged terms we match a query against, plus the result to return on a hit.
-type Entry = { terms: Term[]; result: SearchResult };
+type Entry = { result: SearchResult; terms: Term[] };
 
 const lower = (s: string) => s.toLowerCase();
 const T = (t: string, k: TermKind): Term => ({ t, k });
@@ -172,12 +172,12 @@ export function buildSearchIndex({
   patternSchedule,
   mainShapeIds,
 }: {
-  stopMap: Map<string, Stop> | null;
+  mainShapeIds: Set<string>;
+  patternSchedule: PatternSchedule | null;
   routeMap: Map<string, Route> | null;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   shapesMap: Map<string, Shape[]> | null;
-  patternSchedule: PatternSchedule | null;
-  mainShapeIds: Set<string>;
+  stopMap: Map<string, Stop> | null;
 }): Entry[] {
   const entries: Entry[] = [];
 
@@ -408,18 +408,25 @@ export function buildVehicleIndex({
   layoverIds,
   at,
 }: {
-  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
-  routeMap: Map<string, Route> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  tripShapeMap: Map<string, string> | null;
+  // Fleet numbers the sweep placed rather than the feed — their position is interpolated, so they get the
+  // running ring instead of the live dot. See vehicleEvidence.
+  approximateIds?: Set<string>;
+  /** The instant to judge staleness and "ran today" against. Defaults to the app clock (see
+   *  app/useClock.ts), which the debug time-travel picker freezes — so a search result's dot agrees
+   *  with the map beside it. Passed explicitly only by tests. */
+  at?: number | null;
+  // Fleet numbers parked at a layover. Their markers are hidden, so their rows carry no live dot either.
+  layoverIds?: Set<string>;
   // The main shape per (route, direction) — so a vehicle on a non-main pattern gets the variant suffix
   // (tram "a"/"d") on its icon, matching the route-variant rows.
   mainShapeIds: Set<string>;
-  // trip_ids resolved to NO shape, as opposed to not resolved yet — see the suffix below.
-  shapelessTripIds: Set<string>;
   // Per-pattern weekly timetable — decides whether a live vehicle's variant is scheduled today (LIVE) or
   // an off-schedule extra (UNSCHEDULED). See liveStatus.
   patternSchedule: PatternSchedule | null;
+  routeMap: Map<string, Route> | null;
+  // trip_ids resolved to NO shape, as opposed to not resolved yet — see the suffix below.
+  shapelessTripIds: Set<string>;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
   // What TramTracker says each running tram is doing, by fleet number (see the sweep). A tram it supplies
   // has no GTFS trip, so the headsign and variant derived below come out empty and guessed respectively —
   // its headboard states both. Also makes the destination SEARCHABLE, which a render-time patch couldn't:
@@ -428,20 +435,13 @@ export function buildVehicleIndex({
     string,
     {
       destination: string;
-      suffix: string;
-      routeNo: string;
       routeId: string | null;
+      routeNo: string;
+      suffix: string;
     }
   >;
-  // Fleet numbers the sweep placed rather than the feed — their position is interpolated, so they get the
-  // running ring instead of the live dot. See vehicleEvidence.
-  approximateIds?: Set<string>;
-  // Fleet numbers parked at a layover. Their markers are hidden, so their rows carry no live dot either.
-  layoverIds?: Set<string>;
-  /** The instant to judge staleness and "ran today" against. Defaults to the app clock (see
-   *  app/useClock.ts), which the debug time-travel picker freezes — so a search result's dot agrees
-   *  with the map beside it. Passed explicitly only by tests. */
-  at?: number | null;
+  tripShapeMap: Map<string, string> | null;
+  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }): Entry[] {
   const entries: Entry[] = [];
   if (!routeMap) return entries;
@@ -674,10 +674,10 @@ function fleetEntry(
 // The whole fleet roster (fleet.ts) pre-built into match-ready entries, with each vehicle's class strings and
 // the ids to check for liveness pulled out. Built once, lazily on the first class search.
 type RosterItem = {
-  entry: Entry;
-  routeType: RouteType;
   classes: string[];
+  entry: Entry;
   liveKeys: string[];
+  routeType: RouteType;
 };
 const fleetRosterIndex = once((): RosterItem[] =>
   getFleetRoster().map(({ routeType, id, fleet }) => {
@@ -958,9 +958,9 @@ export function searchIndex(
     null;
   const scored: {
     band: number;
-    score: number;
     mk: TermKind | null;
     r: SearchResult;
+    score: number;
   }[] = [];
   for (const entries of entryLists)
     for (const e of entries) {

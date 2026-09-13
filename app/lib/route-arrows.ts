@@ -40,9 +40,9 @@ export function addRouteArrows(
   source: string,
   before: string | undefined,
   opts: {
-    variants: ReadonlyArray<keyof typeof ARROW_VARIANTS>;
     filter?: FilterExpr;
     sortByKey?: boolean;
+    variants: ReadonlyArray<keyof typeof ARROW_VARIANTS>;
   },
 ) {
   for (const name of opts.variants) {

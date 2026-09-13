@@ -1,16 +1,16 @@
 import { DateString, UniqueId } from "@/types/gtfs/common";
 
 export type Calendar = {
-  service_id: UniqueId;
+  end_date: DateString;
+  friday: Availability;
   monday: Availability;
+  saturday: Availability;
+  service_id: UniqueId;
+  start_date: DateString;
+  sunday: Availability;
+  thursday: Availability;
   tuesday: Availability;
   wednesday: Availability;
-  thursday: Availability;
-  friday: Availability;
-  saturday: Availability;
-  sunday: Availability;
-  start_date: DateString;
-  end_date: DateString;
 };
 
 export enum Availability {

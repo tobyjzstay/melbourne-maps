@@ -25,7 +25,7 @@ const MELB_FMT = new Intl.DateTimeFormat("en-US", {
   hourCycle: "h23",
 });
 
-export function melbNow(now: number): { weekday: number; minute: number } {
+export function melbNow(now: number): { minute: number; weekday: number } {
   const parts = MELB_FMT.formatToParts(new Date(now));
   let weekday = 0;
   let hour = 0;

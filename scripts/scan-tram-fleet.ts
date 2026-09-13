@@ -34,35 +34,35 @@ export const FLEET_SCAN_DIR = "data/tram-fleet-scans";
 
 /** One stop of a tram's run, as TramTracker gave it. */
 export type ScanRunStop = {
-  stopNo: number;
   /** ISO UTC, corrected for the endpoint's after-midnight +24h defect (see sameDayAs). */
   predicted: string | null;
   /** TramTracker's own string, kept so the correction above stays auditable. */
   raw: string;
+  stopNo: number;
 };
 
 /** One tram's answer. `stops` empty means TramTracker knew the number but described no run. */
 export type ScanRun = {
-  vehicleNo: number;
-  routeNo: string;
-  headBoardRouteNo: string;
-  up: boolean;
   atLayover: boolean;
   available: boolean;
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
+  headBoardRouteNo: string;
+  routeNo: string;
   stops: ScanRunStop[];
+  up: boolean;
+  vehicleNo: number;
 };
 
 export type FleetScan = {
-  /** ISO UTC — every run in one scan is within a few seconds of this. */
-  scannedAt: string;
-  fleetPolled: number;
-  fleetFailed: number;
   durationMs: number;
+  failed: number[];
+  fleetFailed: number;
+  fleetPolled: number;
   /** Fleet number → its run. A number that ERRORED is in `failed` instead. */
   runs: Record<string, ScanRun>;
-  failed: number[];
+  /** ISO UTC — every run in one scan is within a few seconds of this. */
+  scannedAt: string;
 };
 
 async function pool<T, R>(
@@ -95,7 +95,8 @@ export async function scanAllTrams(): Promise<FleetScan> {
   const now = Date.now();
   await pool(fleetNumbers, CONCURRENCY, async (vehicleNo) => {
     try {
-      const run = await ttGetNextPredictedArrivalTimeAtStopsForTramNo(vehicleNo);
+      const run =
+        await ttGetNextPredictedArrivalTimeAtStopsForTramNo(vehicleNo);
       if (!run) return; // TramTracker returned no object at all — not an error, just nothing
       runs[vehicleNo] = {
         vehicleNo: Number(run.VehicleNo ?? vehicleNo),
@@ -153,12 +154,8 @@ async function main() {
   const answered = Object.values(scan.runs);
   const running = answered.filter((run) => run.stops.length > 0);
   const routes = new Set(running.map((run) => run.routeNo).filter(Boolean));
-  const lengths = running
-    .map((run) => run.stops.length)
-    .sort((a, b) => a - b);
-  const median = lengths.length
-    ? lengths[Math.floor(lengths.length / 2)]
-    : 0;
+  const lengths = running.map((run) => run.stops.length).sort((a, b) => a - b);
+  const median = lengths.length ? lengths[Math.floor(lengths.length / 2)] : 0;
   console.log(
     `${getTimestamp()} fleet scan: ${scan.fleetPolled} numbers polled (${scan.fleetFailed} failed), ` +
       `${answered.length} answered, ${running.length} with a run, ${routes.size} routes, ` +

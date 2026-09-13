@@ -14,7 +14,7 @@ import { useNow } from "../useClock";
 
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];
-const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
+const EMPTY_TT_STOPS: { estimated: string; stopId: string }[] = [];
 
 // GTFS platform_code as a badge value — numeric-ish only, so placeholders ("Replacement bus") drop out.
 const platformOf = (code: string | undefined | null): string | null => {
@@ -67,7 +67,7 @@ const ptvIdOfStop = (s: Stop | undefined): number | null => {
 // between the two shows up on the map rather than being silently papered over.
 export function applyTramTrackerPattern(
   rows: TimelineStop[],
-  ttStops: { stopId: string; estimated: string }[],
+  ttStops: { estimated: string; stopId: string }[],
   stopMap: Map<string, Stop> | null | undefined,
   // True when the sweep watched this run BEGIN, so `ttStops` covers it from its first stop rather than
   // from wherever we happened to find the tram — see TramSighting.runStartKnown.
@@ -140,29 +140,29 @@ export function useTimelineStops({
   serviceDate,
 }: {
   gtfsTripId: string | undefined;
-  // When a MERGED variant is selected, the union of its group's stops (all patterns) drives the
-  // timeline instead of one trip — so every stop shows as served, not an express member's skips greyed.
-  variantShapeIds?: string[];
   pattern: RunPattern | null;
-  tripStopDelays: { stopSequence: number; delay: number | null }[];
-  tramTrackerByStop: Map<string, string>;
-  // TramTracker's own view of the run, in order — see applyTramTrackerPattern. Only pass it when the run
-  // has been confirmed to BE this trip (route + direction agree); an empty list disables the override.
-  tramTrackerStops?: { stopId: string; estimated: string }[];
-  // Whether that list covers the run from its first stop, which is what lets the timeline drop the
-  // scheduled pattern's earlier rows as well as its later ones. See applyTramTrackerPattern.
-  tramTrackerFromStart?: boolean;
   // The pattern to lay out, when it isn't the trip's own: the shape matched from the tram's TramTracker
   // stops (see matchTramTrip). The two disagree for a catalogue-tier match — the shape is the pattern the
   // tram is DRIVING, while the trip is borrowed from today's timetable for its times — and the map draws
   // the shape, so a timeline built on the trip listed stops the line beside it didn't show. Stops come
   // from this shape; scheduled times are still the trip's, joined by stop_id.
   patternShapeId?: string | null;
-  stopMap: Map<string, Stop> | null | undefined;
   // Only live vehicles supply a service date; without one, GTFS times aren't anchored to a
   // day, so static route/variant selections get no past/current/next highlighting.
   serviceDate: string | null;
-}): { timelineStops: TimelineStop[]; hasTimes: boolean; loading: boolean } {
+  stopMap: Map<string, Stop> | null | undefined;
+  tramTrackerByStop: Map<string, string>;
+  // Whether that list covers the run from its first stop, which is what lets the timeline drop the
+  // scheduled pattern's earlier rows as well as its later ones. See applyTramTrackerPattern.
+  tramTrackerFromStart?: boolean;
+  // TramTracker's own view of the run, in order — see applyTramTrackerPattern. Only pass it when the run
+  // has been confirmed to BE this trip (route + direction agree); an empty list disables the override.
+  tramTrackerStops?: { estimated: string; stopId: string }[];
+  tripStopDelays: { delay: number | null; stopSequence: number }[];
+  // When a MERGED variant is selected, the union of its group's stops (all patterns) drives the
+  // timeline instead of one trip — so every stop shows as served, not an express member's skips greyed.
+  variantShapeIds?: string[];
+}): { hasTimes: boolean; loading: boolean; timelineStops: TimelineStop[] } {
   // Stable dep + fetch param for the merged case.
   const variantKey = variantShapeIds?.length ? variantShapeIds.join(",") : "";
   // One key identifying the current fetch input (merged variant OR single trip). The fetched data is
@@ -174,8 +174,8 @@ export function useTimelineStops({
       ? `t:${gtfsTripId}${patternShapeId ? `|p:${patternShapeId}` : ""}`
       : "";
   const [fetched, setFetched] = React.useState<{
-    key: string;
     gtfsData: StopTime[] | null;
+    key: string;
     patternData: StopTime[] | null;
     skips: TripSkip[];
   }>({ key: "", gtfsData: null, patternData: null, skips: EMPTY_SKIPS });

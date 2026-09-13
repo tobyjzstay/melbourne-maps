@@ -27,7 +27,10 @@ describe("packBlock / unpackBlock", () => {
     // The header is delimited by the FIRST newline, so a payload full of them must not confuse the split.
     const frames = [frame("tt-fleet", 1, "line\nline\nline\n")];
     const read = unpackBlock(packBlock(frames));
-    assert.equal(Buffer.from(read[0].body).toString("utf8"), "line\nline\nline\n");
+    assert.equal(
+      Buffer.from(read[0].body).toString("utf8"),
+      "line\nline\nline\n",
+    );
   });
 
   test("keeps an empty payload as an empty payload", () => {

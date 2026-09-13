@@ -32,21 +32,21 @@ const CACHE_MS = 60_000;
 
 // The endpoint's response: disruptions bucketed by mode, plus the usual v3 `status` envelope.
 type PtvDisruption = {
-  disruption_id: number;
-  title?: string;
-  url?: string;
   description?: string;
+  disruption_id: number;
   disruption_status?: string;
   disruption_type?: string;
-  published_on?: string | null;
   from_date?: string | null;
-  to_date?: string | null;
+  published_on?: string | null;
   routes?: {
-    route_type?: number;
     route_gtfs_id?: string | null;
     route_number?: string | null;
+    route_type?: number;
   }[];
   stops?: { stop_id?: number }[];
+  title?: string;
+  to_date?: string | null;
+  url?: string;
 };
 type PtvDisruptionsResponse = { disruptions?: Record<string, PtvDisruption[]> };
 
@@ -55,7 +55,7 @@ type PtvDisruptionsResponse = { disruptions?: Record<string, PtvDisruption[]> };
 // set where the category actually implies one — "Cancellation" says nothing about why.
 const TYPE_MAP: Record<
   string,
-  { effect: DisruptionEffect; cause?: DisruptionCause }
+  { cause?: DisruptionCause; effect: DisruptionEffect }
 > = {
   Cancellation: { effect: "NO_SERVICE" },
   // NOT no-service: despite the name this is by far the commonest type (~73% of the feed) and is almost
@@ -131,7 +131,11 @@ const PTV_TO_GTFS_ROUTE_TYPES: Record<number, number[]> = {
 // 10 of 405 references end up unmatched: 6 interstate coaches absent from our feed, Geelong's X54
 // (no matching GTFS route), and a couple of town buses whose number is in only one of the two fields.
 function resolveRouteIds(
-  route: { route_type?: number; route_gtfs_id?: string | null; route_number?: string | null },
+  route: {
+    route_gtfs_id?: string | null;
+    route_number?: string | null;
+    route_type?: number;
+  },
   routeIdSet: Set<string>,
 ): string[] {
   const gtfsTypes =
@@ -151,7 +155,9 @@ function resolveRouteIds(
     if (!/^\d+$/.test(code)) {
       const byCode: string[] = [];
       for (const gtfsType of gtfsTypes)
-        byCode.push(...(getRouteIdsByCode(gtfsType).get(code.toUpperCase()) ?? []));
+        byCode.push(
+          ...(getRouteIdsByCode(gtfsType).get(code.toUpperCase()) ?? []),
+        );
       if (byCode.length) return byCode;
     }
   }
@@ -175,7 +181,8 @@ function toDisruption(
   const routeTypes = new Set<number>();
   for (const route of ptv.routes ?? []) {
     for (const id of resolveRouteIds(route, routeIdSet)) routeIds.add(id);
-    for (const gtfsType of PTV_TO_GTFS_ROUTE_TYPES[route.route_type ?? -1] ?? [])
+    for (const gtfsType of PTV_TO_GTFS_ROUTE_TYPES[route.route_type ?? -1] ??
+      [])
       routeTypes.add(gtfsType);
   }
   // A PTV stop id resolves to every GTFS stop carrying it — for a station that's all its platforms, which

@@ -12,10 +12,10 @@ export function FloatingSearch({
   slotRef,
   barRef,
 }: {
-  /** Receives the element the search should be placed in. */
-  slotRef: (element: HTMLDivElement | null) => void;
   /** The search's input row, once it lands in the slot — measured below. */
   barRef: React.RefObject<HTMLDivElement | null>;
+  /** Receives the element the search should be placed in. */
+  slotRef: (element: HTMLDivElement | null) => void;
 }) {
   React.useEffect(() => {
     const bar = barRef.current;
@@ -50,7 +50,7 @@ export function FloatingSearch({
         {/* The search is placed here by SearchPortal. `contents` on its container means this slot's own
             box is the search's box, so the card sizes to it exactly as it did when SearchBar was a
             direct child. */}
-        <div ref={slotRef} className="flex min-h-0 w-full flex-col" />
+        <div className="flex min-h-0 w-full flex-col" ref={slotRef} />
       </Panel>
     </div>
   );

@@ -20,21 +20,21 @@ export function Mode({
   onToggle,
   children,
 }: {
-  name: string;
-  count: number;
   checked: boolean;
+  children: React.ReactNode;
+  count: number;
+  expanded: boolean;
   indeterminate: boolean;
+  name: string;
+  networkActive?: boolean;
+  onToggle: () => void;
   onToggleAll: () => void;
+  onToggleNetwork?: () => void;
+  onToggleTrack?: () => void;
   // Disable the "show/hide all" checkbox when the mode has no toggleable routes to act on (e.g. the
   // "Active today" filter left it with none) — there's nothing for it to check or uncheck.
   toggleDisabled?: boolean;
-  networkActive?: boolean;
-  onToggleNetwork?: () => void;
   trackActive?: boolean;
-  onToggleTrack?: () => void;
-  expanded: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
 }) {
   const mode = MODES.find((m) => m.label === name);
 
@@ -68,9 +68,14 @@ export function Mode({
         // so Space on the nested checkbox toggles the checkbox only, never the accordion as well.
         // focus-visible (not focus, as the older list rows use): this header is a full-width surface that
         // stays put when clicked, so a plain :focus tint would linger under the pointer after every click.
-        role="button"
-        tabIndex={0}
         aria-expanded={expanded}
+        className={cn(
+          "flex cursor-pointer items-center gap-2 px-2 py-2 transition md:-mx-2",
+          expanded
+            ? "sticky top-0 z-20 bg-ptv-black-20 hover:bg-ptv-black-10 focus-visible:bg-ptv-black-10"
+            : "hover:bg-hover/80 focus-visible:bg-focus/80",
+        )}
+        onClick={onToggle}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget) return;
           if (event.key === "Enter" || event.key === " ") {
@@ -83,20 +88,15 @@ export function Mode({
         // drill into a page (never expand inline), so there's no full-bleed background to do there.
         // Square, not rounded: the header is full-bleed on md+ (md:-mx-2) and its expanded state is a
         // sticky band spanning the panel edge to edge, so rounded corners would cut into that band.
-        className={cn(
-          "flex cursor-pointer items-center gap-2 px-2 py-2 transition md:-mx-2",
-          expanded
-            ? "sticky top-0 z-20 bg-ptv-black-20 hover:bg-ptv-black-10 focus-visible:bg-ptv-black-10"
-            : "hover:bg-hover/80 focus-visible:bg-focus/80",
-        )}
-        onClick={onToggle}
+        role="button"
+        tabIndex={0}
       >
         <Checkbox
           checked={checked}
-          indeterminate={indeterminate}
-          onChange={onToggleAll}
           disabled={toggleDisabled}
+          indeterminate={indeterminate}
           label={`Show or hide all ${name}`}
+          onChange={onToggleAll}
         />
         <span className="flex min-w-0 flex-1 items-center gap-2 text-left">
           {image && (
@@ -104,9 +104,9 @@ export function Mode({
             // offers no benefit here.
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={`/pictograms/${image}.svg`}
               alt=""
               className="vehicle-pictogram size-8 shrink-0 select-none"
+              src={`/pictograms/${image}.svg`}
               style={{
                 backgroundColor: color,
               }}
@@ -121,8 +121,8 @@ export function Mode({
         </span>
         {onToggleTrack && (
           <IconButton
-            label={`${trackActive ? "Hide" : "Show"} tracks`}
             active={trackActive}
+            label={`${trackActive ? "Hide" : "Show"} tracks`}
             onClick={(e) => {
               e.stopPropagation();
               onToggleTrack();
@@ -133,8 +133,8 @@ export function Mode({
         )}
         {onToggleNetwork && (
           <IconButton
-            label={`${networkActive ? "Hide" : "Show"} network`}
             active={networkActive}
+            label={`${networkActive ? "Hide" : "Show"} network`}
             onClick={(e) => {
               e.stopPropagation();
               onToggleNetwork();
@@ -148,8 +148,8 @@ export function Mode({
           className="shrink-0"
         >
           <Icon
-            icon={ChevronRight}
             className={cn("transition", expanded && "rotate-90")}
+            icon={ChevronRight}
           />
         </span>
       </div>

@@ -55,9 +55,7 @@ export function BottomSheet({
   growNonce = 0,
   children,
 }: {
-  snap: Snap;
-  onSnapChange: (s: Snap) => void;
-  halfExtra?: number;
+  children: React.ReactNode;
   // Identifies the current view (e.g. "filters" vs "details"). When it changes, the height difference
   // between the two views animates even at the same snap — see the settle effect.
   contentKey?: string;
@@ -65,25 +63,27 @@ export function BottomSheet({
   // The ResizeObserver can't see it (the body box is pinned to the sheet height), so we re-track the
   // height frame-by-frame for a short window instead — see the effect below.
   growNonce?: number;
-  children: React.ReactNode;
+  halfExtra?: number;
+  onSnapChange: (s: Snap) => void;
+  snap: Snap;
 }) {
   const sheetRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const drag = React.useRef<{
-    startX: number;
-    startY: number;
-    x: number; // last clientX — for scrolling a horizontal scroller (the tab bar) incrementally
-    y: number; // last clientY — deltas are consumed incrementally so scroll↔drag can hand off mid-gesture
-    scroller: HTMLElement | null; // inner list under the finger (touch only); null → drag the sheet directly
-    hScroller: HTMLElement | null; // horizontally-scrollable el under the finger (the tab bar), touch only
-    // active = vertical drag/scroll chain; hscroll = horizontal scroll of `hScroller`; dead = horizontal
-    // with nothing to scroll sideways, ignore the rest of the gesture.
-    mode: "undecided" | "active" | "hscroll" | "dead";
     // Was the sheet at its smallest snap when the finger went down? Decided once per gesture, not per
     // move: an upward drag from peek grows the sheet, and re-deciding as it grows would hand the rest of
     // the same drag to the list a few pixels in.
     fromPeek: boolean;
+    hScroller: HTMLElement | null; // horizontally-scrollable el under the finger (the tab bar), touch only
+    // active = vertical drag/scroll chain; hscroll = horizontal scroll of `hScroller`; dead = horizontal
+    // with nothing to scroll sideways, ignore the rest of the gesture.
+    mode: "undecided" | "active" | "hscroll" | "dead";
+    scroller: HTMLElement | null; // inner list under the finger (touch only); null → drag the sheet directly
+    startX: number;
+    startY: number;
+    x: number; // last clientX — for scrolling a horizontal scroller (the tab bar) incrementally
+    y: number; // last clientY — deltas are consumed incrementally so scroll↔drag can hand off mid-gesture
   } | null>(null);
   const animate = React.useRef(false);
   const [heights, setHeights] = React.useState({
@@ -376,9 +376,7 @@ export function BottomSheet({
       // Except from PEEK, where an upward drag has to open the sheet. The list is real and scrollable
       // there too, just clipped to the ~110px strip on show, so giving it the gesture would consume the
       // whole drag invisibly and leave the sheet openable only by its handle.
-      const room = sc
-        ? sc.scrollHeight - sc.clientHeight - sc.scrollTop
-        : 0;
+      const room = sc ? sc.scrollHeight - sc.clientHeight - sc.scrollTop : 0;
       if (!d.fromPeek && sc && room > 0) {
         const consumed = Math.min(room, -dy);
         sc.scrollTop += consumed;
@@ -419,26 +417,21 @@ export function BottomSheet({
     // h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise — and being dvh rather
     // than vh, that position is the visible bottom edge on mobile, not one address-bar's height below it.
     <div
-      ref={sheetRef}
       className="absolute inset-x-0 bottom-0 z-20 flex select-none flex-col overflow-hidden rounded-t-xl bg-ptv-black-10 text-text shadow-2xl"
+      ref={sheetRef}
     >
       {/* Drag handle. */}
       <div
-        ref={handleRef}
+        className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
+        onPointerCancel={onUp}
         onPointerDown={onHandleDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={onUp}
-        className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
+        ref={handleRef}
       >
         <div className="h-1.5 w-10 rounded-full bg-white/40" />
       </div>
       <div
-        ref={bodyRef}
-        // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
-        // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
-        // rather than compressing the lists; above mid it grows (flex-1).
-        style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
         // Drag-anywhere (sheet only): the body drives a single vertical scroll chain (inner list → sheet)
         // from a press anywhere — see onMove/onBodyDown. We scroll the inner lists manually, so the browser
         // must never claim a native scroll (that fires pointercancel and kills the drag). touch-action:none is
@@ -446,11 +439,16 @@ export function BottomSheet({
         // allowed actions stops at the nearest scroll container, so an ancestor's touch-none doesn't reach an
         // inner overflow list. `[&_*]:touch-none` applies it to every descendant.
         // keeps default touch-action so its lists scroll natively.
+        className={`flex flex-1 flex-col overflow-hidden ${"touch-none [&_*]:touch-none"}`}
+        onPointerCancel={onUp}
         onPointerDown={onBodyDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
-        onPointerCancel={onUp}
-        className={`flex flex-1 flex-col overflow-hidden ${"touch-none [&_*]:touch-none"}`}
+        ref={bodyRef}
+        // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
+        // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
+        // rather than compressing the lists; above mid it grows (flex-1).
+        style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
       >
         {children}
       </div>

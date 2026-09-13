@@ -35,8 +35,8 @@ function PlatformRow({
   stop,
   onSelect,
 }: {
-  stop: Stop;
   onSelect: (stop: Stop) => void;
+  stop: Stop;
 }) {
   const select = () => onSelect(stop);
   return (
@@ -46,8 +46,6 @@ function PlatformRow({
       // One list row tall: min-h-(--list-row-h) (32px mobile / 24px desktop, see globals.css) + the
       // per-breakpoint padding. Matches every list row.
       className="group flex min-h-(--list-row-h) py-1 compact:py-0.5 cursor-pointer items-center gap-2 rounded px-2 hover:bg-hover focus:bg-focus"
-      role="button"
-      tabIndex={0}
       onClick={select}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -55,11 +53,13 @@ function PlatformRow({
           select();
         }
       }}
+      role="button"
+      tabIndex={0}
     >
       {/* Steps with the row, like the route badges do (see useRowIconSize): 20px beside 14px text in a
           32px row, 16px beside 12px text in a 24px one. It was a fixed 16px, sized for the compact row
           and lost in the roomy one. */}
-      <StopIcon feed={Feed.Train} className="size-5 shrink-0 compact:size-4" />
+      <StopIcon className="size-5 shrink-0 compact:size-4" feed={Feed.Train} />
       <Marquee className="min-w-0 flex-1 text-sm font-semibold compact:text-xs">
         Platform {stop.platform_code}
       </Marquee>
@@ -76,25 +76,25 @@ export function Platforms({
   onSelect,
   bare = false,
 }: {
-  stops: Stop[];
-  onSelect: (stop: Stop) => void;
   // Drops the Section/heading and returns just the (scrollable) list — for use as a merged tab, where
   // the tab label already says "Platforms".
   bare?: boolean;
+  onSelect: (stop: Stop) => void;
+  stops: Stop[];
 }) {
   const platforms = React.useMemo(() => platformStops(stops), [stops]);
   if (platforms.length === 0) return null;
 
   const rows = platforms.map((s) => (
-    <PlatformRow key={s.stop_id} stop={s} onSelect={onSelect} />
+    <PlatformRow key={s.stop_id} onSelect={onSelect} stop={s} />
   ));
 
   return bare ? (
     <ol
-      data-snap-list
       // -mx-2: bleed the list past the container padding so rows fill full-width. Capped at 5 rows then
       // scroll (see Connections). 8px trailing space, matching the other bare lists.
       className="-mx-2 overflow-y-auto pr-1"
+      data-snap-list
       style={{ paddingBottom: "8px" }}
     >
       {rows}
@@ -104,8 +104,8 @@ export function Platforms({
       <Heading>Platforms</Heading>
       {/* Capped at 5 rows then scroll, so a long list (e.g. Flinders St) never squeezes the board. */}
       <ol
-        data-snap-list
         className="-mx-2 overflow-y-auto pr-1"
+        data-snap-list
         style={{ maxHeight: MAX_HEIGHT }}
       >
         {rows}

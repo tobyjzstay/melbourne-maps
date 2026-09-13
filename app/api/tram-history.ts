@@ -94,13 +94,17 @@ export function recordCall(
  *  belongs to the route it was running THEN. Attributing its whole history to whatever it happens to be
  *  on now would draw yesterday's route-6 run on today's route-72 chart. */
 export type HistoryStop = {
-  stopId: string;
   /** The time TramTracker PREDICTED the tram at this stop — the closest thing to when it called there. */
   at: number;
-  /** Set while the only word we have for this call is a clock reading — the tram's "now" written across
-   *  several of its stops at once (see isClockReading) rather than an estimate for this one. A placeholder:
-   *  any real prediction replaces it. */
-  tentative?: boolean;
+  /** What TramTracker said the tram was DISPLAYING and where it said it was going, as of this word.
+   *
+   *  Kept per stop because they are the only account of the run TramTracker itself gives, and they can
+   *  disagree with the trip the matcher lands on — the point of showing both. Carried forward rather than
+   *  overwritten: a board states both, the per-tram run states the headboard only, so a plan word must
+   *  not wipe a destination a board had already given. `up` is the run's own direction and comes from the
+   *  per-tram endpoint alone. */
+  headboard: string;
+  headsign: string;
   /** When we HEARD it: the receipt time of the frame that gave this prediction.
    *
    *  Kept because the two answer different questions and only one of them is reliable for ordering. A
@@ -130,47 +134,43 @@ export type HistoryStop = {
    *  serves at all — and that is what the matcher leans on. It is also the only source that exists for
    *  the W-class cars the per-tram endpoint won't answer for: tram 1010's whole day is boards. */
   source: "plan" | "board";
-  /** What TramTracker said the tram was DISPLAYING and where it said it was going, as of this word.
-   *
-   *  Kept per stop because they are the only account of the run TramTracker itself gives, and they can
-   *  disagree with the trip the matcher lands on — the point of showing both. Carried forward rather than
-   *  overwritten: a board states both, the per-tram run states the headboard only, so a plan word must
-   *  not wipe a destination a board had already given. `up` is the run's own direction and comes from the
-   *  per-tram endpoint alone. */
-  headboard: string;
-  headsign: string;
+  stopId: string;
+  /** Set while the only word we have for this call is a clock reading — the tram's "now" written across
+   *  several of its stops at once (see isClockReading) rather than an estimate for this one. A placeholder:
+   *  any real prediction replaces it. */
+  tentative?: boolean;
   up: boolean | null;
 };
 export type TramHistory = {
-  vehicleNo: number;
   /** Every route the archive saw this tram on in the window. */
   routes: string[];
   stops: HistoryStop[];
+  vehicleNo: number;
 };
 
 type BoardRow = {
-  vehicleNo: number;
-  routeNo: string;
+  destination?: string;
   /** What the tram is physically displaying — carries the suffixed services (6a, 58a) that GTFS has no
    *  route for at all. Boards only; the per-tram run gives one too but no destination. */
   headBoardRouteNo?: string;
-  destination?: string;
   predicted: string | null;
+  routeNo: string;
+  vehicleNo: number;
 };
 type BoardScan = { boards: Record<string, BoardRow[]> };
 type FleetScan = {
   runs: Record<
     string,
     {
-      vehicleNo: number;
-      routeNo: string;
+      /** Held at a terminus between laps. Absent from blocks written before the fleet scan kept it. */
+      atLayover?: boolean;
       headBoardRouteNo?: string;
+      routeNo: string;
+      stops: { predicted: string | null; stopNo: number }[];
       /** TramTracker's own direction for the run. Only the per-tram endpoint states it — a board row
        *  doesn't — so a tram it won't answer for (W-class) never has one. */
       up?: boolean;
-      /** Held at a terminus between laps. Absent from blocks written before the fleet scan kept it. */
-      atLayover?: boolean;
-      stops: { stopNo: number; predicted: string | null }[];
+      vehicleNo: number;
     }
   >;
 };
@@ -188,7 +188,10 @@ export function blocksFor(from: number, to: number): string[] {
       const opened = Date.parse(
         file
           .replace(".zst", "")
-          .replace(/^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, "$1:$2:$3.$4Z"),
+          .replace(
+            /^(\d{4}-\d{2}-\d{2}T\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/,
+            "$1:$2:$3.$4Z",
+          ),
       );
       if (Number.isNaN(opened)) continue;
       if (opened >= from - BLOCK_LOOKBACK_MS && opened <= to)
@@ -200,20 +203,20 @@ export function blocksFor(from: number, to: number): string[] {
 
 /** One mention, reduced: the stop resolved to GTFS and the receipt time attached. */
 export type Call = {
-  vehicleNo: number;
-  routeNo: string;
-  stopId: string;
   at: number;
-  heardAt: number;
-  source: "plan" | "board";
   headboard: string;
   headsign: string;
-  up: boolean | null;
+  heardAt: number;
+  routeNo: string;
+  source: "plan" | "board";
+  stopId: string;
   /** Set when this word is a clock reading rather than an arrival time — see isClockReading.
    *  Carried out of the block because a block is five minutes and the real word for the stop is usually
    *  in a different one: dropped here, the flush would be blocked within its own block and then
    *  overwrite the truth at merge time, which is exactly what it did. */
   tentative?: boolean;
+  up: boolean | null;
+  vehicleNo: number;
 };
 
 /**
@@ -225,14 +228,14 @@ export type Call = {
  * only trace a tram under test leaves.
  */
 export type Sighting = {
-  vehicleNo: number;
-  routeNo: string;
   /** The scan instant. A sighting has no predicted time of its own, so this is the only time it carries. */
   at: number;
+  atLayover: boolean;
   headboard: string;
+  routeNo: string;
   /** As Call.up: only the per-tram endpoint states a direction, and the oldest blocks did not keep it. */
   up: boolean | null;
-  atLayover: boolean;
+  vehicleNo: number;
   /** Whether this scan's answer also produced at least one call. */
   withStops: boolean;
 };
@@ -308,13 +311,13 @@ function readBlock(file: string): { calls: Call[]; sightings: Sighting[] } {
     // A scan's rows are gathered before any is recorded, because whether a row means anything depends on
     // the rest of the scan: an instant several of one tram's stops share at once is not an arrival time.
     const scanned: {
-      vehicleNo: number;
-      routeNo: string;
-      stopId: string;
       at: number;
       headboard: string;
       headsign: string;
+      routeNo: string;
+      stopId: string;
       up: boolean | null;
+      vehicleNo: number;
     }[] = [];
     const source: "plan" | "board" =
       frame.source === "tt-fleet" ? "plan" : "board";
@@ -395,7 +398,9 @@ function readBlock(file: string): { calls: Call[]; sightings: Sighting[] } {
       }
       const tentative = isClockReading(
         row.at,
-        crowd.get(`${row.vehicleNo}|${row.routeNo}|${Math.floor(row.at / 1000)}`) ?? 0,
+        crowd.get(
+          `${row.vehicleNo}|${row.routeNo}|${Math.floor(row.at / 1000)}`,
+        ) ?? 0,
       );
       recordCall(
         made,

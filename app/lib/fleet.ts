@@ -136,7 +136,7 @@ function getRailFleet(vehicleId: string): Fleet | null {
     airConditioned: true,
   };
 
-  const fleets: Array<{ regex: RegExp; prefix: string; fleet: Fleet }> = [
+  const fleets: Array<{ fleet: Fleet; prefix: string; regex: RegExp }> = [
     {
       // The N is optional, like the S on a Sprinter and the V on a VLocity. Two reasons: the search should
       // find a loco by its bare number, and getFleetRoster enumerates the regional fleet by feeding it
@@ -264,7 +264,7 @@ function getUrbanRailFleet(vehicleId: string): Fleet | null {
     },
   };
 
-  const fleets: Array<{ regex: RegExp; fleet: Fleet }> = [
+  const fleets: Array<{ fleet: Fleet; regex: RegExp }> = [
     {
       regex:
         /^(?:[1-9]|[1-9]\d|1\d{2}|2(?:[0-7]\d|8[0-8])|8(?:5[1-9]|[6-9]\d)|9(?:[0-7]\d|8[0-6]))M$|^1(?:3(?:0[1-9]|[1-9]\d)|4(?:[0-3]\d|4[0-4])|6(?:2[6-9]|[3-8]\d|9[0-3]))T$/,
@@ -302,8 +302,8 @@ function getUrbanRailFleet(vehicleId: string): Fleet | null {
 
   type UnitMaps = {
     carMap: Map<string, string>;
-    unitMap: Map<string, string[]>;
     strip: (c: string) => string;
+    unitMap: Map<string, string[]>;
   };
   let maps: UnitMaps | null = null;
   if (matched === fleetMap.CE) maps = { ...comengMaps(), strip: (c) => c };
@@ -704,9 +704,9 @@ function buildHcmtMaps() {
 }
 
 export type FleetRosterEntry = {
-  routeType: RouteType;
-  id: string;
   fleet: Fleet;
+  id: string;
+  routeType: RouteType;
 };
 
 // Every known fleet vehicle enumerated from the rosters above — tram/regional numeric ranges plus every

@@ -28,7 +28,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${montserrat.variable} h-full antialiased`}>
+    <html className={`${montserrat.variable} h-full antialiased`} lang="en">
       <body className="h-full">{children}</body>
     </html>
   );

@@ -23,17 +23,17 @@ import { gtfsLocalToUtcIso } from "./gtfs";
 // scrolled off-screen is still running, and its route's dot should stay lit.
 
 export type VehicleLiveness = {
-  /** The GTFS-R trip it claims, if any. */
-  tripId?: string | null;
+  /** TramTracker reports it parked between runs. */
+  atLayover?: boolean;
   /** The claimed trip's start, as GTFS local date + time. */
   startDate?: string | null;
   startTime?: string | null;
-  /** The position's own timestamp, in seconds. */
-  timestampSec?: number | null;
   /** TramTracker can see it NOW — not a remembered sighting, which is a label rather than evidence. */
   sweptLive?: boolean;
-  /** TramTracker reports it parked between runs. */
-  atLayover?: boolean;
+  /** The position's own timestamp, in seconds. */
+  timestampSec?: number | null;
+  /** The GTFS-R trip it claims, if any. */
+  tripId?: string | null;
 };
 
 /** Whether this vehicle counts as running — for drawing it, and equally for lighting its route's dot. */
@@ -56,12 +56,12 @@ export function isPhantom(vehicle: VehicleLiveness): boolean {
 
 /** One vehicle as the evidence pass sees it. */
 export type EvidenceVehicle = VehicleLiveness & {
-  /** The key it is held under in the vehicle map — suffixed for the extra markers a selection draws. */
-  vehicleId: string;
-  /** The shape it resolves to, by the same lookup the marker uses. */
-  shapeId?: string | null;
   /** The map placed it from a TramTracker estimate rather than its own reported fix. */
   approximate?: boolean;
+  /** The shape it resolves to, by the same lookup the marker uses. */
+  shapeId?: string | null;
+  /** The key it is held under in the vehicle map — suffixed for the extra markers a selection draws. */
+  vehicleId: string;
 };
 
 /**

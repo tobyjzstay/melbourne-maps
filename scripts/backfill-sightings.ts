@@ -33,9 +33,9 @@ function main() {
     .all(Number.isFinite(limit) ? limit : -1) as { path: string }[];
 
   const outstanding = (
-    db
-      .prepare("SELECT COUNT(*) AS n FROM block WHERE sightings < 0")
-      .get() as { n: number }
+    db.prepare("SELECT COUNT(*) AS n FROM block WHERE sightings < 0").get() as {
+      n: number;
+    }
   ).n;
   if (outstanding === 0) {
     console.info(`${getTimestamp()} nothing to backfill — every block is read`);
@@ -85,7 +85,7 @@ function main() {
     .prepare(
       "SELECT COUNT(*) AS n, SUM(scans) AS scans, SUM(with_stops = 0) AS bare FROM sighting_row",
     )
-    .get() as { n: number; scans: number | null; bare: number | null };
+    .get() as { bare: number | null; n: number; scans: number | null };
   const trams = db
     .prepare("SELECT COUNT(DISTINCT vehicle_no) AS n FROM sighting_row")
     .get() as { n: number };
@@ -98,9 +98,9 @@ function main() {
       `${stints.bare ?? 0} stints with no calls at all`,
   );
   const left = (
-    db
-      .prepare("SELECT COUNT(*) AS n FROM block WHERE sightings < 0")
-      .get() as { n: number }
+    db.prepare("SELECT COUNT(*) AS n FROM block WHERE sightings < 0").get() as {
+      n: number;
+    }
   ).n;
   if (left) console.info(`${getTimestamp()} ${left} block(s) still to read`);
   // The block digests are cached with a 30-minute TTL and memory-cache holds a timer per entry, so the

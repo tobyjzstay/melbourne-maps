@@ -13,12 +13,12 @@ import { routeZOrder } from "./z-index";
 //   buildRouteCorridors — the geometry pass; cache it (colour-independent).
 //   labelGeoJSON        — cheap; applies per-route colours to the cached corridors.
 
-export type LabelSpec = { code: string; bg: string; text: string };
+export type LabelSpec = { bg: string; code: string; text: string };
 // One shared-corridor run: its route set (ordered by RouteId) + geometry. Colour-independent.
 export type Corridor = {
+  coords: [number, number][];
   owner: string;
   routeIds: string[];
-  coords: [number, number][];
 };
 
 // Max codes shown in one combined label (busier corridors truncate to the lowest RouteIds).
@@ -74,7 +74,7 @@ const sk = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 // corridor carrying several route_ids with the same code+type (e.g. the many 207 bus variants) shows
 // that code once. Defaults to the route_id (no collapsing) when not supplied.
 export function buildRouteCorridors(
-  features: { routeId: string; coords: [number, number][] }[],
+  features: { coords: [number, number][]; routeId: string }[],
   keyOf: (routeId: string) => string = (r) => r,
 ): Corridor[] {
   const z = new Map<string, number>();
@@ -162,7 +162,7 @@ export function labelGeoJSON(
   corridors: Corridor[],
   specOf: Map<string, LabelSpec>,
 ): {
-  geojson: { type: "FeatureCollection"; features: object[] };
+  geojson: { features: object[]; type: "FeatureCollection" };
   specs: Map<string, LabelSpec[]>;
 } {
   const specs = new Map<string, LabelSpec[]>();

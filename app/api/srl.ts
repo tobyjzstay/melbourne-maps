@@ -16,7 +16,7 @@ import { buildFutureRail, FutureRailConfig, gtfsMetaIds } from "./future-rail";
 // always `.1.`). SRL North's stage variants therefore start at sub 2.
 const SRL_PHASES: Record<
   string,
-  { code: string; sub: number; name: string; label?: string }
+  { code: string; label?: string; name: string; sub: number }
 > = {
   "SRL East": { code: "SRE", sub: 1, name: "SRL East" },
   "SRL North (Stage 1)": { code: "SRN", sub: 2, name: "SRL North", label: "Stage 1" }, // prettier-ignore

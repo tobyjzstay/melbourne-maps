@@ -30,7 +30,8 @@ async function main() {
   });
   console.info(
     `${getTimestamp()} built ${runs} runs across ${trams} trams in ${(
-      (Date.now() - started) / 1000
+      (Date.now() - started) /
+      1000
     ).toFixed(1)}s`,
   );
 

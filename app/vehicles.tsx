@@ -109,11 +109,11 @@ function resolveRoute(
 }
 
 type HeadingCacheEntry = {
-  shapeId: string | undefined;
-  lat: number | undefined;
-  lon: number | undefined;
   bearing: number | null | undefined;
   heading: number | null;
+  lat: number | undefined;
+  lon: number | undefined;
+  shapeId: string | undefined;
 };
 
 // Viewport culling: only mount markers inside the visible bounds, padded by this
@@ -152,49 +152,50 @@ export const Vehicles = React.memo(function Vehicles({
   selectedVehicleShapeId,
   setSelected,
 }: {
-  map: maplibregl.Map | null;
-  routeMap: Map<string, Route> | null;
-  shapesMap: Map<string, Shape[]> | null;
-  tripShapeMap: Map<string, string> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
-  // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
-  // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
-  vehicleSuffixes?: Map<
-    string,
-    {
-      routeNo: string;
-      suffix: string;
-      routeId: string | null;
-      /** The shape the sweep matched, for a tram whose trip the static feed cannot resolve. */
-      shapeId: string | null;
-      /** From the remembered set rather than this sweep — labels the marker, but doesn't attest that the
-       *  tram is running (see the identified test below). */
-      fromMemory: boolean;
-    }
-  >;
   // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
   // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
   // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
   approximateIds?: Set<string>;
-  // Trams TramTracker reports parked at a layover, by FLEET NUMBER — waiting at a terminus to start a run
-  // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
-  layoverIds?: Set<string>;
   /** Map key → a colour that replaces the route colour. Debug only: the TramTracker estimate markers are
    *  drawn in the same per-tram hue as their connector and reach ring, so which estimate belongs to which
    *  reported marker is readable at a glance instead of inferred from proximity. */
   getVisibility: (id: string) => boolean;
-  // Selection filter, mirroring the stops/ticks: a selected vehicle → only that marker; a selected
-  // route/variant (no pinned vehicle) → only vehicles running that variant, matched by the selected
-  // shape's pattern (see below). Both null → normal browse view.
-  selectedVehicleId: string | null;
+  // Trams TramTracker reports parked at a layover, by FLEET NUMBER — waiting at a terminus to start a run
+  // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
+  layoverIds?: Set<string>;
+  map: maplibregl.Map | null;
+  routeMap: Map<string, Route> | null;
+  // A selected route/variant (no pinned vehicle): show only the vehicles running that variant, matched by
+  // this shape's pattern rather than the shape itself — see selectedVariantKey below.
   selectedShapeId: string | null;
+  // A pinned vehicle, mirroring the stops/ticks. Shows that marker and the rest of its merged variant
+  // (see selectedVehicleShapeId); null here and in selectedShapeId → normal browse view.
+  selectedVehicleId: string | null;
   /** The shape the selected VEHICLE is running (resolved in useSelection — the sweep's answer first, then
    *  its trip's). Null unless a live vehicle is selected. A pinned vehicle keeps the rest of its merged
    *  variant on the map through this: route 59's two mains are one row in the filter, so isolating to the
    *  one tram you clicked would hide trams the list counts as the same variant. */
   selectedVehicleShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  tripShapeMap: Map<string, string> | null;
+  vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
+  // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
+  // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
+  vehicleSuffixes?: Map<
+    string,
+    {
+      /** From the remembered set rather than this sweep — labels the marker, but doesn't attest that the
+       *  tram is running (see the identified test below). */
+      fromMemory: boolean;
+      routeId: string | null;
+      routeNo: string;
+      /** The shape the sweep matched, for a tram whose trip the static feed cannot resolve. */
+      shapeId: string | null;
+      suffix: string;
+    }
+  >;
 }) {
   const { activeFeeds, mainShapeIds, shapelessTripIds } =
     React.useContext(MapContext);
@@ -500,13 +501,13 @@ export const Vehicles = React.memo(function Vehicles({
         if (!visible) return null;
         return (
           <Marker
-            key={vehicleId}
-            heading={heading}
-            networkColor={networkColor}
-            suffix={suffix}
             approximate={approximateIds?.has(vehicleId) ?? false}
+            heading={heading}
+            key={vehicleId}
+            networkColor={networkColor}
             onClick={() => setSelected({ vehicle })}
             route={route}
+            suffix={suffix}
             vehicle={vehicle}
           />
         );
@@ -524,15 +525,15 @@ function Marker({
   networkColor,
   approximate,
 }: {
-  onClick: () => void;
-  route: Route;
-  vehicle: transit_realtime.IVehiclePosition;
-  heading: number | null;
-  suffix: string;
-  networkColor?: string;
   /** Debug colour that wins over both the night-network colour and the route's own. */
   // Position is an approximation, not a report — see Vehicles' approximateIds.
   approximate: boolean;
+  heading: number | null;
+  networkColor?: string;
+  onClick: () => void;
+  route: Route;
+  suffix: string;
+  vehicle: transit_realtime.IVehiclePosition;
 }) {
   const { map } = React.useContext(MapContext);
   const {
@@ -623,11 +624,11 @@ function Marker({
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
+          showVehicleId={showVehicleId}
+          showVehicleLabel={showVehicleLabel}
           size={size}
           suffix={suffix}
           vehicle={vehicle.vehicle}
-          showVehicleId={showVehicleId}
-          showVehicleLabel={showVehicleLabel}
         />,
       );
       markerContent.style.cursor = "pointer";
@@ -642,11 +643,11 @@ function Marker({
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
+          showVehicleId={showVehicleId}
+          showVehicleLabel={showVehicleLabel}
           size={size}
           suffix={suffix}
           vehicle={vehicle.vehicle}
-          showVehicleId={showVehicleId}
-          showVehicleLabel={showVehicleLabel}
         />,
       );
       renderedSuffixRef.current = suffix;

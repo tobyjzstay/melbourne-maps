@@ -47,7 +47,7 @@ export async function getBoard<T>(
   buildLive: () => Promise<T>,
   scheduleFirst: () => T,
 ): Promise<T> {
-  const entry = cache.get(key) as { body: T; at: number } | null;
+  const entry = cache.get(key) as { at: number; body: T } | null;
   const now = Date.now();
   const refresh = () => {
     if (inflightBoards.has(key)) return;
@@ -79,11 +79,11 @@ const json = (body: string, status = 200) =>
 
 // Subset of the PTV /v3/departures response we consume.
 type PtvDeparture = {
+  estimated_departure_utc: string | null;
+  platform_number?: string | null; // live platform (metro); null for V/Line
   route_id: number;
   run_ref?: string;
   scheduled_departure_utc: string | null;
-  estimated_departure_utc: string | null;
-  platform_number?: string | null; // live platform (metro); null for V/Line
 };
 // A run's vehicle_descriptor.id is the Yarra Trams fleet number (supplier "tramTRACKER®")
 // — the same value as TramTracker's VehicleNo, so it joins the two boards per physical tram.
@@ -91,12 +91,12 @@ type PtvDeparture = {
 // against the GTFS headsign, since it's the real destination even for city-bound runs (whose `direction`
 // unhelpfully reads "City").
 type PtvRun = {
-  vehicle_descriptor?: { id?: string | null } | null;
   destination_name?: string | null;
+  vehicle_descriptor?: { id?: string | null } | null;
 };
 type PtvDeparturesResponse = {
   departures?: PtvDeparture[];
-  routes?: Record<string, { route_number?: string; route_name?: string }>;
+  routes?: Record<string, { route_name?: string; route_number?: string }>;
   runs?: Record<string, PtvRun>;
 };
 
@@ -147,12 +147,12 @@ async function withEstimates(
   ];
   // minute → list of PTV departures (each matched to at most one scheduled row).
   type PtvCandidate = {
-    estimated: string | null;
-    route: string; // line key (route_number, or route_name — metro leaves route_number blank)
     dest: string; // normalised run destination — the primary match key (see normDest)
+    estimated: string | null;
+    platform: string | null;
+    route: string; // line key (route_number, or route_name — metro leaves route_number blank)
     vehicleNo: number | null;
     vehicleRef: string | null;
-    platform: string | null;
   };
   const byMinute = new Map<string, PtvCandidate[]>();
   let any = false;
@@ -333,7 +333,7 @@ function alignByTime(
   const P = pvs.map((p) => Date.parse(p.scheduled));
   const m = tts.length;
   const n = pvs.length;
-  type Cell = { matches: number; cost: number; from: "m" | "t" | "p" | "" };
+  type Cell = { cost: number; from: "m" | "t" | "p" | ""; matches: number };
   const dp: Cell[][] = Array.from({ length: m + 1 }, () =>
     Array.from({ length: n + 1 }, () => ({
       matches: 0,
@@ -568,11 +568,11 @@ export function stationScheduleRows(
 // (see getBoard) — this always does the live build.
 export async function buildStationUnion(
   platformStopIds: string[],
-  opts?: { windowMin?: number; limit?: number; at?: number | null },
+  opts?: { at?: number | null; limit?: number; windowMin?: number },
 ): Promise<{
   live: boolean;
-  source: StopDeparturesResponse["source"];
   rows: StopDeparture[];
+  source: StopDeparturesResponse["source"];
 }> {
   const windowMin = opts?.windowMin ?? 120;
   const limit = opts?.limit ?? 100;
@@ -609,7 +609,7 @@ export async function buildStationUnion(
 // so a click never blocks on the slow PTV call. Exported so the station route reuses the overlay logic.
 export async function buildStopDepartures(
   stopId: string,
-  opts?: { windowMin?: number; limit?: number; at?: number | null },
+  opts?: { at?: number | null; limit?: number; windowMin?: number },
 ): Promise<StopDeparturesResponse> {
   const windowMin = opts?.windowMin ?? 120;
   const limit = opts?.limit ?? 100;

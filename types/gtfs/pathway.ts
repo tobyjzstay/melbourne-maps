@@ -2,11 +2,11 @@ import type { PositiveInteger, UniqueId } from "@/types/gtfs/common";
 import { Stop } from "@/types/gtfs/stop";
 
 export interface Pathway {
-  pathway_id: UniqueId;
   from_stop_id: Stop["stop_id"];
-  to_stop_id: Stop["stop_id"];
-  pathway_mode: PathwayMode;
   is_bidirectional: PathwayDirection;
+  pathway_id: UniqueId;
+  pathway_mode: PathwayMode;
+  to_stop_id: Stop["stop_id"];
   traversal_time?: PositiveInteger;
 }
 

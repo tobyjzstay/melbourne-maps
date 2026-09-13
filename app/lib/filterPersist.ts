@@ -13,24 +13,24 @@ const VERSION = 1;
 // Set flattened to an array (JSON has no Set). All fields optional so a partial/older blob still hydrates
 // (missing keys fall back to defaults in useMapSettings).
 export type StoredSettings = {
-  tramTrack: boolean;
-  railTrack: boolean;
-  showVehicles: boolean;
-  showVehicleId: boolean;
-  showVehicleLabel: boolean;
-  showVehicleType: boolean;
-  showVehicleUpdated: boolean;
-  showRouteLabels: boolean;
-  showArrows: boolean;
-  showTicks: boolean;
   networkModes: string[];
   nightMode: boolean;
+  railTrack: boolean;
+  showArrows: boolean;
+  showRouteLabels: boolean;
+  showTicks: boolean;
+  showVehicleId: boolean;
+  showVehicleLabel: boolean;
+  showVehicles: boolean;
+  showVehicleType: boolean;
+  showVehicleUpdated: boolean;
+  tramTrack: boolean;
 };
 
 type Stored = {
-  version: number;
-  settings?: Partial<StoredSettings>;
   hiddenRoutes?: string[];
+  settings?: Partial<StoredSettings>;
+  version: number;
 };
 
 function read(): Stored | null {

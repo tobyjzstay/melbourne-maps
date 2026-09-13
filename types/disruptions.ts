@@ -42,38 +42,38 @@ export type DisruptionCause =
 export type DisruptionSource = "gtfs-r" | "ptv";
 
 export type Disruption = {
+  /** Active windows in epoch seconds; empty ⇒ currently/always active. */
+  activePeriods: { end?: number; start?: number }[];
+  /** PTV only: its disruption_type category ("Planned Works", "Cancellation", …), kept verbatim for
+   *  display since it is finer-grained than the GTFS effect/cause enums we map it onto. */
+  category?: string;
+  /** Disruption type / cause (GTFS Alert.Cause), or undefined when unknown. */
+  cause?: DisruptionCause;
+  /** Longer body (first translation of description_text), when present. */
+  description?: string;
+  effect: DisruptionEffect;
+  /** Short title (first translation of header_text). */
+  header: string;
   /** Feed entity id, prefixed with the source ("gtfs-r:<uuid>" / "ptv:<disruption_id>") so the two
    *  sources' id spaces can't collide in the unioned list. Stable per alert. */
   id: string;
-  source: DisruptionSource;
-  effect: DisruptionEffect;
-  severity: DisruptionSeverity;
-  /** Disruption type / cause (GTFS Alert.Cause), or undefined when unknown. */
-  cause?: DisruptionCause;
-  /** Short title (first translation of header_text). */
-  header: string;
-  /** Longer body (first translation of description_text), when present. */
-  description?: string;
-  /** More-info link (first translation of url), when present. */
-  url?: string;
-  /** Active windows in epoch seconds; empty ⇒ currently/always active. */
-  activePeriods: { start?: number; end?: number }[];
-  /** Affected GTFS route_ids (from informed_entity). */
-  routeIds: string[];
-  /** Affected GTFS stop_ids (from informed_entity). */
-  stopIds: string[];
-  /** Affected GTFS route_types (mode-wide alerts, e.g. "all trains") — note PTV route_type numbering. */
-  routeTypes: number[];
   /** PTV only: when PTV first published the article, epoch seconds. The list is ordered newest-first
    *  within its active/upcoming groups, and this is the ordering key. GTFS-R alerts carry no per-alert
    *  timestamp (only the feed header has one), so they fall back to their active window. */
   publishedAt?: number;
+  /** Affected GTFS route_ids (from informed_entity). */
+  routeIds: string[];
+  /** Affected GTFS route_types (mode-wide alerts, e.g. "all trains") — note PTV route_type numbering. */
+  routeTypes: number[];
+  severity: DisruptionSeverity;
+  source: DisruptionSource;
   /** PTV only: its own live/planned flag. Authoritative over `activePeriods` — the API leaves ~10% of
    *  "Current" disruptions with a `to_date` in the past, so the dates alone would drop live items. */
   status?: "Current" | "Planned";
-  /** PTV only: its disruption_type category ("Planned Works", "Cancellation", …), kept verbatim for
-   *  display since it is finer-grained than the GTFS effect/cause enums we map it onto. */
-  category?: string;
+  /** Affected GTFS stop_ids (from informed_entity). */
+  stopIds: string[];
+  /** More-info link (first translation of url), when present. */
+  url?: string;
 };
 
 export type ServiceAlertsResponse = {

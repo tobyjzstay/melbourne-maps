@@ -60,7 +60,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 function melbLocalToUtc(
   dateStr: string,
   timeStr: string,
-): { utc: Date; hm: string } {
+): { hm: string; utc: Date } {
   const y = +dateStr.slice(0, 4);
   const mo = +dateStr.slice(4, 6);
   const d = +dateStr.slice(6, 8);
@@ -170,18 +170,18 @@ export function patternOffsetMs(
  * run_ref → pattern. The start time is a strong key, so the match is unique.
  */
 export async function resolveRunPattern(params: {
-  routeNumber: string;
   headsign: string;
-  startDate: string;
-  startTime: string;
-  ptvRouteType?: number;
   // The GTFS trip's own origin as a PTV stop id. Preferred over PTV's canonical direction origin for the
   // start-time match: a City Loop metro run's PTV origin (e.g. Southern Cross) isn't where the GTFS trip
   // starts (Flinders St), so matching at the canonical origin missed ~half of metro runs.
   originPtvId?: number | null;
+  ptvRouteType?: number;
+  routeNumber: string;
   // The GTFS trip's own scheduled times (GTFS local "HH:MM:SS", may exceed 24h) keyed by PTV stop id,
   // for the coherence guard below. Absent for live-only trips with no static timetable to check against.
   schedule?: Map<number, string> | null;
+  startDate: string;
+  startTime: string;
 }): Promise<RunPattern | null> {
   const {
     routeNumber,

@@ -43,10 +43,10 @@ type Point = [number, number]; // [epoch ms, axis index]
  *  merge acted on; it can't distinguish a feed that AGREES from one that isn't reporting the tram at all,
  *  and those mean very different things about how much a match is corroborated. */
 type FeedView = {
-  present: boolean;
-  tripId: string | null;
   agrees: boolean | null; // null when there is nothing to compare
   fixAgeSec: number | null;
+  present: boolean;
+  tripId: string | null;
 };
 
 function feedViews(now: number): Map<string, FeedView> {
@@ -228,9 +228,9 @@ export async function GET(request: Request) {
 
   // Today's trips per variant, clipped to the window, as polylines on that axis.
   const trips: {
-    tripId: string;
     pattern: number;
     pts: Point[];
+    tripId: string;
   }[] = [];
   let offAxis = 0;
   // Gathered at BOTH ends of the window, because getShapeTrips answers "this service day" and a window

@@ -53,15 +53,15 @@ export function computeMainShapeIds(
   shapeMetaMap: Map<
     string,
     {
-      route_id: string;
       direction: number;
-      pattern: number;
-      trips: number;
       isMain: boolean;
+      pattern: number;
+      route_id: string;
+      trips: number;
     }
   >,
 ): Set<string> {
-  const best = new Map<string, { trips: number; pattern: number }>(); // (route|dir) → busiest pattern
+  const best = new Map<string, { pattern: number; trips: number }>(); // (route|dir) → busiest pattern
   for (const m of shapeMetaMap.values()) {
     const key = `${m.route_id}|${m.direction}`;
     const cur = best.get(key);
@@ -78,11 +78,11 @@ export function computeMainShapeIds(
 }
 
 type VariantMeta = {
-  route_id: string;
   direction: number;
-  pattern: number;
   mergeGroup?: number | null;
   parentGroup?: number | null;
+  pattern: number;
+  route_id: string;
 };
 
 /** A shape's key BEFORE express/all-stops merging: its PARENT-station group when it has one (patterns
@@ -210,9 +210,9 @@ export function mergeGroupShapeIds(
  * vehicle markers and the debug chips all ask here, so they cannot drift apart.
  */
 export function fansOutToVariant(selection: {
+  departure?: unknown;
   trip?: unknown;
   vehicle?: unknown;
-  departure?: unknown;
 }): boolean {
   if (selection.departure) return false;
   return !!selection.trip || !!selection.vehicle;

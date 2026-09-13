@@ -44,16 +44,16 @@ export function SearchPortal({
   className,
   barRef,
 }: {
+  /** Forwarded to SearchBar's input row, which FloatingSearch measures for the map's fit padding. */
+  barRef?: React.Ref<HTMLDivElement>;
+  className?: string;
+  /** Results fill the available height (the mobile sheet) rather than a bounded dropdown. */
+  fill?: boolean;
+  focused: boolean;
+  setFocused: (value: boolean) => void;
   /** The slot the current layout wants the search in. Null while no layout offers one (between renders,
    *  or a mode that has no search — the search then simply isn't in the document, still mounted). */
   target: HTMLElement | null;
-  focused: boolean;
-  setFocused: (value: boolean) => void;
-  /** Results fill the available height (the mobile sheet) rather than a bounded dropdown. */
-  fill?: boolean;
-  className?: string;
-  /** Forwarded to SearchBar's input row, which FloatingSearch measures for the map's fit padding. */
-  barRef?: React.Ref<HTMLDivElement>;
 }) {
   // One container for the life of the component, created by a lazy useState initialiser so it happens
   // exactly once and never during an effect. Guarded because this renders on the server too, where there
@@ -84,11 +84,11 @@ export function SearchPortal({
   if (!container) return null;
   return createPortal(
     <SearchBar
-      focused={focused}
-      setFocused={setFocused}
-      fill={fill}
       barRef={barRef}
       className={className}
+      fill={fill}
+      focused={focused}
+      setFocused={setFocused}
     />,
     container,
   );

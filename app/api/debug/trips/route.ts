@@ -195,7 +195,7 @@ export async function GET(request: Request) {
       `SELECT via, COUNT(*) AS runs FROM trip_run WHERE via IS NOT NULL
         GROUP BY via ORDER BY runs DESC`,
     )
-    .all() as { via: string; runs: number }[];
+    .all() as { runs: number; via: string }[];
   const built = db
     .prepare("SELECT MAX(built_at) AS at FROM trip_run")
     .get() as {

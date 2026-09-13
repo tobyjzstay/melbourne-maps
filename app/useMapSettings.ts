@@ -14,32 +14,32 @@ import {
 // map it to/from an array (JSON can't serialise a Set). `debugMode` is dev-only and isn't persisted.
 
 export type MapSettings = {
-  // Physical tram track overlay (on/off).
-  tramTrack: boolean;
-  // Heavy-rail track overlay (on/off).
-  railTrack: boolean;
-  // Master toggle for all live vehicle markers.
-  showVehicles: boolean;
-  showVehicleId: boolean;
-  showVehicleLabel: boolean;
-  showVehicleType: boolean;
-  // The per-marker "last updated" (age) badge.
-  showVehicleUpdated: boolean;
   // Debug mode (development only): numbered shape vertices + raw ID fields in the info panel.
   debugMode: boolean;
-  // Combined route-code labels along the polylines.
-  showRouteLabels: boolean;
+  // Modes drawn as a single-colour "service network" overlay rather than per-route.
+  networkModes: Set<string>;
+  // Night Network view: show only night routes, all in the night colour.
+  nightMode: boolean;
+  // Heavy-rail track overlay (on/off).
+  railTrack: boolean;
   // One-way direction arrows along the route lines (PTV MSG p.175).
   showArrows: boolean;
+  // Combined route-code labels along the polylines.
+  showRouteLabels: boolean;
   // Master toggle for stop markers (circles/labels) + their direction ticks. When off, browse stops
   // and all ticks are hidden; a selected route's stops and a selected stop/station still render.
   showStops: boolean;
   // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps. Sub-toggle of showStops.
   showTicks: boolean;
-  // Modes drawn as a single-colour "service network" overlay rather than per-route.
-  networkModes: Set<string>;
-  // Night Network view: show only night routes, all in the night colour.
-  nightMode: boolean;
+  showVehicleId: boolean;
+  showVehicleLabel: boolean;
+  // Master toggle for all live vehicle markers.
+  showVehicles: boolean;
+  showVehicleType: boolean;
+  // The per-marker "last updated" (age) badge.
+  showVehicleUpdated: boolean;
+  // Physical tram track overlay (on/off).
+  tramTrack: boolean;
 };
 
 export const DEFAULT_SETTINGS: MapSettings = {
@@ -72,8 +72,8 @@ export type SettingsPatch =
 // The context spreads the settings values (so consumers keep reading `showVehicles` etc. directly) and adds
 // the two writers. `update` covers everything; `toggle` is a shorthand for flipping a single boolean.
 export type MapSettingsValue = MapSettings & {
-  update: (patch: SettingsPatch) => void;
   toggle: (key: BooleanKeys<MapSettings>) => void;
+  update: (patch: SettingsPatch) => void;
 };
 
 export const MapSettingsContext = React.createContext<MapSettingsValue>(

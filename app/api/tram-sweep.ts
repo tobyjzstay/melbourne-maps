@@ -128,8 +128,8 @@ const DIRECTORY_KEY = "tram-sweep:directory:v1";
 /** One direction of one route, its stops in running order. */
 export type TramRouteDirection = {
   routeNo: string;
-  up: boolean;
   stopNos: number[];
+  up: boolean;
 };
 
 /** Where each stop is — the GTFS coordinate, bridged from the StopNo (see getTramDirectory for why not
@@ -187,7 +187,7 @@ export async function getTramDirectory(): Promise<TramDirectory> {
   });
   const byDirection = new Map<
     string,
-    { routeNo: string; up: boolean; rows: { seq: number; stopNo: number }[] }
+    { routeNo: string; rows: { seq: number; stopNo: number }[]; up: boolean }
   >();
   // Coordinates come from GTFS, not from GetRouteStopsByRoute, even though TramTracker supplies its own.
   //
@@ -247,8 +247,8 @@ export async function getTramRouteDirections(): Promise<TramRouteDirection[]> {
  * which is better than drawing it wrong).
  */
 export function sweepRouteNo(row: {
-  RouteNo: string;
   HeadBoardRouteNo: string;
+  RouteNo: string;
 }): string {
   return (
     String(row.HeadBoardRouteNo ?? "").replace(/\D.*$/, "") ||
@@ -343,11 +343,6 @@ const tracks = new Map<number, TramTrack>();
  *  Keyed by run, not by tram, so a tram that changes service is not mistaken for one continuing: `key` is
  *  the assigned trip where there is one, and the route/direction/capture otherwise. */
 type RunEstimates = {
-  key: string;
-  /** The run's own identity — route, direction and the plan capture behind it — as distinct from `key`,
-   *  which follows the assigned trip. Two keys with the same `runShape` are the same journey under a
-   *  different name, so the history carries across instead of being rebuilt. */
-  runShape: string;
   /** True when this history began because the run CHANGED under a tram we were already watching, so its
    *  earliest stop is the start of the run. False when the tram was first seen mid-run (or the process
    *  had just started), where the earliest stop is only where we happened to pick it up.
@@ -356,9 +351,14 @@ type RunEstimates = {
    *  Anchoring on a stop that merely happens to be where we started watching would match a tram to a
    *  short working it isn't running. */
   fromRunStart: boolean;
+  key: string;
+  lastAt: number;
+  /** The run's own identity — route, direction and the plan capture behind it — as distinct from `key`,
+   *  which follows the assigned trip. Two keys with the same `runShape` are the same journey under a
+   *  different name, so the history carries across instead of being rebuilt. */
+  runShape: string;
   /** stop_id → the last time TramTracker gave for it, and whether that came from a board or the plan. */
   stops: Map<string, { estimated: string; fromBoard: boolean }>;
-  lastAt: number;
 };
 const runEstimates = new Map<number, RunEstimates>();
 
@@ -375,7 +375,7 @@ const runEstimates = new Map<number, RunEstimates>();
  *  Bounded at an hour: long enough to cover any turnaround, short enough that a tram back from the depot
  *  is treated as new rather than as having "changed run" from this morning. */
 const RUN_KEY_MEMORY_MS = 60 * 60_000;
-const lastRunKeys = new Map<number, { key: string; at: number }>();
+const lastRunKeys = new Map<number, { at: number; key: string }>();
 
 /** Advance one tram's interpolated position to `now`, from the plan and progress the last sweep left
  *  behind. Pure motion — no upstream calls, and no re-timing, which needs a fresh sighting and so only
@@ -480,13 +480,13 @@ function writePosition(
  *  re-deciding on its own. */
 const tripAssignments = new Map<
   string,
-  { tripId: string; shapeId: string | null }
+  { shapeId: string | null; tripId: string }
 >();
 
 /** The trip currently assigned to a tram, or null if the sweep hasn't placed it. */
 export function assignedTramTrip(
   vehicleNo: string,
-): { tripId: string; shapeId: string | null } | null {
+): { shapeId: string | null; tripId: string } | null {
   return tripAssignments.get(vehicleNo) ?? null;
 }
 
@@ -504,11 +504,11 @@ export function assignedTramTrip(
 const sightedHeadboards = new Map<
   string,
   {
-    headboard: string;
-    routeNo: string;
-    destination: string;
-    routeId: string | null;
     at: number;
+    destination: string;
+    headboard: string;
+    routeId: string | null;
+    routeNo: string;
   }
 >();
 
@@ -531,7 +531,7 @@ const sightedHeadboards = new Map<
  *  trip of 3-86-vpt-8.5.R. */
 export function sweptTramAssignment(
   vehicleNo: string,
-): { tripId: string | null; shapeId: string | null } | null {
+): { shapeId: string | null; tripId: string | null } | null {
   const tram = lastSweep?.trams.find(
     (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
   );
@@ -545,7 +545,7 @@ export function sweptTramAssignment(
  *  endpoint is a single call that can come back describing a journey the tram has already finished. */
 export function sweptTramEstimates(
   vehicleNo: string,
-): { stopId: string; estimated: string }[] | null {
+): { estimated: string; stopId: string }[] | null {
   const tram = lastSweep?.trams.find(
     (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
   );
@@ -566,15 +566,15 @@ export function sweptTramHeadboard(vehicleNo: string): string | null {
 // Returns TramTracker's own `AtLayover` with the plan, since it comes back on the same response — see
 // TramSighting.atLayover for what it means and why it's worth carrying.
 async function capturePlan(vehicleNo: number): Promise<{
-  stops: PlanStop[];
   atLayover: boolean;
+  hasDisruption: boolean;
+  hasSpecialEvent: boolean;
+  headBoardRouteNo: string;
   // The run's own account of what this tram is doing. Redundant when a board named it too, and the only
   // source when none did — which is the case the full sweep exists to cover.
   routeNo: string;
-  headBoardRouteNo: string;
+  stops: PlanStop[];
   up: boolean;
-  hasDisruption: boolean;
-  hasSpecialEvent: boolean;
 } | null> {
   try {
     const run = await ttGetNextPredictedArrivalTimeAtStopsForTramNo(vehicleNo);
@@ -739,11 +739,11 @@ function startSweep(): Promise<TramSweep> {
     const allSightings = new Map<
       number,
       {
-        stopNo: number;
-        routeNo: string;
-        head: string;
-        dest: string;
         at: number;
+        dest: string;
+        head: string;
+        routeNo: string;
+        stopNo: number;
       }[]
     >();
     boards.forEach((rows, index) => {
@@ -1031,19 +1031,19 @@ function startSweep(): Promise<TramSweep> {
     // trip has gone takes its next. Greedy on the global ordering rather than per tram, so a tram that
     // fits a trip to the second loses it to one that fits to the second.
     const offers: {
-      vehicleNo: number;
-      shapeId: string | null;
+      candidates: number;
+      deltaMs: number;
+      marginMs: number | null;
+      planStops: number;
+      rank: number;
       score: number | null;
       scoreAhead: number | null;
       scoreBehind: number | null;
-      tripId: string;
-      deltaMs: number;
+      shapeId: string | null;
       // Carried through so an assignment can report the evidence behind it (see TramSighting.tripMatch).
       tier: "today" | "catalogue";
-      planStops: number;
-      candidates: number;
-      rank: number;
-      marginMs: number | null;
+      tripId: string;
+      vehicleNo: number;
     }[] = [];
     for (const tram of trams.values()) {
       const track = tracks.get(tram.vehicleNo);
@@ -1198,11 +1198,11 @@ function startSweep(): Promise<TramSweep> {
     // no trip order to cut its estimates at when a loop wraps. That is the whole of the City Circle's
     // experience of this tier: measured, 2 of 5 of its trams lost their only candidate that way.
     const byStopTime: {
-      vehicleNo: number;
+      candidates: number;
+      marginMs: number | null;
       match: ReturnType<typeof matchTramServiceTrips>[number];
       rank: number;
-      marginMs: number | null;
-      candidates: number;
+      vehicleNo: number;
     }[] = [];
     const unplaced = [...trams.values()].filter(
       (tram) =>
@@ -1276,8 +1276,8 @@ function startSweep(): Promise<TramSweep> {
     //
     // Without a trip there is nothing to order against, so those trams keep the destination rule alone.
     const upcomingOffers: {
-      run: TramService;
       match: NonNullable<ReturnType<typeof matchTramServiceTrip>>;
+      run: TramService;
     }[] = [];
     // Every tram, not just the ones a board named. A tram found only through its own run — which the
     // full sweep surfaces and no board mentions, tram 6002 running a 42-stop route 86 with three other
@@ -1300,7 +1300,7 @@ function startSweep(): Promise<TramSweep> {
       // Sightings of the run the tram is on NOW — every board that named it before it changes destination.
       // Each is a real TramTracker prediction for this tram at that stop, which is exactly what the
       // per-tram run endpoint would have returned had it described this tram at all.
-      const currentRunSightings: { stopNo: number; at: number }[] = [];
+      const currentRunSightings: { at: number; stopNo: number }[] = [];
       let lastKey = "";
       for (const [index, sighting] of sightings.entries()) {
         const key = `${sighting.routeNo}|${sighting.dest}`;

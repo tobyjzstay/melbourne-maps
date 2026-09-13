@@ -39,7 +39,7 @@ const DROP_TT_RAW = process.env.ARCHIVE_DROP_TT_RAW === "1";
 const RUN_MS = Number(process.env.ARCHIVE_MINUTES) * 60_000 || Infinity;
 
 /** The tram GTFS-R feeds, from the same env the app reads. Absent url → that source is skipped. */
-function feeds(): { source: string; url: string; headers: HeadersInit }[] {
+function feeds(): { headers: HeadersInit; source: string; url: string }[] {
   const keyHeader = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
   const key = process.env.PTV_GTFSR_KEY;
   const headers: HeadersInit = key ? { [keyHeader]: key } : {};

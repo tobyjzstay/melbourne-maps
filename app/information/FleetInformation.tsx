@@ -37,12 +37,12 @@ export function FleetInformation({
   bare = false,
   fill = false,
 }: {
-  fleet: NonNullable<Selected["fleet"]>;
   // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
   bare?: boolean;
   // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
   // pinned to both insets. The desktop cards take only the height their content needs.
   fill?: boolean;
+  fleet: NonNullable<Selected["fleet"]>;
 }) {
   const { map, routeMap, shapeMetaMap, shapesMap } =
     React.useContext(MapContext);
@@ -153,7 +153,7 @@ export function FleetInformation({
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {/* No route for a not-live vehicle → RouteIcon shows its N/A badge in the mode colour. */}
-          <RouteIcon size="xl" routeType={routeType} />
+          <RouteIcon routeType={routeType} size="xl" />
           <div className="group min-w-0 flex-1">
             <Marquee
               auto
@@ -200,12 +200,12 @@ export function FleetInformation({
         {image && (
           <div className="flex w-fit items-center justify-center">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image} alt={label} className="block h-8 select-none" />
+            <img alt={label} className="block h-8 select-none" src={image} />
           </div>
         )}
       </Summary>
       {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
-      {bare && <div data-snap="peek" aria-hidden />}
+      {bare && <div aria-hidden data-snap="peek" />}
       {locating && (
         // Same spinner + container as the stop timeline's loading state.
         <div className="flex min-h-0 flex-1 flex-col">
@@ -221,11 +221,11 @@ export function FleetInformation({
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{body}</div>
   ) : (
     <Panel
-      flow
       className={cn(
         "pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden",
         fill && "h-full",
       )}
+      flow
     >
       {body}
     </Panel>

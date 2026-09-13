@@ -50,11 +50,11 @@ async function main() {
        JOIN stops s ON s.stop_id = st.stop_id
        WHERE r.route_type IN (2, 400) AND t.route_id NOT LIKE '%-R:'`,
     )
-    .all() as { route_id: string; j: string }[];
+    .all() as { j: string; route_id: string }[];
   for (const row of rows) {
     const stop = JSON.parse(row.j) as {
-      stop_name?: string;
       parent_station?: string;
+      stop_name?: string;
     };
     const key = norm(stop.stop_name ?? "");
     if (!key) continue;

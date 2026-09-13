@@ -16,28 +16,28 @@ import { COLORS, MAP } from "../constants";
 // Minimal structural view of a MapLibre style, enough to mutate it without pulling the browser-only
 // maplibre-gl runtime into the Node build script.
 type MutableLayer = {
+  filter?: unknown;
   id: string;
-  type: string;
+  layout?: Record<string, unknown>;
+  maxzoom?: number;
+  minzoom?: number;
+  paint?: Record<string, unknown>;
   source?: string;
   "source-layer"?: string;
-  filter?: unknown;
-  minzoom?: number;
-  maxzoom?: number;
-  paint?: Record<string, unknown>;
-  layout?: Record<string, unknown>;
+  type: string;
 };
 
 export type StyleJson = {
-  glyphs?: string;
-  sprite?: string;
-  sources: Record<string, unknown>;
-  layers: MutableLayer[];
   [key: string]: unknown;
+  glyphs?: string;
+  layers: MutableLayer[];
+  sources: Record<string, unknown>;
+  sprite?: string;
 };
 
 // Liberty omits fills for landuse class="park" and class="grass" (urban parks like
 // Flagstaff Gardens). Inject them beneath the building layer so they render.
-const INJECTED_LANDUSE_LAYERS: { id: string; filter: unknown }[] = [
+const INJECTED_LANDUSE_LAYERS: { filter: unknown; id: string }[] = [
   { id: "landuse_park", filter: ["==", ["get", "class"], "park"] },
   { id: "landuse_grass", filter: ["==", ["get", "class"], "grass"] },
 ];
@@ -82,9 +82,9 @@ const OPACITY_RESETS = ["park", "landcover_grass", "landcover_wood"];
 // so every city/town/village/other place label takes the Suburb style. POIs are hidden (see
 // HIDDEN_LAYERS), so p.174's Places-of-interest style isn't applied.
 const TEXT_LABELS: {
+  color: string;
   id: string;
   size: number;
-  color: string;
   transform: "uppercase" | "none";
 }[] = [
   {

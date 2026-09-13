@@ -11,12 +11,12 @@ import cache from "memory-cache";
 // env var when set, otherwise derived from the vehicle-positions URL.
 
 // One flattened stop update: the schedule delay (seconds, +late/-early) at a stop.
-export type StopDelay = { stopSequence: number; delay: number | null };
+export type StopDelay = { delay: number | null; stopSequence: number };
 
 const CACHE_KEY = "gtfs:tripupdates:index";
 const CACHE_MS = 20_000; // estimates refresh often; matches the run/departures TTL
 
-type FeedConfig = { url: string; key: string | undefined; keyHeader: string };
+type FeedConfig = { key: string | undefined; keyHeader: string; url: string };
 
 // Per mode: explicit trip-updates URL env var, the vehicle-positions URL to derive
 // from as a fallback, and the key env var.

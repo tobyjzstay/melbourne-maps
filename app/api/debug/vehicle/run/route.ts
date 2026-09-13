@@ -32,10 +32,10 @@ export async function GET(request: Request) {
     )
     .get(fleet, from) as
     | {
+        endAt: number;
         routeNo: string;
         serviceDay: string;
         startAt: number;
-        endAt: number;
         tripId: string | null;
       }
     | undefined;
@@ -62,10 +62,10 @@ export async function GET(request: Request) {
           ORDER BY at, heard_at`,
         )
         .all(fleet, run.routeNo, run.startAt, run.endAt) as {
-        stopId: string;
         at: number;
         heardAt: number;
         source: string;
+        stopId: string;
       }[]
     ).map((stop) => ({
       ...stop,

@@ -61,7 +61,7 @@ const MIN_HORIZON_MS = 5_000;
 export const TRACK_TTL_MS = 10 * 60 * 1000;
 
 /** One stop of a tram's plan: where, and when it was predicted to get there when the plan was captured. */
-export type PlanStop = { stopNo: number; eta: number };
+export type PlanStop = { eta: number; stopNo: number };
 
 /**
  * How far ahead a tram's first known call may be before it counts as not having started.
@@ -124,7 +124,7 @@ export function currentLeg(
   plan: PlanStop[],
   offsetMs: number,
   now: number,
-): { prev: PlanStop | null; next: PlanStop } | null {
+): { next: PlanStop; prev: PlanStop | null } | null {
   for (let index = 0; index < plan.length; index++)
     if (plan[index].eta + offsetMs > now)
       return { prev: index > 0 ? plan[index - 1] : null, next: plan[index] };
@@ -290,33 +290,33 @@ export function currentRunEstimates<T extends { stopId: string }>(
 }
 
 export type TramTrack = {
-  /** The tram's own stops when first seen on this run, in order, each with the arrival predicted for it at
-   *  capture. Kept because the previous stop must come from the stops this tram actually serves, not the
-   *  route's full list — and because the per-stop times make the current leg derivable from the clock,
-   *  with no further calls. */
-  plan: PlanStop[];
-  planCapturedAt: string;
-  /** Drift of the run against its captured plan, in ms (see planOffset). */
-  offsetMs: number;
-  /** The run the plan belongs to. A change means the tram started something else and the plan is void. */
-  routeNo: string;
-  up: boolean;
-  /** The leg being travelled. `prevStopNo` is null at the very start of a plan, where there's no leg yet. */
-  prevStopNo: number | null;
-  nextStopNo: number;
-  /** 0 = at the previous stop, 1 = at the next. Only ever increases within a leg. */
-  progress: number;
-  /** Wall clock of the last update, and the arrival it was told — for the next interval's maths. */
-  lastAt: number;
-  lastEta: number | null;
-  /** How many legs this tram has been observed completing. Diagnostic. */
-  legsSeen: number;
   /** TramTracker said the tram was sitting at a layover when this plan was captured — parked at the
    *  origin of the run the plan describes, not yet running it. Only ever set by a capture, but cleared
    *  as soon as the plan puts a stop BEHIND the tram, which is the plan's own account of it departing.
    *  Without that, a tram would stay flagged for the whole run it left the layover to start, since a
    *  tram with a working plan isn't recaptured. */
   atLayover: boolean;
+  /** Wall clock of the last update, and the arrival it was told — for the next interval's maths. */
+  lastAt: number;
+  lastEta: number | null;
+  /** How many legs this tram has been observed completing. Diagnostic. */
+  legsSeen: number;
+  nextStopNo: number;
+  /** Drift of the run against its captured plan, in ms (see planOffset). */
+  offsetMs: number;
+  /** The tram's own stops when first seen on this run, in order, each with the arrival predicted for it at
+   *  capture. Kept because the previous stop must come from the stops this tram actually serves, not the
+   *  route's full list — and because the per-stop times make the current leg derivable from the clock,
+   *  with no further calls. */
+  plan: PlanStop[];
+  planCapturedAt: string;
+  /** The leg being travelled. `prevStopNo` is null at the very start of a plan, where there's no leg yet. */
+  prevStopNo: number | null;
+  /** 0 = at the previous stop, 1 = at the next. Only ever increases within a leg. */
+  progress: number;
+  /** The run the plan belongs to. A change means the tram started something else and the plan is void. */
+  routeNo: string;
+  up: boolean;
 };
 
 /** Advance an existing leg toward `eta`. Pure: returns the new progress, never moves backwards. */

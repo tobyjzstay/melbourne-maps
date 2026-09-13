@@ -20,8 +20,8 @@ export type ArchiveCoverage = { from: number; to: number } | null;
 export type HistoryValue = {
   /** The instant being shown, epoch ms, or null when the map is live. */
   at: number | null;
-  setAt: (at: number | null) => void;
   coverage: ArchiveCoverage;
+  setAt: (at: number | null) => void;
 };
 
 /**

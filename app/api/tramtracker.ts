@@ -54,12 +54,12 @@ const ONE_HOUR_MS = 60 * 60 * 1000;
 const LIVE_TTL_MS = 20 * 1000;
 
 type TtEnvelope<T> = {
-  hasError: boolean;
   errorMessage: string | null;
+  hasError: boolean;
   responseObject: T;
 };
 
-let tokenCache: { token: string; at: number } | null = null;
+let tokenCache: { at: number; token: string } | null = null;
 let tokenPending: Promise<string> | null = null;
 
 async function fetchToken(): Promise<string> {
@@ -205,15 +205,15 @@ export async function gtfsStopIdsForStopNos(
 }
 
 export type TtStopPrediction = {
-  routeNo: string;
+  airConditioned: boolean;
   destination: string;
+  isLowFloor: boolean;
   predicted: string | null; // ISO UTC
-  vehicleNo: number;
+  routeNo: string;
   /** The GTFS trip behind the prediction, when it came from a plan call (see PlanCall.tripId). Null for a
    *  row read off TramTracker's own board, which names no trip. */
   tripId: string | null;
-  isLowFloor: boolean;
-  airConditioned: boolean;
+  vehicleNo: number;
 };
 
 // Predicted next trams for a single TramTracker StopNo.
@@ -313,27 +313,6 @@ export async function getTramTrackerStopBoard(
 }
 
 export type TramTrackerRun = {
-  // Predicted arrival (ISO UTC) at each upcoming GTFS stop (keyed via the bridge).
-  stops: { stopId: string; estimated: string }[];
-  // The route-variant suffix from the tram's headboard route number (e.g. "3a" → "a",
-  // "86" → ""), so the panel can label the icon with the actual running variant.
-  suffix: string;
-  // The route + direction of the tram's CURRENT journey, so the panel can tell whether the
-  // predictions still belong to the selected trip. TramTracker's Up maps exactly to GTFS
-  // direction_id (Up=false ↔ 0, Up=true ↔ 1); routeNo is the bare route (no variant suffix).
-  routeNo: string;
-  /** Null when TramTracker stated no direction — NOT the same as "down". See the derivation. */
-  up: boolean | null;
-  // The tram's scheduled variant, matched from its live stop sequence when its GTFS trip is absent (see
-  // matchVariantByTramRun): a representative trip + shape of that variant, so the panel/map can recover
-  // the route shape, stop timeline and variant. Null when there's no confident match.
-  matchedTripId?: string | null;
-  matchedShapeId?: string | null;
-  // Live attributes of THIS physical tram — low-floor (wheelchair accessible) + air-conditioned. The run
-  // endpoint doesn't carry them, so they're read from the stop board (GetNextPredictedRoutesCollection,
-  // which does) at the tram's first upcoming stop, matched by VehicleNo. null when unavailable → the
-  // caller falls back to the static fleet-class data. This is the authoritative per-vehicle source.
-  lowFloor: boolean | null;
   airConditioned: boolean | null;
   // Where the tram is actually headed, as its headboard states it ("West Maribyrnong") — from the same
   // stop-board row as the flags above. The run endpoint itself carries no destination, and a tram located
@@ -344,11 +323,33 @@ export type TramTrackerRun = {
   // Disruption ranks higher when both are set (see the info panel's alert dot).
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
-  // The special-event notice text (TramTracker SpecialEventMessage), when present.
-  specialEventMessage: string | null;
+  // Live attributes of THIS physical tram — low-floor (wheelchair accessible) + air-conditioned. The run
+  // endpoint doesn't carry them, so they're read from the stop board (GetNextPredictedRoutesCollection,
+  // which does) at the tram's first upcoming stop, matched by VehicleNo. null when unavailable → the
+  // caller falls back to the static fleet-class data. This is the authoritative per-vehicle source.
+  lowFloor: boolean | null;
+  // The shape of the variant `matchedTripId` was drawn from — what the map draws for this tram.
+  matchedShapeId?: string | null;
+  // The tram's scheduled variant, matched from its live stop sequence when its GTFS trip is absent (see
+  // matchVariantByTramRun): a representative trip of that variant, so the panel/map can recover the route
+  // shape, stop timeline and variant. Null when there's no confident match.
+  matchedTripId?: string | null;
   // Raw upstream JSON for the debug panel: the run response + the matched stop-board row (the source of
   // lowFloor/airConditioned). null when the run itself is unavailable.
-  raw: { run: unknown; board: unknown } | null;
+  raw: { board: unknown; run: unknown } | null;
+  // The route + direction of the tram's CURRENT journey, so the panel can tell whether the
+  // predictions still belong to the selected trip. TramTracker's Up maps exactly to GTFS
+  // direction_id (Up=false ↔ 0, Up=true ↔ 1); routeNo is the bare route (no variant suffix).
+  routeNo: string;
+  // The special-event notice text (TramTracker SpecialEventMessage), when present.
+  specialEventMessage: string | null;
+  // Predicted arrival (ISO UTC) at each upcoming GTFS stop (keyed via the bridge).
+  stops: { estimated: string; stopId: string }[];
+  // The route-variant suffix from the tram's headboard route number (e.g. "3a" → "a",
+  // "86" → ""), so the panel can label the icon with the actual running variant.
+  suffix: string;
+  /** Null when TramTracker stated no direction — NOT the same as "down". See the derivation. */
+  up: boolean | null;
 };
 
 // The selected tram's run from TramTracker (its fleet number = GTFS-RT vehicle.id).
@@ -366,20 +367,20 @@ export async function getTramTrackerRun(
   if (!bridge) return null;
   try {
     const obj = await ttGet<{
-      HeadBoardRouteNo?: string;
-      RouteNo?: string;
-      Up?: boolean;
       HasDisruption?: boolean;
       HasSpecialEvent?: boolean;
-      SpecialEventMessage?: string;
+      HeadBoardRouteNo?: string;
       NextPredictedStopsDetails?: {
-        StopNo: number;
         PredictedArrivalDateTime: string;
+        StopNo: number;
       }[];
+      RouteNo?: string;
+      SpecialEventMessage?: string;
+      Up?: boolean;
     }>(
       `GetNextPredictedArrivalTimeAtStopsForTramNo/${encodeURIComponent(tramNo)}`,
     );
-    const stops: { stopId: string; estimated: string }[] = [];
+    const stops: { estimated: string; stopId: string }[] = [];
     const now = Date.now();
     for (const d of obj?.NextPredictedStopsDetails ?? []) {
       const stopId = bridge.byStopNo[String(d.StopNo)];
@@ -522,10 +523,10 @@ export async function getTramTrackerRun(
 
 // ─── Low-level directory calls (used by the offline bridge builder) ─────────────
 export type TtRouteStop = {
-  stopNo: number;
   lat: number;
   lon: number;
   name: string;
+  stopNo: number;
 };
 
 export async function getTramTrackerRouteStops(
@@ -551,23 +552,23 @@ export async function getTramTrackerRouteStops(
 // route-stop directory above: accessibility, fare zone, shelter, stop length and the
 // connecting tram/train/bus services. Fetched offline per StopNo for the stop-info blob.
 export type TramStopInfo = {
-  stopNo: number;
-  name: string;
-  flagStopNo: string; // the number shown on the physical stop flag/sign
-  lat: number;
-  lon: number;
   cityDirection: string; // human text, e.g. "towards City"
   cityStop: boolean; // within the CBD grid
+  connectingBuses: string | null; // e.g. "401,402,403"
+  connectingTrains: string | null; // e.g. "Flagstaff station"
+  connectingTrams: string | null; // e.g. "30,35"
   easyAccess: boolean; // accessible stop
+  flagStopNo: string; // the number shown on the physical stop flag/sign
+  freeZone: boolean; // inside the Free Tram Zone
+  lat: number;
+  lon: number;
+  name: string;
   platformStop: boolean; // raised / level-access platform
   shelter: boolean;
-  ytShelter: boolean; // a Yarra Trams shelter
-  freeZone: boolean; // inside the Free Tram Zone
-  zones: string; // fare zones, e.g. "0,1"
   stopLength: number; // platform length, metres (0 when unknown)
-  connectingTrams: string | null; // e.g. "30,35"
-  connectingTrains: string | null; // e.g. "Flagstaff station"
-  connectingBuses: string | null; // e.g. "401,402,403"
+  stopNo: number;
+  ytShelter: boolean; // a Yarra Trams shelter
+  zones: string; // fare zones, e.g. "0,1"
 };
 
 // Full stop detail for one TramTracker StopNo. null when the stop doesn't exist (a
@@ -849,7 +850,7 @@ export const ttGetStopsAndRoutesUpdatesSince = (since: string) =>
 // the directory ones are static between timetable changes, the two live ones are not.
 export const TT_METHODS: Record<
   string,
-  { arity: number; ttlMs: number; call: (args: string[]) => Promise<unknown> }
+  { arity: number; call: (args: string[]) => Promise<unknown>; ttlMs: number }
 > = {
   GetRouteSummaries: {
     arity: 0,

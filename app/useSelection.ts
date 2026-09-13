@@ -36,21 +36,21 @@ export function useSelection({
   debugMode,
   disruptions,
 }: {
-  map: maplibregl.Map | null;
-  selected: Selected;
-  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  routeMap: Map<string, Route> | null;
-  shapesMap: Map<string, Shape[]> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  tripShapeMap: Map<string, string> | null;
-  setTripShapeMap: React.Dispatch<
-    React.SetStateAction<Map<string, string> | null>
-  >;
-  liveShapeIds: Set<string>;
   debugMode: boolean;
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
   disruptions: DisruptionIndex;
+  liveShapeIds: Set<string>;
+  map: maplibregl.Map | null;
+  routeMap: Map<string, Route> | null;
+  selected: Selected;
+  setSelected: React.Dispatch<React.SetStateAction<Selected>>;
+  setTripShapeMap: React.Dispatch<
+    React.SetStateAction<Map<string, string> | null>
+  >;
+  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapesMap: Map<string, Shape[]> | null;
+  tripShapeMap: Map<string, string> | null;
 }) {
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
   // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
@@ -84,9 +84,9 @@ export function useSelection({
   // The last fit: its bounds, the selection it was for, and whether the settle-correction below has
   // already been spent on it. All three matter — see the effect.
   const lastFitRef = React.useRef<{
-    selection: Selected;
     bounds: [[number, number], [number, number]];
     corrected: boolean;
+    selection: Selected;
   } | null>(null);
   const selectedRef = React.useRef(selected);
   React.useEffect(() => {
@@ -170,7 +170,7 @@ export function useSelection({
   // route_id → its representative shape: a "main" shape first, then the most-served pattern. Same choice
   // the stop layer makes for the same reason (see routeRepTrip in stops.tsx).
   const routeRepShape = React.useMemo(() => {
-    const best = new Map<string, { shapeId: string; score: number }>();
+    const best = new Map<string, { score: number; shapeId: string }>();
     if (shapeMetaMap)
       for (const [shapeId, meta] of shapeMetaMap) {
         if (!meta.route_id) continue;

@@ -32,9 +32,9 @@ import path from "node:path";
 const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
 
 /** Every archive block on disk, oldest first — the name is the instant it opened. */
-export function allBlocks(): { path: string; openedAt: number }[] {
+export function allBlocks(): { openedAt: number; path: string }[] {
   if (!fs.existsSync(ARCHIVE_DIR)) return [];
-  const out: { path: string; openedAt: number }[] = [];
+  const out: { openedAt: number; path: string }[] = [];
   for (const day of fs.readdirSync(ARCHIVE_DIR).sort()) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
     for (const file of fs.readdirSync(path.join(ARCHIVE_DIR, day)).sort()) {
@@ -56,16 +56,16 @@ export function allBlocks(): { path: string; openedAt: number }[] {
 
 /** A call as SQLite hands it back: booleans are integers, and the row carries its own id. */
 type StoredCall = {
-  id: number;
-  stopId: string;
-  routeNo: string;
   at: number;
-  heardAt: number;
-  source: string;
   headboard: string;
   headsign: string;
-  up: number | null;
+  heardAt: number;
+  id: number;
+  routeNo: string;
+  source: string;
+  stopId: string;
   tentative: number;
+  up: number | null;
 };
 
 /** The same call in the shape the merge rule works in. */
@@ -491,7 +491,7 @@ export async function buildTripRuns(
   from: number,
   to: number,
   onProgress?: (done: number, total: number) => void,
-): Promise<{ trams: number; runs: number }> {
+): Promise<{ runs: number; trams: number }> {
   const { tripRowBuilder } = await import("@/app/api/tram-trips");
   const history = readTramHistory(from, to);
   const buildRows = await tripRowBuilder();

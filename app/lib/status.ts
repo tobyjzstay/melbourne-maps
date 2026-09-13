@@ -28,13 +28,13 @@ import { Status } from "../components/StatusDot";
 export type StatusEvidence = {
   /** A GTFS-R vehicle position puts a vehicle here now. */
   gtfsr?: boolean;
-  /** TramTracker estimates put a vehicle here now, and it is not at a layover. */
-  tracker?: boolean;
+  /** No live vehicle, but the timetable puts a trip mid-run at this instant. */
+  runningNow?: boolean;
   /** That live vehicle is running a trip the GTFS timetable schedules. Meaningless without one of the
    *  two above; an unscheduled live vehicle is the case this separates. */
   scheduled?: boolean;
-  /** No live vehicle, but the timetable puts a trip mid-run at this instant. */
-  runningNow?: boolean;
+  /** TramTracker estimates put a vehicle here now, and it is not at a layover. */
+  tracker?: boolean;
 };
 
 /** The dot for this evidence, or null for no dot at all. */

@@ -8,8 +8,8 @@ const offered = (query: string, live: string[] = []) =>
   dummyFleetEntries(query, new Set(live))
     .map((entry) => {
       const result = entry.result as {
-        routeType: RouteType;
         fleet: { label?: string };
+        routeType: RouteType;
       };
       return `${RouteType[result.routeType]}:${result.fleet.label}`;
     })

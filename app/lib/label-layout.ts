@@ -12,23 +12,23 @@ import { LabelSpec } from "./route-labels";
 // z = order weight, for ordering merged codes. `routeId` rides along so a click on a chip can resolve
 // back to the line it names — the whole point of a merged label is that the lines underneath it overlap,
 // which is exactly when clicking the line itself can't pick between them.
-export type LabelEntry = { spec: LabelSpec; z: number; routeId: string };
+export type LabelEntry = { routeId: string; spec: LabelSpec; z: number };
 export type LabelItem = {
+  bbox: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat] for viewport culling
+  coords: [number, number][]; // [lon, lat]
+  entries: LabelEntry[];
   // The label FAMILY (see labelFamily) — only labels of the same family are ever merged together. Was
   // route_type, which split a shared rail corridor into a metro label and a V/Line one at the same
   // anchor, where the collision pass then dropped whichever lost.
   type: string;
-  entries: LabelEntry[];
-  coords: [number, number][]; // [lon, lat]
-  bbox: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat] for viewport culling
 };
 export type PlacedLabel = {
-  lon: number;
   lat: number;
+  lon: number;
   rotate: number;
-  specs: LabelSpec[];
   // Parallel to `specs` — same order, same length — so chip N belongs to routeIds[N].
   routeIds: string[];
+  specs: LabelSpec[];
 };
 
 type Screen = { x: number; y: number };
@@ -52,13 +52,13 @@ function angleDiff(a: number, b: number): number {
   return d > 90 ? 180 - d : d;
 }
 export type LayoutOpts = {
-  spacingPx: number; // how far apart labels repeat along a line
-  maxSlots: number; // cap on codes in one merged label
-  pad: number; // viewport margin (px) so labels near the edge still place
-  bounds: { w: number; h: number }; // canvas size in CSS px
-  sizeOf: (count: number) => { w: number; h: number }; // rendered label box size for `count` codes
-  mergeAngleDeg: number; // only merge labels whose orientations differ by less than this
+  bounds: { h: number; w: number }; // canvas size in CSS px
   maxBendDeg: number; // drop a label if the line bends more than this across its width
+  maxSlots: number; // cap on codes in one merged label
+  mergeAngleDeg: number; // only merge labels whose orientations differ by less than this
+  pad: number; // viewport margin (px) so labels near the edge still place
+  sizeOf: (count: number) => { h: number; w: number }; // rendered label box size for `count` codes
+  spacingPx: number; // how far apart labels repeat along a line
 };
 
 const specKey = (s: LabelSpec) => `${s.code}|${s.bg}|${s.text}`;
@@ -86,15 +86,15 @@ export function layoutLabels(
   // 1. Sample anchors along each corridor at `spacingPx` in screen space, each carrying the local
   //    line bearing (to rotate the label) and its host segment (to fit-check against the curve).
   type Anchor = {
+    entries: LabelEntry[];
+    item: LabelItem;
+    lat: number;
+    lon: number;
+    rotate: number;
+    seg: number;
+    type: string;
     x: number;
     y: number;
-    lon: number;
-    lat: number;
-    rotate: number;
-    type: string;
-    item: LabelItem;
-    seg: number;
-    entries: LabelEntry[];
   };
   const anchors: Anchor[] = [];
   for (const it of items) {
@@ -159,16 +159,16 @@ export function layoutLabels(
   // 2. Greedily merge anchors whose label boxes overlap. A spatial-hash grid keeps the neighbour
   // scan cheap; a new anchor joins the first existing cluster it overlaps (else seeds its own).
   type Cluster = {
+    entries: LabelEntry[];
+    item: LabelItem;
+    keys: Set<string>;
+    lat: number;
+    lon: number;
+    rotate: number;
+    seg: number;
+    type: string;
     x: number;
     y: number;
-    lon: number;
-    lat: number;
-    rotate: number;
-    type: string;
-    item: LabelItem;
-    seg: number;
-    entries: LabelEntry[];
-    keys: Set<string>;
   };
   const clusters: Cluster[] = [];
   const CELL = 128;

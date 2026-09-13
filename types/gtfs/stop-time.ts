@@ -8,15 +8,15 @@ import { Stop } from "@/types/gtfs/stop";
 import { Trip } from "@/types/gtfs/trip";
 
 export type StopTime = {
-  trip_id: Trip["trip_id"];
   arrival_time?: Time;
   departure_time?: Time;
+  drop_off_type?: DropOffType;
+  pickup_type?: PickupType;
+  shape_dist_traveled?: NonNegativeFloat;
+  stop_headsign?: Text;
   stop_id?: Stop["stop_id"];
   stop_sequence: NonNegativeInteger;
-  stop_headsign?: Text;
-  pickup_type?: PickupType;
-  drop_off_type?: DropOffType;
-  shape_dist_traveled?: NonNegativeFloat;
+  trip_id: Trip["trip_id"];
 };
 
 export enum PickupType {

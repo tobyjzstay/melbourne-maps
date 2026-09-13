@@ -47,24 +47,24 @@ function sectionParts(
 }
 
 type Result = {
+  // Max height (px) for an expanded alerts accordion rendered ABOVE the primary (passed as `alertsRef`):
+  // the space that's left once both panes keep their floors. Cap the accordion here and let it scroll, so
+  // it grows to take the room the panes don't need but never squeezes the primary below its floor. null
+  // while unmeasured or when no accordion is mounted.
+  alertsMax: number | null;
+  // Whether a drag would actually redistribute space (the two panes' content overflows what fits). When
+  // false there's nothing to resize, so the caller renders a plain gap in place of the draggable handle.
+  canResize: boolean;
+  // Spread onto the divider handle rendered between the two sections.
+  dividerProps: { onPointerDown: (e: React.PointerEvent) => void };
+  // True once the user has dragged the divider — the caller uses this to stop auto-recentering.
+  isManual: boolean;
   // Spread onto the PRIMARY section element (a flex-1 flex-col). In Auto mode it's undefined (the
   // section keeps its flex-1 class); in Manual mode it's an explicit height so the two panes' combined
   // height stays fixed — dragging only redistributes, never changes the panel's total height.
   primaryStyle: React.CSSProperties | undefined;
   // Spread onto the secondary section element (a shrink-0 flex-col whose list is flex-1/overflow-y-auto).
   secondaryStyle: React.CSSProperties;
-  // Spread onto the divider handle rendered between the two sections.
-  dividerProps: { onPointerDown: (e: React.PointerEvent) => void };
-  // True once the user has dragged the divider — the caller uses this to stop auto-recentering.
-  isManual: boolean;
-  // Whether a drag would actually redistribute space (the two panes' content overflows what fits). When
-  // false there's nothing to resize, so the caller renders a plain gap in place of the draggable handle.
-  canResize: boolean;
-  // Max height (px) for an expanded alerts accordion rendered ABOVE the primary (passed as `alertsRef`):
-  // the space that's left once both panes keep their floors. Cap the accordion here and let it scroll, so
-  // it grows to take the room the panes don't need but never squeezes the primary below its floor. null
-  // while unmeasured or when no accordion is mounted.
-  alertsMax: number | null;
 };
 
 // Layout controller for a PRIMARY (top) + SECONDARY (bottom) split inside the info panel, with a
@@ -105,10 +105,10 @@ export function useResizableSecondary(
   // `total`/`overhead` are captured at drag start: the two sections' combined height is LOCKED, so the
   // divider only redistributes it (primary = total − overhead − secondary) and the panel never resizes.
   const [split, setSplit] = React.useState<{
-    key: unknown;
     h: number;
-    total: number;
+    key: unknown;
     overhead: number;
+    total: number;
   }>();
   const manual = split && split.key === resetKey ? split : null;
   // Latest geometry, read by the (non-reactive) drag handler to clamp the drag.
@@ -187,10 +187,15 @@ export function useResizableSecondary(
       // decision doesn't flip-flop as the divider is shown/hidden), beyond each pane's floor. When it
       // all fits, dragging is a no-op — the caller renders a plain gap instead of a draggable handle.
       const secContent = secParts ? secParts.chrome + secParts.rows : 0;
-      const secFloor = secParts ? secChrome + Math.min(secParts.rows, listFloor()) : 0;
+      const secFloor = secParts
+        ? secChrome + Math.min(secParts.rows, listFloor())
+        : 0;
       const priFloor = parts.chrome + Math.min(parts.rows, listFloor());
       const rowGap = parseFloat(bcs.rowGap) || 0;
-      const minSecondary = Math.max(secFloor, available - rowGap - primaryContent);
+      const minSecondary = Math.max(
+        secFloor,
+        available - rowGap - primaryContent,
+      );
       const maxSecondary = Math.min(secContent, available - rowGap - priFloor);
       setResizable(maxSecondary - minSecondary >= 1);
 

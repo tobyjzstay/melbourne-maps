@@ -292,14 +292,14 @@ export function useStationDepartures(stopIds: string[]) {
 // Live per-stop delays (GTFS-R TripUpdates) for the selected trip, refreshed while
 // open. These fill in estimated times where the PTV run pattern has none — most
 // importantly trams, for which PTV exposes no real-time in the pattern endpoint.
-type StopDelays = { stopSequence: number; delay: number | null }[];
+type StopDelays = { delay: number | null; stopSequence: number }[];
 const EMPTY_DELAYS: StopDelays = [];
 
 export function useTripStopDelays(tripId: string | null | undefined) {
   // State is keyed by the trip it was fetched for. When tripId is null or has changed but the fetch
   // hasn't landed yet, render returns the (stable) empty value — so there's no synchronous reset
   // setState in the effect (which would cascade renders), and stale data never leaks across a change.
-  const [state, setState] = React.useState<{ key: string; delays: StopDelays }>(
+  const [state, setState] = React.useState<{ delays: StopDelays; key: string }>(
     { key: "", delays: EMPTY_DELAYS },
   );
   // Frozen clock: delays come from the archived feed for that instant, and never change — so the
@@ -332,33 +332,33 @@ export function useTripStopDelays(tripId: string | null | undefined) {
 // source for trams — preferred over PTV and the GTFS-R delay overlay. Refreshed every
 // 20s while a tram is selected.
 type TramRun = {
-  byStop: Map<string, string>;
-  // The same predictions as an ORDERED list — byStop is a Map, which loses the run's sequence, and the
-  // sequence is what lets the timeline place a stop TramTracker knows about but GTFS doesn't. Note these
-  // are the stops AHEAD of the tram only (the endpoint is "next predicted"), so nothing here says
-  // anything about the stops it has already passed.
-  stops: { stopId: string; estimated: string }[];
-  suffix: string;
-  routeNo: string;
-  /** Null when TramTracker stated no direction — not the same as "down". See TramTrackerRun.up. */
-  up: boolean | null;
-  // The tram's scheduled variant matched from its live stops (for a trip absent from the static feed):
-  // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
-  matchedTripId: string | null;
-  matchedShapeId: string | null;
-  // Live per-vehicle low-floor / air-con (authoritative over the static fleet class); null when the stop
-  // board didn't yield them → the panel falls back to fleet data. `raw` is the upstream JSON for debug.
-  lowFloor: boolean | null;
   airConditioned: boolean | null;
+  byStop: Map<string, string>;
   // The tram's headboard destination (null when the board lookup missed).
   destination: string | null;
   // Live service-alert flags for this run (disruption ranks higher than special event).
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
+  // Live per-vehicle low-floor / air-con (authoritative over the static fleet class); null when the stop
+  // board didn't yield them → the panel falls back to fleet data. `raw` is the upstream JSON for debug.
+  lowFloor: boolean | null;
+  matchedShapeId: string | null;
+  // The tram's scheduled variant matched from its live stops (for a trip absent from the static feed):
+  // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
+  matchedTripId: string | null;
+  raw: { board: unknown; run: unknown } | null;
+  routeNo: string;
   specialEventMessage: string | null;
-  raw: { run: unknown; board: unknown } | null;
+  // The same predictions as an ORDERED list — byStop is a Map, which loses the run's sequence, and the
+  // sequence is what lets the timeline place a stop TramTracker knows about but GTFS doesn't. Note these
+  // are the stops AHEAD of the tram only (the endpoint is "next predicted"), so nothing here says
+  // anything about the stops it has already passed.
+  stops: { estimated: string; stopId: string }[];
+  suffix: string;
+  /** Null when TramTracker stated no direction — not the same as "down". See TramTrackerRun.up. */
+  up: boolean | null;
 };
-const EMPTY_TT_STOPS: { stopId: string; estimated: string }[] = [];
+const EMPTY_TT_STOPS: { estimated: string; stopId: string }[] = [];
 const EMPTY_RUN: TramRun = {
   byStop: new Map<string, string>(),
   stops: EMPTY_TT_STOPS,
@@ -486,8 +486,8 @@ export function useStopInfo(
   // Keyed by stop (see useTripStopDelays) — no synchronous reset in the effect; a missing/changed stop
   // renders null until the fetch lands, without leaking the previous stop's info.
   const [state, setState] = React.useState<{
-    key: string;
     info: StopInfo | null;
+    key: string;
   }>({ key: "", info: null });
   React.useEffect(() => {
     if (!stopId) return;
@@ -512,8 +512,8 @@ export function usePlatformDirections(
 ): Record<string, 0 | 1 | null> {
   const key = stopIds.join(",");
   const [state, setState] = React.useState<{
-    key: string;
     dirs: Record<string, 0 | 1 | null>;
+    key: string;
   }>({ key: "", dirs: EMPTY_DIRECTIONS });
   React.useEffect(() => {
     if (!key) return;

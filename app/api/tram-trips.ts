@@ -25,27 +25,19 @@ import {
 // one pass is only affordable because those caches are shared across the trams, not rebuilt per tram.
 
 export type TripRow = {
-  routeNo: string;
-  /** What TramTracker said the tram was displaying and where it said it was going. Carries the
-   *  suffixed services (6a, 58a) that GTFS models as no route at all. */
-  ttHeadboard: string;
-  ttHeadsign: string;
-  tripId: string | null;
-  /** The variant the match scored. Can name a different pattern from `tripId` on a catalogue-tier
-   *  match — the shape is what the tram is driving, the trip is where the times come from. */
-  shapeId: string | null;
-  destination: string;
-  up: boolean | null;
-  via: string | null;
-  tier: string | null;
-  score: number | null;
   deltaMs: number | null;
-  startAt: number;
+  destination: string;
   endAt: number;
   /** The GTFS route the match was made against. Always the base number, because GTFS has 24 tram
    *  routes and no suffixed variants — which is exactly what makes it worth showing beside
    *  TramTracker's headboard. */
   gtfsHeadboard: string;
+  /** Stops that land before one the run already passed, counted against the run's OWN direction. */
+  outOfOrder: number;
+  routeNo: string;
+  /** The matched trip's scheduled calls, for drawing the row against what it was meant to do. */
+  scheduled: { at: number; name: string; stopId: string }[];
+  score: number | null;
   /** How many recorded runs this row was assembled from. More than one means the reading was cut. */
   segments: number;
   /** The GTFS service day the matched trip belongs to, as YYYYMMDD. Not the same as the wall-clock day:
@@ -53,19 +45,27 @@ export type TripRow = {
    *  5 Sep's last trip arrived 04:32 while 6 Sep's first departed 01:56. This is the only honest key for
    *  "the 5 Sep dataset". */
   serviceDay: string;
-  /** Stops that land before one the run already passed, counted against the run's OWN direction. */
-  outOfOrder: number;
-  /** The matched trip's scheduled calls, for drawing the row against what it was meant to do. */
-  scheduled: { stopId: string; name: string; at: number }[];
+  /** The variant the match scored. Can name a different pattern from `tripId` on a catalogue-tier
+   *  match — the shape is what the tram is driving, the trip is where the times come from. */
+  shapeId: string | null;
+  startAt: number;
   stops: {
-    stopId: string;
-    name: string;
     at: number;
     heardAt: number;
+    name: string;
     position: number | null;
     /** Which TramTracker endpoint the shown time came from — see HistoryStop.source. */
     source: "plan" | "board";
+    stopId: string;
   }[];
+  tier: string | null;
+  tripId: string | null;
+  /** What TramTracker said the tram was displaying and where it said it was going. Carries the
+   *  suffixed services (6a, 58a) that GTFS models as no route at all. */
+  ttHeadboard: string;
+  ttHeadsign: string;
+  up: boolean | null;
+  via: string | null;
 };
 
 function commonest<T extends string | boolean | null>(values: T[]): T | null {

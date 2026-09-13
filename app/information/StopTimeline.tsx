@@ -16,15 +16,15 @@ import { useNow } from "../useClock";
 const toMinute = (ms: number) => Math.floor(ms / 60000);
 
 type StopRowProps = {
-  stop: TimelineStop;
   color: string;
-  textColor: string;
-  passed: boolean;
   current: boolean;
   first: boolean;
   last: boolean;
   onFocus: (position: LatLng) => void;
+  passed: boolean;
   rowRef?: React.Ref<HTMLLIElement>;
+  stop: TimelineStop;
+  textColor: string;
 };
 
 // Re-render a row only when something it renders changes — name, highlight/progress state, colour,
@@ -111,6 +111,9 @@ const StopRow = React.memo(function StopRow({
           ? "cursor-pointer hover:bg-hover focus:bg-focus"
           : "cursor-default"
       }`}
+      onBlur={interactive ? () => setRowFocused(false) : undefined}
+      onClick={interactive ? handleClick : undefined}
+      onFocus={interactive ? () => setRowFocused(true) : undefined}
       onKeyDown={
         interactive
           ? (e) => {
@@ -121,9 +124,6 @@ const StopRow = React.memo(function StopRow({
             }
           : undefined
       }
-      onClick={interactive ? handleClick : undefined}
-      onFocus={interactive ? () => setRowFocused(true) : undefined}
-      onBlur={interactive ? () => setRowFocused(false) : undefined}
       ref={rowRef}
       role={interactive ? "button" : undefined}
       tabIndex={interactive ? 0 : undefined}
@@ -195,8 +195,8 @@ const StopRow = React.memo(function StopRow({
           }}
         >
           <Marquee
-            className={`min-w-0 text-sm font-semibold compact:text-xs ${skipped ? "text-inactive" : ""}`}
             auto={current || rowFocused}
+            className={`min-w-0 text-sm font-semibold compact:text-xs ${skipped ? "text-inactive" : ""}`}
           >
             {/* Single string child (not `{name}{" "}`, which is a fresh array each render): keeps the
                 marquee's overflow effect from re-firing — and restarting — on time-only re-renders. */}
@@ -217,22 +217,22 @@ const StopRow = React.memo(function StopRow({
                   stop.platform !== stop.scheduledPlatform;
                 return (
                   <Badge
-                    variant={changed ? "alert" : "default"}
                     title={
                       changed
                         ? `Platform changed from ${stop.scheduledPlatform} to ${stop.platform}`
                         : `Platform ${stop.platform}`
                     }
+                    variant={changed ? "alert" : "default"}
                   >
                     {stop.platform}
                   </Badge>
                 );
               })()}
             <StopTimes
-              scheduled={stop.scheduled}
-              estimatedTt={stop.estimatedTt}
               estimatedPtv={stop.estimatedPtv}
+              estimatedTt={stop.estimatedTt}
               passed={passed}
+              scheduled={stop.scheduled}
             />
           </div>
         )}
@@ -252,13 +252,13 @@ export const StopTimeline = React.memo(function StopTimeline({
   onFocus,
 }: {
   bare?: boolean;
-  stops: TimelineStop[];
+  color: string;
+  focusKey: string; // changes when the selection changes → re-scroll to current
   hasTimes: boolean; // true for a live run (times + progress), false for a route
   loading: boolean;
-  focusKey: string; // changes when the selection changes → re-scroll to current
-  color: string;
-  textColor: string;
   onFocus: (position: LatLng) => void;
+  stops: TimelineStop[];
+  textColor: string;
 }) {
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const currentRef = React.useRef<HTMLLIElement | null>(null);
@@ -426,7 +426,7 @@ export const StopTimeline = React.memo(function StopTimeline({
         </div>
       ) : (
         <ol
-          ref={listRef}
+          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
           data-snap-list
           // Tapping a stop row makes IT the centred row: the row's onFocus pans the map + drops the sheet
           // to mid, and this anchors the list to that row so it lands centred and stays so through the
@@ -443,29 +443,29 @@ export const StopTimeline = React.memo(function StopTimeline({
             }
           }}
           // A user scroll exits follow AND forgets a tapped stop, so we stop yanking the list back.
-          onWheel={() => {
-            tappedRef.current = null;
-            setAutoFocus(false);
-          }}
           onTouchMove={() => {
             tappedRef.current = null;
             setAutoFocus(false);
           }}
-          className="relative -mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
+          onWheel={() => {
+            tappedRef.current = null;
+            setAutoFocus(false);
+          }}
+          ref={listRef}
           style={bare ? { paddingBottom: "8px" } : undefined}
         >
           {stops.map((s, i) => (
             <StopRow
-              key={s.key}
-              stop={s}
               color={color}
-              textColor={textColor}
-              passed={hasTimes && i < firstColor}
               current={i === currentIndex}
               first={i === 0}
+              key={s.key}
               last={i === stops.length - 1}
               onFocus={onFocus}
+              passed={hasTimes && i < firstColor}
               rowRef={i === currentIndex ? currentRef : undefined}
+              stop={s}
+              textColor={textColor}
             />
           ))}
         </ol>

@@ -18,8 +18,8 @@ export function StationBadge({
   stopId,
   size,
 }: {
-  stopId: string;
   size?: IconSize;
+  stopId: string;
 }) {
   const { map, stopMap } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
@@ -34,8 +34,8 @@ export function StationBadge({
 
   const badge = (
     <RouteIcon
-      routeType={RouteType.UrbanRail}
       code={stationCode(stopId)}
+      routeType={RouteType.UrbanRail}
       size={size}
     />
   );
@@ -81,12 +81,12 @@ export function StationBadge({
 
   return (
     <button
-      type="button"
+      className="flex cursor-pointer rounded focus:outline-2 focus:outline-offset-1"
       onClick={select}
       title={station?.name ?? stop?.stop_name}
       // The badge carries its own mr-1; the button is a bare wrapper so the grid still measures a cell as
       // one icon. flex so it doesn't add the inline-block baseline gap under the badge.
-      className="flex cursor-pointer rounded focus:outline-2 focus:outline-offset-1"
+      type="button"
     >
       {badge}
     </button>

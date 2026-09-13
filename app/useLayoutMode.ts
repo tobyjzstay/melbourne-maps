@@ -48,9 +48,9 @@ const COMPACT = `(min-width: ${BREAKPOINT.md}px) and (pointer: fine)`;
 // question. Created on first read (never during SSR) and never torn down; only the listener set
 // comes and goes.
 type Watched = {
-  query: MediaQueryList;
-  matches: boolean;
   listeners: Set<() => void>;
+  matches: boolean;
+  query: MediaQueryList;
 };
 const watched = new Map<string, Watched>();
 
@@ -59,7 +59,11 @@ function watch(media: string): Watched | null {
   const existing = watched.get(media);
   if (existing) return existing;
   const query = window.matchMedia(media);
-  const entry: Watched = { query, matches: query.matches, listeners: new Set() };
+  const entry: Watched = {
+    query,
+    matches: query.matches,
+    listeners: new Set(),
+  };
   query.addEventListener("change", (event) => {
     entry.matches = event.matches;
     for (const listener of entry.listeners) listener();

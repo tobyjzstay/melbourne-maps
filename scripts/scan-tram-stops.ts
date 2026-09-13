@@ -28,26 +28,26 @@ export const SCAN_DIR = "data/tram-stop-scans";
 
 /** One board row, trimmed to what any later analysis could want. */
 export type ScanSighting = {
-  vehicleNo: number;
-  routeNo: string;
-  headBoardRouteNo: string;
+  airConditioned: boolean;
   destination: string;
+  headBoardRouteNo: string;
+  lowFloor: boolean;
   /** ISO UTC, or null when TramTracker gave no time. */
   predicted: string | null;
-  lowFloor: boolean;
-  airConditioned: boolean;
+  routeNo: string;
+  vehicleNo: number;
 };
 
 export type StopScan = {
-  /** ISO UTC — every board in one scan is within a few seconds of this. */
-  scannedAt: string;
-  stopsPolled: number;
-  stopsFailed: number;
-  durationMs: number;
   /** StopNo → its board, in the order TramTracker returned it. Empty array = the board answered with
    *  nothing (a terminus platform, or simply no tram due); a stop that ERRORED is in `failed` instead. */
   boards: Record<string, ScanSighting[]>;
+  durationMs: number;
   failed: number[];
+  /** ISO UTC — every board in one scan is within a few seconds of this. */
+  scannedAt: string;
+  stopsFailed: number;
+  stopsPolled: number;
 };
 
 async function pool<T, R>(

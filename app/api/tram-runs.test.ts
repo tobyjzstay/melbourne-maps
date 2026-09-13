@@ -13,7 +13,7 @@ const positions = (order: string[]) => {
 };
 /** Stops as the archive hands them over: receipt order, one prediction each. */
 const heard = (
-  stops: { stopId: string; minute: number; routeNo?: string }[],
+  stops: { minute: number; routeNo?: string; stopId: string }[],
 ): HistoryStop[] =>
   stops.map((stop, index) => ({
     stopId: stop.stopId,
