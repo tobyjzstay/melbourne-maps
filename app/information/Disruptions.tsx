@@ -1,50 +1,50 @@
 import {
-    Disruption,
-    DisruptionCause,
-    DisruptionEffect,
+  Disruption,
+  DisruptionCause,
+  DisruptionEffect,
 } from "@/types/disruptions";
 import { Route } from "@/types/gtfs";
 import {
-    Route as _Route,
-    Accessibility,
-    CalendarArrowDown,
-    CalendarArrowUp,
-    CircleQuestionMark,
-    CircleX,
-    ClockAlert,
-    ClockArrowDown,
-    ClockArrowUp,
-    CloudSunRain,
-    Construction,
-    CornerUpRight,
-    Cross,
-    ExternalLink,
-    GlobeX,
-    Info,
-    LucideIcon,
-    Megaphone,
-    Parasol,
-    RefreshCw,
-    Siren,
-    TrafficCone,
-    Users,
-    Wrench,
+  Route as _Route,
+  Accessibility,
+  CalendarArrowDown,
+  CalendarArrowUp,
+  CircleQuestionMark,
+  CircleX,
+  ClockAlert,
+  ClockArrowDown,
+  ClockArrowUp,
+  CloudSunRain,
+  Construction,
+  CornerUpRight,
+  Cross,
+  ExternalLink,
+  GlobeX,
+  Info,
+  LucideIcon,
+  Megaphone,
+  Parasol,
+  RefreshCw,
+  Siren,
+  TrafficCone,
+  Users,
+  Wrench,
 } from "lucide-react";
 import React from "react";
 import { Chip } from "../components/Chip";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Section } from "../components/Section";
-import { StationBadge } from "../components/StationBadge";
+import { IconBadge } from "../components/IconBadge";
 import { groupKey } from "../filters/groups";
 import {
-    causeLabel,
-    compareDisruptions,
-    effectLabel,
-    isDisruptionActive,
+  causeLabel,
+  compareDisruptions,
+  effectLabel,
+  isDisruptionActive,
 } from "../lib/disruptions";
-import { orderIcons } from "../lib/icon-order";
-import { BOX, RouteIcon, SIZES, useRowIconSize } from "../route-icon";
+import { iconKey, orderIcons } from "../lib/icon-order";
+import { BOX, SIZES, useRowIconSize } from "../route-icon";
 import { dateTimeShort, disruptionWindow } from "./format";
 
 // Match Connections' icon grid exactly: cells packed by auto-fill, gap-1, at whichever badge size the
@@ -179,21 +179,9 @@ function DisruptionCard({
   const stations = stopIds.filter((id) => id.startsWith(RAIL_STATION_PREFIX));
   // Grouped by mode, stations leading their group — the same order the stop panel's Connections grid
   // uses, so an interchange reads the same in both places. See orderIcons.
-  const affected = orderIcons(routes, stations).map((entry) =>
-    entry.kind === "station" ? (
-      <StationBadge
-        key={`s:${entry.stopId}`}
-        size={affectedSize}
-        stopId={entry.stopId}
-      />
-    ) : (
-      <RouteIcon
-        key={`r:${entry.route.route_id}`}
-        route={entry.route}
-        size={affectedSize}
-      />
-    ),
-  );
+  const affected = orderIcons(routes, stations).map((entry) => (
+    <IconBadge entry={entry} key={iconKey(entry)} size={affectedSize} />
+  ));
 
   return (
     <div className="flex flex-col gap-1.5">

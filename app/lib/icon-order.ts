@@ -65,8 +65,12 @@ function textOf(entry: IconEntry): string {
     : (getRouteCode(entry.route) ?? "");
 }
 
-function keyOf(entry: IconEntry): string {
-  return entry.kind === "station" ? entry.stopId : entry.route.route_id;
+/** A stable React key for a grid cell — kind-prefixed, since a station id and a route_id are both
+ *  arbitrary strings. Also the sort's last-resort tiebreak, so the order is total and stable. */
+export function iconKey(entry: IconEntry): string {
+  return entry.kind === "station"
+    ? `s:${entry.stopId}`
+    : `r:${entry.route.route_id}`;
 }
 
 /** Routes + stations merged into one grid order — see the note above. */
@@ -84,6 +88,6 @@ export function orderIcons(
       withinMode(a) - withinMode(b) ||
       compareIconText(textOf(a), textOf(b)) ||
       // Last resort so the order is total and stable across renders.
-      keyOf(a).localeCompare(keyOf(b)),
+      iconKey(a).localeCompare(iconKey(b)),
   );
 }

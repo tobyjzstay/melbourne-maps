@@ -2,10 +2,10 @@ import { Route } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { Heading } from "../components/Heading";
-import { StationBadge } from "../components/StationBadge";
+import { IconBadge } from "../components/IconBadge";
 import { Section } from "../components/Section";
-import { IconEntry, orderIcons } from "../lib/icon-order";
-import { BOX, RouteIcon, SIZES, useRowIconSize } from "../route-icon";
+import { iconKey, orderIcons } from "../lib/icon-order";
+import { BOX, SIZES, useRowIconSize } from "../route-icon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
 const GRID_GAP = 4;
@@ -60,20 +60,12 @@ export function Connections({
 
   if (routes.length === 0 && stations.length === 0) return null;
 
-  // Grouped by mode, stations leading their group — see orderIcons. StationBadge is the same UrbanRail
-  // treatment the disruptions grid uses (and is clickable), so a station reads and behaves identically
-  // wherever it appears.
-  const cells = orderIcons(routes, stations).map((entry: IconEntry) =>
-    entry.kind === "station" ? (
-      <StationBadge
-        key={`s:${entry.stopId}`}
-        size={size}
-        stopId={entry.stopId}
-      />
-    ) : (
-      <RouteIcon key={entry.route.route_id} route={entry.route} size={size} />
-    ),
-  );
+  // Grouped by mode, stations leading their group — see orderIcons. IconBadge draws (and handles the
+  // click on) either kind, the same component the disruptions grid uses, so a station or a route reads
+  // and behaves identically wherever it appears.
+  const cells = orderIcons(routes, stations).map((entry) => (
+    <IconBadge entry={entry} key={iconKey(entry)} size={size} />
+  ));
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;
   // Cap at MAX_LIST_ROWS icon-rows, then scroll — the same cap in every layout (see Platforms). One row
   // is a route icon (BOX.height * the size scale) plus the inter-row gap.

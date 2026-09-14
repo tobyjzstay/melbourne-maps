@@ -1,31 +1,54 @@
-import { RouteType, Stop } from "@/types/gtfs";
+import { Route, RouteType, Stop } from "@/types/gtfs";
 import React from "react";
 import { MAP } from "../constants";
+import { FilterNavContext } from "../FilterNavContext";
+import { getName } from "../filters/format";
+import { IconEntry } from "../lib/icon-order";
 import { railStationIndex, stationCode } from "../lib/rail-stations";
 import { MapContext, SelectedContext } from "../maps";
 import { IconSize, RouteIcon } from "../route-icon";
 import { getFitOffset } from "../useLayoutMode";
 
-// The station route-badge ("MCE"), clickable: selecting it opens that station in the panel, the same as
-// clicking its hull on the map. Shared by the stop panel's Connections grid and a disruption's Affected
-// grid, so a station behaves identically wherever it's badged.
-//
-// A station with several platforms selects as a STATION (merged board across every platform); one with a
-// single platform isn't a station in our model — buildRailStations keeps multi-platform ones only — so it
-// selects that stop instead. When neither resolves (the stop data hasn't loaded, or the feed doesn't
-// carry the station) the badge renders as plain, non-interactive text rather than a dead button.
-export function StationBadge({
-  stopId,
+export function IconBadge({
+  entry,
   size,
 }: {
+  entry: IconEntry;
   size?: IconSize;
-  stopId: string;
 }) {
+  return entry.kind === "station" ? (
+    <StationBadge size={size} stopId={entry.stopId} />
+  ) : (
+    <RouteBadge route={entry.route} size={size} />
+  );
+}
+
+function BadgeButton({
+  children,
+  onClick,
+  title,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  title: string | undefined;
+}) {
+  return (
+    <button
+      className="flex cursor-pointer rounded focus:outline-2 focus:outline-offset-1"
+      onClick={onClick}
+      title={title}
+      type="button"
+    >
+      {children}
+    </button>
+  );
+}
+
+function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
   const { map, stopMap } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
   const station = railStationIndex(stopMap).get(stopId);
-  // Fall back to the station record itself, then to its lone platform.
   const stop: Stop | undefined =
     station || !stopMap
       ? undefined
@@ -50,7 +73,6 @@ export function StationBadge({
           stops: station.stops,
         },
       });
-      // Fit the platforms, mirroring the map's own station click (app/rail-stations.tsx).
       const lats = station.stops
         .map((s) => s.stop_lat)
         .filter((v): v is number => v != null);
@@ -80,15 +102,27 @@ export function StationBadge({
   if (!station && !stop) return badge;
 
   return (
-    <button
-      className="flex cursor-pointer rounded focus:outline-2 focus:outline-offset-1"
-      onClick={select}
-      title={station?.name ?? stop?.stop_name}
-      // The badge carries its own mr-1; the button is a bare wrapper so the grid still measures a cell as
-      // one icon. flex so it doesn't add the inline-block baseline gap under the badge.
-      type="button"
+    <BadgeButton onClick={select} title={station?.name ?? stop?.stop_name}>
+      {badge}
+    </BadgeButton>
+  );
+}
+
+function RouteBadge({ route, size }: { route: Route; size?: IconSize }) {
+  const { revealRoute } = React.useContext(FilterNavContext);
+
+  const badge = <RouteIcon route={route} size={size} />;
+  if (!revealRoute) return badge;
+
+  return (
+    <BadgeButton
+      onClick={() => revealRoute(route)}
+      title={getName(
+        route.route_type,
+        route.route_long_name ?? route.route_short_name,
+      )}
     >
       {badge}
-    </button>
+    </BadgeButton>
   );
 }

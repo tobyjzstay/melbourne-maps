@@ -153,6 +153,22 @@ export function Filters({
     // the grouping is a function of both. `routes` is derived from routeMap, so this adds no renders.
   }, [routes, routeMap]);
 
+  // route_id → its group key. A group is keyed by identity, not by one id (bus 742 is four route_ids),
+  // so anything naming a single route_id — a shape's meta, an information-panel badge asking for the
+  // route to be revealed — has to come through here to find the row it belongs to.
+  const routeToGroup = React.useMemo(() => {
+    const m = new Map<string, string>();
+    for (const groups of groupsByFeed.values())
+      for (const group of groups)
+        for (const id of group.memberIds) m.set(id, group.key);
+    return m;
+  }, [groupsByFeed]);
+
+  // The group the panel currently has open. Matched through routeToGroup rather than against
+  // group.route.route_id directly, so a request to open a route by ITS OWN id lands on the right row
+  // even when that id isn't the one the group elected to display (see pickRepresentative).
+  const openGroupKey = openRoute ? (routeToGroup.get(openRoute) ?? null) : null;
+
   // The app clock, ticked each minute, so every status dot's "upcoming / running now" advances as time
   // passes (and rolls over midnight) without a reload. One value drives every row.
   const now = useNow(30_000);
@@ -177,11 +193,6 @@ export function Filters({
   const variantsByGroup = React.useMemo(() => {
     const m = new Map<string, Variant[]>();
     if (!shapeMetaMap || !shapesMap) return m;
-    // route_id → its group key, so each shape's trips land in the merged group.
-    const routeToGroup = new Map<string, string>();
-    for (const groups of groupsByFeed.values())
-      for (const group of groups)
-        for (const id of group.memberIds) routeToGroup.set(id, group.key);
     // One synthetic trip per shape_id (the representative trip stored in shape-meta),
     // bucketed by group so duplicate route_ids' variants merge. buildVariants then
     // re-collapses identical stop patterns/geometries shared across the duplicates.
@@ -213,7 +224,7 @@ export function Filters({
           ),
         );
     return m;
-  }, [groupsByFeed, shapeMetaMap, shapesMap, patternSchedule]);
+  }, [groupsByFeed, routeToGroup, shapeMetaMap, shapesMap, patternSchedule]);
 
   // Every group's variants, unfiltered. (This was the "Active today" filter's hook — it pruned variants
   // to those running today; the toggle is gone, so the list is always the full set.)
@@ -266,8 +277,12 @@ export function Filters({
 
   // Open a route's variants — single-open. Drilling (mobile, or any panel too short to expand inline)
   // always opens its page; otherwise toggle the inline expansion (re-tapping the open route closes it).
-  const toggleExpanded = (routeId: string) =>
-    onOpenRoute(drillIn || openRoute !== routeId ? routeId : null);
+  // Takes the GROUP, not an id: openRoute may hold a member id an information-panel badge asked for
+  // rather than the id this row displays, and re-tapping the open row has to close it either way.
+  const toggleExpanded = (group: RouteGroup) =>
+    onOpenRoute(
+      drillIn || openGroupKey !== group.key ? group.route.route_id : null,
+    );
 
   const selectVariant = (variant: Variant) => {
     if (!map || !shapesMap) return;
@@ -318,14 +333,14 @@ export function Filters({
       checked={group.memberIds.every((id) => !hiddenIds.has(id))}
       disruptions={groupDisruptions(group)}
       // Mobile drills into the route-variants page (never inline); desktop/tablet expand inline, single-open.
-      expanded={drillIn ? false : openRoute === group.route.route_id}
+      expanded={drillIn ? false : openGroupKey === group.key}
       key={group.key}
       liveShapeIds={liveShapeIds}
       mainShapeIds={mainShapeIds}
       now={now}
       onSelectVariant={selectVariant}
       onToggle={() => toggleGroup(group.memberIds)}
-      onToggleExpanded={() => toggleExpanded(group.route.route_id)}
+      onToggleExpanded={() => toggleExpanded(group)}
       route={group.route}
       shapeMetaMap={shapeMetaMap}
       trackerShapeIds={trackerShapeIds}
@@ -361,9 +376,9 @@ export function Filters({
       : null;
   // A level deeper: a drilled route within the drilled mode → its variants page.
   const drilledGroup =
-    drilled && openRoute
+    drilled && openGroupKey
       ? ((groupsByFeed.get(drilled.feed) ?? []).find(
-          (g) => g.route.route_id === openRoute,
+          (g) => g.key === openGroupKey,
         ) ?? null)
       : null;
 

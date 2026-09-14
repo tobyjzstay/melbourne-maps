@@ -1,6 +1,7 @@
 import { Disruption } from "@/types/disruptions";
 import { Route } from "@/types/gtfs";
 import { ChevronRight, CircleAlert } from "lucide-react";
+import React from "react";
 import { Checkbox } from "../components/Checkbox";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
@@ -48,6 +49,16 @@ export function RouteRow({
   onSelectVariant,
 }: RouteRowProps) {
   const { route_short_name, route_long_name } = route;
+  // Expanding scrolls the row into view: the variants render BELOW it, so a row near the foot of the
+  // list would otherwise open off-screen. It also fires on MOUNT with expanded already true, which is
+  // what makes an information-panel route badge (app/components/IconBadge.tsx) land somewhere visible —
+  // the mode section it opens mounts the row for the first time, usually well down a list the user
+  // hasn't scrolled. "nearest" so an already-visible row doesn't move.
+  const rowRef = React.useRef<HTMLLIElement>(null);
+  React.useEffect(() => {
+    if (expanded) rowRef.current?.scrollIntoView({ block: "nearest" });
+  }, [expanded]);
+
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
 
@@ -63,7 +74,7 @@ export function RouteRow({
   const archived = hasVariants && variants.every((variant) => variant.archived);
 
   return (
-    <li>
+    <li ref={rowRef}>
       {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
           matches the fill exactly — no dead strip in the padding. The checkbox is overlaid on the button's
           leading slot rather than being a sibling that shrinks the button. relative wrapper scopes the

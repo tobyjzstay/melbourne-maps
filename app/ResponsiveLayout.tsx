@@ -1,7 +1,9 @@
 import { Feed } from "@/types/feed";
+import { Route } from "@/types/gtfs";
 import React from "react";
 import { BottomSheet, Snap } from "./BottomSheet";
 import { Panel } from "./components/Panel";
+import { FilterNavContext } from "./FilterNavContext";
 import { cn } from "./lib/cn";
 import { Filters } from "./filters";
 import { FloatingSearch } from "./FloatingSearch";
@@ -52,6 +54,21 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
     onOpenRoute: setOpenRoute,
   };
 
+  // Open a route from OUTSIDE the panel — an information-panel route badge (see IconBadge). A route row
+  // only exists inside its expanded mode section, so the mode has to open too. Uses the raw setOpenMode,
+  // not onOpenMode: that one clears openRoute, which is right when the user collapses a mode by hand but
+  // would undo the line below.
+  const revealRoute = React.useCallback((route: Route) => {
+    setOpenMode(route.feed ?? (String(route.route_type) as Feed));
+    setOpenRoute(route.route_id);
+  }, []);
+  // Desktop only, at the user's direction: the smaller layouts would have to swap the panel the badge
+  // was clicked in for the filters, losing the selection behind it.
+  const filterNavCtx = React.useMemo(
+    () => ({ revealRoute: mode === "desktop" ? revealRoute : null }),
+    [mode, revealRoute],
+  );
+
   const [growNonce, setGrowNonce] = React.useState(0);
   const sheetCtx = React.useMemo(
     () => ({
@@ -93,42 +110,43 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
       : 4 * 48;
 
   return (
-    <SheetContext.Provider value={sheetCtx}>
-      {/* The search itself — one instance for every layout, placed into whichever slot the layout below
+    <FilterNavContext.Provider value={filterNavCtx}>
+      <SheetContext.Provider value={sheetCtx}>
+        {/* The search itself — one instance for every layout, placed into whichever slot the layout below
           offers. Rendered unconditionally and at a fixed position in this tree, which is what keeps it
           alive across a breakpoint: on mobile the slot is inside the sheet, otherwise it is the floating
           card. */}
-      <SearchPortal
-        barRef={searchBarRef}
-        className={mode === "mobile" ? undefined : "select-text"}
-        fill={mode === "mobile" && searchFocused}
-        focused={searchFocused}
-        setFocused={setSearchFocused}
-        target={searchSlot}
-      />
-      {mode !== "mobile" && (
-        <FloatingSearch barRef={searchBarRef} slotRef={setSearchSlot} />
-      )}
-      {mode === "mobile" ? (
-        <BottomSheet
-          contentKey={details ? "details" : "filters"}
-          growNonce={growNonce}
-          halfExtra={halfExtra}
-          onSnapChange={setSnap}
-          snap={snap}
-        >
-          {details ?? (
-            <Filters
-              bare
-              drillIn
-              searchFocused={searchFocused}
-              searchSlotRef={setSearchSlot}
-              {...filterNav}
-            />
-          )}
-        </BottomSheet>
-      ) : (
-        /* Desktop and tablet share this row, and therefore share the <Filters /> below it: same component
+        <SearchPortal
+          barRef={searchBarRef}
+          className={mode === "mobile" ? undefined : "select-text"}
+          fill={mode === "mobile" && searchFocused}
+          focused={searchFocused}
+          setFocused={setSearchFocused}
+          target={searchSlot}
+        />
+        {mode !== "mobile" && (
+          <FloatingSearch barRef={searchBarRef} slotRef={setSearchSlot} />
+        )}
+        {mode === "mobile" ? (
+          <BottomSheet
+            contentKey={details ? "details" : "filters"}
+            growNonce={growNonce}
+            halfExtra={halfExtra}
+            onSnapChange={setSnap}
+            snap={snap}
+          >
+            {details ?? (
+              <Filters
+                bare
+                drillIn
+                searchFocused={searchFocused}
+                searchSlotRef={setSearchSlot}
+                {...filterNav}
+              />
+            )}
+          </BottomSheet>
+        ) : (
+          /* Desktop and tablet share this row, and therefore share the <Filters /> below it: same component
            at the same position, so narrowing the window past lg reuses the instance instead of rebuilding
            it. The two differ only in what the row is pinned to and how many panels it holds.
 
@@ -137,74 +155,75 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
            tablet  — pinned top AND bottom, items-stretch, so the single panel fills the viewport. There
              is no room for a second: at 840px the two panels plus the search would need 688px of chrome.
              The selection therefore replaces the filters here, as it did in the sheet. */
-        <div
-          className={cn(
-            "pointer-events-none absolute inset-x-(--panel-gap) top-(--panel-gap) z-10 flex gap-2",
-            mode === "desktop"
-              ? "items-start"
-              : "bottom-(--panel-gap) items-stretch",
-          )}
-        >
-          {/* Always reserve the left-panel slot, even before Filters has data, so the search doesn't
-              shift left while the panel is missing — mirrors the right-panel slot below. */}
-          <div className="w-(--panel-width) shrink-0">
-            {/* Tablet shows the selection in place of the filters — the details keep their merged
-                (tabbed) form, which is what fits one panel; only the surface around them changes. */}
-            {mode === "tablet" && someSelected ? (
-              stacked ? (
-                // Stacked sections bring their own <Panel>; `fill` pins it to the panel's height.
-                selectionPanel(false, true)
-              ) : (
-                // Tabbed: the merged view is bare, so the surface comes from here.
-                <Panel
-                  className="pointer-events-auto flex h-full w-(--panel-width) shrink-0 flex-col overflow-hidden"
-                  flow
-                >
-                  {details}
-                </Panel>
-              )
-            ) : (
-              <Filters
-                // Too short to expand a mode inline (ten collapsed headers are 480px), so open it as a
-                // drill page instead — the same treatment mobile always gets.
-                drillIn={!stacked}
-                searchFocused={searchFocused}
-                {...filterNav}
-              />
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-x-(--panel-gap) top-(--panel-gap) z-10 flex gap-2",
+              mode === "desktop"
+                ? "items-start"
+                : "bottom-(--panel-gap) items-stretch",
             )}
-          </div>
-          {/* The search is not a child of this row — it is the single instance above, clearing these
-              panels with its own insets. */}
-          <div className="flex-1" />
-          {/* Desktop only: the selection gets its own card on the right. Always reserved, even when
-              empty, so the search's width and position stay fixed whether or not anything is selected. */}
-          {mode === "desktop" && (
+          >
+            {/* Always reserve the left-panel slot, even before Filters has data, so the search doesn't
+              shift left while the panel is missing — mirrors the right-panel slot below. */}
             <div className="w-(--panel-width) shrink-0">
-              {stacked ? (
-                <>
-                  <Information selected={selected} />
-                  {selected.station && (
-                    <StationInformation station={selected.station} />
-                  )}
-                  {selected.fleet && !selected.trip && (
-                    <FleetInformation fleet={selected.fleet} />
-                  )}
-                </>
-              ) : (
-                someSelected && (
-                  // Too short to stack: the tabbed view, which is bare, so the card comes from here.
+              {/* Tablet shows the selection in place of the filters — the details keep their merged
+                (tabbed) form, which is what fits one panel; only the surface around them changes. */}
+              {mode === "tablet" && someSelected ? (
+                stacked ? (
+                  // Stacked sections bring their own <Panel>; `fill` pins it to the panel's height.
+                  selectionPanel(false, true)
+                ) : (
+                  // Tabbed: the merged view is bare, so the surface comes from here.
                   <Panel
-                    className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+                    className="pointer-events-auto flex h-full w-(--panel-width) shrink-0 flex-col overflow-hidden"
                     flow
                   >
                     {details}
                   </Panel>
                 )
+              ) : (
+                <Filters
+                  // Too short to expand a mode inline (ten collapsed headers are 480px), so open it as a
+                  // drill page instead — the same treatment mobile always gets.
+                  drillIn={!stacked}
+                  searchFocused={searchFocused}
+                  {...filterNav}
+                />
               )}
             </div>
-          )}
-        </div>
-      )}
-    </SheetContext.Provider>
+            {/* The search is not a child of this row — it is the single instance above, clearing these
+              panels with its own insets. */}
+            <div className="flex-1" />
+            {/* Desktop only: the selection gets its own card on the right. Always reserved, even when
+              empty, so the search's width and position stay fixed whether or not anything is selected. */}
+            {mode === "desktop" && (
+              <div className="w-(--panel-width) shrink-0">
+                {stacked ? (
+                  <>
+                    <Information selected={selected} />
+                    {selected.station && (
+                      <StationInformation station={selected.station} />
+                    )}
+                    {selected.fleet && !selected.trip && (
+                      <FleetInformation fleet={selected.fleet} />
+                    )}
+                  </>
+                ) : (
+                  someSelected && (
+                    // Too short to stack: the tabbed view, which is bare, so the card comes from here.
+                    <Panel
+                      className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
+                      flow
+                    >
+                      {details}
+                    </Panel>
+                  )
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </SheetContext.Provider>
+    </FilterNavContext.Provider>
   );
 }
