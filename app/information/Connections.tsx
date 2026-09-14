@@ -5,7 +5,7 @@ import { Heading } from "../components/Heading";
 import { IconBadge } from "../components/IconBadge";
 import { Section } from "../components/Section";
 import { iconKey, orderIcons } from "../lib/icon-order";
-import { BOX, SIZES, useRowIconSize } from "../route-icon";
+import { BOX, SIZES, useRowIconSize } from "../components/RouteIcon";
 import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
 const GRID_GAP = 4;

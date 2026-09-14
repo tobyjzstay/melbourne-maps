@@ -1,6 +1,6 @@
 import React from "react";
-import type { VariantKind } from "./lib/variants";
-import { tryFetch, type ShapeMeta } from "./util";
+import type { VariantKind } from "../lib/variants";
+import { tryFetch, type ShapeMeta } from "../util";
 import type { Route, Shape, Stop } from "@/types/gtfs";
 
 // Route variants a PREVIOUS weekly GTFS feed had that the current one has dropped.

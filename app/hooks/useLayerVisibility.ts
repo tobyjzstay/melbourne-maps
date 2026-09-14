@@ -2,10 +2,10 @@ import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { RouteType } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS } from "./constants";
-import { arrowLayer, hatchEdgeLayer, LAYERS, SOURCES } from "./lib/map-layers";
-import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
-import { MODE_COLORS } from "./lib/modes";
+import { COLORS } from "../constants";
+import { arrowLayer, hatchEdgeLayer, LAYERS, SOURCES } from "../lib/map-layers";
+import { DOUBLE_LINE_ROUTE_IDS } from "../lib/map-setup";
+import { MODE_COLORS } from "../lib/modes";
 
 type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
 

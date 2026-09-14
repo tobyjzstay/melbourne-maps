@@ -5,11 +5,11 @@ import { Badge } from "../components/Badge";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { formatStopName } from "../lib/stop-name";
-import { SelectedContext } from "../maps";
+import { SelectedContext } from "../map/maps";
 import { PASSED_STOP_COLOR } from "./format";
 import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
-import { useNow } from "../useClock";
+import { useNow } from "../hooks/useClock";
 
 // Compare times at whole-minute granularity: the timeline shows HH:MM, so a stop whose minute matches
 // "now" is still the current stop — not yet passed/visited — even when now is a few seconds past it.

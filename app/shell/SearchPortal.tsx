@@ -2,7 +2,7 @@
 
 import React from "react";
 import { createPortal } from "react-dom";
-import { SearchBar } from "./filters/SearchBar";
+import { SearchBar } from "../filters/SearchBar";
 
 /** The portal's host node. `contents` so it adds no box of its own: the search lays out exactly as if it
  *  were a direct child of the slot, whatever that slot's flex rules are. */

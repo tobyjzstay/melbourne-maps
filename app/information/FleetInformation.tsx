@@ -1,13 +1,13 @@
 import { StopDeparture } from "@/types/departures";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
 import {
-    Accessibility,
-    IdCard,
-    Loader2,
-    Shapes,
-    ThermometerSnowflake,
-    TrainFront,
-    X,
+  Accessibility,
+  IdCard,
+  Loader2,
+  Shapes,
+  ThermometerSnowflake,
+  TrainFront,
+  X,
 } from "lucide-react";
 import React from "react";
 import { Chip } from "../components/Chip";
@@ -22,9 +22,9 @@ import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { findTramRun } from "../lib/tram-run";
-import { MapContext, Selected, SelectedContext } from "../maps";
-import { RouteIcon } from "../route-icon";
-import { getFitPadding } from "../useLayoutMode";
+import { MapContext, Selected, SelectedContext } from "../map/maps";
+import { RouteIcon } from "../components/RouteIcon";
+import { getFitPadding } from "../hooks/useLayoutMode";
 import { getTramTrackerRun } from "../util";
 
 // Info panel for a "dummy" fleet selection: a vehicle searched by fleet number that isn't live right now

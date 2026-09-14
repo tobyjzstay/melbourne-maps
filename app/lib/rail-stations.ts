@@ -21,7 +21,7 @@ const stationNameFrom = (name: string | undefined) =>
     .trim();
 
 // Group boardable rail/regional platforms by parent_station, keeping multi-platform stations. Shared
-// by the station hull (app/stations.tsx) and the stop layer (app/stops.tsx, to label station
+// by the station hull (app/stations.tsx) and the stop layer (app/map/stops.tsx, to label station
 // platforms as "Platform X" instead of repeating the station name). Rail-replacement bus stops are
 // excluded so they never widen a hull or count as platforms.
 export function buildRailStations(

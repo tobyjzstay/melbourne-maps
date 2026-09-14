@@ -1,31 +1,31 @@
 import { StopDeparture } from "@/types/departures";
 import {
-    Direction,
-    Route,
-    RouteType,
-    Trip,
-    WheelchairBoarding,
+  Direction,
+  Route,
+  RouteType,
+  Trip,
+  WheelchairBoarding,
 } from "@/types/gtfs";
 import {
-    Accessibility,
-    Bug,
-    Calendar1,
-    CalendarCheck,
-    CalendarRange,
-    CalendarX,
-    Clock1,
-    ExternalLink,
-    Focus,
-    Hash,
-    IdCard,
-    Loader2,
-    Milestone,
-    Repeat,
-    Shapes,
-    ThermometerSnowflake,
-    TrainFront,
-    Umbrella,
-    X,
+  Accessibility,
+  Bug,
+  Calendar1,
+  CalendarCheck,
+  CalendarRange,
+  CalendarX,
+  Clock1,
+  ExternalLink,
+  Focus,
+  Hash,
+  IdCard,
+  Loader2,
+  Milestone,
+  Repeat,
+  Shapes,
+  ThermometerSnowflake,
+  TrainFront,
+  Umbrella,
+  X,
 } from "lucide-react";
 import React from "react";
 import { Chip } from "../components/Chip";
@@ -47,56 +47,59 @@ import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { getRouteCode } from "../lib/routes";
 import {
-    busStopNumber,
-    formatStopName,
-    isRailReplacementStop,
+  busStopNumber,
+  formatStopName,
+  isRailReplacementStop,
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
 import {
-    fansOutToVariant,
-    mergeGroupShapeIds,
-    variantSuffix,
+  fansOutToVariant,
+  mergeGroupShapeIds,
+  variantSuffix,
 } from "../lib/variants";
 import {
-    ApproximateVehiclesContext,
-    LiveShapesContext,
-    MapContext,
-    Selected,
-    SelectedContext,
-    TrackerShapesContext,
-} from "../maps";
-import { RouteIcon } from "../route-icon";
+  ApproximateVehiclesContext,
+  LiveShapesContext,
+  MapContext,
+  Selected,
+  SelectedContext,
+  TrackerShapesContext,
+} from "../map/maps";
+import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import { StopIcon } from "../stop-icon";
-import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
-import { getFitOffset, getFitPadding } from "../useLayoutMode";
-import { MapSettingsContext } from "../useMapSettings";
+import { StopIcon } from "../components/StopIcon";
 import {
-    connectionRoutes,
-    Connections,
-    connectionStations,
+  collectDisruptions,
+  DisruptionsContext,
+} from "../hooks/useDisruptions";
+import { getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
+import {
+  connectionRoutes,
+  Connections,
+  connectionStations,
 } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
 import {
-    directionLabels,
-    formatDays,
-    melbTodayStr,
-    parseDateTime,
-    routeBase,
-    servicePeriodStatus,
+  directionLabels,
+  formatDays,
+  melbTodayStr,
+  parseDateTime,
+  routeBase,
+  servicePeriodStatus,
 } from "./format";
 import {
-    useBlockTrips,
-    usePlatformDirections,
-    useRunPattern,
-    useShapeTrips,
-    useStopInfo,
-    useTramTrackerRun,
-    useTramTrackerStopNos,
-    useTripOrigin,
-    useTripStopDelays,
+  useBlockTrips,
+  usePlatformDirections,
+  useRunPattern,
+  useShapeTrips,
+  useStopInfo,
+  useTramTrackerRun,
+  useTramTrackerStopNos,
+  useTripOrigin,
+  useTripStopDelays,
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { ServicesBoard } from "./ServicesBoard";
@@ -180,7 +183,7 @@ function FocusButton({
 // re-renders on a vehicle poll. Everything that must track live vehicle data reads VehicleContext itself
 // and re-renders in isolation: the departures/services boards and the "last updated" chip. The
 // follow-vehicle button reads only follow state from SelectedContext, so it re-renders on toggle, not
-// per poll. See VehicleContext in app/maps.tsx.
+// per poll. See VehicleContext in app/map/maps.tsx.
 export const Information = React.memo(function Information({
   selected,
   bare = false,
@@ -1603,10 +1606,7 @@ export const Information = React.memo(function Information({
             </Chip>
           )}
           {ids && (
-            <Chip
-              icon={IdCard}
-              title={"ID" + (ids.includes(",") ? "s" : "")}
-            >
+            <Chip icon={IdCard} title={"ID" + (ids.includes(",") ? "s" : "")}>
               {ids}
             </Chip>
           )}

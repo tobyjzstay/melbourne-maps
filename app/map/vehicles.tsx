@@ -4,28 +4,28 @@ import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { COLORS, VEHICLES } from "./constants";
-import { isReplacementBus } from "./filters/groups";
-import { easeInOutQuad } from "./lib/ease";
+import { COLORS, VEHICLES } from "../constants";
+import { isReplacementBus } from "../filters/groups";
+import { easeInOutQuad } from "../lib/ease";
 import {
   Bearing,
   bearingAlongShape,
   Cardinal,
   Point,
   toCardinal,
-} from "./lib/geo";
-import { gtfsLocalToUtcIso } from "./lib/gtfs";
-import { MODES } from "./lib/modes";
-import { getRouteCode, getRouteColors } from "./lib/routes";
-import { isRunning } from "./lib/live-evidence";
-import { variantKeyOf, variantSuffix } from "./lib/variants";
-import { getZIndex, routeZOrder, ZIndexLayer } from "./lib/z-index";
+} from "../lib/geo";
+import { gtfsLocalToUtcIso } from "../lib/gtfs";
+import { MODES } from "../lib/modes";
+import { getRouteCode, getRouteColors } from "../lib/routes";
+import { isRunning } from "../lib/live-evidence";
+import { variantKeyOf, variantSuffix } from "../lib/variants";
+import { getZIndex, routeZOrder, ZIndexLayer } from "../lib/z-index";
 import { MapContext, MarkersMapContext, Selected } from "./maps";
-import { iconBox, IconSize, RouteIcon } from "./route-icon";
-import { isCompact, useCompact } from "./useLayoutMode";
-import { MapSettingsContext } from "./useMapSettings";
-import { ShapeMeta } from "./util";
-import { appNow, useNow } from "./useClock";
+import { iconBox, IconSize, RouteIcon } from "../components/RouteIcon";
+import { isCompact, useCompact } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
+import { ShapeMeta } from "../util";
+import { appNow, useNow } from "../hooks/useClock";
 
 // The route badge a marker is drawn from. A finger gets the LARGE badge — 49x27px against 35x19 — since
 // the badge IS the tap target, and one the size of a fingernail on a moving map is not one you can hit.

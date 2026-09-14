@@ -1,5 +1,5 @@
 import React from "react";
-import { setTramHistoryAt } from "./lib/live-trams";
+import { setTramHistoryAt } from "../lib/live-trams";
 import { setClockFrozenAt } from "./useClock";
 
 // Time travel: show the map as it was at a stored instant instead of now.

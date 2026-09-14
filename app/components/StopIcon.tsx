@@ -1,8 +1,8 @@
 import { Feed } from "@/types/feed";
 import { Stop } from "@/types/gtfs";
-import { COLORS, MAP } from "./constants";
-import { MODES } from "./lib/modes";
-import { isRailReplacementStop } from "./lib/stop-name";
+import { COLORS, MAP } from "../constants";
+import { MODES } from "../lib/modes";
+import { isRailReplacementStop } from "../lib/stop-name";
 
 const { alert, white, unknown } = COLORS;
 // Either entry would do: the two differ in absolute px but not in shape (ring is 1/3 of the fill at

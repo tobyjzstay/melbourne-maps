@@ -1068,7 +1068,7 @@ export async function getRouteTicks(): Promise<Response> {
     routeInfo.set(r.route_id, { color, feed, routeType: Number(r.route_type) });
   }
 
-  // Same stacking key as the polylines (app/maps.tsx buildRoutesGeoJSON): mode rank dominates (scale
+  // Same stacking key as the polylines (app/map/maps.tsx buildRoutesGeoJSON): mode rank dominates (scale
   // 100000 > any within-mode z-order), then route z-order; negated because MapLibre draws higher
   // sort keys on top. Carried on each tick so overlapping ticks stack like — and under — the lines.
   const modeRank = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));

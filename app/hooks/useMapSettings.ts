@@ -3,7 +3,7 @@ import {
   loadStoredSettings,
   saveStoredSettings,
   StoredSettings,
-} from "./lib/filterPersist";
+} from "../lib/filterPersist";
 
 // The user's display/filter settings from the filter panel — one plain object so it's a single source of
 // truth and a clean unit to persist later (see useMapSettings). Split out of the map's data context (see

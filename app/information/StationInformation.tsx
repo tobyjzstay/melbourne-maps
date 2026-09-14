@@ -13,19 +13,22 @@ import { MAP } from "../constants";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { stationCode } from "../lib/rail-stations";
-import { MapContext, Selected, SelectedContext } from "../maps";
-import { RouteIcon } from "../route-icon";
+import { MapContext, Selected, SelectedContext } from "../map/maps";
+import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
-import { getFitOffset, getFitPadding } from "../useLayoutMode";
-import { MapSettingsContext } from "../useMapSettings";
+import {
+  collectDisruptions,
+  DisruptionsContext,
+} from "../hooks/useDisruptions";
+import { getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
 import { Platforms, platformStops } from "./Platforms";
 import { useResizableSecondary } from "./useResizableSecondary";
 
 // Info panel for a rail-station selection: a merged departures board across every platform
-// of the station. Mounted (alongside Information) when `selected.station` is set — see app/maps.tsx.
+// of the station. Mounted (alongside Information) when `selected.station` is set — see app/map/maps.tsx.
 export function StationInformation({
   station,
   bare = false,

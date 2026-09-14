@@ -8,7 +8,7 @@ import { Marquee } from "../components/Marquee";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
-import { RouteIcon, useRowIconSize } from "../route-icon";
+import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { ShapeMeta } from "../util";
 import { getName } from "./format";
 import { RouteVariants } from "./RouteVariants";

@@ -4,7 +4,7 @@ import React from "react";
 //
 // Everything that asks "what time is it?" for the USER — is this service running, has this vehicle been
 // quiet too long, how old is this position — goes through here rather than reading `Date.now()` itself.
-// There is one reason: the debug time-travel picker (see app/useHistory.ts) shows the map as it was at a
+// There is one reason: the debug time-travel picker (see app/hooks/useHistory.ts) shows the map as it was at a
 // past instant, and a component still reading the wall clock then answers a different question from the
 // one beside it. That was visible before this existed — a stop timeline marking every stop as passed and
 // a "last updated" badge reading two days, over markers that had been placed seconds apart.

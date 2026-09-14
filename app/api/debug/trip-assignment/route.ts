@@ -111,7 +111,7 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   // Debug time travel: with `at` the page is asking what we HAD at that instant, so the clock and the
   // sweep both come from the archive instead of the wire. Everything else — the recorded runs, the
-  // schedule — is already historical and unaffected. See app/useHistory.ts.
+  // schedule — is already historical and unaffected. See app/hooks/useHistory.ts.
   const atRaw = Number(params.get("at"));
   const at = Number.isFinite(atRaw) && atRaw > 0 ? atRaw : null;
   const routeNo = params.get("route");

@@ -1,9 +1,9 @@
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { useCompact } from "./useLayoutMode";
+import { useCompact } from "../hooks/useLayoutMode";
 import { Route, RouteType } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
-import { getFleet } from "./lib/fleet";
-import { getRouteCode, getRouteColors } from "./lib/routes";
+import { getFleet } from "../lib/fleet";
+import { getRouteCode, getRouteColors } from "../lib/routes";
 
 export type IconSize = "sm" | "md" | "lg" | "xl";
 

@@ -5,7 +5,7 @@ import {
 import { RunPattern } from "@/types/runpattern";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
-import { useFrozenAt } from "../useClock";
+import { useFrozenAt } from "../hooks/useClock";
 import {
   getBlockTrips,
   getPlatformDirections,
@@ -205,7 +205,7 @@ export function useStopDepartures(stopId: string) {
   const [data, setData] = React.useState<StopDeparturesResponse | null>(null);
   const [loading, setLoading] = React.useState(false);
   // Frozen clock: the board is built against that instant and never changes, so neither the 20s poll nor
-  // the schedule-first retry applies. See app/useClock.ts.
+  // the schedule-first retry applies. See app/hooks/useClock.ts.
   const frozenAt = useFrozenAt();
 
   React.useEffect(() => {
@@ -303,7 +303,7 @@ export function useTripStopDelays(tripId: string | null | undefined) {
     { key: "", delays: EMPTY_DELAYS },
   );
   // Frozen clock: delays come from the archived feed for that instant, and never change — so the
-  // 20s refresh below is skipped too. See app/useClock.ts.
+  // 20s refresh below is skipped too. See app/hooks/useClock.ts.
   const frozenAt = useFrozenAt();
   React.useEffect(() => {
     if (!tripId) return;

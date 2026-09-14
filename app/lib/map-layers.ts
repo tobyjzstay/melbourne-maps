@@ -54,7 +54,7 @@ export const LAYERS = {
   stopTicks: {
     symbol: "stop-ticks-symbol",
     // Terminus caps of the selected route, drawn ABOVE the selection highlight (the base `symbol`
-    // layer sits under the lines). See app/stops.tsx.
+    // layer sits under the lines). See app/map/stops.tsx.
     terminusSelected: "stop-ticks-terminus-selected",
   },
   tramTrack: {

@@ -44,7 +44,7 @@ import {
   isDisruptionActive,
 } from "../lib/disruptions";
 import { iconKey, orderIcons } from "../lib/icon-order";
-import { BOX, SIZES, useRowIconSize } from "../route-icon";
+import { BOX, SIZES, useRowIconSize } from "../components/RouteIcon";
 import { dateTimeShort, disruptionWindow } from "./format";
 
 // Match Connections' icon grid exactly: cells packed by auto-fill, gap-1, at whichever badge size the

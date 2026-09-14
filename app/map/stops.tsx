@@ -1,30 +1,30 @@
 import { Stop } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP, STROKE } from "./constants";
-import { insertMapLayerBefore } from "./lib/layer-order";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { MODES } from "./lib/modes";
-import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
-import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
-import { getRouteColors } from "./lib/routes";
-import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
+import { COLORS, MAP, STROKE } from "../constants";
+import { insertMapLayerBefore } from "../lib/layer-order";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { MODES } from "../lib/modes";
+import { NIGHT_ROUTE_IDS } from "../lib/night-routes";
+import { buildRailStations, RAIL_MODES } from "../lib/rail-stations";
+import { getRouteColors } from "../lib/routes";
+import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
 import {
   fansOutToVariant,
   mergeGroupShapeIds,
   routeRepScore,
-} from "./lib/variants";
-import { ZIndexLayer } from "./lib/z-index";
+} from "../lib/variants";
+import { ZIndexLayer } from "../lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
-import { useTramPattern } from "./lib/tram-pattern";
+import { useTramPattern } from "../lib/tram-pattern";
 import {
   getFitOffset,
   hasMapRoom,
   useCompact,
   useSheetHalfHeight,
-} from "./useLayoutMode";
-import { MapSettingsContext } from "./useMapSettings";
-import { getRouteTicks, getStopTimesForTrip } from "./util";
+} from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
+import { getRouteTicks, getStopTimesForTrip } from "../util";
 
 const SOURCE = SOURCES.stops;
 const CIRCLE = LAYERS.stops.circle;

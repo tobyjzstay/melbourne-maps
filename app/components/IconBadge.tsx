@@ -5,9 +5,9 @@ import { FilterNavContext } from "../FilterNavContext";
 import { getName } from "../filters/format";
 import { IconEntry } from "../lib/icon-order";
 import { railStationIndex, stationCode } from "../lib/rail-stations";
-import { MapContext, SelectedContext } from "../maps";
-import { IconSize, RouteIcon } from "../route-icon";
-import { getFitOffset } from "../useLayoutMode";
+import { MapContext, SelectedContext } from "../map/maps";
+import { IconSize, RouteIcon } from "./RouteIcon";
+import { getFitOffset } from "../hooks/useLayoutMode";
 
 export function IconBadge({
   entry,

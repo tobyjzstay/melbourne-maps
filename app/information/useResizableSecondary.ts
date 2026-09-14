@@ -1,5 +1,5 @@
 import React from "react";
-import { isCompact } from "../useLayoutMode";
+import { isCompact } from "../hooks/useLayoutMode";
 
 // The most rows the auxiliary lists (Connections, Platforms) show before scrolling — the same cap in
 // every layout (desktop section / merged tab), so those sections stay compact. Each list applies it in

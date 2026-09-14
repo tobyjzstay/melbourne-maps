@@ -17,13 +17,13 @@ import { vehicleEvidence } from "../lib/live-evidence";
 import { statusOf } from "../lib/status";
 import { variantSuffix } from "../lib/variants";
 import {
-    ApproximateVehiclesContext,
-    LayoverVehiclesContext,
-    VehicleContext,
-} from "../maps";
-import { RouteIcon, useRowIconSize } from "../route-icon";
-import { useNow } from "../useClock";
-import { useLayoutMode } from "../useLayoutMode";
+  ApproximateVehiclesContext,
+  LayoverVehiclesContext,
+  VehicleContext,
+} from "../map/maps";
+import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
+import { useNow } from "../hooks/useClock";
+import { useLayoutMode } from "../hooks/useLayoutMode";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { StopTimes } from "./StopTimes";
@@ -461,9 +461,7 @@ function DeparturesView({
           {departures.length > 0 &&
             arrivals.length > 0 &&
             arrivalsResizable && (
-              <Separator
-                onPointerDown={arrivalsDividerProps.onPointerDown}
-              />
+              <Separator onPointerDown={arrivalsDividerProps.onPointerDown} />
             )}
           {arrivals.length > 0 && (
             // With no Departures above, Arrivals is the only content and fills the panel itself.

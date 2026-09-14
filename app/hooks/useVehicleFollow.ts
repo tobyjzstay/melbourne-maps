@@ -1,9 +1,9 @@
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP, VEHICLES } from "./constants";
-import { easeInOutQuad } from "./lib/ease";
-import type { Selected } from "./maps";
+import { MAP, VEHICLES } from "../constants";
+import { easeInOutQuad } from "../lib/ease";
+import type { Selected } from "../map/maps";
 import { getFitOffset, hasMapRoom, useSheetHeight } from "./useLayoutMode";
 
 // Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE

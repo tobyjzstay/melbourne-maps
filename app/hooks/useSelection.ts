@@ -1,24 +1,29 @@
 import { Direction, Route, Shape, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { useLiveTrams } from "./lib/live-trams";
-import { COLORS, MAP } from "./constants";
-import { shapeBounds } from "./lib/geo";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
-import { lineCoords } from "./lib/route-geojson";
-import { getRouteColors } from "./lib/routes";
+import { useLiveTrams } from "../lib/live-trams";
+import { COLORS, MAP } from "../constants";
+import { shapeBounds } from "../lib/geo";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { DOUBLE_LINE_ROUTE_IDS } from "../lib/map-setup";
+import { lineCoords } from "../lib/route-geojson";
+import { getRouteColors } from "../lib/routes";
 import {
   fansOutToVariant,
   mergeGroupShapeIds,
   routeRepScore,
-} from "./lib/variants";
-import { BOX } from "./route-icon";
-import type { Selected } from "./maps";
-import { countActiveDisruptions } from "./lib/disruptions";
+} from "../lib/variants";
+import { BOX } from "../components/RouteIcon";
+import type { Selected } from "../map/maps";
+import { countActiveDisruptions } from "../lib/disruptions";
 import type { DisruptionIndex } from "./useDisruptions";
 import { getFitPadding, useSheetHalfHeight } from "./useLayoutMode";
-import { getShapeById, getShapesByIds, getTripsByIds, ShapeMeta } from "./util";
+import {
+  getShapeById,
+  getShapesByIds,
+  getTripsByIds,
+  ShapeMeta,
+} from "../util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 

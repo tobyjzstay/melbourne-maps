@@ -2,8 +2,12 @@ import { CalendarArrowUp } from "lucide-react";
 import React from "react";
 import { Chip } from "../components/Chip";
 import { num } from "../lib/num";
-import { ApproximateVehiclesContext, Selected, VehicleContext } from "../maps";
-import { useNow } from "../useClock";
+import {
+  ApproximateVehiclesContext,
+  Selected,
+  VehicleContext,
+} from "../map/maps";
+import { useNow } from "../hooks/useClock";
 
 // Live "Xm Ys" counter since the selected vehicle last reported its position. Reads the vehicle's live
 // entry from VehicleContext itself (keyed the same way as the map/markers), so only THIS chip re-renders

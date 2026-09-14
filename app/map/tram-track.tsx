@@ -1,11 +1,11 @@
 import type { TrackLayout } from "@/types/tramtracks";
 import React from "react";
-import { COLORS, STROKE } from "./constants";
-import { insertMapLayerBefore } from "./lib/layer-order";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { ZIndexLayer } from "./lib/z-index";
+import { COLORS, STROKE } from "../constants";
+import { insertMapLayerBefore } from "../lib/layer-order";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { ZIndexLayer } from "../lib/z-index";
 import { MapContext } from "./maps";
-import { MapSettingsContext } from "./useMapSettings";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 
 const SOURCE = SOURCES.tramTrack;
 const LAYER = LAYERS.tramTrack.line;

@@ -4,12 +4,12 @@ import { Loader2 } from "lucide-react";
 import React from "react";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { useLiveTrams } from "../lib/live-trams";
-import { MapContext, SelectedContext, VehicleContext } from "../maps";
+import { MapContext, SelectedContext, VehicleContext } from "../map/maps";
 import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
-import { useNow } from "../useClock";
+import { useNow } from "../hooks/useClock";
 
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
 // still the "next", not yet passed.

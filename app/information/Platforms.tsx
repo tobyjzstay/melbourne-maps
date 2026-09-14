@@ -5,7 +5,7 @@ import { Heading } from "../components/Heading";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
 import { isRailReplacementStop } from "../lib/stop-name";
-import { StopIcon } from "../stop-icon";
+import { StopIcon } from "../components/StopIcon";
 // Cap the list at MAX_LIST_ROWS rows, then scroll — the same cap in every layout (see Connections).
 // Computed in CSS rather than px here because a row is 32px for a finger and 24px for a mouse, at any
 // width (see the `compact:` variant in globals.css): --list-rows is MAX_LIST_ROWS and --list-row-h is the

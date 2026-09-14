@@ -1,7 +1,7 @@
 "use client";
 
 import { DateTimePicker } from "@/app/components/DateTimePicker";
-import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
+import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/hooks/useHistory";
 import React from "react";
 
 // Trip-assignment debug view: a time–space (Marey) chart of one route, BOTH directions, with every tram the

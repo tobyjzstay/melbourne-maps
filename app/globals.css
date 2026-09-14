@@ -28,7 +28,7 @@
      reproducible at exactly one window width. Unset, such a utility compiles to nothing, which is
      noticeable.
 
-     Keep these in step with BREAKPOINT in app/useLayoutMode.ts, which drives the same two edges for the
+     Keep these in step with BREAKPOINT in app/hooks/useLayoutMode.ts, which drives the same two edges for the
      map's fit padding. Disagree by a pixel and there is a one-pixel width where the JS picks one layout
      and the CSS paints another. */
   --breakpoint-sm: initial;
@@ -174,7 +174,7 @@
   /* Width of a side panel (the old `w-80`). Paired with --panel-gap so anything that has to clear a side
      panel can be derived rather than pre-added: the tablet search bar starts at
      --panel-width + 2 * --panel-gap (the panel's own left inset, its width, then one gap). Keep
-     panelWidth() in app/useLayoutMode.ts in step — it's the same extent, in px, for the map fit padding.
+     panelWidth() in app/hooks/useLayoutMode.ts in step — it's the same extent, in px, for the map fit padding.
 
      360px (`w-90`) for a finger, 320px (`w-80`) for a mouse: everything INSIDE the panel is bigger in
      touch mode — 32px rows, 14px text, badges a step up — so the same 320px column has less room for the

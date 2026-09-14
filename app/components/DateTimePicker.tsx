@@ -1,5 +1,5 @@
 import { History, X } from "lucide-react";
-import type { ArchiveCoverage } from "../useHistory";
+import type { ArchiveCoverage } from "../hooks/useHistory";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
 

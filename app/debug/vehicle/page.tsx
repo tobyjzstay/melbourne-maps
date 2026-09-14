@@ -1,7 +1,7 @@
 "use client";
 
 import { DateTimePicker } from "@/app/components/DateTimePicker";
-import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
+import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/hooks/useHistory";
 import React from "react";
 
 // One tram's day. Enter a fleet number and see every TRIP the archive recorded it running, in order, with

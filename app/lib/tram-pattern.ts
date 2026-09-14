@@ -3,7 +3,7 @@ import React from "react";
 // The selected tram's CORRECTED stop pattern, published by the info panel and read by the stop layer.
 //
 // Both sides need it, but they derive their stops independently: the panel builds the timeline from
-// stop_times + TramTracker (see applyTramTrackerPattern), while app/stops.tsx fetches the trip's
+// stop_times + TramTracker (see applyTramTrackerPattern), while app/map/stops.tsx fetches the trip's
 // stop_times itself to filter the map's stop layer. Without a channel the map would keep drawing the
 // static pattern the panel has just corrected — showing stops the tram doesn't serve, and omitting ones
 // it does.

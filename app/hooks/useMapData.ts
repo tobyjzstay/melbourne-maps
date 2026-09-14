@@ -1,6 +1,6 @@
 import { Route, Shape, Stop } from "@/types/gtfs";
 import React from "react";
-import { DEFAULT_SHOWN_FEEDS } from "./filters/groups";
+import { DEFAULT_SHOWN_FEEDS } from "../filters/groups";
 import {
   getFeedGeometry,
   getMainShapes,
@@ -9,7 +9,7 @@ import {
   getTramStopNames,
   PatternSchedule,
   ShapeMeta,
-} from "./util";
+} from "../util";
 
 // Loads the base GTFS data the map renders from: routes, main-shape geometry + metadata, the
 // trip→shape index, and the stop map (with TramTracker names applied). Two independent effects so the

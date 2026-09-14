@@ -1,5 +1,5 @@
 import React from "react";
-import { setSheetHalfHeight, setSheetHeight } from "./useLayoutMode";
+import { setSheetHalfHeight, setSheetHeight } from "../hooks/useLayoutMode";
 
 export type Snap = "peek" | "half" | "full";
 

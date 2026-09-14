@@ -1,14 +1,14 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP } from "./constants";
-import { bufferedHull, Pt, smoothClosed } from "./lib/hull";
-import { insertMapLayerBefore } from "./lib/layer-order";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
-import { ZIndexLayer } from "./lib/z-index";
+import { COLORS, MAP } from "../constants";
+import { bufferedHull, Pt, smoothClosed } from "../lib/hull";
+import { insertMapLayerBefore } from "../lib/layer-order";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { buildRailStations, RAIL_MODES } from "../lib/rail-stations";
+import { ZIndexLayer } from "../lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
-import { useCompact } from "./useLayoutMode";
-import { MapSettingsContext } from "./useMapSettings";
+import { useCompact } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 
 const SOURCE = SOURCES.railStations;
 const FILL = LAYERS.railStations.fill;

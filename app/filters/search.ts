@@ -29,14 +29,14 @@ import { groupKey } from "./groups";
 import { melbNow } from "./status";
 import { Variant } from "./types";
 import { buildVariants } from "./variants";
-import { appNow } from "../useClock";
+import { appNow } from "../hooks/useClock";
 
 // Mode priority for sorting within a kind — MODES order (Tram, Metro Train, Regional Train, Bus, …).
 const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 const modeRankOf = (feed: string | undefined) =>
   MODE_RANK.get(feed ?? "") ?? MODES.length;
 
-// A rail station in the shape the SelectedContext expects (see Selected.station in app/maps.tsx).
+// A rail station in the shape the SelectedContext expects (see Selected.station in app/map/maps.tsx).
 export type StationSel = {
   id: string;
   name: string;
@@ -412,7 +412,7 @@ export function buildVehicleIndex({
   // running ring instead of the live dot. See vehicleEvidence.
   approximateIds?: Set<string>;
   /** The instant to judge staleness and "ran today" against. Defaults to the app clock (see
-   *  app/useClock.ts), which the debug time-travel picker freezes — so a search result's dot agrees
+   *  app/hooks/useClock.ts), which the debug time-travel picker freezes — so a search result's dot agrees
    *  with the map beside it. Passed explicitly only by tests. */
   at?: number | null;
   // Fleet numbers parked at a layover. Their markers are hidden, so their rows carry no live dot either.

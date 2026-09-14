@@ -2,9 +2,9 @@ import { Route, Shape } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { refreshFromVehicleBatch } from "./lib/live-trams";
-import { VEHICLES } from "./constants";
-import { getTripsByIds } from "./util";
+import { refreshFromVehicleBatch } from "../lib/live-trams";
+import { VEHICLES } from "../constants";
+import { getTripsByIds } from "../util";
 
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
@@ -25,7 +25,7 @@ export function useVehiclePolling({
   activeFeeds: Set<string>;
   /** Debug time travel: an archived instant to read positions FOR, instead of the live feed. Everything
    *  downstream — trip→shape resolution, marker pruning, liveShapeIds — is unchanged; only the URL moves.
-   *  See app/useHistory.ts. */
+   *  See app/hooks/useHistory.ts. */
   historyAt?: number | null;
   routeMap: Map<string, Route> | null;
   setLiveShapeIds: React.Dispatch<React.SetStateAction<Set<string>>>;

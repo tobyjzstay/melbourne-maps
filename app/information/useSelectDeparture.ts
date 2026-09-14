@@ -1,7 +1,12 @@
 import { StopDeparture } from "@/types/departures";
 import { Direction, Trip } from "@/types/gtfs";
 import React from "react";
-import { MapContext, Selected, SelectedContext, VehicleContext } from "../maps";
+import {
+  MapContext,
+  Selected,
+  SelectedContext,
+  VehicleContext,
+} from "../map/maps";
 
 // Normalise a headsign/destination for matching a TramTracker prediction's destination to a GTFS
 // direction's headsign — lowercased, "(railway) station" dropped, non-alphanumerics stripped, so
@@ -23,7 +28,7 @@ export function useSelectDeparture() {
   const { tripShapeMap, shapeMetaMap } = React.useContext(MapContext);
   // Live vehicles from their own context (churns every poll) — this hook is called by the departures
   // boards, which are meant to re-render each poll; keeping it off MapContext is what lets the info
-  // panel that hosts those boards stay memoised. See VehicleContext in app/maps.tsx.
+  // panel that hosts those boards stay memoised. See VehicleContext in app/map/maps.tsx.
   const vehicleMap = React.useContext(VehicleContext);
   const { setSelected } = React.useContext(SelectedContext);
 

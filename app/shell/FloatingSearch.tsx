@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import { Panel } from "./components/Panel";
-import { setSearchHeight } from "./useLayoutMode";
+import { Panel } from "../components/Panel";
+import { setSearchHeight } from "../hooks/useLayoutMode";
 
 /** The floating search CARD — the surface the search sits on for tablet and desktop. It renders a slot
  *  rather than a SearchBar: the search itself is one instance owned by ResponsiveLayout and moved into

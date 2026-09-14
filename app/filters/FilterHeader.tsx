@@ -22,9 +22,9 @@ import { IconButton } from "../components/IconButton";
 import { Summary } from "../components/Summary";
 import { HistoryPicker } from "./HistoryPicker";
 import { MAP } from "../constants";
-import { MapContext, SelectedContext } from "../maps";
+import { MapContext, SelectedContext } from "../map/maps";
 import { SheetContext } from "../SheetContext";
-import { MapSettingsContext } from "../useMapSettings";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 
 // The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
 // rail-network selector and "collapse all". Reads its toggles straight from

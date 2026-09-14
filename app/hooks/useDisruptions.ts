@@ -1,7 +1,7 @@
 import React from "react";
 import { Disruption } from "@/types/disruptions";
-import { compareDisruptions } from "./lib/disruptions";
-import { getServiceAlerts } from "./util";
+import { compareDisruptions } from "../lib/disruptions";
+import { getServiceAlerts } from "../util";
 
 // Active disruptions plus lookups by the GTFS ids we render on, so a route row / stop / panel can ask
 // "is this affected?" in O(1). Built from the service-alerts feed (see app/api/gtfs/servicealerts).

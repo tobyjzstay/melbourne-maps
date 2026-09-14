@@ -10,7 +10,7 @@ import {
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
-import { useNow } from "../useClock";
+import { useNow } from "../hooks/useClock";
 
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];

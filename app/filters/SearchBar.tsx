@@ -22,10 +22,10 @@ import {
   SelectedContext,
   TrackerShapesContext,
   VehicleContext,
-} from "../maps";
-import { RouteIcon, useRowIconSize } from "../route-icon";
-import { StopIcon } from "../stop-icon";
-import { getFitPadding } from "../useLayoutMode";
+} from "../map/maps";
+import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
+import { StopIcon } from "../components/StopIcon";
+import { getFitPadding } from "../hooks/useLayoutMode";
 import {
   buildSearchIndex,
   buildVehicleIndex,
@@ -38,7 +38,7 @@ import {
   SearchResult,
 } from "./search";
 import { routeStatus, variantStatus } from "./status";
-import { useFrozenAt, useNow } from "../useClock";
+import { useFrozenAt, useNow } from "../hooks/useClock";
 
 type RouteResult = Extract<SearchResult, { kind: "route" }>;
 type StationResult = Extract<SearchResult, { kind: "station" }>;
@@ -466,7 +466,7 @@ export function SearchBar({
         });
         return;
       }
-      // The stop-focus effect (app/stops.tsx) flies to it — no explicit fit here.
+      // The stop-focus effect (app/map/stops.tsx) flies to it — no explicit fit here.
       setSelected({ stop: row.result.stop });
     },
     [map, fitTrip, setSelected, setFocused],

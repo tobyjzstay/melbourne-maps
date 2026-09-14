@@ -5,7 +5,7 @@ import { Section } from "../components/Section";
 import { Tabs } from "../components/Tabs";
 import { getRouteCode } from "../lib/routes";
 import { variantSuffix } from "../lib/variants";
-import { SelectedContext } from "../maps";
+import { SelectedContext } from "../map/maps";
 import { ShapeMeta } from "../util";
 import { compareIconText } from "./format";
 import { variantStatus } from "./status";

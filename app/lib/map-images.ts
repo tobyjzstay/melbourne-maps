@@ -1,5 +1,5 @@
 import { MAP } from "../constants";
-import { BOX, calculateFontSize } from "../route-icon";
+import { BOX, calculateFontSize } from "../components/RouteIcon";
 import { LabelSpec } from "./route-labels";
 
 // Canvas-rasterised images registered on the map via addImage. Kept out of the map component so the

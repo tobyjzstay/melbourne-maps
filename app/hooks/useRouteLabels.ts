@@ -2,23 +2,23 @@ import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { Route, Shape } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { COLORS, MAP } from "./constants";
-import { isReplacementBus } from "./filters/groups";
-import { LabelItem, layoutLabels } from "./lib/label-layout";
-import { LABEL_PR, makeLabelImage } from "./lib/map-images";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { MODE_COLORS } from "./lib/modes";
-import { collectCorridorInput, routeStackOrder } from "./lib/route-geojson";
+import { COLORS, MAP } from "../constants";
+import { isReplacementBus } from "../filters/groups";
+import { LabelItem, layoutLabels } from "../lib/label-layout";
+import { LABEL_PR, makeLabelImage } from "../lib/map-images";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { MODE_COLORS } from "../lib/modes";
+import { collectCorridorInput, routeStackOrder } from "../lib/route-geojson";
 import {
   buildRouteCorridors,
   LABEL_ICON_PREFIX,
   labelFamily,
   LabelSpec,
   MAX_LABEL_SLOTS,
-} from "./lib/route-labels";
-import { getRouteCode, getRouteColors } from "./lib/routes";
-import { BOX } from "./route-icon";
-import { ShapeMeta } from "./util";
+} from "../lib/route-labels";
+import { getRouteCode, getRouteColors } from "../lib/routes";
+import { BOX } from "../components/RouteIcon";
+import { ShapeMeta } from "../util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 // How far apart the combined code labels repeat along a line (px). Larger = fewer labels.

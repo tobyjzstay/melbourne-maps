@@ -7,36 +7,36 @@ import { Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP, VEHICLES } from "./constants";
-import { defaultHiddenRouteIds } from "./filters/groups";
-import { loadHiddenRoutes, saveHiddenRoutes } from "./lib/filterPersist";
-import { shapeEvidence } from "./lib/live-evidence";
-import { useLiveTrams } from "./lib/live-trams";
-import { LAYERS, SOURCES } from "./lib/map-layers";
-import { setupMapLayers } from "./lib/map-setup";
-import { buildRoutesGeoJSON } from "./lib/route-geojson";
-import { computeMainShapeIds } from "./lib/variants";
+import { MAP, VEHICLES } from "../constants";
+import { defaultHiddenRouteIds } from "../filters/groups";
+import { loadHiddenRoutes, saveHiddenRoutes } from "../lib/filterPersist";
+import { shapeEvidence } from "../lib/live-evidence";
+import { useLiveTrams } from "../lib/live-trams";
+import { LAYERS, SOURCES } from "../lib/map-layers";
+import { setupMapLayers } from "../lib/map-setup";
+import { buildRoutesGeoJSON } from "../lib/route-geojson";
+import { computeMainShapeIds } from "../lib/variants";
 import { RailStations } from "./rail-stations";
 import { RailTrack } from "./rail-track";
-import { ResponsiveLayout } from "./ResponsiveLayout";
+import { ResponsiveLayout } from "../shell/ResponsiveLayout";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
-import { DisruptionsContext, useDisruptions } from "./useDisruptions";
-import { useLayerVisibility } from "./useLayerVisibility";
-import { useMapData } from "./useMapData";
+import { DisruptionsContext, useDisruptions } from "../hooks/useDisruptions";
+import { useLayerVisibility } from "../hooks/useLayerVisibility";
+import { useMapData } from "../hooks/useMapData";
 import {
   adoptMergeTargets,
   mergeArchive,
   useShapeArchive,
-} from "./useShapeArchive";
-import { MapSettingsContext, useMapSettings } from "./useMapSettings";
-import { useRouteLabels } from "./useRouteLabels";
-import { useSelection } from "./useSelection";
-import { useVehicleFollow } from "./useVehicleFollow";
-import { appNow } from "./useClock";
-import { HistoryContext, useHistory } from "./useHistory";
-import { useVehiclePolling } from "./useVehiclePolling";
-import { PatternSchedule, ShapeMeta } from "./util";
+} from "../hooks/useShapeArchive";
+import { MapSettingsContext, useMapSettings } from "../hooks/useMapSettings";
+import { useRouteLabels } from "../hooks/useRouteLabels";
+import { useSelection } from "../hooks/useSelection";
+import { useVehicleFollow } from "../hooks/useVehicleFollow";
+import { appNow } from "../hooks/useClock";
+import { HistoryContext, useHistory } from "../hooks/useHistory";
+import { useVehiclePolling } from "../hooks/useVehiclePolling";
+import { PatternSchedule, ShapeMeta } from "../util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
@@ -179,7 +179,7 @@ function Maps() {
   } = settings;
   // Debug time travel: while this holds an instant, the vehicle poll and the tram sweep both read the
   // archive instead of the wire, and the status dots are evaluated against that moment rather than now.
-  // See app/useHistory.ts.
+  // See app/hooks/useHistory.ts.
   const history = useHistory(
     process.env.NODE_ENV === "development" && debugMode,
   );

@@ -368,7 +368,7 @@ export async function getTripMap() {
 export type ShapeMeta = {
   // This shape came from an ARCHIVED weekly feed and is absent from the current one — the live payload
   // never sets it, and the merge gives live priority, so a meta still carrying it is one the feed has
-  // dropped. Drives the stale treatment in the filter list. See app/useShapeArchive.ts.
+  // dropped. Drives the stale treatment in the filter list. See app/hooks/useShapeArchive.ts.
   //
   // It carries the payload's geometry index rather than just a flag, because that index is an EXACT
   // identity: the server dedupes archived geometry byte for byte, so two archived shapes share an index

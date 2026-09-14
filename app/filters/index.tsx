@@ -18,12 +18,12 @@ import {
   MapContext,
   SelectedContext,
   TrackerShapesContext,
-} from "../maps";
-import { RouteIcon } from "../route-icon";
+} from "../map/maps";
+import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import { DisruptionsContext } from "../useDisruptions";
-import { getFitPadding } from "../useLayoutMode";
-import { MapSettingsContext } from "../useMapSettings";
+import { DisruptionsContext } from "../hooks/useDisruptions";
+import { getFitPadding } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 import { FilterHeader } from "./FilterHeader";
 import { compareIconText, getName } from "./format";
 import { groupKey, isReplacementBus, NO_NETWORK_FEEDS } from "./groups";
@@ -33,7 +33,7 @@ import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
-import { useNow } from "../useClock";
+import { useNow } from "../hooks/useClock";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
 // panel (tablet) or bottom sheet (mobile); default (desktop) keeps the left floating Panel.

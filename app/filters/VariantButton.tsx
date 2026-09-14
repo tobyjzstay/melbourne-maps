@@ -2,7 +2,7 @@ import { Route } from "@/types/gtfs";
 import { Marquee } from "../components/Marquee";
 import { cn } from "../lib/cn";
 import { Status, StatusDot } from "../components/StatusDot";
-import { RouteIcon, useRowIconSize } from "../route-icon";
+import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { getName } from "./format";
 import { Variant } from "./types";
 
