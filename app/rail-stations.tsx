@@ -52,10 +52,10 @@ export function RailStations() {
     stationMapRef.current = stationMap;
   }, [stationMap]);
 
-  // Add source + layers once, and keep their data in sync with the computed stations.
-  React.useEffect(() => {
-    if (!map || !stations) return;
-
+  // The station hulls as GeoJSON. Memoised on `stations`, and applied by its own effect below, so the
+  // source's DATA and the source's existence are two separate concerns.
+  const hullData = React.useMemo(() => {
+    if (!stations) return null;
     const features = stations.flatMap((c) => {
       const pts: Pt[] = c.stops.map((s) => [
         s.stop_lon as number,
@@ -75,17 +75,29 @@ export function RailStations() {
         },
       ];
     });
-    const data = { type: "FeatureCollection" as const, features } as Parameters<
+    return { type: "FeatureCollection" as const, features } as Parameters<
       maplibregl.GeoJSONSource["setData"]
     >[0];
+  }, [stations]);
 
-    const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
-    if (src) {
-      src.setData(data);
-      return;
-    }
+  // Add the source and its layers ONCE.
+  //
+  // Keyed on READINESS, not on `stations`. This effect removes the source and its six layers in its
+  // cleanup, so any dep that changes identity when the data changes tears the whole stack down and
+  // rebuilds it — and `stations` is derived from the merged stop map, so it changed on every archive
+  // toggle. Flicking the toggle rebuilt every station hull on the map for no reason. The same mistake
+  // the stops source made, for the same reason; the data now lives in the effect above.
+  const stationsReady = !!stations;
+  React.useEffect(() => {
+    if (!map || !stationsReady) return;
+    if (map.getSource(SOURCE)) return;
 
-    map.addSource(SOURCE, { type: "geojson", data });
+    map.addSource(SOURCE, {
+      type: "geojson",
+      data: { type: "FeatureCollection", features: [] } as Parameters<
+        maplibregl.GeoJSONSource["setData"]
+      >[0],
+    });
     map.addLayer(
       {
         id: FILL,
@@ -236,7 +248,16 @@ export function RailStations() {
         // Map already torn down (HMR) — nothing to clean up.
       }
     };
-  }, [map, stations, setSelected]);
+  }, [map, stationsReady, setSelected]);
+
+  // Keep the source's data in step with the stations. Declared AFTER the effect that creates the source,
+  // because effects run in declaration order and on the first mount this would otherwise fire against a
+  // source that did not exist yet — leaving the hulls blank until something else changed.
+  React.useEffect(() => {
+    if (!map || !hullData) return;
+    const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
+    if (src) src.setData(hullData);
+  }, [map, hullData]);
 
   // Hide the browse hulls when no rail/regional mode is visible (mirrors the stop layer's mode gate),
   // when a route (trip/vehicle) is selected — then the map shows only that route's stops, so the

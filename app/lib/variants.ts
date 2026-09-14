@@ -77,6 +77,34 @@ export function computeMainShapeIds(
   return main;
 }
 
+/**
+ * How good a shape is as its ROUTE's representative, higher being better — the choice the selected-route
+ * highlight, the stop layer and the TramTracker run matcher all make, and the reason they agree.
+ *
+ * `kind` and `trips` are both computed WITHIN one GTFS publication: ingest picks each feed's busiest
+ * shape per route and direction and calls it main, and the trip count is that feed's own. Comparing them
+ * across publications — which is what the merged shape map invites — lets a withdrawn pattern speak for
+ * a route that still runs, because it happened to carry more trips in the week it was published. Route
+ * 82's archived run did exactly that: main in its own feed with 642 trips, against a current run with
+ * fewer, even though it no longer serves a stop the route has since gained. 17 routes were affected.
+ *
+ * So a shape the feed STILL RUNS outranks any archived one outright, and the per-feed scoring only
+ * decides between shapes of the same vintage. Archived shapes are still scored rather than skipped,
+ * because 284 routes have no current shape at all — a withdrawn route has none but its archived ones,
+ * and something has to represent it.
+ */
+export function routeRepScore(meta: {
+  archived?: unknown;
+  kind?: VariantKind;
+  trips?: number;
+}): number {
+  return (
+    (meta.archived ? 0 : 1e9) +
+    (meta.kind === "main" ? 1e6 : 0) +
+    (meta.trips ?? 0)
+  );
+}
+
 type VariantMeta = {
   direction: number;
   mergeGroup?: number | null;

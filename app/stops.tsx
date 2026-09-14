@@ -9,7 +9,11 @@ import { NIGHT_ROUTE_IDS } from "./lib/night-routes";
 import { buildRailStations, RAIL_MODES } from "./lib/rail-stations";
 import { getRouteColors } from "./lib/routes";
 import { formatStopName, isRailReplacementStop } from "./lib/stop-name";
-import { fansOutToVariant, mergeGroupShapeIds } from "./lib/variants";
+import {
+  fansOutToVariant,
+  mergeGroupShapeIds,
+  routeRepScore,
+} from "./lib/variants";
 import { ZIndexLayer } from "./lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { useTramPattern } from "./lib/tram-pattern";
@@ -230,6 +234,9 @@ function buildStopFeatures(
     const rr = isRailReplacementStop(stop);
     for (const mode of modes) {
       features.push({
+        // (stop, mode) — unique, and stable across rebuilds, so the source can be updated by DIFF: the
+        // archive's stops are added and removed by name without touching the other 29,000.
+        id: `${id}\u001f${mode}`,
         type: "Feature",
         // Stack stops by mode (trams on top, …) — negated rank because MapLibre
         // draws higher circle-sort-key on top. Keeps stops consistent with the
@@ -268,6 +275,8 @@ export function Stops() {
   const {
     map,
     stopMap,
+    liveStopMap,
+    archivedStopMap,
     routeMap,
     shapeMetaMap,
     tripShapeMap,
@@ -291,9 +300,9 @@ export function Stops() {
     if (shapeMetaMap)
       for (const meta of shapeMetaMap.values()) {
         if (!meta.route_id || !meta.trip_id) continue;
-        // Prefer a "main" shape, then the most-served pattern (pat_trips) — avoids
-        // picking a sparse short-working as the route's representative.
-        const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+        // Prefer a shape the feed still runs, then a "main" one, then the most-served pattern — avoids
+        // picking a sparse short-working, or a withdrawn pattern, as the route's representative.
+        const score = routeRepScore(meta);
         const cur = best.get(meta.route_id);
         if (!cur || score > cur.score)
           best.set(meta.route_id, { trip: meta.trip_id, score });
@@ -409,19 +418,34 @@ export function Stops() {
     return stored && stored.token === token ? stored.ids : null;
   }, [stored, token, tramPattern, vehicle, departure]);
 
-  // ─── Add stops source + layers once when stopMap loads ───────────────────────
+  // The merged stop map, read by the click handler below. Held in a ref rather than closed over, so the
+  // handler always resolves against the CURRENT map — archived stops included — without the source and
+  // its six layers having to be torn down and rebuilt every time that map changes identity.
+  const stopMapRef = React.useRef(stopMap);
   React.useEffect(() => {
-    if (!map || !stopMap) return;
+    stopMapRef.current = stopMap;
+  }, [stopMap]);
+
+  // ─── Add stops source + layers once, when the live stops arrive ──────────────
+  //
+  // Keyed on READINESS, not on the stop map itself. This effect removes the source in its cleanup, so
+  // any dep that changes identity when the data changes tears down the whole layer stack and rebuilds
+  // it — which is what `stopMap` (merged, so it changes on every archive toggle) used to do. Worse, the
+  // rebuilt source came back EMPTY while the apply effect below saw no change in its own inputs and so
+  // had nothing to re-send: flicking the archive on left the map holding 37 archived stops and none of
+  // the 29,072 live ones. The data lives in that effect; this one only builds the plumbing.
+  const stopsReady = !!liveStopMap;
+  React.useEffect(() => {
+    if (!map || !stopsReady) return;
     if (map.getSource(SOURCE)) return;
 
-    // One feature per (stop, mode). A stop served by several modes (e.g. a rail interchange used by
-    // metro + regional) emits one feature per mode, stacked at the same coordinate, so each can be
-    // filtered independently by mode. Label directions are applied later, once the ticks payload loads.
-    const features = buildStopFeatures(stopMap);
-
+    // Created EMPTY: the effect below owns this source's data, live half and archived half, and runs in
+    // the same commit as this one — so there is one place that decides what is in it rather than two
+    // that have to agree. (It used to be seeded here as well, which meant building all 29,000 features
+    // twice on startup.)
     map.addSource(SOURCE, {
       type: "geojson",
-      data: { type: "FeatureCollection", features } as Parameters<
+      data: { type: "FeatureCollection", features: [] } as Parameters<
         maplibregl.GeoJSONSource["setData"]
       >[0],
     });
@@ -572,7 +596,7 @@ export function Stops() {
     };
     const onClick = (e: maplibregl.MapLayerMouseEvent) => {
       const id = e.features?.[0]?.properties?.stop_id as string | undefined;
-      const s = id ? stopMap.get(id) : undefined;
+      const s = id ? stopMapRef.current?.get(id) : undefined;
       if (!s) return;
       setSelected({ stop: s });
     };
@@ -617,7 +641,7 @@ export function Stops() {
         // Map was already removed (e.g. during HMR) — nothing to clean up.
       }
     };
-  }, [map, stopMap, setSelected]);
+  }, [map, stopsReady, setSelected]);
 
   // Focus a newly-selected stop: pan + zoom so it lands in the clear area the panels leave (the offset
   // mirrors where fitBounds would centre it). Driven from an effect keyed on the selected stop — not the
@@ -823,15 +847,61 @@ export function Stops() {
   const stopDirs =
     (routeTicks as unknown as { stopDirs?: Record<string, string> } | null)
       ?.stopDirs ?? null;
+
+  // Built in two halves for the same reason the route lines are: the archive has to be able to come and
+  // go without the live network being rebuilt around it. The live half is memoised on the live stop map
+  // and the label directions, so it changes when the feed does or when the ticks payload lands — not
+  // when the archive toggle moves.
+  const liveStopFeatures = React.useMemo(
+    () => (liveStopMap ? buildStopFeatures(liveStopMap, stopDirs) : null),
+    [liveStopMap, stopDirs],
+  );
+  // The archived half, built from the dropped stops ALONE. Station grouping is therefore archive-local:
+  // an archived platform cannot join a live station's group here. That is true of exactly one stop in
+  // the data today (Boronia's rail-replacement bay), and buildRailStations excludes rail-replacement
+  // stops by rule anyway — while the reverse, letting withdrawn platforms decide how a live station is
+  // labelled, would be wrong however few of them there were.
+  const archivedStopFeatures = React.useMemo(
+    () =>
+      archivedStopMap ? buildStopFeatures(archivedStopMap, stopDirs) : null,
+    [archivedStopMap, stopDirs],
+  );
+  // Apply: live REPLACES, archived is a diff on top. One effect, because replacing the live half drops
+  // the archived features with it and they have to be re-added in the same pass — see the routes source
+  // in maps.tsx, which is arranged identically and for the same reason.
+  const appliedStops = React.useRef<{
+    archivedIds: (number | string)[];
+    live: object[] | null;
+    // The source instance the two above were applied to. A re-created source is an EMPTY one, whatever
+    // was last sent to the one before it, so identity is the honest test — cheaper and harder to get
+    // wrong than a counter, and it cannot drift from the thing it describes.
+    source: unknown;
+  }>({ source: null, live: null, archivedIds: [] });
   React.useEffect(() => {
-    if (!map || !stopMap || !stopDirs) return;
+    if (!map || !liveStopFeatures) return;
     const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
-    src.setData({
-      type: "FeatureCollection",
-      features: buildStopFeatures(stopMap, stopDirs),
-    } as GeoJSONData);
-  }, [map, stopMap, stopDirs]);
+    if (appliedStops.current.source !== src)
+      appliedStops.current = { source: src, live: null, archivedIds: [] };
+    if (appliedStops.current.live !== liveStopFeatures) {
+      src.setData({
+        type: "FeatureCollection",
+        features: liveStopFeatures,
+      } as GeoJSONData);
+      appliedStops.current = {
+        source: src,
+        live: liveStopFeatures,
+        archivedIds: [],
+      };
+    }
+    const add = archivedStopFeatures ?? [];
+    const remove = appliedStops.current.archivedIds;
+    if (add.length === 0 && remove.length === 0) return;
+    src.updateData({ remove, add } as Parameters<typeof src.updateData>[0]);
+    appliedStops.current.archivedIds = add.map(
+      (feature) => (feature as { id: string }).id,
+    );
+  }, [map, liveStopFeatures, archivedStopFeatures]);
 
   React.useEffect(() => {
     if (!map || map.getLayer(TICK_LAYER)) return;

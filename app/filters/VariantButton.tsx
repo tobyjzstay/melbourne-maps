@@ -48,7 +48,14 @@ export function VariantButton({
       type="button"
     >
       <RouteIcon route={route} size={iconSize} suffix={suffix} />
-      <Marquee className="w-0 flex-1">{name}</Marquee>
+      {/* Greyed when nothing in the CURRENT feed runs this path — it exists only in an archived weekly
+          feed (see Variant.archived). The name greys rather than the icon, so the route still reads at a
+          glance and the row still says which route it belongs to. */}
+      <Marquee
+        className={cn("w-0 flex-1", variant.archived && "text-ptv-mid-grey")}
+      >
+        {name}
+      </Marquee>
       <StatusDot status={status} />
     </button>
   );

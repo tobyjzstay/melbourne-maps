@@ -96,9 +96,20 @@ export function buildRoutesGeoJSON(
       // Rail-replacement buses share the metro-train feed but aren't part of that network — flagged so
       // the service-network colour override keeps their own colour instead of painting them as trains.
       is_replacement: isReplacementBus(route),
+      // Drawn from a previous weekly feed rather than the current one (see useShapeArchive). Carried as
+      // a property because the map has to be able to tell them apart at style level: an archived tram is
+      // not its route's main shape, and the alternative-service HATCH keys on exactly that — so without
+      // this flag every archived tram line came out striped, which is not how the network was drawn when
+      // it ran. An archived line renders like any other; only the filter list says it is historical.
+      archived: meta.archived != null,
     };
 
     features.push({
+      // The shape_id, so the source can be updated by DIFF rather than replaced wholesale — toggling the
+      // archive adds and removes its own features and leaves every live line alone (see maps.tsx).
+      // Unique by construction: dedup below keeps one feature per (route group, geometry), and each is
+      // named for a different shape.
+      id: shapeId,
       type: "Feature",
       // Stack lines by mode first (matching the markers/stops), then by route
       // within the mode. MapLibre draws higher line-sort-key on top, so negate.

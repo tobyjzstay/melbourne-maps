@@ -24,6 +24,11 @@ import { TramTrack } from "./tram-track";
 import { DisruptionsContext, useDisruptions } from "./useDisruptions";
 import { useLayerVisibility } from "./useLayerVisibility";
 import { useMapData } from "./useMapData";
+import {
+  adoptMergeTargets,
+  mergeArchive,
+  useShapeArchive,
+} from "./useShapeArchive";
 import { MapSettingsContext, useMapSettings } from "./useMapSettings";
 import { useRouteLabels } from "./useRouteLabels";
 import { useSelection } from "./useSelection";
@@ -70,8 +75,15 @@ export const MapContext = React.createContext<{
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
   // visibility by mode.
   activeFeeds: Set<string>;
+  // Only the stops the current feed has DROPPED. Applied to the stops source as a diff on top of
+  // liveStopMap, so switching the archive on and off adds and removes 43 features rather than rebuilding
+  // all 29,072. Null when the archive is off. See stopMap for the one a lookup should use.
+  archivedStopMap: Map<string, Stop> | null;
   getVisibility: (id: string) => boolean;
   hiddenIds: Set<string>;
+  // The current feed's stops alone — the base the stops source is built from, so a live stop renders
+  // identically whether or not the archive is on.
+  liveStopMap: Map<string, Stop> | null;
   // shape_ids that count as their route's main (busiest pattern per direction + overrides) — the
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
@@ -86,6 +98,8 @@ export const MapContext = React.createContext<{
   shapelessTripIds: Set<string>;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   shapesMap: Map<string, Shape[]> | null;
+  // Live and archived merged, live winning — what a lookup BY ID should answer, so an archived timeline
+  // can name the places it calls at. The halves above are for drawing; this is for asking.
   stopMap: Map<string, Stop> | null;
   tripShapeMap: Map<string, string> | null;
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
@@ -155,8 +169,14 @@ function Maps() {
   // Display toggles (their own context — see useMapSettings). Pull the few this component itself
   // needs for the hooks below; the rest reach consumers via MapSettingsContext.
   const settings = useMapSettings();
-  const { debugMode, networkModes, nightMode, showArrows, showRouteLabels } =
-    settings;
+  const {
+    debugMode,
+    networkModes,
+    nightMode,
+    showArchive,
+    showArrows,
+    showRouteLabels,
+  } = settings;
   // Debug time travel: while this holds an instant, the vehicle poll and the tram sweep both read the
   // archive instead of the wire, and the status dots are evaluated against that moment rather than now.
   // See app/useHistory.ts.
@@ -207,13 +227,17 @@ function Maps() {
     };
   }, [map]);
 
+  // The live feed's maps. An archived snapshot is merged into them below — everything between here and
+  // that merge reads the LIVE maps deliberately: which feeds to fetch, and which routes are hidden by
+  // default, are decisions about the network as it runs now, and letting an archived route feed back
+  // into them would make the fetch depend on its own result.
   const {
-    routeMap,
-    shapesMap,
-    shapeMetaMap,
+    routeMap: liveRouteMap,
+    shapesMap: liveShapesMap,
+    shapeMetaMap: liveShapeMetaMap,
     tripShapeMap,
     setTripShapeMap,
-    stopMap,
+    stopMap: liveStopMap,
     patternSchedule,
     ensureFeeds,
   } = useMapData();
@@ -242,11 +266,11 @@ function Maps() {
     storedHidden !== null,
   );
   React.useEffect(() => {
-    if (appliedDefault.current || !routeMap) return;
+    if (appliedDefault.current || !liveRouteMap) return;
     appliedDefault.current = true;
-    setHiddenIds(defaultHiddenRouteIds(routeMap.values()));
+    setHiddenIds(defaultHiddenRouteIds(liveRouteMap.values()));
     setFiltersSettled(true);
-  }, [routeMap]);
+  }, [liveRouteMap]);
   // Persist on change — but not the transient empty placeholder a first-time user holds before the default
   // is applied, or a reload in that window would strand them on "everything shown".
   React.useEffect(() => {
@@ -267,22 +291,60 @@ function Maps() {
   // (idle vehicle poll, no stops) never trigger.
   const shapedRouteIds = React.useMemo(() => {
     const s = new Set<string>();
-    if (shapeMetaMap)
-      for (const m of shapeMetaMap.values()) if (m.route_id) s.add(m.route_id);
+    if (liveShapeMetaMap)
+      for (const m of liveShapeMetaMap.values())
+        if (m.route_id) s.add(m.route_id);
     return s;
-  }, [shapeMetaMap]);
+  }, [liveShapeMetaMap]);
 
   const activeFeeds = React.useMemo(() => {
     const feeds = new Set<string>();
-    if (routeMap) {
-      for (const route of routeMap.values()) {
+    if (liveRouteMap) {
+      for (const route of liveRouteMap.values()) {
         if (!shapedRouteIds.has(route.route_id)) continue; // only toggleable routes gate visibility
         if (!hiddenIds.has(route.route_id))
           feeds.add(route.feed ?? String(route.route_type));
       }
     }
     return feeds;
-  }, [routeMap, hiddenIds, shapedRouteIds]);
+  }, [liveRouteMap, hiddenIds, shapedRouteIds]);
+
+  // Shapes the current feed has dropped, from the weekly archive (see useShapeArchive). Asked for the
+  // feeds that are ON, so it narrows exactly as the live payload does — and held until the filters have
+  // settled for the same reason ensureFeeds is: before then every feed reads as visible, so asking now
+  // would fetch the archive for modes that are about to be switched off.
+  const shapeArchive = useShapeArchive(
+    activeFeeds,
+    filtersSettled && showArchive,
+    // So selecting an archived variant of an unticked mode fetches that mode's geometry.
+    selected.trip?.shape_id ?? null,
+  );
+  // Live wins every key it has: the current feed is the truth about anything still running, and the
+  // archive supplies only what it no longer carries. Without that ordering an archived shape_id that
+  // the feed still ships — most of them — would replace a live shape that has a pattern and a schedule
+  // with an archived copy that has neither.
+  const routeMap = React.useMemo(
+    () => mergeArchive(liveRouteMap, shapeArchive?.routeMap),
+    [liveRouteMap, shapeArchive],
+  );
+  const shapesMap = React.useMemo(
+    () => mergeArchive(liveShapesMap, shapeArchive?.shapesMap),
+    [liveShapesMap, shapeArchive],
+  );
+  const shapeMetaMap = React.useMemo(
+    () =>
+      adoptMergeTargets(
+        mergeArchive(liveShapeMetaMap, shapeArchive?.metaMap),
+        liveShapeMetaMap,
+      ),
+    [liveShapeMetaMap, shapeArchive],
+  );
+  // Stops the live feed has dropped, so an archived timeline can name the places it calls at rather than
+  // printing their ids. Live wins, as everywhere else — a stop the feed still carries describes itself.
+  const stopMap = React.useMemo(
+    () => mergeArchive(liveStopMap, shapeArchive?.stopMap),
+    [liveStopMap, shapeArchive],
+  );
 
   // Only the modes shown on a first visit have geometry to begin with (see useMapData), so ticking one
   // of the others fetches its routes here. Driven by activeFeeds rather than the checkbox, so it covers
@@ -304,11 +366,18 @@ function Maps() {
   const selectedRoute = Boolean(selected.trip || selected.vehicle);
 
   // Combined route-code labels along shared corridors (owns the routeLabels source + chip images).
+  //
+  // Fed the LIVE maps, not the merged ones. A corridor label is a row of route-code chips saying which
+  // services share this stretch of track, which is a statement about the network you can catch today —
+  // a withdrawn variant has no claim to a chip, and with the archive on it was adding 668 corridors to
+  // the 1,308 real ones. It is also the map's most expensive geometry pass (88ms live, 128ms with the
+  // archive folded in), so keeping the archive out of its inputs is what makes the toggle cheap: the
+  // corridors survive it untouched instead of being recomputed on every flick of the switch.
   useRouteLabels({
     map,
-    routeMap,
-    shapesMap,
-    shapeMetaMap,
+    routeMap: liveRouteMap,
+    shapesMap: liveShapesMap,
+    shapeMetaMap: liveShapeMetaMap,
     hiddenIds,
     nightMode,
     networkModes,
@@ -316,15 +385,75 @@ function Maps() {
     selectedRoute,
   });
 
-  // Populate (or refresh) the routes GeoJSON source on data change.
+  // The route lines, built in two halves so the archive can be switched on and off without disturbing
+  // the live network.
+  //
+  // The live half is memoised on the live maps alone, so it is rebuilt only when the feed's own data
+  // changes — ticking a mode on, the first load — and NOT when the archive arrives or leaves.
+  const liveRouteFeatures = React.useMemo(
+    () =>
+      liveRouteMap && liveShapesMap && liveShapeMetaMap
+        ? buildRoutesGeoJSON(liveRouteMap, liveShapesMap, liveShapeMetaMap)
+        : null,
+    [liveRouteMap, liveShapesMap, liveShapeMetaMap],
+  );
+  // The archived half, built against the MERGED route map: a route can be archived in one variant and
+  // running in another (RCE), and the live Route is the one that decides its colour and its name. The
+  // shapes and their metadata come from the archive alone, so this yields exactly the features the
+  // merged build produced for them — the dedup they skip is by array identity, and no archived geometry
+  // shares one with a live shape (the server only serves paths the current feed has stopped drawing).
+  const archivedRouteFeatures = React.useMemo(
+    () =>
+      routeMap && shapeArchive
+        ? buildRoutesGeoJSON(
+            routeMap,
+            shapeArchive.shapesMap,
+            shapeArchive.metaMap,
+          )
+        : null,
+    [routeMap, shapeArchive],
+  );
+
+  // Apply them: the live half REPLACES the source, the archived half is a diff on top of it.
+  //
+  // Every feature carries its shape_id as a feature id, which is what lets the archive be removed by
+  // name. So toggling it costs one add and one remove of its own ~110 lines; the 145 live ones are not
+  // rebuilt, not re-sent, and not re-tiled by the worker. Both halves are driven from ONE effect rather
+  // than two, because a live rebuild wipes the archive with it and has to re-add it in the same pass —
+  // as separate effects the archive one would not re-run, and the lines would quietly disappear.
+  const appliedRoutes = React.useRef<{
+    archivedIds: (number | string)[];
+    live: object | null;
+    // The source instance the two above were applied to — a re-created source is an empty one, whatever
+    // was last sent to its predecessor. See the same guard on the stops source, which is where the cost
+    // of not having it showed up.
+    source: unknown;
+  }>({ source: null, live: null, archivedIds: [] });
   React.useEffect(() => {
-    if (!map || !routeMap || !shapesMap || !shapeMetaMap) return;
+    if (!map || !liveRouteFeatures) return;
     const source = map.getSource(SOURCES.routes) as
       maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    const routes = buildRoutesGeoJSON(routeMap, shapesMap, shapeMetaMap);
-    source.setData(routes as Parameters<typeof source.setData>[0]);
-  }, [map, routeMap, shapesMap, shapeMetaMap]);
+    if (appliedRoutes.current.source !== source)
+      appliedRoutes.current = { source, live: null, archivedIds: [] };
+    if (appliedRoutes.current.live !== liveRouteFeatures) {
+      source.setData(liveRouteFeatures as Parameters<typeof source.setData>[0]);
+      appliedRoutes.current = {
+        source,
+        live: liveRouteFeatures,
+        archivedIds: [],
+      };
+    }
+    const add = archivedRouteFeatures?.features ?? [];
+    const remove = appliedRoutes.current.archivedIds;
+    if (add.length === 0 && remove.length === 0) return;
+    source.updateData({ remove, add } as Parameters<
+      typeof source.updateData
+    >[0]);
+    appliedRoutes.current.archivedIds = add.map(
+      (feature) => (feature as { id: string }).id,
+    );
+  }, [map, liveRouteFeatures, archivedRouteFeatures]);
 
   // Route-line layer styling (filter + colour + arrow visibility) from the display toggles.
   useLayerVisibility({
@@ -777,6 +906,8 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      liveStopMap,
+      archivedStopMap: shapeArchive?.stopMap ?? null,
       patternSchedule,
       hiddenIds,
       getVisibility,
@@ -794,6 +925,8 @@ function Maps() {
       shapeMetaMap,
       tripShapeMap,
       stopMap,
+      liveStopMap,
+      shapeArchive,
       patternSchedule,
       hiddenIds,
       getVisibility,

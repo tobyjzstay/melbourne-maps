@@ -1,6 +1,7 @@
 import { RouteType, Direction, Route } from "@/types/gtfs";
 import { ShapeMeta } from "../util";
 import { getRouteCode } from "./routes";
+import { routeRepScore } from "./variants";
 
 // The scheduled pattern a physical tram is running, from the route number + direction TramTracker
 // reports for it: the busiest "main" shape of that route in that direction. A representative pattern,
@@ -24,7 +25,7 @@ export function findTramRun(
     const route = routeMap.get(meta.route_id);
     if (!route || route.route_type !== RouteType.Tram) continue;
     if ((getRouteCode(route) ?? "") !== routeNo) continue;
-    const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+    const score = routeRepScore(meta);
     if (score > bestScore) {
       bestScore = score;
       best = { routeId: meta.route_id, shapeId, meta };

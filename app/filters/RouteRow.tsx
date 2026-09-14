@@ -56,6 +56,11 @@ export function RouteRow({
   // No variants (a shapeless route, or the "Active today" filter pruned them all) → nothing to expand or
   // select, so the row is inert: no checkbox, and the header button is disabled (no hover/pointer).
   const hasVariants = variants.length > 0;
+  // The whole ROUTE is stale: every path it has comes from an archived feed, so the current one runs
+  // none of them. That is a route the network has dropped — the City Circle disappearing from the metro
+  // feed, rather than a variant being reissued under a new id. One current variant and the route is
+  // current, which is the same rule a variant applies to its own shapes one level down.
+  const archived = hasVariants && variants.every((variant) => variant.archived);
 
   return (
     <li>
@@ -78,7 +83,12 @@ export function RouteRow({
           <span aria-hidden className="size-5 shrink-0 compact:size-4" />
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <RouteIcon route={route} showNightRoute size={iconSize} />
-            <Marquee className="w-0 flex-1 font-semibold text-sm compact:text-xs">
+            <Marquee
+              className={cn(
+                "w-0 flex-1 font-semibold text-sm compact:text-xs",
+                archived && "text-ptv-mid-grey",
+              )}
+            >
               {name}
             </Marquee>
             {/* Only something happening NOW earns the alert glyph. A route with nothing but planned works

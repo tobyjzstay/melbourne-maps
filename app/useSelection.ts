@@ -8,7 +8,11 @@ import { LAYERS, SOURCES } from "./lib/map-layers";
 import { DOUBLE_LINE_ROUTE_IDS } from "./lib/map-setup";
 import { lineCoords } from "./lib/route-geojson";
 import { getRouteColors } from "./lib/routes";
-import { fansOutToVariant, mergeGroupShapeIds } from "./lib/variants";
+import {
+  fansOutToVariant,
+  mergeGroupShapeIds,
+  routeRepScore,
+} from "./lib/variants";
 import { BOX } from "./route-icon";
 import type { Selected } from "./maps";
 import { countActiveDisruptions } from "./lib/disruptions";
@@ -88,6 +92,16 @@ export function useSelection({
     corrected: boolean;
     selection: Selected;
   } | null>(null);
+  // A selection whose shape was NOT loaded when it was made, and which therefore still owes a fit.
+  //
+  // selectVariant fits only when the geometry is already in shapesMap and delegates the rest to the
+  // on-demand effect below — "the on-demand effect in maps.tsx fetches it and calls fitBounds once it
+  // arrives". That held while every cold shape came from getShapeById. An ARCHIVED variant's geometry
+  // comes from its mode's archive request instead, fetched because the selection asked for it, so it
+  // lands in shapesMap rather than liveShapeGeom — and the effect's "already loaded, onClick fit it"
+  // short-circuit then swallowed the fit that nobody had performed. Selecting an archived coach variant
+  // drew its line 300 km away and left the camera in Melbourne.
+  const awaitingFitRef = React.useRef<Selected | null>(null);
   const selectedRef = React.useRef(selected);
   React.useEffect(() => {
     selectedRef.current = selected;
@@ -174,7 +188,7 @@ export function useSelection({
     if (shapeMetaMap)
       for (const [shapeId, meta] of shapeMetaMap) {
         if (!meta.route_id) continue;
-        const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+        const score = routeRepScore(meta);
         const cur = best.get(meta.route_id);
         if (!cur || score > cur.score)
           best.set(meta.route_id, { shapeId, score });
@@ -401,8 +415,21 @@ export function useSelection({
     }
 
     if (!shapeId || !shapesMap) return;
-    // Preloaded main shape — a trip's onClick already fit to it (a vehicle flies to itself).
-    if (shapesMap.has(shapeId)) return;
+    // Already loaded. Normally a trip's onClick fit to it (a vehicle flies to itself) and there is
+    // nothing to do — but if this selection was made BEFORE the geometry existed, the fit is still owed.
+    const loaded = shapesMap.get(shapeId);
+    if (loaded) {
+      if (fitToShape && awaitingFitRef.current === selected) {
+        awaitingFitRef.current = null;
+        fittedSelectionRef.current = selected;
+        const bounds = shapeBounds(loaded);
+        if (bounds) fitTo(bounds);
+      }
+      return;
+    }
+    // Not loaded: whoever supplies it — the fetch below, or the archive request the selection triggered
+    // — owes this selection a fit.
+    awaitingFitRef.current = selected;
 
     // A live vehicle's shape is already loaded in liveShapeGeom (for its marker /
     // heading). Fit to it — onClick couldn't, it only sees shapesMap — but do NOT

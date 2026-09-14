@@ -3,8 +3,10 @@ import { describe, test } from "node:test";
 import {
   fansOutToVariant,
   mergeGroupShapeIds,
+  routeRepScore,
   variantKeyOf,
   variantKeys,
+  type VariantKind,
 } from "./variants";
 
 type Meta =
@@ -174,5 +176,53 @@ describe("fansOutToVariant", () => {
 
   test("a stop-only selection has no variant to fan out to", () => {
     assert.equal(fansOutToVariant({}), false);
+  });
+});
+
+// The representative score decides which shape speaks for a route — the selected-route highlight, the
+// stop layer and the TramTracker matcher all ask it, so they cannot disagree. Its whole job is to keep
+// a per-feed judgement (kind, trips) from being compared across feeds.
+describe("routeRepScore", () => {
+  const live = (kind: VariantKind, trips: number) => ({ kind, trips });
+  const archived = (kind: VariantKind, trips: number) => ({
+    kind,
+    trips,
+    archived: { geom: 1 },
+  });
+
+  test("prefers a main shape over a busier alternative in the same feed", () => {
+    assert.ok(
+      routeRepScore(live("main", 10)) > routeRepScore(live("other", 900)),
+    );
+  });
+
+  test("prefers the busier of two shapes of the same kind", () => {
+    assert.ok(
+      routeRepScore(live("other", 90)) > routeRepScore(live("other", 10)),
+    );
+  });
+
+  // Route 82: main in the March 2025 feed with far more trips than the current run, yet it no longer
+  // serves a stop the route has since gained. 17 routes were being represented this way.
+  test("82: a current shape outranks an archived one that was main in its own feed", () => {
+    assert.ok(
+      routeRepScore(live("other", 1)) > routeRepScore(archived("main", 642)),
+    );
+  });
+
+  test("archived shapes are still ranked against each other", () => {
+    assert.ok(
+      routeRepScore(archived("main", 5)) >
+        routeRepScore(archived("other", 500)),
+    );
+  });
+
+  // The separation has to hold whatever the trip counts are, because they come from different weeks and
+  // nothing bounds them. 284 routes have no current shape at all and are represented by an archived one
+  // regardless of its score — the callers take the best they see, not the best above some floor.
+  test("no trip count lets an archived shape outrank a current one", () => {
+    assert.ok(
+      routeRepScore(live("other", 0)) > routeRepScore(archived("main", 1e8)),
+    );
   });
 });

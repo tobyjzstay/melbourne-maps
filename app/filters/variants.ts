@@ -75,6 +75,12 @@ export function buildVariants(
     let key: string;
     if (grouped != null) {
       key = grouped;
+    } else if (meta?.archived) {
+      // An archived shape has no stopping pattern, so it would fall to the geometry FINGERPRINT below —
+      // start, middle, end and point count, which is deliberately loose (it exists to catch PTV
+      // reissuing one path under many ids). Two archived paths that differ only in the middle would
+      // collapse into one row. The payload's geometry index is exact, so use that instead.
+      key = `a:${meta.archived.geom}`;
     } else {
       const coords = shapesMap.get(trip.shape_id);
       if (coords) {
@@ -132,6 +138,12 @@ export function buildVariants(
       // Trust the date-accurate timetable only when there's a real pattern AND the schedule is loaded;
       // otherwise the status dot falls back to the all-time `days` mask.
       hasSchedule: patternSchedule != null && durations.size > 0,
+      // Stale only when EVERY shape here is archived. A variant collects the shape_ids that share a
+      // geometry, and the feed reissues those ids constantly — so one surviving shape means the path is
+      // still run and the variant is current, whatever the archive also holds for it.
+      archived: shapeIds.every(
+        (shapeId) => shapeMetaMap.get(shapeId)?.archived != null,
+      ),
     });
   }
 

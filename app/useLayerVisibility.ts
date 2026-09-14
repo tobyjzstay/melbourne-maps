@@ -84,10 +84,17 @@ export function useLayerVisibility({
     // "Not the main route" uses the same set as the a/d icon suffix (mainShapeIds, busiest pattern
     // per direction) — NOT the ingest kind, which can tag a promoted tail "main" even when it shows
     // an "a" suffix. A non-main tram is any tram shape not in that set — an "alternative service".
+    //
+    // Archived lines are excluded outright. The hatch says "this is the alternative service on a route
+    // you can catch today", and a withdrawn variant makes no such offer — it is history, and history is
+    // drawn the way the map draws everything else. They only started matching this filter when archived
+    // shapes stopped claiming to be their route's main; the greyed name in the filter list is where
+    // "archived" is said, not the stroke.
     const nonMainTram = [
       "all",
       isTram,
       ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]],
+      ["!=", ["get", "archived"], true],
     ];
     // routes-line draws the "main line" shapes (property main_line): each route's is_main geometry plus,
     // for metro trains, its canonical line shapes (full branch + City Loop, computed by the maximal-pattern
