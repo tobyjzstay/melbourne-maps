@@ -1,6 +1,6 @@
 import { CalendarArrowUp } from "lucide-react";
 import React from "react";
-import { InfoChip } from "../components/InfoChip";
+import { Chip } from "../components/Chip";
 import { num } from "../lib/num";
 import { ApproximateVehiclesContext, Selected, VehicleContext } from "../maps";
 import { useNow } from "../useClock";
@@ -41,8 +41,8 @@ export function LastUpdated({
   const elapsed = Math.floor(now / 1000 - tsNum);
   if (elapsed <= 0) return null;
   return (
-    <InfoChip icon={CalendarArrowUp} title="Last updated">
+    <Chip icon={CalendarArrowUp} title="Last updated">
       {`${Math.floor(elapsed / 60)}m ${elapsed % 60}s`}
-    </InfoChip>
+    </Chip>
   );
 }

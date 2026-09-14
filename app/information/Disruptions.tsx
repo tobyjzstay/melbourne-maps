@@ -1,48 +1,48 @@
 import {
-  Disruption,
-  DisruptionCause,
-  DisruptionEffect,
+    Disruption,
+    DisruptionCause,
+    DisruptionEffect,
 } from "@/types/disruptions";
 import { Route } from "@/types/gtfs";
 import {
-  Route as _Route,
-  Accessibility,
-  CalendarArrowDown,
-  CalendarArrowUp,
-  CircleQuestionMark,
-  CircleX,
-  ClockAlert,
-  ClockArrowDown,
-  ClockArrowUp,
-  CloudSunRain,
-  Construction,
-  CornerUpRight,
-  Cross,
-  ExternalLink,
-  GlobeX,
-  Info,
-  LucideIcon,
-  Megaphone,
-  Parasol,
-  RefreshCw,
-  Siren,
-  TrafficCone,
-  Users,
-  Wrench,
+    Route as _Route,
+    Accessibility,
+    CalendarArrowDown,
+    CalendarArrowUp,
+    CircleQuestionMark,
+    CircleX,
+    ClockAlert,
+    ClockArrowDown,
+    ClockArrowUp,
+    CloudSunRain,
+    Construction,
+    CornerUpRight,
+    Cross,
+    ExternalLink,
+    GlobeX,
+    Info,
+    LucideIcon,
+    Megaphone,
+    Parasol,
+    RefreshCw,
+    Siren,
+    TrafficCone,
+    Users,
+    Wrench,
 } from "lucide-react";
 import React from "react";
+import { Chip } from "../components/Chip";
 import { Heading } from "../components/Heading";
-import { StationBadge } from "../components/StationBadge";
 import { Icon } from "../components/Icon";
-import { InfoChip } from "../components/InfoChip";
 import { Section } from "../components/Section";
-import {
-  causeLabel,
-  compareDisruptions,
-  effectLabel,
-  isDisruptionActive,
-} from "../lib/disruptions";
+import { StationBadge } from "../components/StationBadge";
 import { groupKey } from "../filters/groups";
+import {
+    causeLabel,
+    compareDisruptions,
+    effectLabel,
+    isDisruptionActive,
+} from "../lib/disruptions";
 import { orderIcons } from "../lib/icon-order";
 import { BOX, RouteIcon, SIZES, useRowIconSize } from "../route-icon";
 import { dateTimeShort, disruptionWindow } from "./format";
@@ -214,27 +214,27 @@ function DisruptionCard({
       </div>
       <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap compact:text-xs">
         {cause && (
-          <InfoChip icon={CAUSE_ICON[cause]} title="Cause">
+          <Chip icon={CAUSE_ICON[cause]} title="Cause">
             {causeLabel(cause)}
-          </InfoChip>
+          </Chip>
         )}
         {period?.start != null && (
-          <InfoChip icon={CalendarArrowUp} title="Start">
+          <Chip icon={CalendarArrowUp} title="Start">
             {dateTimeShort(period.start)}
-          </InfoChip>
+          </Chip>
         )}
         {period?.end != null && (
-          <InfoChip icon={CalendarArrowDown} title="End">
+          <Chip icon={CalendarArrowDown} title="End">
             {dateTimeShort(period.end)}
-          </InfoChip>
+          </Chip>
         )}
         {/* PTV's own finer-grained category ("Planned Works", "Planned Closure", …), absent from GTFS-R.
             No status chip: the heading glyph's colour already says active vs upcoming. No source chip
             either — which feed an item came from is our plumbing, not something a rider needs. */}
         {category && (
-          <InfoChip icon={Info} title="Category">
+          <Chip icon={Info} title="Category">
             {category}
-          </InfoChip>
+          </Chip>
         )}
       </div>
       <Section>

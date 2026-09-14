@@ -1,10 +1,7 @@
 import React from "react";
 import { Divider } from "./Divider";
 
-// Draggable horizontal divider between two stacked info-panel sections. The <ol>-bleed convention
-// (-mx-2) elsewhere means the sections span full width; this handle matches with a full-width grab
-// line and a generous pointer target, and delegates the actual resize to the parent's pointer handler.
-export function SectionDivider({
+export function Separator({
   onPointerDown,
 }: {
   onPointerDown: (e: React.PointerEvent) => void;

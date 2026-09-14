@@ -1,8 +1,7 @@
 import { History, X } from "lucide-react";
-import React from "react";
+import type { ArchiveCoverage } from "../useHistory";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
-import type { ArchiveCoverage } from "../useHistory";
 
 // Pick a past instant out of the tram archive. Debug only, in both places it is used: the map's filter
 // header (see HistoryPicker, which drives the whole app's clock) and the debug pages, which each hold
@@ -23,7 +22,7 @@ export function toInstantInputValue(at: number): string {
   );
 }
 
-export function InstantPicker({
+export function DateTimePicker({
   at,
   setAt,
   coverage,

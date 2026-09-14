@@ -1,43 +1,43 @@
 import { StopDeparture } from "@/types/departures";
 import {
-  Direction,
-  Route,
-  RouteType,
-  Trip,
-  WheelchairBoarding,
+    Direction,
+    Route,
+    RouteType,
+    Trip,
+    WheelchairBoarding,
 } from "@/types/gtfs";
 import {
-  Accessibility,
-  Bug,
-  Calendar1,
-  CalendarCheck,
-  CalendarRange,
-  CalendarX,
-  Clock1,
-  ExternalLink,
-  Focus,
-  Hash,
-  IdCard,
-  Loader2,
-  Milestone,
-  Repeat,
-  Shapes,
-  ThermometerSnowflake,
-  TrainFront,
-  Umbrella,
-  X,
+    Accessibility,
+    Bug,
+    Calendar1,
+    CalendarCheck,
+    CalendarRange,
+    CalendarX,
+    Clock1,
+    ExternalLink,
+    Focus,
+    Hash,
+    IdCard,
+    Loader2,
+    Milestone,
+    Repeat,
+    Shapes,
+    ThermometerSnowflake,
+    TrainFront,
+    Umbrella,
+    X,
 } from "lucide-react";
 import React from "react";
+import { Chip } from "../components/Chip";
 import { Alert } from "../components/Hatch";
 import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
-import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
-import { SectionDivider } from "../components/SectionDivider";
-import { SegmentTabs } from "../components/SegmentTabs";
+import { Separator } from "../components/Separator";
 import { Summary } from "../components/Summary";
+import { Tabs } from "../components/Tabs";
 import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
 import { cn } from "../lib/cn";
@@ -47,24 +47,24 @@ import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { getRouteCode } from "../lib/routes";
 import {
-  busStopNumber,
-  formatStopName,
-  isRailReplacementStop,
+    busStopNumber,
+    formatStopName,
+    isRailReplacementStop,
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
 import {
-  fansOutToVariant,
-  mergeGroupShapeIds,
-  variantSuffix,
+    fansOutToVariant,
+    mergeGroupShapeIds,
+    variantSuffix,
 } from "../lib/variants";
 import {
-  ApproximateVehiclesContext,
-  LiveShapesContext,
-  MapContext,
-  Selected,
-  SelectedContext,
-  TrackerShapesContext,
+    ApproximateVehiclesContext,
+    LiveShapesContext,
+    MapContext,
+    Selected,
+    SelectedContext,
+    TrackerShapesContext,
 } from "../maps";
 import { RouteIcon } from "../route-icon";
 import { SheetContext } from "../SheetContext";
@@ -73,30 +73,30 @@ import { collectDisruptions, DisruptionsContext } from "../useDisruptions";
 import { getFitOffset, getFitPadding } from "../useLayoutMode";
 import { MapSettingsContext } from "../useMapSettings";
 import {
-  connectionRoutes,
-  Connections,
-  connectionStations,
+    connectionRoutes,
+    Connections,
+    connectionStations,
 } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
 import {
-  directionLabels,
-  formatDays,
-  melbTodayStr,
-  parseDateTime,
-  routeBase,
-  servicePeriodStatus,
+    directionLabels,
+    formatDays,
+    melbTodayStr,
+    parseDateTime,
+    routeBase,
+    servicePeriodStatus,
 } from "./format";
 import {
-  useBlockTrips,
-  usePlatformDirections,
-  useRunPattern,
-  useShapeTrips,
-  useStopInfo,
-  useTramTrackerRun,
-  useTramTrackerStopNos,
-  useTripOrigin,
-  useTripStopDelays,
+    useBlockTrips,
+    usePlatformDirections,
+    useRunPattern,
+    useShapeTrips,
+    useStopInfo,
+    useTramTrackerRun,
+    useTramTrackerStopNos,
+    useTripOrigin,
+    useTripStopDelays,
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { ServicesBoard } from "./ServicesBoard";
@@ -1569,27 +1569,27 @@ export const Information = React.memo(function Information({
             (the mid height is header + a fixed allowance). */}
         <div className="flex min-h-4 items-center gap-2 text-sm flex-wrap compact:text-xs">
           {direction && (
-            <InfoChip icon={Milestone} title="Direction">
+            <Chip icon={Milestone} title="Direction">
               {direction}
-            </InfoChip>
+            </Chip>
           )}
           {!!variantTrips && variantTrips > 0 && variantDaysMask !== 0 && (
-            <InfoChip icon={Repeat} title="Weekly trips">
+            <Chip icon={Repeat} title="Weekly trips">
               {variantTrips}
-            </InfoChip>
+            </Chip>
           )}
           {variantDays && (
-            <InfoChip
+            <Chip
               icon={CalendarRange}
               // "Ran on" once the window has closed: the mask is the pattern's all-time footprint, so on
               // an expired variant it describes days it USED to run — see servicePeriodStatus.
               title={variantPeriod?.ended ? "Ran on" : "Trip days"}
             >
               {variantDays}
-            </InfoChip>
+            </Chip>
           )}
           {variantPeriod && (
-            <InfoChip
+            <Chip
               icon={variantPeriod.starting ? CalendarCheck : CalendarX}
               title={
                 variantPeriod.starting
@@ -1600,38 +1600,38 @@ export const Information = React.memo(function Information({
               }
             >
               {variantPeriod.date}
-            </InfoChip>
+            </Chip>
           )}
           {ids && (
-            <InfoChip
+            <Chip
               icon={IdCard}
               title={"ID" + (ids.includes(",") ? "s" : "")}
             >
               {ids}
-            </InfoChip>
+            </Chip>
           )}
           {tramTrackerStopNos.length > 0 && (
-            <InfoChip icon={IdCard} title="TramTracker StopNo(s)">
+            <Chip icon={IdCard} title="TramTracker StopNo(s)">
               {tramTrackerStopNos.join(", ")}
-            </InfoChip>
+            </Chip>
           )}
           {stopNumber && (
-            <InfoChip icon={Hash} title="Number">
+            <Chip icon={Hash} title="Number">
               {stopNumber}
-            </InfoChip>
+            </Chip>
           )}
           {units && (
-            <InfoChip
+            <Chip
               icon={TrainFront}
               title={"Unit" + (units.includes(",") ? "s" : "")}
             >
               {units}
-            </InfoChip>
+            </Chip>
           )}
           {labelName && (
-            <InfoChip icon={Shapes} title="Class">
+            <Chip icon={Shapes} title="Class">
               {labelName}
-            </InfoChip>
+            </Chip>
           )}
           {accessible && <Icon icon={Accessibility} label="Accessible" />}
           {airConditioned && (
@@ -1639,15 +1639,15 @@ export const Information = React.memo(function Information({
           )}
           {false && startDateTime && (
             <>
-              <InfoChip icon={Calendar1} title="Start date">
+              <Chip icon={Calendar1} title="Start date">
                 {startDateTime?.toLocaleDateString()}
-              </InfoChip>
-              <InfoChip icon={Clock1} title="Start time">
+              </Chip>
+              <Chip icon={Clock1} title="Start time">
                 {startDateTime?.toLocaleTimeString(undefined, {
                   hour: "numeric",
                   minute: "numeric",
                 })}
-              </InfoChip>
+              </Chip>
             </>
           )}
           {vehicle && <LastUpdated vehicle={vehicle} />}
@@ -1664,23 +1664,23 @@ export const Information = React.memo(function Information({
           {process.env.NODE_ENV === "development" && debugMode && (
             <>
               {routeId && (
-                <InfoChip icon={Bug} title="Route ID">
+                <Chip icon={Bug} title="Route ID">
                   {routeId}
-                </InfoChip>
+                </Chip>
               )}
               {/* For a merged variant, join every shape in the group with ", " — including for a
                   selected vehicle, whose one shape doesn't tell you which filter row it came from. The
                   trip chip stays the vehicle's OWN trip: the group's other trips are not the one it is
                   running. A bare route/variant selection lists each shape's representative trip. */}
               {groupShapeIds.length ? (
-                <InfoChip icon={Bug} title="Shape ID">
+                <Chip icon={Bug} title="Shape ID">
                   {joinIds(groupShapeIds)}
-                </InfoChip>
+                </Chip>
               ) : null}
               {stopId && (
-                <InfoChip icon={Bug} title="Stop ID">
+                <Chip icon={Bug} title="Stop ID">
                   {stopId}
-                </InfoChip>
+                </Chip>
               )}
               {(() => {
                 const tripIds =
@@ -1692,15 +1692,15 @@ export const Information = React.memo(function Information({
                       ? [tripId]
                       : [];
                 return tripIds.length ? (
-                  <InfoChip icon={Bug} title="Trip ID">
+                  <Chip icon={Bug} title="Trip ID">
                     {joinIds(tripIds)}
-                  </InfoChip>
+                  </Chip>
                 ) : null;
               })()}
               {vehicleId && (
-                <InfoChip icon={Bug} title="Vehicle ID">
+                <Chip icon={Bug} title="Vehicle ID">
                   {vehicleId}
-                </InfoChip>
+                </Chip>
               )}
             </>
           )}
@@ -1879,7 +1879,7 @@ export const Information = React.memo(function Information({
               data-snap="sections"
             >
               {bareTabs.length > 1 ? (
-                <SegmentTabs
+                <Tabs
                   // Only the two data-backed tabs load; the alert tabs render from data already in hand.
                   loading={
                     bareTab === "stops"
@@ -1963,7 +1963,7 @@ export const Information = React.memo(function Information({
                   {/* Only render the draggable divider when there's actually something to redistribute;
                     otherwise the body's gap-2 gives a normal gap between the two sections. */}
                   {hasStops && servicesResizable && (
-                    <SectionDivider
+                    <Separator
                       onPointerDown={servicesDividerProps.onPointerDown}
                     />
                   )}

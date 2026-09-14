@@ -2,10 +2,10 @@ import { LucideIcon } from "lucide-react";
 import React from "react";
 import { Icon } from "./Icon";
 
-export function InfoChip({
+export function Chip({
+  children,
   icon,
   title,
-  children,
 }: {
   children: React.ReactNode;
   icon: LucideIcon;

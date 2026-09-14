@@ -81,7 +81,6 @@ export function Alert({
     }
   }
 
-  // Nothing to open with a zero count → never show the disclosure caret.
   const showChevron = chevron && count > 0;
   const content = (
     <>
@@ -125,9 +124,6 @@ export function Alert({
         className,
       )}
       onClick={onClick}
-      // Interactive affordance. The bars set their own backgroundColor inline, so a `hover:bg-*` fill on
-      // the button would sit behind them and never show — darken the whole device with a filter instead.
-      // cursor-pointer is explicit because Tailwind v4 gives <button> `cursor: default`.
       type="button"
     >
       {content}

@@ -1,5 +1,5 @@
 import React from "react";
-import { InstantPicker } from "../components/InstantPicker";
+import { DateTimePicker } from "../components/DateTimePicker";
 import { HistoryContext } from "../useHistory";
 
 // The map's own instant picker: the shared control (see InstantPicker) wired to the app-wide clock, so
@@ -9,7 +9,7 @@ import { HistoryContext } from "../useHistory";
 export function HistoryPicker() {
   const { at, setAt, coverage } = React.useContext(HistoryContext);
   return (
-    <InstantPicker
+    <DateTimePicker
       at={at}
       coverage={coverage}
       label="Show the map at a past instant"

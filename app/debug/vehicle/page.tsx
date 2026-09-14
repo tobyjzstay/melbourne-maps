@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
-import { InstantPicker } from "@/app/components/InstantPicker";
+import { DateTimePicker } from "@/app/components/DateTimePicker";
 import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
+import React from "react";
 
 // One tram's day. Enter a fleet number and see every TRIP the archive recorded it running, in order, with
 // the stops and times TramTracker stated at the time.
@@ -864,7 +864,7 @@ export default function VehiclePage() {
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">As at</span>
-          <InstantPicker
+          <DateTimePicker
             at={at}
             className="w-64"
             coverage={coverage}

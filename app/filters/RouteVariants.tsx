@@ -2,10 +2,10 @@ import { Direction, Route } from "@/types/gtfs";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
-import { SegmentTabs } from "../components/SegmentTabs";
+import { Tabs } from "../components/Tabs";
 import { getRouteCode } from "../lib/routes";
-import { SelectedContext } from "../maps";
 import { variantSuffix } from "../lib/variants";
+import { SelectedContext } from "../maps";
 import { ShapeMeta } from "../util";
 import { compareIconText } from "./format";
 import { variantStatus } from "./status";
@@ -102,7 +102,7 @@ export function RouteVariants({
     const active = sections.find((s) => s.label === tab) ?? sections[0];
     return (
       <Section className="px-2 py-1">
-        <SegmentTabs
+        <Tabs
           onChange={setTab}
           tabs={sections.map((s) => ({ key: s.label, label: s.label }))}
           value={active.label}

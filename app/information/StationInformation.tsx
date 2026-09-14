@@ -2,10 +2,10 @@ import { RouteType, Stop } from "@/types/gtfs";
 import { Bug, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
+import { Chip } from "../components/Chip";
 import { Alert } from "../components/Hatch";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
-import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
@@ -152,13 +152,13 @@ export function StationInformation({
         {process.env.NODE_ENV === "development" && debugMode && (
           <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm compact:text-xs">
             {/* The parent-station stop_id (e.g. "vic:rail:ARR") and its platform stop_ids. */}
-            <InfoChip icon={Bug} title="Station ID">
+            <Chip icon={Bug} title="Station ID">
               {station.id}
-            </InfoChip>
+            </Chip>
             {station.stopIds.length > 0 && (
-              <InfoChip icon={Bug} title="Platform IDs">
+              <Chip icon={Bug} title="Platform IDs">
                 {station.stopIds.join(", ")}
-              </InfoChip>
+              </Chip>
             )}
           </div>
         )}

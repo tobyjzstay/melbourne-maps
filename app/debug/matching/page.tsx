@@ -1,8 +1,8 @@
 "use client";
 
-import React from "react";
-import { InstantPicker } from "@/app/components/InstantPicker";
+import { DateTimePicker } from "@/app/components/DateTimePicker";
 import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/useHistory";
+import React from "react";
 
 // Trip-assignment debug view: a time–space (Marey) chart of one route, BOTH directions, with every tram the
 // sweep placed drawn from TramTracker's own predicted stop times against the trips scheduled today.
@@ -469,7 +469,7 @@ export default function TripAssignmentDebug() {
         </label>
         <label className="flex flex-col gap-1">
           <span className="text-xs text-gray-600">As at</span>
-          <InstantPicker
+          <DateTimePicker
             at={at}
             className="w-64"
             coverage={coverage}

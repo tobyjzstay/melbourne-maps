@@ -1,18 +1,18 @@
 import { StopDeparture } from "@/types/departures";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
 import {
-  Accessibility,
-  IdCard,
-  Loader2,
-  Shapes,
-  ThermometerSnowflake,
-  TrainFront,
-  X,
+    Accessibility,
+    IdCard,
+    Loader2,
+    Shapes,
+    ThermometerSnowflake,
+    TrainFront,
+    X,
 } from "lucide-react";
 import React from "react";
+import { Chip } from "../components/Chip";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
-import { InfoChip } from "../components/InfoChip";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
@@ -172,25 +172,25 @@ export function FleetInformation({
         </div>
         <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm compact:text-xs">
           {number && (
-            <InfoChip
+            <Chip
               icon={IdCard}
               title={"ID" + (number.includes(",") ? "s" : "")}
             >
               {number}
-            </InfoChip>
+            </Chip>
           )}
           {units && (
-            <InfoChip
+            <Chip
               icon={TrainFront}
               title={"Unit" + (units.includes(",") ? "s" : "")}
             >
               {units}
-            </InfoChip>
+            </Chip>
           )}
           {className && (
-            <InfoChip icon={Shapes} title="Class">
+            <Chip icon={Shapes} title="Class">
               {className}
-            </InfoChip>
+            </Chip>
           )}
           {accessible && <Icon icon={Accessibility} label="Accessible" />}
           {airConditioned && (

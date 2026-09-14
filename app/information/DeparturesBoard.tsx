@@ -7,28 +7,28 @@ import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
-import { SectionDivider } from "../components/SectionDivider";
-import { SegmentTabs } from "../components/SegmentTabs";
+import { Separator } from "../components/Separator";
 import { StatusDot } from "../components/StatusDot";
+import { Tabs } from "../components/Tabs";
+import { VEHICLES } from "../constants";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
-import { VEHICLES } from "../constants";
 import { vehicleEvidence } from "../lib/live-evidence";
 import { statusOf } from "../lib/status";
 import { variantSuffix } from "../lib/variants";
 import {
-  ApproximateVehiclesContext,
-  LayoverVehiclesContext,
-  VehicleContext,
+    ApproximateVehiclesContext,
+    LayoverVehiclesContext,
+    VehicleContext,
 } from "../maps";
 import { RouteIcon, useRowIconSize } from "../route-icon";
+import { useNow } from "../useClock";
 import { useLayoutMode } from "../useLayoutMode";
 import { ShapeMeta } from "../util";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { StopTimes } from "./StopTimes";
 import { useResizableSecondary } from "./useResizableSecondary";
 import { useSelectDeparture } from "./useSelectDeparture";
-import { useNow } from "../useClock";
 
 export function DepartureRow({
   d,
@@ -413,7 +413,7 @@ function DeparturesView({
       ) : narrow && active ? (
         <>
           {narrowTabs ? (
-            <SegmentTabs
+            <Tabs
               loading={busy}
               onChange={setTab}
               tabs={sections.map((s) => ({ key: s.key, label: s.label }))}
@@ -461,7 +461,7 @@ function DeparturesView({
           {departures.length > 0 &&
             arrivals.length > 0 &&
             arrivalsResizable && (
-              <SectionDivider
+              <Separator
                 onPointerDown={arrivalsDividerProps.onPointerDown}
               />
             )}
