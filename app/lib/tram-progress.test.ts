@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  ETA_PADDING_MS,
+  DWELL_MS,
+  ETA_QUANTUM_MS,
   RUN_START_LEAD_MS,
-  advanceProgress,
   awaitingRunStart,
   currentLeg,
   currentRunEstimates,
+  dequantisePlan,
   interpolate,
+  legProgress,
   planOffset,
   runPlanEnd,
 } from "./tram-progress";
@@ -15,60 +17,132 @@ import {
 const SECOND = 1000;
 const at = (s: number) => s * SECOND;
 
-describe("advanceProgress", () => {
-  test("is half way when half the leg's time has passed", () => {
-    // left the stop at 0:00 due at 1:00; at 0:30 it should be mid-leg
-    const p = advanceProgress(0, at(0), at(30), at(60));
-    assert.equal(Number(p.toFixed(3)), 0.5);
+const stop = (stopNo: number, eta: number) => ({ stopNo, eta });
+
+describe("legProgress", () => {
+  // A 60s leg. With a 15s stand at the far end the tram runs 0:00 → 0:45 and then waits at the stop.
+  const prev = stop(1, at(0));
+  const next = stop(2, at(60));
+
+  test("runs from the stop behind, arriving a dwell before the stated time", () => {
+    assert.equal(legProgress(prev, next, 0, at(0)), 0);
+    assert.equal(legProgress(prev, next, 0, at(22.5)), 0.5);
+    assert.equal(legProgress(prev, next, 0, at(45)), 1);
   });
 
-  test("reaches the stop's vicinity as the ETA arrives", () => {
-    let p = advanceProgress(0, at(0), at(30), at(60));
-    p = advanceProgress(p, at(30), at(60), at(60));
-    assert.ok(p > 0.9, `expected nearly there, got ${p}`);
+  test("stands at the stop for the last dwell of the leg", () => {
+    // Where the stand goes is the whole finding: at the FAR end (stated time = departure), not the near
+    // end. Measured, a near-end stand put the marker 51-74 m behind the real tram.
+    assert.equal(legProgress(prev, next, 0, at(46)), 1);
+    assert.equal(legProgress(prev, next, 0, at(59)), 1);
+    assert.equal(DWELL_MS, at(15));
   });
 
-  test("a pushed-out ETA slows the tram instead of moving it backwards", () => {
-    // 0:01 in, then the arrival is revised from 1:00 out to 2:00
-    const early = advanceProgress(0, at(0), at(1), at(60));
-    const later = advanceProgress(early, at(1), at(60), at(120));
-    assert.ok(later > early, "progress must never go backwards");
-    assert.equal(Number(later.toFixed(2)), 0.5); // still only half way, as the new ETA implies
+  test("holds at the next stop once it should be there — arrival is observed, not assumed", () => {
+    assert.equal(legProgress(prev, next, 0, at(90)), 1);
+    assert.equal(legProgress(prev, next, 0, at(600)), 1);
   });
 
-  test("never reaches the stop while the ETA keeps receding (Zeno)", () => {
-    // every 30s the tram is told it's another 60s away, forever
-    let p = 0;
-    let now = 0;
-    for (let i = 0; i < 200; i++) {
-      const next = now + at(30);
-      p = advanceProgress(p, now, next, next + at(60));
-      now = next;
-    }
-    assert.ok(p < 1, "must never arrive on its own");
-    assert.ok(p > 0.9, `should have crept close, got ${p}`);
+  test("shifts with the run's drift", () => {
+    assert.equal(legProgress(prev, next, at(30), at(30)), 0);
+    assert.equal(legProgress(prev, next, at(30), at(52.5)), 0.5);
+    assert.equal(legProgress(prev, next, at(30), at(75)), 1);
   });
 
-  test("progress is monotonic across an arbitrary sequence of revisions", () => {
-    const etas = [60, 90, 45, 200, 30, 500, 10, 120];
-    let p = 0;
-    let now = 0;
-    for (const offset of etas) {
-      const next = now + at(7);
-      const advanced = advanceProgress(p, now, next, next + at(offset));
-      assert.ok(advanced >= p, `went backwards: ${p} -> ${advanced}`);
-      p = advanced;
-      now = next;
-    }
+  test("a leg with no room to stand in is run through whole", () => {
+    // 30s legs come out of dequantisePlan, and a plan can carry shorter; a stand would swallow the leg.
+    const short = stop(2, at(15));
+    assert.equal(legProgress(prev, short, 0, at(0)), 0);
+    assert.equal(legProgress(prev, short, 0, at(7.5)), 0.5);
+    assert.equal(legProgress(prev, short, 0, at(15)), 1);
   });
 
-  test("creeps forward rather than arriving when the tram is overdue", () => {
-    const p = advanceProgress(0.8, at(0), at(30), at(-10)); // ETA already past
-    assert.ok(p > 0.8 && p < 1, `expected a creep, got ${p}`);
+  test("progress is 1 before currentLeg hands over, so the marker waits at the stop", () => {
+    const plan = [prev, next, stop(3, at(120))];
+    assert.equal(currentLeg(plan, 0, at(50))?.next.stopNo, 2); // still this leg
+    assert.equal(legProgress(prev, next, 0, at(50)), 1); // ...and already at the stop
+    const handed = currentLeg(plan, 0, at(61));
+    assert.equal(handed?.prev?.stopNo, 2);
+    // A second into the new leg, so barely under way — 1s of a 45s run.
+    assert.equal(
+      Number(legProgress(handed!.prev!, handed!.next, 0, at(61)).toFixed(3)),
+      0.022,
+    );
   });
 
-  test("stands still when no time has passed", () => {
-    assert.equal(advanceProgress(0.4, at(10), at(10), at(60)), 0.4);
+  test("is pure — the same clock always gives the same answer", () => {
+    assert.equal(
+      legProgress(prev, next, 0, at(31)),
+      legProgress(prev, next, 0, at(31)),
+    );
+  });
+});
+
+describe("dequantisePlan", () => {
+  test("spreads a shared pair across the minute it was floored into", () => {
+    const plan = dequantisePlan([
+      stop(1, at(0)),
+      stop(2, at(60)),
+      stop(3, at(60)),
+      stop(4, at(120)),
+    ]);
+    assert.deepEqual(
+      plan.map((s) => s.motionEta),
+      [at(0), at(60), at(90), at(120)],
+    );
+    // The stated times a rider sees are untouched.
+    assert.deepEqual(
+      plan.map((s) => s.eta),
+      [at(0), at(60), at(60), at(120)],
+    );
+  });
+
+  test("spreads a triple into thirds of the quantum", () => {
+    const plan = dequantisePlan([
+      stop(1, at(0)),
+      stop(2, at(0)),
+      stop(3, at(0)),
+    ]);
+    assert.deepEqual(
+      plan.map((s) => s.motionEta),
+      [at(0), at(20), at(40)],
+    );
+  });
+
+  test("never moves a stop past the next stated time", () => {
+    const plan = dequantisePlan([
+      stop(1, at(0)),
+      stop(2, at(0)),
+      stop(3, at(60)),
+    ]);
+    for (const s of plan)
+      assert.ok(s.motionEta! < at(0) + ETA_QUANTUM_MS || s.eta >= at(60));
+    assert.ok(plan[1].motionEta! < plan[2].motionEta!);
+  });
+
+  test("leaves a plan with no shared times alone", () => {
+    const plan = dequantisePlan([
+      stop(1, at(0)),
+      stop(2, at(60)),
+      stop(3, at(180)),
+    ]);
+    assert.deepEqual(
+      plan.map((s) => s.motionEta),
+      [at(0), at(60), at(180)],
+    );
+  });
+
+  test("a shared pair becomes a leg currentLeg can actually be on", () => {
+    // Before the spread both stops fell behind at the same instant, so the leg between them was never
+    // current and the marker jumped a whole stop spacing.
+    const plan = dequantisePlan([
+      stop(1, at(0)),
+      stop(2, at(60)),
+      stop(3, at(60)),
+    ]);
+    const leg = currentLeg(plan, 0, at(75));
+    assert.equal(leg?.prev?.stopNo, 2);
+    assert.equal(leg?.next.stopNo, 3);
   });
 });
 
@@ -138,30 +212,6 @@ describe("planOffset", () => {
 
   test("is null for a stop the plan doesn't contain", () => {
     assert.equal(planOffset(plan, 99, at(10)), null);
-  });
-});
-
-describe("ETA quantisation padding", () => {
-  test("stretches a leg reported as one minute to the middle of its true range", () => {
-    // stated 1:00 away, so really due in [1:00, 2:00) — treat it as 1:30, and at 0:30 the tram is a
-    // third along rather than half. Padding the full minute instead put it at a quarter, which measured
-    // as a systematic ~30s / 132m lag behind the real tram.
-    const stated = advanceProgress(0, at(0), at(30), at(60));
-    const padded = advanceProgress(0, at(0), at(30), at(60) + ETA_PADDING_MS);
-    assert.equal(Number(stated.toFixed(2)), 0.5);
-    assert.equal(Number(padded.toFixed(2)), 0.33);
-  });
-
-  test("stops a zero-second leg teleporting to the stop", () => {
-    // TramTracker reports 123-in-936 legs as taking no time; unpadded the tram jumps straight there
-    const unpadded = advanceProgress(0, at(0), at(15), at(0));
-    const padded = advanceProgress(0, at(0), at(15), at(0) + ETA_PADDING_MS);
-    // Unpadded the leg has no duration, so it is already overdue and the tram is thrown three quarters
-    // of the way to the stop at once (MIN_HORIZON_MS is all that stops it landing on top of it).
-    assert.equal(Number(unpadded.toFixed(2)), 0.75);
-    // Padded it crosses a 30s leg at a steady rate: half way after 15s.
-    assert.equal(Number(padded.toFixed(2)), 0.5);
-    assert.ok(padded < unpadded);
   });
 });
 

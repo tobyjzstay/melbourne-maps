@@ -1,67 +1,110 @@
-// Where a tram is BETWEEN two stops, and how that estimate survives TramTracker revising its arrival.
+// Where a tram is BETWEEN two stops, from a physical timeline rather than a smooth creep.
 //
 // The sweep only ever learns "tram V reaches stop S at time T". Drawing it at S is a stop-accurate lie —
-// the tram is somewhere on the way there. Interpolating needs a second anchor (the stop it just left)
-// and a rule for turning a moving ETA into a fraction of the leg.
+// the tram is somewhere on the way there — so the leg has to be modelled. What the model should look
+// like was settled by measurement:
 //
-// The rule has to be MONOTONIC. A naive "fraction of the scheduled leg elapsed" jumps backwards the
-// moment TramTracker pushes the ETA out — the tram appears to reverse, which is worse than not moving.
-// So progress only ever advances, by the share of the REMAINING journey that the elapsed time represents:
+//   · A tram spends about HALF its in-service time stationary. From the archived GTFS-R fixes (~45s
+//     apart; `speed` is a dead field, so this is displacement): overall in-service speed 13.9 km/h in the
+//     AM peak and 17.4 km/h interpeak, against a p90 interval speed of 28.3 / 35.3 km/h — 51% of the time
+//     not moving, in both windows. On a median 287 m leg scheduled at 60s that is ~30s.
+//   · About 59% of that stationary time is AT A STOP, the rest signals, traffic and layovers: of the
+//     intervals where a tram moved under 10 m in ~45s, 506 of 861 had both ends within 25 m of a stop,
+//     484 of them demonstrably the same stop.
 //
-//     p' = p + (1 - p) · dt / (dt + remaining)
+// So a leg is DWELL then RUN, not a constant crawl. Each stop holds the tram for DWELL_MS and the running
+// phase gets what is left. The stand is CENTRED on the stated time — T + ½·dwell to T + 1½·dwell —
+// because the stated time is a floor (see ETA_QUANTUM_MS) and the true arrival is uniform in [T, T+60):
+// centring puts the middle of the stand on the expected arrival. That is also why there is no separate
+// padding constant any more; `ETA_PADDING_MS` was half a quantum added to the target, the same bias
+// correction expressed as a fudge factor, and keeping both would double-count it into a ~60s lag.
 //
-// where `dt` is time since the last update and `remaining` is (eta - now). Over the interval from the
-// last update to the ETA the tram covers all of (1 - p); dt/(dt + remaining) is how much of that interval
-// has passed. Two properties fall out of it:
+// Two properties the previous model was built around, and where they live now:
 //
-//   • Unrevised ETA behaves exactly as you'd expect. Left the stop at 0:00 due 1:00, at 0:30 →
-//     dt=30, remaining=30, p = 0 + 1·30/60 = 0.5. Half way.
-//   • A pushed-out ETA slows the tram instead of teleporting it. At 0:01 (p≈0.017) the ETA moves to
-//     2:00; by 1:00 → p = 0.017 + 0.983·59/119 ≈ 0.50, still half way, having crept forward the whole
-//     time rather than snapping back.
+//   MONOTONICITY. A timeline read off a REVISABLE ETA is not monotonic — push the ETA out and the
+//   computed position drops backwards, and a tram appearing to reverse is worse than one not moving.
+//   `legProgress` is therefore a pure function of the clock, and the CALLER holds the guarantee: it never
+//   lets published progress fall within a leg (see advanceTram). The old model got monotonicity from its
+//   shape — p' = p + (1-p)·dt/(dt+remaining), which can only rise — and paid for it with a Zeno asymptote
+//   that never arrived, a floor under the remaining-time horizon so an overdue tram didn't stall, and a
+//   0.97 cap to keep the marker off a stop it was never allowed to reach. All three are gone with it.
 //
-// If the ETA keeps receding, p keeps rising by ever-smaller steps and converges on the stop without
-// arriving — Zeno's dichotomy, which is the honest shape for "it's nearly there and keeps not arriving".
-// Arrival is therefore never inferred from p; it's observed, when TramTracker starts naming the NEXT
-// stop along. `MAX_PROGRESS` keeps the marker just shy of the stop so it can't sit on top of it while
-// still claiming to be en route.
+//   ARRIVAL IS OBSERVED, NOT ASSUMED. Progress reaching 1 means "the timeline says it should be there",
+//   and the marker sits at the stop — but the LEG only advances when the plan itself moves on. A tram
+//   held at a light past its stated time waits at the stop rather than sailing through it.
 
-/** Never quite reach the stop — arrival is observed (the next stop changes), never assumed. */
-const MAX_PROGRESS = 0.97;
-/** TramTracker quantises a LEG's duration to whole minutes, and floors it: sampling 974 live predictions,
- *  every gap between consecutive stops was an exact multiple of 60s (601 × 60s, 185 × 120s … and 123 × 0s,
- *  legs it claims take no time at all). Only the first stop's time is finer, landing on 6-second marks.
+/** TramTracker quantises a LEG's duration to whole minutes, and floors it: across 659,864 consecutive
+ *  pairs in 25,323 archived plans, EVERY gap was an exact multiple of 60s — 63.7% at 60s, 20.3% at 120s,
+ *  3.8% at 180s, and 12.1% at ZERO, legs it claims take no time at all. Only the anchor (the first stop's
+ *  time) is finer, and only slightly: ten distinct second values, all multiples of 6.
  *
  *  So "due at 0:01:00" means "due somewhere in [0:01:00, 0:02:00)", and a leg reported as 0s is really up
- *  to a minute. Treating the stated time as exact makes the tram arrive early and then sit on the stop
- *  waiting for TramTracker to admit it — and makes a 0s leg teleport. */
+ *  to a minute — which is what dequantisePlan undoes. */
 export const ETA_QUANTUM_MS = 60_000;
 
-/** How much to pad a leg's stated duration by, for MOTION only — the arrival time shown to a rider stays
- *  as TramTracker stated it.
+/** How long a tram stands at a stop before its stated time.
  *
- *  Half the quantum, i.e. the EXPECTED rounding error rather than its worst case. Padding by the full
- *  quantum was the original choice, on the grounds that running slightly behind is the same bias as never
- *  claiming an arrival we haven't observed. Measuring it against GTFS-R positions at matched timestamps
- *  priced that choice: mean along-track error −132 m, i.e. the estimate sits consistently BEHIND the real
- *  tram, and at a tram's ~4.4 m/s that is ~30s — exactly half the quantum, which is what always assuming
- *  the far end of a uniform 0–60s interval costs. Halving it centres the bias near zero.
+ *  Measured, by replaying archived plans against the raw GTFS-R fixes (20 min of AM peak, ~1,730 matched
+ *  pairs per variant; negative = the marker sits behind the real tram):
  *
- *  Not zero: without padding the estimate arrives early and parks on the stop, and the 123-in-936 legs
- *  TramTracker reports as taking no time at all teleport. Half a quantum still spreads those over 30s.
+ *    dwell 15s at the END      mean   +9 m   median |error| 118 m   ← this
+ *    dwell 30s at the END      mean  +33 m   median |error| 119 m
+ *    no dwell at all           mean  -19 m   median |error| 120 m
+ *    dwell 15s at the START    mean  -51 m   median |error| 126 m
+ *    dwell 30s at the START    mean  -74 m   median |error| 135 m
+ *    the old creep + padding   mean   -7 m   median |error| 135 m
  *
- *  Caveat on the measurement: one ~8 minute window in the PM peak, so it sizes the bias rather than
- *  settling it. Samples are kept in data/vehicle-offset-samples/ so a re-run stays comparable. */
-export const ETA_PADDING_MS = ETA_QUANTUM_MS / 2;
+ *  Two things fell out of that. The stand belongs at the END of a leg, because TramTracker's stated time
+ *  behaves like a departure rather than an arrival — a stand at the near end double-counts the standing
+ *  time already inside the interval between two predictions. And 30s, the figure the fleet-wide stationary
+ *  share suggested (51% of in-service time, ~30s of a 60s leg), is too long for THIS purpose: the rest of
+ *  that stationary time is signals and traffic spread along the leg, not standing at the stop.
+ *
+ *  Re-run it from data/vehicle-offset-samples/ or the archive before changing this. */
+export const DWELL_MS = 15_000;
 
-/** Floor on the remaining-time horizon, so a due or overdue tram converges on its stop instead of
- *  stalling part-way. Small enough that "due now" reads as "essentially there". */
-const MIN_HORIZON_MS = 5_000;
 /** A stale track is dropped rather than extrapolated: a tram unseen this long has probably changed run. */
 export const TRACK_TTL_MS = 10 * 60 * 1000;
 
 /** One stop of a tram's plan: where, and when it was predicted to get there when the plan was captured. */
-export type PlanStop = { eta: number; stopNo: number };
+export type PlanStop = {
+  /** TramTracker's stated arrival — what a rider is shown, never adjusted for motion. */
+  eta: number;
+  /** The time MOTION runs on: `eta` de-quantised when this stop shared its stated time with a neighbour
+   *  (see dequantisePlan). Absent on a plan that hasn't been through that, where `eta` stands in. */
+  motionEta?: number;
+  stopNo: number;
+};
+
+/** The clock a stop's motion runs on — its spread time where it has one, else its stated one. */
+const motionTime = (stop: PlanStop) => stop.motionEta ?? stop.eta;
+
+/** Spread runs of stops sharing one stated time across the quantum they were floored into.
+ *
+ *  12.1% of consecutive pairs come back with the SAME time, and 99% of those runs are exactly two stops.
+ *  Left alone they read as a teleport: currentLeg jumps from "approaching A" to "B to C" the instant the
+ *  shared time passes, so the marker crosses a whole stop spacing at once — a median 232 m, up to 662 m.
+ *
+ *  A shared time is a floor, not a claim that two stops are simultaneous, so the run is spread evenly
+ *  inside the minute it was floored into: two stops become T and T+30s, three become T, T+20s, T+40s. The
+ *  first member never moves and the last stays inside the quantum, so the stop after the run (T+60s or
+ *  later) keeps its own time and the ordering holds.
+ *
+ *  Written to `motionEta`, never to `eta`: the arrival SHOWN to a rider stays as TramTracker stated it. */
+export function dequantisePlan(plan: PlanStop[]): PlanStop[] {
+  const out = plan.map((stop) => ({ ...stop, motionEta: stop.eta }));
+  for (let start = 0; start < out.length;) {
+    let end = start;
+    while (end + 1 < out.length && out[end + 1].eta === out[start].eta) end++;
+    const count = end - start + 1;
+    if (count > 1)
+      for (let index = start; index <= end; index++)
+        out[index].motionEta =
+          out[start].eta + ((index - start) * ETA_QUANTUM_MS) / count;
+    start = end + 1;
+  }
+  return out;
+}
 
 /**
  * How far ahead a tram's first known call may be before it counts as not having started.
@@ -126,7 +169,9 @@ export function currentLeg(
   now: number,
 ): { next: PlanStop; prev: PlanStop | null } | null {
   for (let index = 0; index < plan.length; index++)
-    if (plan[index].eta + offsetMs > now)
+    // Motion times, not stated ones: two stops sharing a stated time would otherwise fall behind at the
+    // same instant, and the leg between them would never be current at all (see dequantisePlan).
+    if (motionTime(plan[index]) + offsetMs > now)
       return { prev: index > 0 ? plan[index - 1] : null, next: plan[index] };
   return null;
 }
@@ -319,25 +364,38 @@ export type TramTrack = {
   up: boolean;
 };
 
-/** Advance an existing leg toward `eta`. Pure: returns the new progress, never moves backwards. */
-export function advanceProgress(
-  progress: number,
-  lastAt: number,
+/** How far along the leg the timeline puts the tram: 0 while it stands at the stop behind, rising through
+ *  the running phase, 1 once it should be at the next stop.
+ *
+ *  Pure — the clock is the only input, so nothing accumulates and nothing needs replaying. The caller
+ *  holds the monotonic guarantee (see the header).
+ *
+ *  A leg with no room to stand in is run through linearly instead. After dequantisePlan the shortest is
+ *  30s; at that length the quantum's floor is the whole story, and inventing a stand inside it would hold
+ *  the tram still for the entire leg. */
+export function legProgress(
+  prev: PlanStop,
+  next: PlanStop,
+  offsetMs: number,
   now: number,
-  eta: number | null,
 ): number {
-  const dt = now - lastAt;
-  if (dt <= 0) return progress;
-  // The horizon is floored rather than special-cased, so the curve stays continuous as the ETA runs out.
-  // A hard "overdue ⇒ nominal 30s horizon" branch made progress DROP across that boundary — a tram one
-  // millisecond early landed near the stop, the same tram a millisecond late fell back to three-quarters
-  // of the leg. With a floor, a due-or-overdue tram simply sits just shy of the stop and creeps, which is
-  // what being overdue looks like.
-  const remaining = eta != null ? eta - now : 0;
-  const horizon = Math.max(remaining, MIN_HORIZON_MS);
-  const advanced = progress + (1 - progress) * (dt / (dt + horizon));
-  return Math.min(advanced, MAX_PROGRESS);
+  const left = motionTime(prev) + offsetMs;
+  const due = motionTime(next) + offsetMs;
+  const leg = due - left;
+  if (leg <= 0) return 1;
+  // RUN, then STAND — the stand is at the far end, and the tram reaches the stop a dwell before its
+  // stated time. Which is measured, not assumed: putting the stand at the near end (hold at the stop
+  // behind, then run) left the marker 74 m behind the real tram at a 30s dwell and 51 m at 15s, while
+  // this way round comes out at +33 m and +9 m. The stated time behaves like a DEPARTURE.
+  //
+  // A leg with no room to stand in is run through whole: at that length the quantum's floor is the
+  // entire story and a stand would swallow the leg.
+  const runFor = Math.max(leg - DWELL_MS, 0);
+  if (runFor === 0) return clamp01((now - left) / leg);
+  return clamp01((now - left) / runFor);
 }
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
 /** Position `progress` of the way from `from` to `to`. Straight line — the leg between two adjacent tram
  *  stops is short enough that following the route geometry would add complexity for metres of accuracy. */

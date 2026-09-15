@@ -7,12 +7,12 @@ import {
 } from "@/app/lib/along-shape";
 import { bearing as bearingBetween, type Point } from "@/app/lib/geo";
 import {
-  advanceProgress,
   awaitingRunStart,
   currentLeg,
+  dequantisePlan,
+  legProgress,
   currentRunEstimates,
   runPlanEnd,
-  ETA_PADDING_MS,
   interpolate,
   PlanStop,
   planOffset,
@@ -446,30 +446,22 @@ function advanceTram(
   if (!leg) return; // plan exhausted; refreshed on the next sweep by needPlan
   const nextEta = leg.next.eta + track.offsetMs;
 
+  // Where the timeline says it is — dwell at the stop behind, run, arrive (see legProgress).
+  const target = leg.prev
+    ? legProgress(leg.prev, leg.next, track.offsetMs, now)
+    : 0; // no stop behind yet: the tram is AT the next one, not between two
   if (leg.next.stopNo === track.nextStopNo) {
-    // Same leg: creep toward the stop by the share of the remaining journey that has elapsed. The ETA is
-    // padded by half the quantum it was rounded down to — see ETA_PADDING_MS — so the tram approaches at
-    // the leg's expected rate instead of arriving early and parking on the stop.
-    track.progress = advanceProgress(
-      track.progress,
-      track.lastAt,
-      now,
-      nextEta + ETA_PADDING_MS,
-    );
+    // MONOTONIC within a leg. The timeline is a pure function of a revisable ETA, so it can fall — push
+    // the ETA out by a minute and it drops back toward the stop behind. Publishing that would draw the
+    // tram reversing, which is worse than one not moving, so within a leg progress only ever rises. It is
+    // this clamp that holds the guarantee the old creep got from its shape.
+    track.progress = Math.max(track.progress, target);
   } else {
-    // Moved on to a later stop, so it called at the ones between. The new leg doesn't start from
-    // zero-now: the tram left the previous stop when that stop was DUE, which can be a while ago.
-    // Starting the clock at `now` instead left half the fleet reading exactly 0 progress — parked at
-    // stops they had already left.
+    // A new leg starts wherever the timeline puts it, which is the point of the timeline: a tram that
+    // left the previous stop when that stop was due is already part-way along, not at zero.
     track.legsSeen++;
     track.nextStopNo = leg.next.stopNo;
-    const leftAt = leg.prev ? leg.prev.eta + track.offsetMs : now;
-    track.progress = advanceProgress(
-      0,
-      Math.min(leftAt, now),
-      now,
-      nextEta + ETA_PADDING_MS,
-    );
+    track.progress = target;
   }
   track.prevStopNo = leg.prev?.stopNo ?? null;
   // A stop behind the tram means the plan itself now says it has departed, so whatever the capture said
@@ -805,7 +797,9 @@ async function capturePlan(vehicleNo: number): Promise<{
     }
     return stops.length
       ? {
-          stops,
+          // De-quantised here, once, so the plan the track keeps already carries motion times: a pair of
+          // stops sharing a stated minute is a real 30s leg rather than a teleport (see dequantisePlan).
+          stops: dequantisePlan(stops),
           atLayover: run?.AtLayover === true,
           routeNo: String(run?.RouteNo ?? ""),
           headBoardRouteNo: String(run?.HeadBoardRouteNo ?? ""),
