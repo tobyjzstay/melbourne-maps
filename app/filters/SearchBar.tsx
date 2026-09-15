@@ -283,11 +283,11 @@ export function SearchBar({
         const code = getRouteCode(route);
         if (code) tramRoutesByCode.set(code, route);
       }
-    // Both maps: a tram the sweep placed, and one whose only answer was an out-of-sync run. The resolver
-    // tells them apart (`staleSince`), so this doesn't have to.
+    // Both maps: a tram the sweep placed, and one TramTracker names but won't place (an empty or stale
+    // run). The resolver tells them apart, so this doesn't have to.
     const ids = new Set([
       ...liveTramsForIndex.byFleet.keys(),
-      ...liveTramsForIndex.stale.keys(),
+      ...liveTramsForIndex.unplaced.keys(),
     ]);
     for (const fleetNumber of ids) {
       const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {

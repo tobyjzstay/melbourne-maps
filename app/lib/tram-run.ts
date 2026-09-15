@@ -1,8 +1,8 @@
 import { RouteType, Direction, Route } from "@/types/gtfs";
 import type {
   RememberedTram,
-  StaleTram,
   TramSighting,
+  UnplacedTram,
 } from "@/types/tram-sweep";
 import { ShapeMeta } from "../util";
 import { getName } from "../filters/format";
@@ -54,7 +54,7 @@ export function findTramRun(
  *      all — that is a board field — and naming the run is what the panel already did for the same tram
  *      while the row beside it read "96 · N/A". Never without a direction: `up` is null when a board saw
  *      the tram at a stop serving both ways, and guessing there names the opposite terminus.
- *   3. AN OUT-OF-SYNC RUN ⇒ identity, rendered like any other route. TramTracker answered about the
+ *   3. A TRAM TRAMTRACKER NAMES BUT WON'T PLACE ⇒ identity, rendered like any other route. TramTracker answered about the
  *      tram, but with a run it has finished (or not started), so there is a claim about WHAT it is and
  *      none about where. Tram 6080 at 20:29 is the case, and TramTracker's own app showed that same
  *      13:17 run, so the staleness is upstream's rather than ours. It reads exactly like rule 1 — route,
@@ -76,10 +76,11 @@ export function findTramRun(
 export type TramRunIdentity = {
   destination: string;
   /** Which rule above answered, for the caller that wants to weigh it. */
-  from: "remembered" | "stale" | "sweep";
+  from: "remembered" | "sweep" | "unplaced";
   routeNo: string;
-  /** Set only for `from: "stale"` — when the run this identity came from ended. Its presence IS the
-   *  instruction: show the age, and do not place the tram. */
+  /** For `from: "unplaced"`, when the run the identity came from ended — null when there was no run at
+   *  all (an empty answer carries no times). Nothing renders it today; it is kept because it is the only
+   *  record of HOW out of date such a claim is. */
   staleSince: string | null;
   suffix: string;
   up: boolean | null;
@@ -90,7 +91,7 @@ export function tramRunIdentity(
   live: {
     byFleet: Map<string, TramSighting>;
     remembered: Map<string, RememberedTram>;
-    stale: Map<string, StaleTram>;
+    unplaced: Map<string, UnplacedTram>;
   },
   context: {
     /** True when another source already has this tram on the map, which is what licenses rule 4. */
@@ -113,16 +114,21 @@ export function tramRunIdentity(
         sighting.destination ||
         runHeadsign(sighting.routeNo, sighting.up, routeMap, shapeMetaMap),
     };
-  const stale = live.stale.get(vehicleId);
-  if (stale && stale.routeNo)
+  const unplaced = live.unplaced.get(vehicleId);
+  if (unplaced && unplaced.routeNo)
     return {
-      from: "stale",
-      staleSince: stale.endedAt,
-      routeNo: stale.routeNo,
-      suffix: headboardSuffix(stale.headBoardRouteNo),
-      up: stale.up,
+      from: "unplaced",
+      staleSince: unplaced.endedAt,
+      routeNo: unplaced.routeNo,
+      suffix: headboardSuffix(unplaced.headBoardRouteNo),
+      up: unplaced.up,
       // Named by the same rule as rule 2, so the row reads like a normal one.
-      destination: runHeadsign(stale.routeNo, stale.up, routeMap, shapeMetaMap),
+      destination: runHeadsign(
+        unplaced.routeNo,
+        unplaced.up,
+        routeMap,
+        shapeMetaMap,
+      ),
     };
   if (!placed) return null;
   const remembered = live.remembered.get(vehicleId);

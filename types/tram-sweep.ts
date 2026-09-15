@@ -196,19 +196,26 @@ export type RememberedTram = {
   vehicleNo: number;
 };
 
-/** A tram TramTracker answered about, with a run whose times do NOT line up with now — the run it has
- *  already finished, or one it has not started. Identity only: what it was last running and until when.
+/** A tram TramTracker NAMES but will not place: it states a route for the vehicle and then describes no
+ *  usable run. Two ways that happens, and both are common enough to matter:
  *
- *  Never a TramSighting, because there is nothing current to place: no marker, no leg, no timeline (see
- *  runIsStale, and the trams that were drawn frozen at a stop they had left hours before). It exists so a
- *  surface asked "what is tram 6080?" can answer "an E2, last running route 96 until 13:56" instead of
- *  N/A — with the age attached, so it can never read as a position.
+ *   · an EMPTY run — `RouteNo` set, `Available: true`, and zero stops. Every City Circle tram is one
+ *     (TramTracker never describes their runs), and so was G-class 7006 on route 59 while the search row
+ *     beside it read N/A.
+ *   · a STALE run — times that have already passed or are a shift away, rejected by runIsStale.
  *
- *  Absent for a tram TramTracker says nothing about at all: an EMPTY answer has no times to be out of
- *  sync, so it makes no claim to record. That case stays N/A. */
-export type StaleTram = {
-  /** The last stop time in the rejected run — how out of date the claim is, stated rather than implied. */
-  endedAt: string;
+ *  Identity only. There is nothing current to place, so this is never a TramSighting: no marker, no leg,
+ *  no timeline (see the trams that were drawn frozen at a stop they had left hours before). It exists so
+ *  a surface asked "what is tram 7006?" can answer "route 59" instead of N/A, and so that answer is the
+ *  SAME one the fleet panel gives — which reaches it through its own per-tram call and would otherwise be
+ *  the only surface that knows.
+ *
+ *  Absent for a tram TramTracker says nothing about at all: no routeNo means no claim to record, and that
+ *  case stays N/A everywhere (tram 6003). */
+export type UnplacedTram = {
+  /** The last stop time of a STALE run — how out of date the claim is. Null for an empty run, which
+   *  carries no times at all. */
+  endedAt: string | null;
   headBoardRouteNo: string;
   routeId: string | null;
   routeNo: string;
@@ -222,8 +229,8 @@ export type TramSweep = {
    *  stays at the last board read — the observation these positions are extrapolated from. */
   positionsAt?: string;
   remembered: RememberedTram[];
-  /** Trams whose only answer was an out-of-sync run — identity, never placement. See StaleTram. */
-  stale: StaleTram[];
+  /** Trams TramTracker names but won't place — identity, never placement. See UnplacedTram. */
+  unplaced: UnplacedTram[];
   /** Boards that errored. Non-zero means this sweep saw less than it should have. */
   stopsFailed: number;
   /** Sweep cost + freshness, so a caller can tell a fresh sweep from a cached one. */

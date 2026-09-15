@@ -72,9 +72,9 @@ export function emptySweep(at: number): TramSweep {
   return {
     trams: [],
     remembered: [],
-    // A replay reconstructs what the sweep PUBLISHED; the stale-run store is live-process state
-    // (see staleRuns), so there is nothing archived to rebuild it from.
-    stale: [],
+    // A replay reconstructs what the sweep PUBLISHED; the unplaced-run store is live-process state
+    // (see unplacedRuns), so there is nothing archived to rebuild it from.
+    unplaced: [],
     stopsPolled: 0,
     stopsFailed: 0,
     sweptAt: new Date(at).toISOString(),
@@ -661,9 +661,9 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     // Nothing to remember: that list exists so a LIVE surface can keep showing what TramTracker last
     // said about a tram the current sweep missed, and a snapshot has no earlier session to carry.
     remembered: [],
-    // A replay reconstructs what the sweep PUBLISHED; the stale-run store is live-process state
-    // (see staleRuns), so there is nothing archived to rebuild it from.
-    stale: [],
+    // A replay reconstructs what the sweep PUBLISHED; the unplaced-run store is live-process state
+    // (see unplacedRuns), so there is nothing archived to rebuild it from.
+    unplaced: [],
     stopsPolled: boards.stopsPolled,
     stopsFailed: boards.stopsFailed,
     sweptAt: new Date(boardFrame.at).toISOString(),

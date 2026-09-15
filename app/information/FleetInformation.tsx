@@ -80,7 +80,7 @@ export function FleetInformation({
     shapeMetaMap,
   });
   const fromSweep =
-    identity && identity.from !== "stale" && identity.up != null
+    identity && identity.from !== "unplaced" && identity.up != null
       ? identity
       : undefined;
   // A tram whose only answer is an out-of-sync run hands off like any other, so it gets the full panel:
@@ -94,11 +94,11 @@ export function FleetInformation({
   //
   // Nor does it get a POSITION: a marker comes from the sweep's tram list or the GTFS-R feed, and this
   // tram is in neither.
-  const staleRun =
-    identity?.from === "stale" && identity.up != null ? identity : null;
+  const unplacedRun =
+    identity?.from === "unplaced" && identity.up != null ? identity : null;
   React.useEffect(() => {
     // Nothing to ask: either the sweep has it, or its answer is the stale run we already hold.
-    if (!isTram || fromSweep || staleRun) return;
+    if (!isTram || fromSweep || unplacedRun) return;
     let cancelled = false;
     getTramTrackerRun(vehicleId)
       .then((run) => !cancelled && setState({ key: vehicleId, run }))
@@ -106,16 +106,17 @@ export function FleetInformation({
     return () => {
       cancelled = true;
     };
-    // staleRun is a fresh object each render, but only ever read as a gate — when it is set the effect
+    // unplacedRun is a fresh object each render, but only ever read as a gate — when it is set the effect
     // returns at once, and when it isn't it is a stable null. So listing it costs nothing.
-  }, [vehicleId, isTram, fromSweep, staleRun]);
+  }, [vehicleId, isTram, fromSweep, unplacedRun]);
   // Located once EITHER source has an answer: the sweep, or this number's own lookup landing.
-  const resolved = !!fromSweep || !!staleRun || state.key === vehicleId;
+  const resolved = !!fromSweep || !!unplacedRun || state.key === vehicleId;
   const run = state.key === vehicleId ? state.run : null;
-  const routeNo = fromSweep?.routeNo ?? staleRun?.routeNo ?? run?.routeNo ?? "";
+  const routeNo =
+    fromSweep?.routeNo ?? unplacedRun?.routeNo ?? run?.routeNo ?? "";
   const up =
-    (fromSweep ?? staleRun)?.up === true ||
-    (!fromSweep && !staleRun && !!run?.up);
+    (fromSweep ?? unplacedRun)?.up === true ||
+    (!fromSweep && !unplacedRun && !!run?.up);
 
   // Located: hand off to the full panel. Build the tram's current run as a synthetic departure (carrying the
   // fleet number so the header/fleet + TramTracker overlay resolve) plus its representative trip, then fit

@@ -32,7 +32,7 @@ import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 import { RouteType } from "@/types/gtfs";
 import {
-  StaleTram,
+  UnplacedTram,
   TramService,
   TramSighting,
   TramSweep,
@@ -682,15 +682,15 @@ const sightedHeadboards = new Map<
   }
 >();
 
-/** Fleet number → the last run TramTracker described for a tram whose times were out of sync with now.
+/** Fleet number → what TramTracker last SAID about a tram it would not place.
  *
  *  The mirror of `sightedHeadboards`: that one remembers what a BOARD showed, this one remembers what the
- *  per-tram endpoint showed after the currency rule refused it (see runIsStale). Overwritten by a newer
- *  answer, and DELETED the moment the tram is placed for real — a tram that is running has nothing stale
- *  to say about itself.
+ *  per-tram endpoint said when its answer couldn't become a plan — an EMPTY run, or one the currency rule
+ *  refused (runIsStale). Overwritten by a newer answer, and DELETED the moment the tram is placed for
+ *  real, since a tram we can place has no need of a stand-in.
  *
  *  Bounded by the fleet, like its mirror. */
-const staleRuns = new Map<string, StaleTram>();
+const unplacedRuns = new Map<string, UnplacedTram>();
 
 /** What the boards say a tram is displaying, or null if the sweep hasn't seen it.
  *
@@ -782,27 +782,30 @@ async function capturePlan(vehicleNo: number): Promise<{
     // a stop their run had left hours earlier, because the roster pass asks every number — including
     // stabled trams, whose answer is their last run or their next shift. A board-sighted tram loses
     // nothing: with no plan it stays placed by the sighting, as it was before the roster pass existed.
-    if (
-      runIsStale(
-        stops.map((stop) => stop.eta),
-        Date.now(),
-      )
-    ) {
-      // Rejected for PLACEMENT, kept as identity: this is the only cheap answer to "what is this tram?"
-      // for a tram no board names, and the roster pass has already paid for the call. Keyed by the run's
-      // own end time, so the claim carries its own age and cannot be mistaken for a position.
-      staleRuns.set(String(vehicleNo), {
+    const stale = runIsStale(
+      stops.map((stop) => stop.eta),
+      Date.now(),
+    );
+    // Not placeable — either a STALE run, or an EMPTY one: TramTracker names the route and describes no
+    // stops at all, which is what it does for every City Circle tram and what it was doing for G-class
+    // 7006 on route 59. Keep the IDENTITY either way. The roster pass has already paid for the call, it
+    // is the only cheap answer to "what is this tram?" for a tram no board names, and without it the
+    // fleet panel's own per-tram call is the ONLY surface that knows — which is exactly how 7006 came to
+    // read "route 59" in the panel and "N/A" in the search row beside it.
+    if ((stale || stops.length === 0) && run?.RouteNo) {
+      unplacedRuns.set(String(vehicleNo), {
         vehicleNo,
-        routeNo: String(run?.RouteNo ?? ""),
-        headBoardRouteNo: String(run?.HeadBoardRouteNo ?? ""),
-        up: run?.Up == null ? null : run.Up === true,
+        routeNo: String(run.RouteNo),
+        headBoardRouteNo: String(run.HeadBoardRouteNo ?? ""),
+        up: run.Up == null ? null : run.Up === true,
         routeId: null, // resolved below, where the number→route_id map is in scope
-        endedAt: new Date(
-          Math.max(...stops.map((stop) => stop.eta)),
-        ).toISOString(),
+        // A stale run dates itself by its own last stop; an empty one carries no times at all.
+        endedAt: stops.length
+          ? new Date(Math.max(...stops.map((stop) => stop.eta))).toISOString()
+          : null,
       });
-      return null;
     }
+    if (stale) return null;
     return stops.length
       ? {
           // De-quantised here, once, so the plan the track keeps already carries motion times: a pair of
@@ -1927,14 +1930,17 @@ function startSweep(): Promise<TramSweep> {
     for (const tram of trams.values())
       tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
 
-    // A tram that got placed this cycle is not stale, whatever an earlier cycle recorded.
-    for (const tram of trams.values()) staleRuns.delete(String(tram.vehicleNo));
-    for (const entry of staleRuns.values())
+    // A tram we placed this cycle needs no stand-in, whatever an earlier cycle recorded.
+    for (const tram of trams.values())
+      unplacedRuns.delete(String(tram.vehicleNo));
+    for (const entry of unplacedRuns.values())
       entry.routeId = routeIdByNumber.get(entry.routeNo) ?? null;
 
     const sweep: TramSweep = {
       trams: [...trams.values()].sort((a, b) => a.vehicleNo - b.vehicleNo),
-      stale: [...staleRuns.values()].sort((a, b) => a.vehicleNo - b.vehicleNo),
+      unplaced: [...unplacedRuns.values()].sort(
+        (a, b) => a.vehicleNo - b.vehicleNo,
+      ),
       stopsPolled: stops.length,
       stopsFailed,
       sweptAt: new Date().toISOString(),
