@@ -40,6 +40,7 @@ import { Summary } from "../components/Summary";
 import { Tabs } from "../components/Tabs";
 import { COLORS, MAP } from "../constants";
 import { getName } from "../filters/format";
+import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { getFleet } from "../lib/fleet";
@@ -684,6 +685,15 @@ export const Information = React.memo(function Information({
       out.set(estimate.stopId, estimate.estimated);
     return out;
   }, [sweptTram]);
+  // The stop the MARKER is heading for, bridged to a GTFS stop id, so the timeline's current stop is the
+  // same stop rather than a second opinion derived from the estimates (see StopTimeline's currentStopId).
+  const sweptNextStopId = React.useMemo(
+    () =>
+      sweptTram?.nextStopNo != null
+        ? (TRAM_STOP_MAP[sweptTram.nextStopNo] ?? null)
+        : null,
+    [sweptTram],
+  );
   const tramTrackerByStop = React.useMemo(() => {
     if (!onSelectedTrip) return EMPTY_TT_BY_STOP;
     if (sweptByStop.size === 0) return ttRun.byStop;
@@ -1905,6 +1915,7 @@ export const Information = React.memo(function Information({
                 <StopTimeline
                   bare={bare}
                   color={routeColor}
+                  currentStopId={sweptNextStopId}
                   focusKey={tripId ?? ""}
                   hasTimes={hasTimes}
                   loading={stopsBadgeLoading}
@@ -1949,6 +1960,7 @@ export const Information = React.memo(function Information({
                   <StopTimeline
                     bare={bare}
                     color={routeColor}
+                    currentStopId={sweptNextStopId}
                     focusKey={tripId ?? ""}
                     hasTimes={hasTimes}
                     loading={stopsBadgeLoading}

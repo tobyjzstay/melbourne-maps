@@ -17,7 +17,13 @@ import zlib from "node:zlib";
 // module, so the merged feed stays current whether or not a client is asking —
 // giving downstream data transformation an always-fresh snapshot to read.
 
-const CACHE_MS = 5000;
+/** How long a polled GTFS-R snapshot is served before another is fetched.
+ *
+ *  15s. The upstream feed does not move faster than this in a way we can use: a tram's own position
+ *  timestamp only changes every ~45s (measured p10 29s / p50 46s / p90 62s), and its fixes arrive 79-112s
+ *  stale, so polling at 5s re-downloaded a feed that had not meaningfully changed. Metro and bus update
+ *  more often than trams, but not per-second either. `PTV_GTFSR_POLL_MS` still overrides it. */
+const CACHE_MS = 15_000;
 const FORGET_MS = 60 * 60_000;
 const POLL_MS = Number(process.env.PTV_GTFSR_POLL_MS) || CACHE_MS;
 

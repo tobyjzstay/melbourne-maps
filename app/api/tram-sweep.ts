@@ -153,6 +153,14 @@ const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
  *  upstream is slow — which the stale-while-revalidate path below is what makes survivable. */
 // One window shared with the departures board — see BOARD_TTL_MS.
 const SWEEP_TTL_MS = BOARD_TTL_MS;
+/** Shortest gap between the END of one cycle and the start of the next.
+ *
+ *  The TTL below is measured from a cycle's START, so a cycle that overruns it would otherwise expire its
+ *  own entry the moment it finished and the next request would fire another immediately — continuous
+ *  sweeping at ~1000 upstream calls a cycle. Overruns are not hypothetical: the same 626 roster calls
+ *  measured 7.5s, 44.6s and 66.9s on different days. So when a cycle is slower than the beat, fall back
+ *  to "a few seconds after it finished" rather than straight back out the door. */
+const MIN_SWEEP_GAP_MS = 5_000;
 /** How many ranked trips each tram offers when the fleet-wide assignment is resolved. Two is enough to
  *  break the observed collisions without letting a tram drift onto a trip that barely fits. */
 const MAX_TRIP_CANDIDATES = 3;
@@ -823,9 +831,52 @@ let pending: Promise<TramSweep> | null = null;
 let lastSweep: TramSweep | null = null;
 
 /** How often the interpolated positions are recomputed. Every client polling in between gets the same
- *  batch — one computation per interval, shared, rather than one per request. */
-export const POSITION_REFRESH_MS = 30_000;
+ *  batch — one computation per interval, shared, rather than one per request.
+ *
+ *  15s, half the sweep's own interval: the recompute costs no upstream call (it is arithmetic over the
+ *  fleet against the clock), so the only thing a longer interval buys is a staler marker. */
+export const POSITION_REFRESH_MS = 15_000;
+/** Shortest gap between two recomputes — the same shape of floor as MIN_SWEEP_GAP_MS, so both halves of
+ *  the cycle are gated the same way: a BEAT (the timer above, or the sweep's TTL) plus a floor that stops
+ *  anything arriving off-beat from repeating the work too soon.
+ *
+ *  It replaced a `POSITION_REFRESH_MS - 3_000` tolerance, which existed because the client asks when the
+ *  batch it holds turns REFRESH_MS old by ITS clock: a round trip or a little skew had it arriving
+ *  marginally early, getting back the batch it already had, and re-asking seconds later — requests in
+ *  pairs (31s, 5s, 31s, 5s…), 3.1/min instead of 2, each a ~560KB response. A floor this much lower fixes
+ *  that more directly: an early caller gets a recompute rather than a repeat. The work is arithmetic over
+ *  the fleet with no upstream call, so running it on demand costs nothing worth saving. */
+const MIN_RECOMPUTE_GAP_MS = 5_000;
 let positionsComputedAt = 0;
+/** When a request last asked for the sweep. The recompute timer below stops rescheduling once nobody is
+ *  watching, so an idle server does no work — the same reason the sweep itself is request-driven. */
+let lastRequestAt = 0;
+let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
+/** Keep recomputing while anyone is still asking. */
+const RECOMPUTE_IDLE_MS = 2 * 60_000;
+
+/** Run the interpolation on its OWN timer rather than only when a request happens to arrive.
+ *
+ *  A request-driven recompute is at the mercy of the sweep: a cycle does a few seconds of synchronous work
+ *  (the fleet-wide trip assignment) during which nothing else on this thread runs, so a poll landing in
+ *  that window served the batch it already had and the next one was another interval away — the marker
+ *  visibly waited for the sweep to finish. On a timer the recompute happens as soon as the loop is free,
+ *  and the request path below still calls it as a safety net (it is a no-op inside the interval).
+ *
+ *  Re-armed from the END of a sweep, because a sweep writes every position itself: the next recompute is
+ *  then POSITION_REFRESH_MS after that, not after whatever the previous timer had queued. */
+function scheduleRecompute(): void {
+  if (recomputeTimer) clearTimeout(recomputeTimer);
+  recomputeTimer = setTimeout(() => {
+    recomputeTimer = null;
+    if (Date.now() - lastRequestAt > RECOMPUTE_IDLE_MS) return; // nobody watching — stop the loop
+    refreshTramPositions();
+    scheduleRecompute();
+  }, POSITION_REFRESH_MS);
+  // Unref'd: a ref'd interval timer keeps the event loop alive, which is what stops a script that has
+  // touched this module from ever exiting (see the note on memory-cache in build-tram-tracks).
+  recomputeTimer.unref?.();
+}
 
 /** Re-interpolate every tracked tram to NOW, in place, on the sweep being served, at most every
  *  POSITION_REFRESH_MS. Returns without touching anything when the current batch is still current, so
@@ -851,13 +902,9 @@ let positionsComputedAt = 0;
  *  A no-op until the first sweep has populated the cache, and cheap either way: arithmetic over ~330
  *  trams, no I/O. */
 export function refreshTramPositions(): void {
-  // The tolerance belongs on THIS side, where the clock that stamped `positionsAt` lives. The client asks
-  // when the batch it holds turns REFRESH_MS old, measured with its own clock against our stamp — so a
-  // round trip or a little skew has it arriving marginally early, getting the batch it already had, and
-  // re-asking seconds later. That showed up as requests in pairs (31s, 5s, 31s, 5s…) — 3.1/min instead
-  // of 2, each a ~560KB response. Recomputing a couple of seconds early costs nothing: it's arithmetic
-  // over the fleet with no upstream call.
-  if (Date.now() - positionsComputedAt < POSITION_REFRESH_MS - 3_000) return;
+  // Refreshed within the floor? Nothing to do — see MIN_RECOMPUTE_GAP_MS. The BEAT is the timer's
+  // POSITION_REFRESH_MS; this only decides what an off-beat caller gets.
+  if (Date.now() - positionsComputedAt < MIN_RECOMPUTE_GAP_MS) return;
   // `lastSweep`, NOT the cache entry — they hold the same object but expire differently, and reading the
   // cache here froze every tram for the last stretch of each cycle. The entry lives SWEEP_TTL_MS (30s)
   // while a cycle runs longer than that: the next sweep only starts when a request finds the entry gone,
@@ -883,6 +930,8 @@ export function refreshTramPositions(): void {
 
 /** Every tram currently running, from a stop-board sweep. Cached for SWEEP_TTL_MS. */
 export async function sweepLiveTrams(): Promise<TramSweep> {
+  lastRequestAt = Date.now();
+  if (!recomputeTimer) scheduleRecompute();
   const hit = cache.get(SWEEP_KEY) as TramSweep | null;
   if (hit) return hit;
   // Stale-while-revalidate: hand back the previous sweep at once and let the new one run behind it. The
@@ -898,6 +947,10 @@ export async function sweepLiveTrams(): Promise<TramSweep> {
 }
 
 function startSweep(): Promise<TramSweep> {
+  // Already sweeping? JOIN it rather than starting another. This is what stops cycles piling up now the
+  // TTL runs from the start: every caller that arrives mid-cycle — a request finding the entry expired,
+  // or the stale-while-revalidate kick below — gets the one in flight, so there is never more than a
+  // single cycle of upstream calls outstanding however often it is asked.
   if (pending) return pending;
 
   const run = (async (): Promise<TramSweep> => {
@@ -1905,9 +1958,20 @@ function startSweep(): Promise<TramSweep> {
         })),
       durationMs: Date.now() - started,
     };
-    cache.put(SWEEP_KEY, sweep, SWEEP_TTL_MS);
+    // TTL measured from when the cycle STARTED, not from now. Keyed off completion the period was
+    // SWEEP_TTL_MS *plus* however long the cycle took — measured 37-40s against a 30s TTL — so the beat
+    // drifted with upstream latency instead of being a beat. Clamped by MIN_SWEEP_GAP_MS for an overrun,
+    // and memory-cache rejects a non-positive timeout outright.
+    cache.put(
+      SWEEP_KEY,
+      sweep,
+      Math.max(SWEEP_TTL_MS - (Date.now() - started), MIN_SWEEP_GAP_MS),
+    );
     lastSweep = sweep;
+    // The sweep has just written every position, so this IS a recompute: stamp it and restart the clock
+    // from here rather than leaving the previous timer to fire moments later.
     positionsComputedAt = Date.now();
+    scheduleRecompute();
     console.info(
       getTimestamp(),
       `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) + ` +

@@ -50,10 +50,10 @@ const EMPTY: LiveTrams = {
 //
 // Kept in step with POSITION_REFRESH_MS on the server rather than imported, because this module is
 // client-side and importing the sweep would drag node:sqlite into the browser bundle.
-const REFRESH_MS = 30_000;
+const REFRESH_MS = 15_000;
 // Fallback cadence for the very first fetch and for a store that has never seen a batch. Matches
 // REFRESH_MS, so a store with no batch to measure against still asks on the same beat.
-const WATCHDOG_MS = 30_000;
+const WATCHDOG_MS = 15_000;
 
 // The archived instant the store is showing, or null for the live sweep. Module-level like the rest of
 // the store: every consumer must see the same moment, and a snapshot that only some of them had would be

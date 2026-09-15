@@ -11,9 +11,20 @@ import { StopTimes } from "./StopTimes";
 import { LatLng, TimelineStop } from "./types";
 import { useNow } from "../hooks/useClock";
 
-// Compare times at whole-minute granularity: the timeline shows HH:MM, so a stop whose minute matches
-// "now" is still the current stop — not yet passed/visited — even when now is a few seconds past it.
-const toMinute = (ms: number) => Math.floor(ms / 60000);
+// Times are compared as INSTANTS, not rounded to the displayed minute.
+//
+// This used to round both sides to the minute, on the grounds that the rows show HH:MM so a stop whose
+// minute matches "now" still reads as current. It measured worse. Judged against where trams actually
+// were (their reported GTFS-R position projected onto the run's stops, 12,125 judgements over two hours
+// of PM peak), picking the current stop by minute agreed with reality 37.2% of the time against 50.6%
+// for exact instants, and lagged by a mean 0.62 stops against 0.27. In the window just after a stop it
+// was 25.1% against 41.7% — the grace period holds the highlight on a stop the tram has already left.
+//
+// It also matters for consistency: the marker leaves a stop at that stop's stated time (see legProgress),
+// so a rounded comparison left the timeline highlighting a stop the map had the tram a full spacing past.
+//
+// Both rules still lag slightly, and some of that is the metric: a tram STANDING at a stop counts as
+// past it in the ground truth above, while either rule calls it current. The ranking is unaffected.
 
 type StopRowProps = {
   color: string;
@@ -248,11 +259,24 @@ export const StopTimeline = React.memo(function StopTimeline({
   loading,
   focusKey,
   color,
+  currentStopId,
   textColor,
   onFocus,
 }: {
   bare?: boolean;
   color: string;
+  /** The stop the MARKER is heading for, as a GTFS stop id — the sweep's own `nextStopNo`, bridged.
+   *
+   *  When present it decides the current stop outright, because the alternative is two surfaces reading
+   *  two clocks: the marker's leg comes off the captured plan plus its drift correction (offsetMs), while
+   *  the estimate scan below reads the accumulated per-stop estimates, where a board sighting overrides
+   *  the plan's time and no drift is applied. Measured at one instant across 38 trams those two agreed on
+   *  the current stop only 39% of the time — and the minute rounding this replaced had been hiding the
+   *  mismatch rather than fixing it (66% agreement, bought by blurring both sides to the same minute).
+   *
+   *  Absent for anything with no sweep behind it — every other mode, and a tram the sweep hasn't placed —
+   *  where the estimate scan stands. */
+  currentStopId?: string | null;
   focusKey: string; // changes when the selection changes → re-scroll to current
   hasTimes: boolean; // true for a live run (times + progress), false for a route
   loading: boolean;
@@ -272,7 +296,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   // an early-running vehicle has live estimates for stops ahead that are already before now, but the
   // stops it just passed have no live estimate and fall back to their (still-future) scheduled time —
   // so scanning for the first "≥ now" would wrongly stop there. Any stop already before now is passed,
-  // which advances the marker past those. Minute granularity matches the HH:MM display; all reached →
+  // which advances the marker past those. Compared as instants (see the note at the top); all reached →
   // firstColor = length (whole run passed); nothing passed → 0 (handled by originPending below).
   // TramTracker follows the physical tram, so the next stop it still predicts is a direct, live progress
   // marker — better than the time heuristic, which misfires on an early or late running tram.
@@ -284,25 +308,25 @@ export const StopTimeline = React.memo(function StopTimeline({
   // back at the FIRST stop of the run, where the earliest surviving estimate is, and the whole line read
   // as unstarted. So: the next stop is the first whose TramTracker estimate has not already gone by.
   //
-  // Minute granularity, matching the display and the heuristic below — a stop due this minute has not
-  // been passed. -1 when no stop has a live TramTracker estimate.
+  // Compared as instants, like the heuristic below. -1 when no stop has a live TramTracker estimate.
   const firstTt = React.useMemo(() => {
     if (!hasTimes) return -1;
-    const nowMin = toMinute(now);
+    // The marker's own next stop decides it where we have one — see currentStopId.
+    if (currentStopId) {
+      const index = stops.findIndex((s) => s.stopId === currentStopId);
+      if (index >= 0) return index;
+    }
     return stops.findIndex(
-      (s) =>
-        s.estimatedTt != null &&
-        toMinute(new Date(s.estimatedTt).getTime()) >= nowMin,
+      (s) => s.estimatedTt != null && new Date(s.estimatedTt).getTime() >= now,
     );
-  }, [stops, hasTimes, now]);
+  }, [stops, hasTimes, now, currentStopId]);
   const firstColor = React.useMemo(() => {
     if (!hasTimes) return 0; // a route (no times) → nothing passed, whole line coloured
     if (firstTt >= 0) return firstTt; // TramTracker: current stop = first stop it still predicts
-    const nowMin = toMinute(now);
     let lastPassed = -1;
     for (let i = 0; i < stops.length; i++) {
       const t = stops[i].estimated ?? stops[i].utcAnchor;
-      if (t && toMinute(new Date(t).getTime()) < nowMin) lastPassed = i;
+      if (t && new Date(t).getTime() < now) lastPassed = i;
     }
     return lastPassed + 1;
   }, [stops, hasTimes, firstTt, now]);
@@ -318,7 +342,7 @@ export const StopTimeline = React.memo(function StopTimeline({
   const originPending =
     firstTt < 0 &&
     firstColor === 0 &&
-    (!originTime || toMinute(new Date(originTime).getTime()) > toMinute(now));
+    (!originTime || new Date(originTime).getTime() > now);
   // A skipped station (express pass-through) can never be the "current" stop — advance to the next
   // served stop so the emerald highlight + scroll target land on a real stop.
   const currentIndex = React.useMemo(() => {

@@ -109,7 +109,9 @@ export const MAP = {
 } as const;
 
 export const VEHICLES = {
-  pollIntervalMs: 5000,
+  // In step with the server's GTFS-R cache (CACHE_MS in vehiclepositions/feed.ts): asking faster than the
+  // snapshot is refreshed just re-downloads the same feed.
+  pollIntervalMs: 15_000,
   staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
