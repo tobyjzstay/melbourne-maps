@@ -6,11 +6,13 @@ import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { ETA_QUANTUM_MS } from "@/app/lib/tram-progress";
 import { COLORS } from "../constants";
+import { pathDistances } from "../lib/along-shape";
 import {
   Bearing,
   bearing,
   closestPointOnShape,
   haversine,
+  type Point as GeoPoint,
   roundCoord,
   toCardinal,
 } from "../lib/geo";
@@ -1212,6 +1214,42 @@ const CARDINAL_LETTER: Record<string, string> = {
   [Bearing.South]: "S",
   [Bearing.West]: "W",
 };
+
+/** A shape's polyline as points, with cumulative distances — for placing a vehicle ALONG its line
+ *  instead of across the gap between two stops (see placeAlongPath, and writePosition in tram-sweep).
+ *
+ *  Cached per shape because the geometry is static and the sweep asks for the same handful of shapes
+ *  every refresh: the tram fleet runs ~100 distinct shapes, so this settles at a few MB and the DB is
+ *  touched once per shape per process. `null` is cached too — a shape_id with no geometry will not grow
+ *  one, and the sweep must not re-query it 120 times an hour.
+ *
+ *  `coords` is the geometries table's flat [lat, lon, lat, lon, …], the same decode the route ticks do. */
+const shapePathCache = new Map<
+  string,
+  { cum: number[]; path: GeoPoint[] } | null
+>();
+
+export function shapePath(
+  shapeId: string,
+): { cum: number[]; path: GeoPoint[] } | null {
+  const hit = shapePathCache.get(shapeId);
+  if (hit !== undefined) return hit;
+  const row = getDb()
+    .prepare(
+      "SELECT g.coords AS coords FROM shapes sh JOIN geometries g ON g.idx = sh.geom_idx WHERE sh.shape_id = ?",
+    )
+    .get(shapeId) as { coords: string } | undefined;
+  let value: { cum: number[]; path: GeoPoint[] } | null = null;
+  if (row) {
+    const coords = JSON.parse(row.coords) as number[];
+    const path: GeoPoint[] = [];
+    for (let index = 0; index + 1 < coords.length; index += 2)
+      path.push({ latitude: coords[index], longitude: coords[index + 1] });
+    if (path.length >= 2) value = { path, cum: pathDistances(path) };
+  }
+  shapePathCache.set(shapeId, value);
+  return value;
+}
 
 // Single shape geometry, on demand — indexed lookup, no full table in memory.
 export async function getShapeByIdData(shapeId: string): Promise<Response> {

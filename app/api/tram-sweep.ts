@@ -1,4 +1,11 @@
-import { bearing as bearingBetween } from "@/app/lib/geo";
+import {
+  bearingAtDistance,
+  legAlongPath,
+  MAX_STOP_OFFSET_METRES,
+  pointAtDistance,
+  projectOnPath,
+} from "@/app/lib/along-shape";
+import { bearing as bearingBetween, type Point } from "@/app/lib/geo";
 import {
   advanceProgress,
   awaitingRunStart,
@@ -39,6 +46,7 @@ import {
   matchTramServiceTrip,
   matchTramServiceTrips,
   matchTramTrip,
+  shapePath,
   stopOrderForTrip,
   stopTimesForTrip,
   tramRouteStops,
@@ -498,24 +506,143 @@ function writePosition(
   tram.prevStopName = usable ? (from?.name ?? "") : "";
   tram.progress = usable ? track.progress : 0;
   if (to) {
-    tram.lat = to.lat;
-    tram.lon = to.lon;
+    // No leg to walk, but the marker still belongs ON the line. A stop's own coordinate is its platform,
+    // 2-6 m off the running line, so a tram sitting at one was drawn beside the track rather than on it —
+    // and that is not a rare state: 72 of 127 trams were in it, every tram the sweep has only just
+    // sighted, before there is a previous stop to measure a leg from.
+    //
+    // The BEARING is left alone here. The tangent would be the line's direction at this foot, which is
+    // ambiguous where a shape passes the same place twice in opposite directions (route 58's Peel St,
+    // route 30's loop, the City Circle); headingAt derives it from the route's stop ORDER, which isn't.
+    const foot = footOnShape(tram.shapeId, track.nextStopNo, to);
+    tram.lat = foot?.latitude ?? to.lat;
+    tram.lon = foot?.longitude ?? to.lon;
   }
   if (usable && from && to) {
-    const at = interpolate(from, to, track.progress);
-    tram.lat = at.lat;
-    tram.lon = at.lon;
-    tram.bearing =
-      ((Math.round(
-        bearingBetween(
-          { latitude: from.lat, longitude: from.lon },
-          { latitude: to.lat, longitude: to.lon },
-        ),
-      ) %
-        360) +
-        360) %
-      360;
+    // ALONG THE LINE where the line can explain the leg, across the gap where it can't.
+    //
+    // The chord is wrong wherever the track isn't straight: it cuts the corner at Haymarket, crosses
+    // Royal Park rather than following Royal Park station's curve, and on the Bourke St hook puts the
+    // marker inside the block. The tram runs on a polyline the store already holds, so the same fraction
+    // of the leg is walked along that instead — and the polyline's own tangent is then the bearing,
+    // exactly, rather than the chord's average of a curve.
+    const leg = legOnShape(tram.shapeId, track, from, to);
+    const placed = leg
+      ? {
+          at: pointAtDistance(
+            leg.path,
+            leg.cum,
+            leg.from + leg.metres * clamp01(track.progress),
+          ),
+          heading: bearingAtDistance(
+            leg.path,
+            leg.cum,
+            leg.from + leg.metres * clamp01(track.progress),
+          ),
+        }
+      : null;
+    if (placed?.at && placed.heading != null) {
+      tram.lat = placed.at.latitude;
+      tram.lon = placed.at.longitude;
+      tram.bearing = Math.round(placed.heading) % 360;
+    } else {
+      const at = interpolate(from, to, track.progress);
+      tram.lat = at.lat;
+      tram.lon = at.lon;
+      tram.bearing =
+        ((Math.round(
+          bearingBetween(
+            { latitude: from.lat, longitude: from.lon },
+            { latitude: to.lat, longitude: to.lon },
+          ),
+        ) %
+          360) +
+          360) %
+        360;
+    }
   }
+}
+
+const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+/** Where this leg sits on the tram's own shape: the along-distance of the stop behind it and the length
+ *  of the leg from there.
+ *
+ *  Cached per (shape, leg) because the answer is static — the stops don't move and neither does the
+ *  polyline — while `writePosition` runs for every tracked tram on every position refresh. Projecting
+ *  two stops onto a 2,000-point shape each time would be ~1.6M distance tests a refresh; with this it is
+ *  a binary search. A DECLINED leg is cached as null for the same reason: the geometry will not start
+ *  explaining it later in the process's life.
+ *
+ *  Keyed on the stops rather than the tram, so every tram on the same route shares the entry. */
+type ShapeLeg = { cum: number[]; from: number; metres: number; path: Point[] };
+const legCache = new Map<string, ShapeLeg | null>();
+// One entry per (shape, leg): ~100 tram shapes × ~70 legs, so this settles in the low thousands. The cap
+// is a guard against an unexpected key explosion, not a working limit.
+const LEG_CACHE_CAP = 20_000;
+
+/** A stop's own foot on a shape — where the line passes it. Cached per (shape, stop) for the same reason
+ *  legOnShape is: static answer, asked for every tram on every refresh. */
+const footCache = new Map<string, Point | null>();
+
+function footOnShape(
+  shapeId: string | null,
+  stopNo: number,
+  stop: TramStopPoint,
+): Point | null {
+  if (!shapeId) return null;
+  const key = `${shapeId}|${stopNo}`;
+  const hit = footCache.get(key);
+  if (hit !== undefined) return hit;
+  const shape = shapePath(shapeId);
+  let value: Point | null = null;
+  if (shape) {
+    const projected = projectOnPath(
+      { latitude: stop.lat, longitude: stop.lon },
+      shape.path,
+      shape.cum,
+    );
+    // Too far off and this shape doesn't serve the stop — a wrong-variant match. Leave the stop as it is
+    // rather than dragging the marker onto an unrelated line.
+    if (projected && projected.offset <= MAX_STOP_OFFSET_METRES)
+      value = pointAtDistance(shape.path, shape.cum, projected.along);
+  }
+  if (footCache.size >= LEG_CACHE_CAP) footCache.clear();
+  footCache.set(key, value);
+  return value;
+}
+
+function legOnShape(
+  shapeId: string | null,
+  track: TramTrack,
+  from: TramStopPoint,
+  to: TramStopPoint,
+): ShapeLeg | null {
+  if (!shapeId || track.prevStopNo == null) return null;
+  const key = `${shapeId}|${track.prevStopNo}|${track.nextStopNo}`;
+  const hit = legCache.get(key);
+  if (hit !== undefined) return hit;
+  const shape = shapePath(shapeId);
+  let value: ShapeLeg | null = null;
+  if (shape) {
+    const placed = legAlongPath(
+      shape.path,
+      shape.cum,
+      { latitude: from.lat, longitude: from.lon },
+      { latitude: to.lat, longitude: to.lon },
+      MAX_LEG_METRES,
+    );
+    if (placed)
+      value = {
+        path: shape.path,
+        cum: shape.cum,
+        from: placed.from,
+        metres: placed.metres,
+      };
+  }
+  if (legCache.size >= LEG_CACHE_CAP) legCache.clear();
+  legCache.set(key, value);
+  return value;
 }
 
 /** Fleet number → the trip it's running, assigned across the whole fleet so the mapping is one-to-one.
@@ -1724,6 +1851,30 @@ function startSweep(): Promise<TramSweep> {
     // stays the one thing that builds a sighting.
     for (const tram of trams.values())
       tram.feedTripReplaced = tripWasReplaced(String(tram.vehicleNo));
+
+    // Re-write the positions now the SHAPES are known.
+    //
+    // advanceTram ran before the trip assignment, where `shapeId` is still null — so its positions came
+    // off the chord between the two stops even for a tram whose line we were about to identify, and the
+    // marker only snapped onto the track at the next position refresh, 15-30s later. This repeats the
+    // copy (not the clock: the track's progress is untouched, so nothing moves) with the shape in hand,
+    // which is what lets the FIRST response of a sweep already draw along the line.
+    for (const tram of trams.values()) {
+      const track = tracks.get(tram.vehicleNo);
+      if (track) {
+        writePosition(tram, track, points);
+        continue;
+      }
+      // No track at all: a tram this sweep has only just sighted, whose position is therefore the stop
+      // the board named it at. Snap that onto the line too, rather than leaving it beside the track for
+      // the one cycle before it gets a track of its own.
+      const at = points.get(tram.nextStopNo);
+      const foot = at ? footOnShape(tram.shapeId, tram.nextStopNo, at) : null;
+      if (foot) {
+        tram.lat = foot.latitude;
+        tram.lon = foot.longitude;
+      }
+    }
 
     // Seeded here so the very first response carries it; refreshTramPositions keeps it current after.
     for (const tram of trams.values())
