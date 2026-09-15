@@ -21,7 +21,7 @@ import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
-import { findTramRun } from "../lib/tram-run";
+import { findTramRun, tramRunIdentity } from "../lib/tram-run";
 import { MapContext, Selected, SelectedContext } from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { getFitPadding } from "../hooks/useLayoutMode";
@@ -69,10 +69,36 @@ export function FleetInformation({
   // sweep hasn't landed, doesn't have it, or saw it only at a stop serving both directions (`up` null),
   // since a guessed direction picks the wrong way's stopping pattern.
   const liveTrams = useLiveTrams();
-  const sighting = liveTrams.byFleet.get(vehicleId);
-  const fromSweep = sighting?.up != null ? sighting : undefined;
+  // The shared resolver, so this panel and the search row it was opened from cannot disagree about what
+  // the tram is running (see tramRunIdentity). No `placed`: nothing else has this tram on the map yet —
+  // locating it is what this panel is for — so a remembered sighting must not answer for it.
+  //
+  // Still gated on a stated direction, which is this panel's own requirement rather than the resolver's:
+  // the handoff below picks a stopping pattern by direction, and a guess picks the wrong way's.
+  const identity = tramRunIdentity(vehicleId, liveTrams, {
+    routeMap,
+    shapeMetaMap,
+  });
+  const fromSweep =
+    identity && identity.from !== "stale" && identity.up != null
+      ? identity
+      : undefined;
+  // A tram whose only answer is an out-of-sync run hands off like any other, so it gets the full panel:
+  // its route's representative pattern as a stop timeline, and the line on the map.
+  //
+  // What it does NOT get is a SCHEDULE, and that falls out of machinery that already exists rather than
+  // anything here: the tram is in no sweep, so `sweepMatchedTrip` is false, so `vehicleServiceDate` is
+  // null, so every scheduled cell is blank (see index.tsx). Its TramTracker estimates are absent for the
+  // same reason the run was rejected. The pattern is shown, a timetable is not claimed — the same rule a
+  // tram with no matched trip already follows.
+  //
+  // Nor does it get a POSITION: a marker comes from the sweep's tram list or the GTFS-R feed, and this
+  // tram is in neither.
+  const staleRun =
+    identity?.from === "stale" && identity.up != null ? identity : null;
   React.useEffect(() => {
-    if (!isTram || fromSweep) return;
+    // Nothing to ask: either the sweep has it, or its answer is the stale run we already hold.
+    if (!isTram || fromSweep || staleRun) return;
     let cancelled = false;
     getTramTrackerRun(vehicleId)
       .then((run) => !cancelled && setState({ key: vehicleId, run }))
@@ -80,12 +106,16 @@ export function FleetInformation({
     return () => {
       cancelled = true;
     };
-  }, [vehicleId, isTram, fromSweep]);
+    // staleRun is a fresh object each render, but only ever read as a gate — when it is set the effect
+    // returns at once, and when it isn't it is a stable null. So listing it costs nothing.
+  }, [vehicleId, isTram, fromSweep, staleRun]);
   // Located once EITHER source has an answer: the sweep, or this number's own lookup landing.
-  const resolved = !!fromSweep || state.key === vehicleId;
+  const resolved = !!fromSweep || !!staleRun || state.key === vehicleId;
   const run = state.key === vehicleId ? state.run : null;
-  const routeNo = fromSweep?.routeNo ?? run?.routeNo ?? "";
-  const up = fromSweep ? fromSweep.up === true : !!run?.up;
+  const routeNo = fromSweep?.routeNo ?? staleRun?.routeNo ?? run?.routeNo ?? "";
+  const up =
+    (fromSweep ?? staleRun)?.up === true ||
+    (!fromSweep && !staleRun && !!run?.up);
 
   // Located: hand off to the full panel. Build the tram's current run as a synthetic departure (carrying the
   // fleet number so the header/fleet + TramTracker overlay resolve) plus its representative trip, then fit

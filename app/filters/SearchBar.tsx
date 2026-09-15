@@ -11,6 +11,7 @@ import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
+import { tramRunIdentity } from "../lib/tram-run";
 import { MODES } from "../lib/modes";
 import { stationCode } from "../lib/rail-stations";
 import { getRouteCode } from "../lib/routes";
@@ -217,6 +218,12 @@ export function SearchBar({
   // Keyed by fleet number, which is exactly what GTFS-R uses as a tram's vehicle id, so one map serves
   // the live index, the fleet dummies and the row renderer alike.
   const liveTramsForIndex = useLiveTrams(false);
+  // What the sweep (and, for a tram GTFS-R is already placing, its last sighting) says each tram is
+  // running — resolved by the shared rules in tramRunIdentity, so a row cannot describe a tram
+  // differently from the panel it opens. `placed` is true here because every entry in this map is
+  // consumed by a LIVE vehicle row: the feed has the tram, and remembered only fills in the variant and
+  // destination a trip cannot state. The fleet-dummy map below passes no `placed`, so a tram nothing is
+  // placing gets no route from an hour-old sighting.
   const tramRuns = React.useMemo(() => {
     const out = new Map<
       string,
@@ -227,55 +234,76 @@ export function SearchBar({
         suffix: string;
       }
     >();
-    for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
-      out.set(fleetNumber, {
-        destination: tram.destination,
-        // The non-numeric tail of the headboard is the running variant ("3a" → "a").
-        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
-        // ...and its numeric base, so a consumer can check the headboard is about the route it's
-        // labelling before borrowing the variant off it.
-        routeNo: tram.routeNo,
-        // ...and the GTFS route behind that number, so a row whose FEED route disagrees can be rebuilt
-        // as the route TramTracker says the tram is running, the way the map marker is.
-        routeId: tram.routeId,
+    const ids = new Set([
+      ...liveTramsForIndex.byFleet.keys(),
+      ...liveTramsForIndex.remembered.keys(),
+    ]);
+    for (const fleetNumber of ids) {
+      const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
+        placed: true,
+        routeMap,
+        shapeMetaMap,
       });
-    // Trams the boards have stopped naming keep their last known identity, so a row doesn't fall back to
-    // a shape-derived guess (or an empty destination) the moment a tram drops out of the sweep. Never
-    // over a live entry — a tram in this sweep is the better answer about itself.
-    for (const [fleetNumber, tram] of liveTramsForIndex.remembered) {
-      if (out.has(fleetNumber)) continue;
+      if (!run) continue;
       out.set(fleetNumber, {
-        destination: tram.destination,
-        suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
-        routeNo: tram.routeNo,
-        routeId: tram.routeId,
+        destination: run.destination,
+        suffix: run.suffix,
+        routeNo: run.routeNo,
+        // The GTFS route behind that number, so a row whose FEED route disagrees can be rebuilt as the
+        // route TramTracker says the tram is running, the way the map marker is.
+        routeId:
+          liveTramsForIndex.byFleet.get(fleetNumber)?.routeId ??
+          liveTramsForIndex.remembered.get(fleetNumber)?.routeId ??
+          null,
       });
     }
     return out;
-  }, [liveTramsForIndex]);
+  }, [liveTramsForIndex, routeMap, shapeMetaMap]);
 
-  // The same runs resolved to a GTFS route, for the FLEET-dummy row. That row is what a tram falls back
-  // to when the map isn't sweeping (tram mode off), so it can't take the live index's word for anything.
+  // The same answer resolved to a GTFS route, for the FLEET-dummy row — a tram that reaches the list
+  // without a live vehicle behind it (tram mode off, or GTFS-R simply not reporting it). No `placed`, so
+  // this is the sweep or nothing: a tram TramTracker has stopped describing reads N/A here and in the
+  // panel, rather than carrying a route it was last seen on hours ago.
   const liveFleet = React.useMemo(() => {
     const out = new Map<
       string,
-      { destination: string; route: GtfsRoute | undefined; suffix: string }
+      {
+        destination: string;
+        route: GtfsRoute | undefined;
+        /** Set when the identity came from a run the tram has finished — the row shows the age instead
+         *  of a destination, and nothing anywhere places the tram. */
+        staleSince: string | null;
+        suffix: string;
+      }
     >();
-    if (!routeMap || liveTramsForIndex.byFleet.size === 0) return out;
+    if (!routeMap) return out;
     const tramRoutesByCode = new Map<string, GtfsRoute>();
     for (const route of routeMap.values())
       if (route.route_type === RouteType.Tram) {
         const code = getRouteCode(route);
         if (code) tramRoutesByCode.set(code, route);
       }
-    for (const [fleetNumber, tram] of liveTramsForIndex.byFleet)
-      out.set(fleetNumber, {
-        route: tramRoutesByCode.get(tram.routeNo),
-        suffix: tramRuns.get(fleetNumber)?.suffix ?? "",
-        destination: tram.destination,
+    // Both maps: a tram the sweep placed, and one whose only answer was an out-of-sync run. The resolver
+    // tells them apart (`staleSince`), so this doesn't have to.
+    const ids = new Set([
+      ...liveTramsForIndex.byFleet.keys(),
+      ...liveTramsForIndex.stale.keys(),
+    ]);
+    for (const fleetNumber of ids) {
+      const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
+        routeMap,
+        shapeMetaMap,
       });
+      if (!run) continue;
+      out.set(fleetNumber, {
+        route: tramRoutesByCode.get(run.routeNo),
+        suffix: run.suffix,
+        destination: run.destination,
+        staleSince: run.staleSince,
+      });
+    }
     return out;
-  }, [liveTramsForIndex, tramRuns, routeMap]);
+  }, [liveTramsForIndex, routeMap, shapeMetaMap]);
 
   const vehicleIndex = React.useMemo(
     () =>
@@ -832,7 +860,12 @@ function RowButton({
   // without being clicked. Empty until the first sweep lands.
   liveFleet: Map<
     string,
-    { destination: string; route: GtfsRoute | undefined; suffix: string }
+    {
+      destination: string;
+      route: GtfsRoute | undefined;
+      staleSince: string | null;
+      suffix: string;
+    }
   >;
   liveShapeIds: Set<string>;
   now: number;

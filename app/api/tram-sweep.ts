@@ -24,7 +24,12 @@ import { once } from "@/app/lib/once";
 import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 import { RouteType } from "@/types/gtfs";
-import { TramService, TramSighting, TramSweep } from "@/types/tram-sweep";
+import {
+  StaleTram,
+  TramService,
+  TramSighting,
+  TramSweep,
+} from "@/types/tram-sweep";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { TRAM_STOP_MAP, TRAM_SWEEP_STOPS } from "@/app/lib/tram-stops";
 import {
@@ -40,6 +45,7 @@ import {
 } from "./util";
 import {
   parseDotNetDate,
+  runIsStale,
   sameDayAs,
   gtfsStopIdsForStopNos,
   ttGetNextPredictedArrivalTimeAtStopsForTramNo,
@@ -50,15 +56,56 @@ import {
 
 // A live picture of every tram running, built WITHOUT GTFS-R.
 //
-// TramTracker has no bulk "all trams" call — the stop departure board is the only endpoint that reports
-// a VehicleNo, so the fleet has to be enumerated by asking stops. Sweeping every stop works (1639 calls)
-// but is wasteful: a tram is visible from any stop ahead of it, so a fraction of the network sees
-// essentially all of it. Sampled against a full sweep, every 8th stop along each route-direction found
-// 147-148 of 148 trams from 273 calls, and held at 100% when re-tested 90s later.
+// TWO passes over two endpoints, because neither one sees the whole fleet:
+//
+//   BOARDS — the curated stop list (TRAM_SWEEP_STOPS, 388 stops). The only source of a tram's
+//     DESTINATION (the run endpoint has no such field, and a change of destination is what splits a
+//     tram's sightings into runs), of its low-floor and air-conditioning flags, and the only way to
+//     place a tram TramTracker won't describe individually: ~8 a cycle answer the per-tram endpoint
+//     with an empty run, spread over 315 distinct vehicles and every route, and EVERY City Circle tram
+//     does (0 runs with stops in 134 observations over three days — route 35 is systematic, the rest
+//     transient). Note what boards are NO LONGER needed for: discovering that a tram exists. A board is
+//     the only endpoint that reports a VehicleNo, but the roster below enumerates numbers from our own
+//     fleet list, so discovery doesn't depend on being seen.
+//
+//   RUNS — every number in the fleet roster (626), for the tram's own account of its run: the stops
+//     ahead and when it is due at each. This is what places a tram between two stops, and the only way
+//     to find a tram no board mentions. That last part is worth less than it first appeared: counting
+//     any non-empty run put it at ~3-4 trams a cycle, but ~2.6 of those are runs the tram has already
+//     FINISHED or has not started (see runIsStale). Genuinely board-invisible and genuinely running is
+//     ~0.5 a cycle, and 1 tram at the 17:11 instant below. The apparently persistent cases — 6029, 6071,
+//     6080, 6090 recurring for 35 straight cycles — were stabled trams whose stale run kept being
+//     served, not trams running unseen.
+//
+// Measured on a paired scan at 17:11 on 15 Sep 2026, 8s apart, against the union of everything either
+// endpoint could place — 372 trams, counting only runs that are CURRENT (367 came back with stops; 2 of
+// those were finished runs, and an earlier version of this note counted them, giving 374):
+//
+//   curated boards alone      388 calls   368   98.9%
+//   every stop TramTracker has 1658 calls  371   99.7%
+//   whole roster alone         626 calls   365   98.1%
+//   BOTH (what this does)     1014 calls   372    100%
+//
+// So the roster's 626 calls close a 4-tram gap at that instant, of which 1 was reachable no other way and
+// 3 were trams the curated list happened to miss. It is a small margin bought with a lot of calls; it is
+// kept because the alternative for those trams is nothing at all, and because the same pass is what keeps
+// every tram's plan fresh. Do not re-argue it from the 3-4 figure that used to be here.
+//
+// Replayed over 47 archived cycles spanning a full day it reached the union in 46 of them (the other was
+// 233 of 234). Going from the curated 388 stops to all 1658 costs 1270 calls and buys ~0.3% — and still
+// never reaches 100%, because the roster covers what boards can't. Hence the stop half stays curated.
+//
+// Not everything is placeable by either: a median 12 trams a cycle answer the roster with an empty run
+// AND appear on no board. They carry a routeNo, so something is out there, but neither endpoint says
+// where — no query budget fixes that.
 //
 // A greedy "fewest stops that saw every tram" set is deliberately NOT used: 36 stops covered 100% of the
-// snapshot they were computed from, then decayed to 93% ninety seconds later as trams moved. The
-// geometric rule has no such drift because it doesn't depend on where anything happens to be.
+// snapshot they were computed from, then decayed to 93% ninety seconds later as trams moved. The curated
+// list is keyed to the network's STRUCTURE instead — origins, crossovers, termini, plus the City Circle
+// loop — so it can't drift with wherever the trams happen to be. An earlier purely geometric version made
+// the same point cheaply: every 8th stop along each route-direction found 147-148 of 148 trams from 273
+// calls and held at 100% when re-tested 90s later. Measure any change to the list against a stored scan
+// (`pnpm compare:tram-stops`) — on the 17:11 scan it missed 3 trams, and the roster answered for all 3.
 //
 // GetRouteStopsByRoute is what makes the directory cheap: it returns BOTH directions of a route in one
 // call with StopSequence, so 23 calls yield every stop in running order. That ordering is what places a
@@ -75,19 +122,13 @@ const UNLISTED_ROUTES = ["35"];
 /** Concurrent upstream calls. Enough to finish a sweep in a few seconds without hammering the service. */
 const CONCURRENCY = 8;
 
-/** Sweep the WHOLE network rather than the curated lists: every stop TramTracker files under a route, and
- *  every tram number in the fleet roster.
+/** Read boards at EVERY stop TramTracker files under a route, not just the curated 388.
  *
- *  Set `TRAM_SWEEP_FULL=1`. This is the fidelity ceiling — the most complete picture the two endpoints can
- *  give — and it exists to get the matching logic right against data that isn't missing anything, before
- *  any argument about reconstructing the same picture from fewer calls. Measured standalone, the two
- *  scans cost ~1658 and ~626 calls and took 17.8s and 7.3s at this concurrency, so a full cycle is ~2280
- *  calls in ~25s: inside the 30s refresh, but five times the curated sweep's load. Not a default.
- *
- *  Two things it changes beyond the count. Every tram gets its plan RE-captured every cycle instead of
- *  once per run, so the plan is never a stale splice. And a tram no board mentioned still enters the
- *  picture off its own run (measured: 7 of 353 at one instant), which the curated sweep cannot see at
- *  all — a tram is only discoverable through a board there. */
+ *  Set `TRAM_SWEEP_FULL=1`. The roster half is not conditional — every tram number is asked for its run
+ *  on every cycle either way — so this flag now buys only the last ~0.3% of board sightings, for 1270
+ *  extra calls (~18s instead of ~10s for the board pass). It stays because it is the fidelity ceiling to
+ *  measure the curated list against from inside the app; `pnpm scan:tram-stops` is the offline
+ *  equivalent. Not a default. */
 const FULL_SWEEP = process.env.TRAM_SWEEP_FULL === "1";
 
 /** Every tram number the fleet roster accepts — the same enumeration the vehicle search validates an id
@@ -99,7 +140,9 @@ const tramFleetNumbers = once((): number[] =>
     .sort((a, b) => a - b),
 );
 const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
-/** One poll's worth. Long enough that a page's parallel requests share a sweep, short enough to stay live. */
+/** One poll's worth. Long enough that a page's parallel requests share a sweep, short enough to stay live.
+ *  A cycle is 388 board calls then 626 run calls, ~17s of the 30s window on a good day and longer when the
+ *  upstream is slow — which the stale-while-revalidate path below is what makes survivable. */
 // One window shared with the departures board — see BOARD_TTL_MS.
 const SWEEP_TTL_MS = BOARD_TTL_MS;
 /** How many ranked trips each tram offers when the fleet-wide assignment is resolved. Two is enough to
@@ -512,6 +555,16 @@ const sightedHeadboards = new Map<
   }
 >();
 
+/** Fleet number → the last run TramTracker described for a tram whose times were out of sync with now.
+ *
+ *  The mirror of `sightedHeadboards`: that one remembers what a BOARD showed, this one remembers what the
+ *  per-tram endpoint showed after the currency rule refused it (see runIsStale). Overwritten by a newer
+ *  answer, and DELETED the moment the tram is placed for real — a tram that is running has nothing stale
+ *  to say about itself.
+ *
+ *  Bounded by the fleet, like its mirror. */
+const staleRuns = new Map<string, StaleTram>();
+
 /** What the boards say a tram is displaying, or null if the sweep hasn't seen it.
  *
  *  Read by getTramTrackerRun, because the per-tram run endpoint's own HeadBoardRouteNo can't be trusted
@@ -597,6 +650,32 @@ async function capturePlan(vehicleNo: number): Promise<{
       if (typeof stop.StopNo === "number" && eta)
         stops.push({ stopNo: stop.StopNo, eta: Date.parse(eta) });
     }
+    // The SAME currency rule the per-tram path applies (see runIsStale). Without it the sweep published
+    // trams off runs that endpoint rejects: at 20:29, 6080/6046/6015/6042 were each being drawn frozen at
+    // a stop their run had left hours earlier, because the roster pass asks every number — including
+    // stabled trams, whose answer is their last run or their next shift. A board-sighted tram loses
+    // nothing: with no plan it stays placed by the sighting, as it was before the roster pass existed.
+    if (
+      runIsStale(
+        stops.map((stop) => stop.eta),
+        Date.now(),
+      )
+    ) {
+      // Rejected for PLACEMENT, kept as identity: this is the only cheap answer to "what is this tram?"
+      // for a tram no board names, and the roster pass has already paid for the call. Keyed by the run's
+      // own end time, so the claim carries its own age and cannot be mistaken for a position.
+      staleRuns.set(String(vehicleNo), {
+        vehicleNo,
+        routeNo: String(run?.RouteNo ?? ""),
+        headBoardRouteNo: String(run?.HeadBoardRouteNo ?? ""),
+        up: run?.Up == null ? null : run.Up === true,
+        routeId: null, // resolved below, where the number→route_id map is in scope
+        endedAt: new Date(
+          Math.max(...stops.map((stop) => stop.eta)),
+        ).toISOString(),
+      });
+      return null;
+    }
     return stops.length
       ? {
           stops,
@@ -614,7 +693,7 @@ async function capturePlan(vehicleNo: number): Promise<{
 }
 
 // Coalesce concurrent sweeps: a page load can fire several requests at once, and each would otherwise
-// launch its own 273-call fan-out.
+// launch its own 1014-call fan-out.
 let pending: Promise<TramSweep> | null = null;
 /** The last completed sweep, kept past the cache's TTL so an expired one can still be SERVED while the
  *  next runs. Without it every 30s one unlucky request blocked for the ~15s a sweep takes, and the
@@ -687,7 +766,7 @@ export async function sweepLiveTrams(): Promise<TramSweep> {
   if (hit) return hit;
   // Stale-while-revalidate: hand back the previous sweep at once and let the new one run behind it. The
   // boards it reads are 30s old at worst, and the positions served with them are recomputed on read
-  // regardless — so waiting on ~330 upstream calls would buy a fresher STOP list at the cost of freezing
+  // regardless — so waiting on ~1000 upstream calls would buy a fresher STOP list at the cost of freezing
   // the thing that actually moves.
   if (lastSweep) {
     if (!pending) void startSweep();
@@ -850,8 +929,11 @@ function startSweep(): Promise<TramSweep> {
     for (const [vehicleNo, entry] of lastRunKeys)
       if (now - entry.at > RUN_KEY_MEMORY_MS) lastRunKeys.delete(vehicleNo);
 
-    // A plan is needed when the tram is new, has changed run, or is at a stop its plan doesn't contain
-    // (it has gone somewhere the captured plan didn't predict, so the plan is stale).
+    // Which trams NEED a plan this cycle: new, changed run, or at a stop their plan doesn't contain (it
+    // has gone somewhere the captured plan didn't predict, so the plan is stale). Every roster number is
+    // captured below regardless — this only decides what gets captured FIRST, so these rules are now
+    // about ordering rather than about spending calls. Kept in full because they are also the record of
+    // what makes a plan stale, which the splice depends on.
     const inPlan = (track: TramTrack, stopNo: number) =>
       track.plan.some((stop) => stop.stopNo === stopNo);
     const needPlan = [...trams.values()].filter((tram) => {
@@ -872,15 +954,27 @@ function startSweep(): Promise<TramSweep> {
         !currentLeg(track.plan, track.offsetMs, now)
       );
     });
-    // Full sweep: ask every number in the roster, every cycle. That covers the trams above and adds the
-    // ones no board named — which is the only way they can be found, since discovery is otherwise a
-    // board's job — at the cost of re-capturing plans that hadn't changed.
-    const planTargets = FULL_SWEEP
-      ? tramFleetNumbers()
-      : needPlan.map((tram) => tram.vehicleNo);
+    // Every number in the roster, every cycle — the board pass cannot discover a tram no board mentions
+    // (~3-4 a cycle), and those are only reachable here. It costs re-capturing plans that hadn't
+    // changed, which the splice below already handles, and it buys plan freshness as a side effect: a
+    // plan is never an old splice carried for a whole run.
+    //
+    // needPlan FIRST, the rest after. The two passes are sequential inside one SWEEP_TTL_MS window and
+    // the upstream is not reliably fast — the same 626 calls measured 7.5s, 44.6s and 66.9s on different
+    // days — so the order is what makes a slow cycle degrade gracefully instead of arbitrarily: the
+    // trams whose plan no longer explains them are refreshed before the ones already accounted for.
+    const priority = new Set(needPlan.map((tram) => tram.vehicleNo));
+    const planTargets = [
+      ...priority,
+      ...tramFleetNumbers().filter((vehicleNo) => !priority.has(vehicleNo)),
+    ];
     const captured = await pool(planTargets, CONCURRENCY, (vehicleNo) =>
       capturePlan(vehicleNo),
     );
+    // A number that answered with an EMPTY run captures as null (see capturePlan), so this is "trams
+    // TramTracker described", not "calls that succeeded" — the gap between it and planTargets is the
+    // roster's dead weight, which is what a cheaper cadence for the tail would be trading against.
+    const planned = captured.filter(Boolean).length;
     captured.forEach((capture, index) => {
       const vehicleNo = planTargets[index];
       if (!capture) return;
@@ -1635,8 +1729,14 @@ function startSweep(): Promise<TramSweep> {
     for (const tram of trams.values())
       tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
 
+    // A tram that got placed this cycle is not stale, whatever an earlier cycle recorded.
+    for (const tram of trams.values()) staleRuns.delete(String(tram.vehicleNo));
+    for (const entry of staleRuns.values())
+      entry.routeId = routeIdByNumber.get(entry.routeNo) ?? null;
+
     const sweep: TramSweep = {
       trams: [...trams.values()].sort((a, b) => a.vehicleNo - b.vehicleNo),
+      stale: [...staleRuns.values()].sort((a, b) => a.vehicleNo - b.vehicleNo),
       stopsPolled: stops.length,
       stopsFailed,
       sweptAt: new Date().toISOString(),
@@ -1665,7 +1765,8 @@ function startSweep(): Promise<TramSweep> {
     positionsComputedAt = Date.now();
     console.info(
       getTimestamp(),
-      `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) in ${sweep.durationMs}ms`,
+      `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) + ` +
+        `${planTargets.length} runs (${planned} captured, ${needPlan.length} needed one) in ${sweep.durationMs}ms`,
     );
     return sweep;
   })().finally(() => {

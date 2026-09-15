@@ -124,6 +124,45 @@ export function parseDotNetDate(
   return m ? new Date(Number(m[1])).toISOString() : null;
 }
 
+/** How far ahead a per-tram run may START and still be the run the tram is on now. Beyond this the
+ *  endpoint is describing a later shift — see the check in getTramTrackerRun. */
+const RUN_HORIZON_MS = 90 * 60_000;
+/** How far in the past a per-tram run may END and still be the run the tram is on now. A tram running
+ *  late is minutes behind its own predictions; a run finished a quarter of an hour ago is a different
+ *  journey. */
+const RUN_STALE_MS = 15 * 60_000;
+
+/** Whether a per-tram run's own times say it ISN'T the journey the tram is on now.
+ *
+ *  TramTracker answers `GetNextPredictedArrivalTimeAtStopsForTramNo` for a tram that is nowhere near
+ *  service, and the run it returns is then either its NEXT shift or its LAST one:
+ *
+ *   · tram 6030 at 09:06 — a route 11 run to West Preston whose first stop was 534 minutes away. The
+ *     panel drew those 18:00 times as live green estimates on a tram sitting in a depot.
+ *   · tram 6022 at 15:06 — 35 stops running 13:57 to 14:42, an hour done, overlaid on a tram that was
+ *     still going, showing nothing ahead of it.
+ *   · trams 6080, 6046, 6015 and 6042 at 20:29 — runs that ended at 13:56, 13:42, 19:01 and 17:28, held
+ *     open by the sweep's roster pass and drawn on the map frozen at a stop they had left hours before.
+ *
+ *  Both thresholds are loose on purpose: TramTracker predicts about 40 minutes ahead at most (see
+ *  sameDayAs), a tram waiting at a layover legitimately has its departure some way off, and a stop a few
+ *  minutes behind is a tram running late through it rather than a finished run.
+ *
+ *  An EMPTY run is NOT stale — it carries no times to judge. That is a live answer of its own (every City
+ *  Circle tram is one: TramTracker states `RouteNo` 35 and never describes the run), so what an answer
+ *  with no run means is the caller's decision, not this function's.
+ *
+ *  Exported because the sweep's own plan capture has to apply the SAME rule. It didn't, and that is
+ *  exactly how those four trams got published: the panel's per-tram path rejected their runs while the
+ *  sweep accepted them, so the two surfaces disagreed about whether the tram was running at all. */
+export function runIsStale(etas: number[], now: number): boolean {
+  if (etas.length === 0) return false;
+  return (
+    Math.min(...etas) - now > RUN_HORIZON_MS ||
+    now - Math.max(...etas) > RUN_STALE_MS
+  );
+}
+
 /** Drag a prediction back onto the day it must belong to.
  *
  *  AFTER MIDNIGHT, GetNextPredictedArrivalTimeAtStopsForTramNo returns its times a full day ahead. Same
@@ -139,14 +178,6 @@ export function parseDotNetDate(
  *  Safe to correct because no legitimate value is anywhere near: TramTracker predicts about 40 minutes
  *  ahead at most, so anything half a day out is this defect and nothing else. Whole days only, so a
  *  correct timestamp is never touched. */
-/** How far ahead a per-tram run may START and still be the run the tram is on now. Beyond this the
- *  endpoint is describing a later shift — see the check in getTramTrackerRun. */
-const RUN_HORIZON_MS = 90 * 60_000;
-/** How far in the past a per-tram run may END and still be the run the tram is on now. A tram running
- *  late is minutes behind its own predictions; a run finished a quarter of an hour ago is a different
- *  journey. See the check in getTramTrackerRun. */
-const RUN_STALE_MS = 15 * 60_000;
-
 export function sameDayAs(iso: string | null, now: number): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
@@ -390,33 +421,17 @@ export async function getTramTrackerRun(
       );
       if (stopId && estimated) stops.push({ stopId, estimated });
     }
-    // A run this far ahead is not the tram's CURRENT one, so this endpoint is answering about a tram that
-    // isn't in service. Asked about tram 6030 at 09:06 it returned a route 11 run to West Preston whose
-    // first stop was 534 minutes away — its evening shift — and the panel drew those 18:00 times as live
-    // green estimates on a tram sitting in a depot. Nothing else knew any better: the sweep hadn't seen
-    // it (no board names a tram nine hours out) and GTFS-R wasn't reporting it either.
-    //
-    // Treated as no run at all rather than trimmed, because the headboard and direction on the response
-    // describe that future run too — keeping them would title the panel with a service the tram is not
-    // running. The caller then falls back exactly as it does for any tram TramTracker can't describe.
-    //
-    // The threshold is loose on purpose: TramTracker predicts about 40 minutes ahead at most (see
-    // sameDayAs), and a tram waiting at a layover legitimately has its departure some way off.
-    const soonest = stops.length
-      ? Math.min(...stops.map((stop) => Date.parse(stop.estimated)))
-      : null;
-    if (soonest != null && soonest - now > RUN_HORIZON_MS) return null;
-    // And the mirror of it: a run whose LAST stop is already behind us is one the tram has finished, not
-    // the one it is on. The endpoint serves these — tram 6022 at 15:06 came back with a run of 35 stops
-    // running 13:57 to 14:42, an hour done — and nothing rejected them, so the panel overlaid an hour-old
-    // set of times on a tram that was still going and showed nothing ahead of it.
-    //
-    // The same loose threshold, for the same reason: a stop a few minutes behind is a tram running late
-    // through it, not a finished run.
-    const latest = stops.length
-      ? Math.max(...stops.map((stop) => Date.parse(stop.estimated)))
-      : null;
-    if (latest != null && now - latest > RUN_STALE_MS) return null;
+    // Not the run the tram is on now — a later shift, or one it has already finished. Treated as no run
+    // at all rather than trimmed, because the headboard and direction on the response describe that other
+    // run too; keeping them would title the panel with a service the tram is not running. The caller then
+    // falls back exactly as it does for any tram TramTracker can't describe. See runIsStale.
+    if (
+      runIsStale(
+        stops.map((stop) => Date.parse(stop.estimated)),
+        now,
+      )
+    )
+      return null;
     // NULL when TramTracker did not state a direction, which is not the same as "down". Coercing the
     // two together is what let a tram running direction 1 be judged against direction 0 — see the
     // `onSelectedTrip` test in the info panel, and tram 2075.
@@ -487,9 +502,22 @@ export async function getTramTrackerRun(
     // back empty, or not list the tram — and the fallback it used to drop to is the least reliable value
     // of the three. Live sampling put all four of forty headboard disagreements on the run object: it
     // called three 6a trams "69" and one "1". See sweptTramHeadboard.
+    //
+    // ...but only while there is a run to correct. `sightedHeadboards` is kept indefinitely (see
+    // sweptTramHeadboard), so for a tram TramTracker has stopped describing altogether — no stops AND no
+    // board row — this fallback stops being a correction and becomes the whole answer: tram 6003 was
+    // last on a board at 08:03 and still reported "route 11 to West Preston" at 10:10, with nothing
+    // current behind it. The run-horizon guards above don't catch that, because both are written against
+    // a run that HAS stops; an empty one passes straight through them.
+    //
+    // The run object's own fields stay in the chain for that case. They are this call's answer, however
+    // unreliable — `RouteNo` 35 with an empty run is a City Circle tram TramTracker is placing on route
+    // 35 right now (it never describes their runs at all), which is current information. A remembered
+    // sighting is not.
+    const describesNow = stops.length > 0 || !!row;
     const headBoard =
       String(row?.HeadBoardRouteNo ?? "") ||
-      String(sweptHeadBoard ?? "") ||
+      (describesNow ? String(sweptHeadBoard ?? "") : "") ||
       String(obj?.HeadBoardRouteNo ?? "");
     const suffix = headBoard.replace(/^\d+/, "");
     const routeNo =

@@ -196,12 +196,34 @@ export type RememberedTram = {
   vehicleNo: number;
 };
 
+/** A tram TramTracker answered about, with a run whose times do NOT line up with now — the run it has
+ *  already finished, or one it has not started. Identity only: what it was last running and until when.
+ *
+ *  Never a TramSighting, because there is nothing current to place: no marker, no leg, no timeline (see
+ *  runIsStale, and the trams that were drawn frozen at a stop they had left hours before). It exists so a
+ *  surface asked "what is tram 6080?" can answer "an E2, last running route 96 until 13:56" instead of
+ *  N/A — with the age attached, so it can never read as a position.
+ *
+ *  Absent for a tram TramTracker says nothing about at all: an EMPTY answer has no times to be out of
+ *  sync, so it makes no claim to record. That case stays N/A. */
+export type StaleTram = {
+  /** The last stop time in the rejected run — how out of date the claim is, stated rather than implied. */
+  endedAt: string;
+  headBoardRouteNo: string;
+  routeId: string | null;
+  routeNo: string;
+  up: boolean | null;
+  vehicleNo: number;
+};
+
 export type TramSweep = {
   durationMs: number;
   /** When the positions were last re-interpolated. Moves on every GTFS-R poll, unlike `sweptAt`, which
    *  stays at the last board read — the observation these positions are extrapolated from. */
   positionsAt?: string;
   remembered: RememberedTram[];
+  /** Trams whose only answer was an out-of-sync run — identity, never placement. See StaleTram. */
+  stale: StaleTram[];
   /** Boards that errored. Non-zero means this sweep saw less than it should have. */
   stopsFailed: number;
   /** Sweep cost + freshness, so a caller can tell a fresh sweep from a cached one. */

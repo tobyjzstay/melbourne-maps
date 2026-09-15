@@ -1,5 +1,5 @@
 import React from "react";
-import { RememberedTram, TramSighting } from "@/types/tram-sweep";
+import { RememberedTram, StaleTram, TramSighting } from "@/types/tram-sweep";
 import { getLiveTrams } from "../util";
 
 // The network-wide live tram picture, shared by every component that wants it.
@@ -24,12 +24,16 @@ export type LiveTrams = {
    *  RememberedTram). Every surface falls back to this, so a tram TramTracker has stopped describing
    *  keeps the route, variant and destination it last showed instead of each surface guessing its own. */
   remembered: Map<string, RememberedTram>;
+  /** Trams whose only answer was a run with out-of-sync times — identity plus how out of date it is, and
+   *  never a position. See StaleTram. */
+  stale: Map<string, StaleTram>;
   sweptAt: string | null;
 };
 
 const EMPTY: LiveTrams = {
   byFleet: new Map(),
   remembered: new Map(),
+  stale: new Map(),
   sweptAt: null,
   positionsAt: null,
   loading: true,
@@ -85,6 +89,9 @@ async function refresh() {
             String(tram.vehicleNo),
             tram,
           ]),
+        ),
+        stale: new Map(
+          (sweep.stale ?? []).map((tram) => [String(tram.vehicleNo), tram]),
         ),
         sweptAt: sweep.sweptAt,
         positionsAt: sweep.positionsAt ?? null,
