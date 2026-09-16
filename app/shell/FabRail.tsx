@@ -123,7 +123,10 @@ export function FloatingFabRail({
     // No transition. The rail and the panel move for the same reason at the same instant, so animating
     // one of them means watching it travel across the other.
     <div
-      className="pointer-events-none absolute bottom-(--panel-gap) z-10"
+      // max-w keeps the rail inside the same edge inset everything else respects: its own right inset,
+      // and one more on the left for the credit to stop at instead of the screen edge. A percentage of
+      // the app container, so it needs no arithmetic about the buttons in it.
+      className="pointer-events-none absolute bottom-(--panel-gap) z-10 max-w-[calc(100%-2*var(--panel-gap))]"
       ref={boxRef}
     >
       <FabRail />

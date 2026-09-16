@@ -45,7 +45,7 @@ export function LocateFab() {
       // size-12: the 48px touch target a floating map control needs, and the standard FAB size. Solid,
       // like the sheet it rides above rather than the glass side panels — it sits over a busy map at
       // thumb height, where translucency costs legibility for nothing.
-      className="pointer-events-auto flex size-12 items-center justify-center rounded-full bg-ptv-black-10 text-text shadow-2xl transition active:bg-hover"
+      className="pointer-events-auto flex size-12 shrink-0 items-center justify-center rounded-full bg-ptv-black-10 text-text shadow-2xl transition active:bg-hover"
       // Nothing else to stand down. A VEHICLE is the only selection the camera follows continuously, and
       // arming this while one is focused is the one way to get both (useVehicleFollow then frames the
       // pair) — the other direction releases this, see maps.tsx. Every other selection's focus is a

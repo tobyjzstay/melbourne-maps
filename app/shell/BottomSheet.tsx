@@ -473,7 +473,7 @@ export function BottomSheet({
         through it. z-10 against the sheet's z-20 is what lets the sheet grow over it. */}
       {aside && (
         <div
-          className="pointer-events-none absolute right-(--panel-gap) z-10 flex flex-col items-end gap-2"
+          className="pointer-events-none absolute right-(--panel-gap) z-10 flex max-w-[calc(100%-2*var(--panel-gap))] flex-col items-end gap-2"
           ref={asideRef}
         >
           {aside}
