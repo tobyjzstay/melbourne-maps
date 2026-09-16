@@ -149,7 +149,6 @@ export const Vehicles = React.memo(function Vehicles({
   getVisibility,
   selectedVehicleId,
   selectedShapeId,
-  selectedVehicleShapeId,
   setSelected,
 }: {
   // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
@@ -168,14 +167,9 @@ export const Vehicles = React.memo(function Vehicles({
   // A selected route/variant (no pinned vehicle): show only the vehicles running that variant, matched by
   // this shape's pattern rather than the shape itself — see selectedVariantKey below.
   selectedShapeId: string | null;
-  // A pinned vehicle, mirroring the stops/ticks. Shows that marker and the rest of its merged variant
-  // (see selectedVehicleShapeId); null here and in selectedShapeId → normal browse view.
+  // A pinned vehicle: shows THAT marker and nothing else. Null here and in selectedShapeId → normal
+  // browse view.
   selectedVehicleId: string | null;
-  /** The shape the selected VEHICLE is running (resolved in useSelection — the sweep's answer first, then
-   *  its trip's). Null unless a live vehicle is selected. A pinned vehicle keeps the rest of its merged
-   *  variant on the map through this: route 59's two mains are one row in the filter, so isolating to the
-   *  one tram you clicked would hide trams the list counts as the same variant. */
-  selectedVehicleShapeId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
   shapeMetaMap: Map<string, ShapeMeta> | null;
   shapesMap: Map<string, Shape[]> | null;
@@ -252,14 +246,13 @@ export const Vehicles = React.memo(function Vehicles({
   if (selectedVehicleId == null && (!showVehicles || activeFeeds.size === 0))
     return null;
 
-  // Variant key of the selected shape (its merge group, else its pattern). null when nothing/ungroupable
-  // is selected. Every shape sharing this key belongs to the same (possibly merged) variant, so all of
-  // its vehicles show — across service-period reissues AND the express/all-stops shapes we merged. A
-  // selected VEHICLE pins the same key (via its own shape), so it too shows its variant-mates.
-  const pinnedShapeId = selectedShapeId ?? selectedVehicleShapeId;
+  // Variant key of the selected ROUTE/VARIANT's shape (its merge group, else its pattern). null when
+  // nothing/ungroupable is selected. Every shape sharing this key belongs to the same (possibly merged)
+  // variant, so all of its vehicles show — across service-period reissues AND the express/all-stops
+  // shapes we merged. A selected VEHICLE does not pin a key: see `visible` below.
   const selectedVariantKey =
-    pinnedShapeId != null && shapeMetaMap
-      ? variantKeyOf(pinnedShapeId, shapeMetaMap)
+    selectedShapeId != null && shapeMetaMap
+      ? variantKeyOf(selectedShapeId, shapeMetaMap)
       : null;
 
   return (
@@ -473,23 +466,25 @@ export const Vehicles = React.memo(function Vehicles({
               networkModes.has(routeFeed) && !isReplacementBus(route)
               ? MODE_COLORS.get(routeFeed)
               : undefined;
-        // Selection overrides browse visibility (like the stops/ticks): a selection shows the vehicles
-        // running its variant — the vehicle's shape shares the selected shape's variant key (its merge
-        // group or pattern, catching the exact shape, service-period reissues, AND the express/all-stops
-        // shapes merged into one variant); otherwise browse.
+        // Selection overrides browse visibility (like the stops/ticks), and WHICH selection it is decides
+        // how far it reaches:
         //
-        // That now includes a pinned VEHICLE, which used to isolate the map to its own marker. It still
-        // isolates when there is nothing to fan out to — a vehicle whose shape we couldn't resolve, or a
-        // clicked departure (selectedVehicleShapeId is null for both) — and its variant-mates are only
-        // ever an ADDITION: they still have to pass the layer's own gates below, so they stay hidden when
-        // the vehicle layer is off or their mode is unchecked, where the selected vehicle shows anyway.
+        //   a VEHICLE → that marker alone. Picking one tram is a question about that tram, so the map
+        //     answers about that tram; its variant-mates are noise around the thing you asked for.
+        //     (This briefly fanned out to the variant as well, on the reasoning that route 59's two
+        //     mains are one row in the filter so isolating hides trams the list counts as the same
+        //     variant — but that argument is about a ROUTE selection, which is the case below.)
+        //   a ROUTE/VARIANT → every vehicle running that variant, matched on the selected shape's
+        //     variant key (its merge group or pattern) rather than the shape itself, so it catches
+        //     service-period reissues AND the express/all-stops shapes merged into one variant.
+        //   neither → browse.
         const onSelectedVariant =
           selectedVariantKey != null &&
           variantKeyOf(shapeId, shapeMetaMap) === selectedVariantKey;
         const visible = isSelected
           ? true
           : selectedVehicleId != null
-            ? showVehicles && onSelectedVariant
+            ? false
             : selectedShapeId != null
               ? shapeId === selectedShapeId || onSelectedVariant
               : getVisibility(route.route_id);

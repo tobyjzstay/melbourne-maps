@@ -499,20 +499,19 @@ function Maps() {
   }, [map]);
 
   // Selection: highlighted route, on-demand shape loading, fit-to-selection, and click handlers.
-  const { vehicleShapesMap, selectedShapeId: selectedVehicleShapeId } =
-    useSelection({
-      map,
-      selected,
-      setSelected,
-      routeMap,
-      shapesMap,
-      shapeMetaMap,
-      tripShapeMap,
-      setTripShapeMap,
-      liveShapeIds,
-      debugMode,
-      disruptions,
-    });
+  const { vehicleShapesMap } = useSelection({
+    map,
+    selected,
+    setSelected,
+    routeMap,
+    shapesMap,
+    shapeMetaMap,
+    tripShapeMap,
+    setTripShapeMap,
+    liveShapeIds,
+    debugMode,
+    disruptions,
+  });
 
   // Live vehicle positions (id → position) + their markers, polled on an interval.
   const { vehicleMap, markersMapRef, shapelessTripIds } = useVehiclePolling({
@@ -1041,9 +1040,6 @@ function Maps() {
                   routeMap={routeMap}
                   selectedShapeId={selectedShapeId}
                   selectedVehicleId={selectedVehicleId}
-                  selectedVehicleShapeId={
-                    selected.vehicle ? (selectedVehicleShapeId ?? null) : null
-                  }
                   setSelected={setSelected}
                   shapeMetaMap={shapeMetaMap}
                   shapesMap={vehicleShapesMap}
