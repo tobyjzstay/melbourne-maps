@@ -3,14 +3,43 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP, VEHICLES } from "../constants";
 import { easeInOutQuad } from "../lib/ease";
+import { haversine, zoomToFitSpan } from "../lib/geo";
+import { useUserCameraMove } from "./useUserCameraMove";
 import type { Selected } from "../map/maps";
-import { getFitOffset, hasMapRoom, useSheetHeight } from "./useLayoutMode";
+import { useLocation } from "./useGeolocation";
+import {
+  getFitOffset,
+  getFitPadding,
+  hasMapRoom,
+  useSheetHeight,
+} from "./useLayoutMode";
+
+// The most this will zoom in, whether it is framing one thing or two: the same figure a single focus
+// uses, so following a vehicle looks the same whether or not the user's own dot is in the picture.
+// A pair fit is free to come out SMALLER — that is the point of fitting.
+const MAX_ZOOM = Math.min(MAP.zoom.focus.vehicle, MAP.zoom.focus.location);
+
+// How much the zoom a pair fit asks for has to differ from the one in use before we act on it. Both
+// endpoints move every second — the tram interpolates along its leg, the fix updates — and re-fitting to
+// three decimal places every time leaves the map breathing in and out. A fifth of a zoom level is under
+// a 15% change in scale, so the pair stays framed while the camera holds still.
+const ZOOM_SLACK = 0.2;
 
 // Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE
 // position each poll — read fresh from `vehicleMap`, since `selected.vehicle` is only the snapshot from
 // selection time. Starting a focus session (a new selection, or the Focus button re-arming follow) also
 // zooms in like the old one-shot focus; later polls just pan. A user pan/zoom of the map turns follow
 // off so it never fights the user; the Focus button re-arms it.
+//
+// AND WHEN THE USER'S OWN LOCATION IS ALSO BEING FOLLOWED, this frames the two of them together rather
+// than either one alone. That is not a nicety: there used to be two follow effects, each certain it
+// owned the camera — this one re-centring on the vehicle every poll, UserLocation's re-centring on the
+// fix every second — so with both armed the map flicked between them indefinitely. One owner now; the
+// other stands down (see UserLocation).
+//
+// Both being armed at once takes a deliberate tap of the locate button while a vehicle is focused.
+// Selecting a vehicle does not put the user in that state — it takes the camera like any other
+// selection (see maps.tsx) — so this branch only runs when they asked for it.
 export function useVehicleFollow({
   map,
   selected,
@@ -40,6 +69,9 @@ export function useVehicleFollow({
   // new snap, e.g. dragged from half to peek), so the followed vehicle re-fits the map now visible above
   // it. getFitOffset reads this (capped at the mid height, so full is a no-op — see getFitPadding).
   const sheetHeight = useSheetHeight();
+  // The user's own position, when they have asked to be followed too. `fix` is a fresh object per
+  // update, so this effect re-frames as they move, the same way it re-frames as the vehicle moves.
+  const { fix, following } = useLocation();
 
   React.useEffect(() => {
     if (!map || !selected.vehicle || !autoFocus) {
@@ -53,6 +85,63 @@ export function useVehicleFollow({
     if (pos?.latitude == null || pos?.longitude == null) return;
     // Zoom in when the session starts (new selection or just re-armed); otherwise just re-centre.
     const zoomIn = session.current.sel !== selected || !session.current.focused;
+    const duration = zoomIn ? 700 : VEHICLES.animationMs;
+
+    // BOTH armed: frame the pair, centred between them at whatever zoom shows both — capped at
+    // MAX_ZOOM, free to come out smaller.
+    //
+    // Worked out here rather than handed to map.cameraForBounds, which ADDS the map's current transform
+    // padding to whatever padding you pass it (see cameraForBoxAndBearing in maplibre-gl) — and this app
+    // leaves padding on the transform every time it fits a route, which selecting a vehicle does. The
+    // pair therefore came out about 1.4x further back than asked for, by an amount that depended on
+    // what had been fitted before it: measured, a 1500m pair framed at zoom 14.46 where 15 would have
+    // fitted, and a 110m pair at 15.41 where it should have hit the 16 cap. The camera moves with
+    // `offset: getFitOffset()` exactly as the single-vehicle path below does, so the two agree about
+    // where the clear area is.
+    if (following && fix) {
+      const centre = {
+        latitude: (fix.lat + pos.latitude) / 2,
+        longitude: (fix.lon + pos.longitude) / 2,
+      };
+      const { top, bottom, left, right } = getFitPadding();
+      const canvas = map.getCanvas();
+      // The band the panels leave clear, in CSS px — the box the pair has to sit inside.
+      const availableX = Math.max(1, canvas.clientWidth - left - right);
+      const availableY = Math.max(1, canvas.clientHeight - top - bottom);
+      // Each axis separately, so the tighter one decides — a north-south pair is bounded by the band's
+      // height, an east-west one by its width (which the side panels make much the narrower).
+      const spanX = haversine(
+        { latitude: centre.latitude, longitude: fix.lon },
+        { latitude: centre.latitude, longitude: pos.longitude },
+      );
+      const spanY = haversine(
+        { latitude: fix.lat, longitude: centre.longitude },
+        { latitude: pos.latitude, longitude: centre.longitude },
+      );
+      // zoomToFitSpan is Infinity for an axis with no span, so an axis the two are level on never
+      // binds; both being zero leaves the cap to decide, which is right — there is nothing to fit.
+      const needed = Math.min(
+        MAX_ZOOM,
+        zoomToFitSpan(spanX, availableX, centre.latitude),
+        zoomToFitSpan(spanY, availableY, centre.latitude),
+      );
+      const zoom =
+        zoomIn || Math.abs(needed - session.current.zoom) > ZOOM_SLACK
+          ? needed
+          : session.current.zoom;
+      session.current = { sel: selected, focused: true, zoom };
+      void sheetHeight; // dependency-only: re-frame when the sheet settles at a new snap
+      if (!zoomIn && !hasMapRoom()) return;
+      map.easeTo({
+        center: [centre.longitude, centre.latitude],
+        zoom,
+        offset: getFitOffset(),
+        duration,
+        easing: easeInOutQuad,
+      });
+      return;
+    }
+
     // The session's target zoom, captured once at start and re-used by every re-centre. Crucially the
     // re-centre still passes `zoom: targetZoom` rather than omitting it — omitting freezes the camera at
     // its CURRENT zoom, so a re-centre firing mid-zoom-in (on mobile the sheet publishes a new mid height
@@ -76,26 +165,20 @@ export function useVehicleFollow({
       center: [pos.longitude, pos.latitude],
       zoom: targetZoom,
       offset: getFitOffset(),
-      duration: zoomIn ? 700 : VEHICLES.animationMs,
+      duration,
       easing: easeInOutQuad,
     });
-  }, [map, selected, autoFocus, vehicleMap, sheetHeight]);
+  }, [map, selected, autoFocus, vehicleMap, sheetHeight, fix, following]);
 
   // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
-  // panning it shouldn't stop its list auto-scroll). movestart carries an originalEvent for user
-  // gestures; our own easeTo above does not, so following never turns itself off.
+  // panning it shouldn't stop its list auto-scroll). Our own camera moves are not user moves, so
+  // following never turns itself off; see useUserCameraMove for what counts.
   const followingVehicle = React.useRef(false);
   React.useEffect(() => {
     followingVehicle.current = !!selected.vehicle;
   }, [selected]);
-  React.useEffect(() => {
-    if (!map) return;
-    const onMoveStart = (e: { originalEvent?: unknown }) => {
-      if (e.originalEvent && followingVehicle.current) setAutoFocus(false);
-    };
-    map.on("movestart", onMoveStart);
-    return () => {
-      map.off("movestart", onMoveStart);
-    };
-  }, [map, setAutoFocus]);
+  const release = React.useCallback(() => {
+    if (followingVehicle.current) setAutoFocus(false);
+  }, [setAutoFocus]);
+  useUserCameraMove(map, release);
 }

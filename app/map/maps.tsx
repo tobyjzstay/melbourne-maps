@@ -33,6 +33,7 @@ import {
 import { MapSettingsContext, useMapSettings } from "../hooks/useMapSettings";
 import { useRouteLabels } from "../hooks/useRouteLabels";
 import { useSelection } from "../hooks/useSelection";
+import { stopFollowing } from "../hooks/useGeolocation";
 import { useVehicleFollow } from "../hooks/useVehicleFollow";
 import { appNow } from "../hooks/useClock";
 import { HistoryContext, useHistory } from "../hooks/useHistory";
@@ -167,6 +168,23 @@ function Maps() {
       setFocusNonce((n) => n + 1);
     }
   }
+  // ONE THING HOLDS THE CAMERA AT A TIME. Focusing a selection takes it, so the location follow — if
+  // the user had armed it — lets go. That includes vehicles: the pair state (a vehicle and the user's
+  // dot framed together, see useVehicleFollow) is reachable in ONE direction only, by arming the locate
+  // button while a vehicle is already focused. Selecting a vehicle is a request to look at the vehicle,
+  // not a request for both, so it switches like anything else; the button is a second tap away.
+  //
+  // Keyed on focusNonce rather than on `selected`, because that is the app's own "focus this now"
+  // signal: it is bumped for a genuine new selection and by the Focus button, and deliberately NOT for
+  // a trip-sync — the same physical vehicle rolling onto its next run must not quietly drop the dot of
+  // a user who had asked for both. An effect rather than the render-time block above, because releasing
+  // publishes to the location store, and notifying subscribers mid-render would mean updating other
+  // components while rendering this one.
+  const someSelected = Object.values(selected).some(Boolean);
+  React.useEffect(() => {
+    if (someSelected) stopFollowing();
+  }, [focusNonce, someSelected]);
+
   // Display toggles (their own context — see useMapSettings). Pull the few this component itself
   // needs for the hooks below; the rest reach consumers via MapSettingsContext.
   const settings = useMapSettings();

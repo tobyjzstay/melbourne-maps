@@ -200,3 +200,26 @@ export function shapeBounds(
     [maxLng, maxLat],
   ];
 }
+
+// Metres per pixel at zoom 0 on the equator: the earth's circumference over MapLibre's 512px tile. The
+// scale at any zoom and latitude is this, times cos(latitude), over 2^zoom.
+const METRES_PER_PIXEL_Z0 = 40075016.686 / 512;
+
+/** The highest zoom at which `metres` of ground still fits inside `pixels` of screen, at this latitude.
+ *
+ *  Web Mercator stretches with latitude — a metre covers more pixels the further from the equator you
+ *  are — so the same span needs a lower zoom in Melbourne than in Nairobi. Infinity when there is no
+ *  span to fit, so a caller taking the minimum across axes is never bound by an axis with nothing on it.
+ *
+ *  Exists because map.cameraForBounds cannot be trusted for this: it ADDS the map's current transform
+ *  padding to the padding you give it, so the answer depends on what was last fitted. See the pair fit
+ *  in useVehicleFollow. */
+export function zoomToFitSpan(
+  metres: number,
+  pixels: number,
+  latitude: number,
+): number {
+  if (metres <= 0) return Infinity;
+  const scale = METRES_PER_PIXEL_Z0 * Math.cos(toRadians(latitude));
+  return Math.log2((scale * pixels) / metres);
+}

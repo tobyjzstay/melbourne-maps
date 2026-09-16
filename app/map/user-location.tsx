@@ -11,11 +11,12 @@ import {
   stopFollowing,
   useLocation,
 } from "../hooks/useGeolocation";
+import { useUserCameraMove } from "../hooks/useUserCameraMove";
 import { easeInOutQuad } from "../lib/ease";
 import { insertMapLayerBefore } from "../lib/layer-order";
 import { LAYERS, SOURCES } from "../lib/map-layers";
 import { ZIndexLayer } from "../lib/z-index";
-import { MapContext } from "./maps";
+import { MapContext, SelectedContext } from "./maps";
 
 const SOURCE = SOURCES.userLocation;
 const HALO = LAYERS.userLocation.halo;
@@ -82,6 +83,11 @@ function accuracyRing(fix: LocationFix, steps = 64) {
 export function UserLocation() {
   const { map } = React.useContext(MapContext);
   const { fix, following } = useLocation();
+  // Whether the vehicle follow has the camera. When a vehicle is selected AND being followed it frames
+  // the pair of us together (see useVehicleFollow), so this stands down rather than fighting it for the
+  // camera — that fight was the bug: with both armed, the map flicked between the two every second.
+  const { autoFocus, selected } = React.useContext(SelectedContext);
+  const vehicleOwnsCamera = autoFocus && !!selected?.vehicle;
   // The sheet's current settled snap height: re-centre when it changes (the sheet dragged from half to
   // peek opens up map to the south), the same way a followed vehicle does. getFitOffset reads it.
   const sheetHeight = useSheetHeight();
@@ -180,6 +186,10 @@ export function UserLocation() {
       session.current = false;
       return;
     }
+    // Hand over, but deliberately WITHOUT ending the session: when the vehicle is deselected we want to
+    // resume panning at whatever zoom the pair fit settled on, not treat it as a new focus and zoom
+    // back in on the dot — the user didn't ask to go anywhere.
+    if (vehicleOwnsCamera) return;
     const focusing = !session.current;
     session.current = true;
     void sheetHeight; // dependency-only: re-centre when the sheet settles at a new snap
@@ -200,20 +210,11 @@ export function UserLocation() {
       duration: focusing ? 700 : VEHICLES.animationMs,
       easing: easeInOutQuad,
     });
-  }, [map, fix, following, sheetHeight]);
+  }, [map, fix, following, sheetHeight, vehicleOwnsCamera]);
 
-  // A pan or zoom BY HAND drops the follow, so the camera never fights the user; the button re-arms it.
-  // Our own easeTo above carries no originalEvent, so following never cancels itself.
-  React.useEffect(() => {
-    if (!map) return;
-    const onMoveStart = (e: { originalEvent?: unknown }) => {
-      if (e.originalEvent) stopFollowing();
-    };
-    map.on("movestart", onMoveStart);
-    return () => {
-      map.off("movestart", onMoveStart);
-    };
-  }, [map]);
+  // Moving the camera by hand drops the follow, so it never fights the user; the button re-arms it.
+  // Our own easeTo above is not a user move, so following never cancels itself.
+  useUserCameraMove(map, stopFollowing);
 
   return null;
 }

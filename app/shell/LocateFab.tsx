@@ -46,6 +46,13 @@ export function LocateFab() {
       // like the sheet it rides above rather than the glass side panels — it sits over a busy map at
       // thumb height, where translucency costs legibility for nothing.
       className="pointer-events-auto flex size-12 items-center justify-center rounded-full bg-ptv-black-10 text-text shadow-2xl transition active:bg-hover"
+      // Nothing else to stand down. A VEHICLE is the only selection the camera follows continuously, and
+      // arming this while one is focused is the one way to get both (useVehicleFollow then frames the
+      // pair) — the other direction releases this, see maps.tsx. Every other selection's focus is a
+      // one-shot fit that has already finished, so there is no camera to take from it. This used to
+      // clear `autoFocus` for those, which did nothing for the camera and quietly switched off the
+      // panel's list auto-scroll — that flag means "keep the lists on the current stop" for a static
+      // selection, not "follow it".
       onClick={() => (following ? stopLocating() : startLocating())}
       title={label}
       type="button"
