@@ -1,5 +1,6 @@
 import { getTramTrackerRun } from "@/app/api/tramtracker";
 import { noteTripReplaced } from "@/app/api/tram-boards";
+import { putTramFixes, type TramFix } from "@/app/api/tram-fixes";
 import { assignedTramTrip, sweptTramHeadboard } from "@/app/api/tram-sweep";
 import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
 import {
@@ -373,6 +374,25 @@ function merge(
   // overwrites them from a previous poll's result (so a newly-seen absent tram lights up a poll later).
   void refreshTramMatches(entity);
   applyTramMatches(entity);
+  // Hand the sweep this poll's reported tram positions — after applyTramMatches, so a tram whose entry was
+  // rewritten (or flagged via noteTripReplaced) is already marked by the time the sweep reads it. Published
+  // rather than pulled because this module imports the sweep, so the sweep cannot import it back; the
+  // boards travel the same way (see tram-boards).
+  const fixes = new Map<string, TramFix>();
+  for (const item of entity) {
+    const vehicle = item.vehicle;
+    const position = vehicle?.position;
+    const vehicleId = vehicle ? getVehicleId(vehicle) : "";
+    if (!position || !vehicleId || position.latitude == null) continue;
+    fixes.set(vehicleId, {
+      lat: position.latitude,
+      lon: position.longitude ?? 0,
+      bearing: providedBearing(position),
+      at: num(vehicle?.timestamp) * 1000,
+    });
+  }
+  putTramFixes(fixes);
+
   const timestamp = Math.max(
     num(feedMessage.header?.timestamp),
     num(lastMerged?.header?.timestamp),

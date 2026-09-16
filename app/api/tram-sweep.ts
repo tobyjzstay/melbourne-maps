@@ -5,12 +5,18 @@ import {
   pointAtDistance,
   projectOnPath,
 } from "@/app/lib/along-shape";
-import { bearing as bearingBetween, type Point } from "@/app/lib/geo";
+import {
+  bearing as bearingBetween,
+  bearingDiff,
+  type Point,
+} from "@/app/lib/geo";
 import {
   awaitingRunStart,
   currentLeg,
   dequantisePlan,
+  DRIFT_GAIN,
   legProgress,
+  positionDrift,
   currentRunEstimates,
   runPlanEnd,
   interpolate,
@@ -26,6 +32,8 @@ import {
   tripWasReplaced,
   type PlanCall,
 } from "@/app/api/tram-boards";
+import { VEHICLES } from "@/app/constants";
+import { getTramFix } from "@/app/api/tram-fixes";
 import { getFleetRoster } from "@/app/lib/fleet";
 import { once } from "@/app/lib/once";
 import { getTimestamp } from "@/app/lib/timestamp";
@@ -482,6 +490,162 @@ function advanceTram(
   writePosition(tram, track, points);
 }
 
+/** Nudge a run's clock from the tram's own REPORTED position.
+ *
+ *  The sweep interpolates between two predicted times; GTFS-R reports where the tram actually is. The gap
+ *  between them, measured ALONG the run rather than as the crow flies, is drift — the same quantity
+ *  planOffset takes from a board sighting, in metres instead of seconds — so it is converted through the
+ *  leg's own pace and folded into the same `offsetMs` (see positionDrift). One drift, one place: the
+ *  timeline, the leg logic and the marker all move together because they all read that number.
+ *
+ *  Worth it because the error is DRIFT, not noise: on archived fixes, successive along-track residuals
+ *  for a tram correlate 0.80 at 45s apart, and carrying one forward cut the median error from 122 m to
+ *  76 m. It reaches about 38% of placed trams — that is how many have a GTFS-R fix at all (58% have
+ *  none), of which 92% are fresh.
+ *
+ *  THE FIX HAS TO BE ONE WE TRUST, and the tests are the map's own (see the distrust rules in maps.tsx),
+ *  because a fix on the wrong leg is not a late fix — it is the wrong tram's worth of data:
+ *
+ *   · STALE — older than VEHICLES.staleSeconds. Median age is 27s, so this rejects little.
+ *   · WRONG LEG — its heading opposes the direction we have the tram travelling. The route 30 case:
+ *     the trip id agrees, both legs run the same streets, so the gap is metres while the tram is
+ *     pointing the other way. Only applied when a heading is actually present.
+ *   · OFF THE RUN — the fix doesn't project near the tram's own stop chain, so it isn't on this journey.
+ *   · TOO BIG TO BE DRIFT — positionDrift refuses a residual beyond DRIFT_MAX_METRES. */
+function applyPositionDrift(
+  tram: TramSighting,
+  track: TramTrack,
+  points: Map<number, TramStopPoint>,
+  now: number,
+): void {
+  const fix = getTramFix(String(tram.vehicleNo));
+  if (!fix?.at) {
+    driftSkipped.noFix++;
+    return;
+  }
+  const age = (now - fix.at) / 1000;
+  if (age < 0 || age > VEHICLES.staleSeconds) {
+    driftSkipped.stale++;
+    return;
+  }
+  // A heading that opposes ours condemns the entry outright — the route 30 case. Absent leaves the test
+  // unused; the tram feed states no heading of its own, so this is deriveBearings' value.
+  if (
+    fix.bearing != null &&
+    tram.bearing != null &&
+    bearingDiff(fix.bearing, tram.bearing) > VEHICLES.reversedBearingDegrees
+  ) {
+    driftSkipped.wrongLeg++;
+    return;
+  }
+  // Compare against what we PUBLISHED at the fix's own instant, not against where we are now — otherwise
+  // the difference is mostly the feed's lag (median 27s, p90 106s) rather than our error.
+  //
+  // From a trail rather than by re-deriving: a captured plan holds only the stops AHEAD, so asking
+  // currentLeg where we were a minute ago returns a leg with no previous stop and the whole measurement
+  // is skipped. That is not a corner case — it was EVERY tram, which is how this first shipped correcting
+  // nothing at all.
+  const past = trailAt(tram.vehicleNo, fix.at);
+  if (!past) {
+    driftSkipped.noTrail++;
+    return;
+  }
+  // Along-track, projected onto the direction we had the tram travelling then: a fix a few metres to the
+  // side of the track must not read as being early or late.
+  const north = (past.lat - fix.lat) * METRES_PER_DEGREE;
+  const east =
+    (past.lon - fix.lon) *
+    METRES_PER_DEGREE *
+    Math.cos((past.lat * Math.PI) / 180);
+  const heading = (past.bearing * Math.PI) / 180;
+  const residual = north * Math.cos(heading) + east * Math.sin(heading);
+  const sideways = Math.abs(
+    -north * Math.sin(heading) + east * Math.cos(heading),
+  );
+  // Off the run: a fix that far to the SIDE is describing another street, so what it says about progress
+  // along this one isn't a measurement of it.
+  if (sideways > MAX_FIX_OFFSET_METRES) {
+    driftSkipped.sideways++;
+    return;
+  }
+  // Convert through the CURRENT leg's pace — how far it is against how long it is meant to take.
+  const from = track.prevStopNo != null ? points.get(track.prevStopNo) : null;
+  const to = points.get(track.nextStopNo);
+  if (!from || !to) return;
+  const leg = currentLeg(track.plan, track.offsetMs, now);
+  if (!leg?.prev) return;
+  const legMs =
+    motionMs(leg.next, track.offsetMs) - motionMs(leg.prev, track.offsetMs);
+  const correction = positionDrift(
+    residual,
+    haversine(from, to),
+    legMs,
+    DRIFT_GAIN_OVERRIDE,
+  );
+  if (correction == null) {
+    driftSkipped.tooBig++;
+    return;
+  }
+  track.offsetMs += correction;
+  driftApplied.push(correction);
+}
+
+/** How much of a measured residual to believe, overridable for a kill switch and for A/B runs — this is a
+ *  feedback loop on live positions, so it needs to be turn-off-able without a deploy. `TRAM_DRIFT_GAIN=0`
+ *  disables the correction outright while leaving every gate and measurement in place. */
+const DRIFT_GAIN_OVERRIDE = Number(process.env.TRAM_DRIFT_GAIN ?? DRIFT_GAIN);
+/** Corrections applied this cycle, and why the rest were declined — for the sweep's log line. A feedback
+ *  loop that silently does nothing is worse than no loop, so every rejection is counted. Cleared at the
+ *  start of each cycle. */
+let driftApplied: number[] = [];
+let driftSkipped = {
+  noFix: 0,
+  stale: 0,
+  wrongLeg: 0,
+  noTrail: 0,
+  sideways: 0,
+  tooBig: 0,
+};
+const METRES_PER_DEGREE = 111_320;
+
+/** The last few positions we PUBLISHED for each tram, so a fix can be compared against what we were
+ *  saying at the time it was taken. Bounded per tram and pruned with the tracks. */
+const trails = new Map<
+  number,
+  { at: number; bearing: number; lat: number; lon: number }[]
+>();
+const TRAIL_LENGTH = 16;
+/** How close a trail entry must be to the fix's instant to stand in for it. A tram covers ~60 m in 15s at
+ *  its measured average, well inside the error being corrected. */
+const TRAIL_TOLERANCE_MS = 15_000;
+
+function recordTrail(tram: TramSighting, now: number): void {
+  if (tram.lat == null || tram.lon == null || tram.bearing == null) return;
+  const trail = trails.get(tram.vehicleNo) ?? [];
+  trail.push({ at: now, lat: tram.lat, lon: tram.lon, bearing: tram.bearing });
+  if (trail.length > TRAIL_LENGTH) trail.shift();
+  trails.set(tram.vehicleNo, trail);
+}
+
+function trailAt(
+  vehicleNo: number,
+  at: number,
+): { bearing: number; lat: number; lon: number } | null {
+  const trail = trails.get(vehicleNo);
+  if (!trail?.length) return null;
+  let best = trail[0];
+  for (const entry of trail)
+    if (Math.abs(entry.at - at) < Math.abs(best.at - at)) best = entry;
+  return Math.abs(best.at - at) <= TRAIL_TOLERANCE_MS ? best : null;
+}
+
+/** How far to the SIDE a fix may sit and still be a measurement of this run. Beyond it, another street. */
+const MAX_FIX_OFFSET_METRES = 80;
+
+/** The motion clock of a plan stop, shifted by the run's drift (mirrors legProgress's own reading). */
+const motionMs = (stop: PlanStop, offsetMs: number) =>
+  (stop.motionEta ?? stop.eta) + offsetMs;
+
 /** Copy the track's leg and progress onto the tram as coordinates, a bearing and the reported next stop.
  *  Split out so the hold-position path above can reuse it without re-deriving a leg. */
 function writePosition(
@@ -926,6 +1090,7 @@ export function refreshTramPositions(): void {
     // Recomputed here, not fixed at sweep time: a tram waiting at 20:01 for a 20:14 departure becomes a
     // running tram at 20:09 without the boards being re-read. See awaitingRunStart.
     tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
+    recordTrail(tram, now);
   }
   sweep.positionsAt = new Date(now).toISOString();
   positionsComputedAt = now;
@@ -958,6 +1123,15 @@ function startSweep(): Promise<TramSweep> {
 
   const run = (async (): Promise<TramSweep> => {
     const started = Date.now();
+    driftApplied = [];
+    driftSkipped = {
+      noFix: 0,
+      stale: 0,
+      wrongLeg: 0,
+      noTrail: 0,
+      sideways: 0,
+      tooBig: 0,
+    };
     const { directions, points } = await getTramDirectory();
     const { stopDirections, headingAt } = sweepGeometry(directions, points);
 
@@ -1288,6 +1462,10 @@ function startSweep(): Promise<TramSweep> {
         const drift = planOffset(track.plan, tram.nextStopNo, observed);
         if (drift != null) track.offsetMs = drift;
       }
+
+      // ...and then from the reported POSITION, where there is one we trust. A second, independent
+      // measurement of the same drift — see applyPositionDrift.
+      applyPositionDrift(tram, track, points, now);
 
       advanceTram(tram, track, points, now);
     }
@@ -1913,6 +2091,9 @@ function startSweep(): Promise<TramSweep> {
       const track = tracks.get(tram.vehicleNo);
       if (track) {
         writePosition(tram, track, points);
+        // The sweep's own positions belong in the trail too, not just the recompute's: a fix taken during
+        // a cycle has to have something to be compared against.
+        recordTrail(tram, Date.now());
         continue;
       }
       // No track at all: a tram this sweep has only just sighted, whose position is therefore the stop
@@ -1981,7 +2162,20 @@ function startSweep(): Promise<TramSweep> {
     console.info(
       getTimestamp(),
       `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) + ` +
-        `${planTargets.length} runs (${planned} captured, ${needPlan.length} needed one) in ${sweep.durationMs}ms`,
+        `${planTargets.length} runs (${planned} captured, ${needPlan.length} needed one), ` +
+        `${driftApplied.length} re-timed from a reported position` +
+        (driftApplied.length
+          ? ` (median ${Math.round(
+              [...driftApplied].sort((a, b) => a - b)[
+                Math.floor(driftApplied.length / 2)
+              ] / 1000,
+            )}s)`
+          : "") +
+        ` [skipped ${Object.entries(driftSkipped)
+          .filter(([, count]) => count > 0)
+          .map(([reason, count]) => `${reason} ${count}`)
+          .join(", ")}]` +
+        ` in ${sweep.durationMs}ms`,
     );
     return sweep;
   })().finally(() => {

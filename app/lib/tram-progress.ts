@@ -79,6 +79,45 @@ export type PlanStop = {
 /** The clock a stop's motion runs on — its spread time where it has one, else its stated one. */
 const motionTime = (stop: PlanStop) => stop.motionEta ?? stop.eta;
 
+/** How much of a measured along-track residual to believe. See positionDrift. */
+export const DRIFT_GAIN = 0.6;
+/** Beyond this, a residual is not drift. Two stops' spacing: a disagreement that big means the fix is on
+ *  another run, another lap of a loop, or another tram — not this tram running early or late. */
+export const DRIFT_MAX_METRES = 600;
+
+/** Turn "the reported position says we are N metres out" into a correction to the plan's clock.
+ *
+ *  The sweep already re-times a plan from a BOARD sighting (planOffset): the board says a stop is due at
+ *  T while the plan said T', so the run has drifted by T−T'. A reported position is the same measurement
+ *  taken in metres instead of seconds, from an independent source, and it converts through the leg's own
+ *  pace — the leg knows both how far it is and how long it is meant to take.
+ *
+ *  Sign follows offsetMs: ahead of the fix ⇒ a POSITIVE correction, which pushes the plan's times later
+ *  and so drags the estimate back.
+ *
+ *  Two things keep it honest. It is SHRUNK by DRIFT_GAIN rather than applied whole, because the residual
+ *  is only partly predictive of the next one — measured on archived fixes the correlation between
+ *  successive residuals is 0.80 at 45s, 0.64 at 90s and 0.45 at 135s, so believing a residual outright
+ *  over-corrects. And because each cycle measures the residual against the ALREADY-corrected model, a
+ *  gain below 1 makes this a first-order filter that converges rather than a loop that compounds.
+ *
+ *  Null when the leg has no pace to convert through, or the residual is too large to be drift. */
+export function positionDrift(
+  residualMetres: number,
+  legMetres: number,
+  legMs: number,
+  gain: number = DRIFT_GAIN,
+): number | null {
+  if (
+    !Number.isFinite(residualMetres) ||
+    Math.abs(residualMetres) > DRIFT_MAX_METRES
+  )
+    return null;
+  if (legMetres <= 0 || legMs <= 0) return null;
+  const msPerMetre = legMs / legMetres;
+  return Math.round(residualMetres * msPerMetre * gain);
+}
+
 /** Spread runs of stops sharing one stated time across the quantum they were floored into.
  *
  *  12.1% of consecutive pairs come back with the SAME time, and 99% of those runs are exactly two stops.

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  DRIFT_GAIN,
+  DRIFT_MAX_METRES,
   DWELL_MS,
   ETA_QUANTUM_MS,
   RUN_START_LEAD_MS,
@@ -11,6 +13,7 @@ import {
   interpolate,
   legProgress,
   planOffset,
+  positionDrift,
   runPlanEnd,
 } from "./tram-progress";
 
@@ -543,5 +546,51 @@ describe("runPlanEnd — one step back is not a turnaround", () => {
 
   test("unplaceable stops are passed over rather than ending it", () => {
     assert.equal(runPlanEnd([0, undefined, 1, undefined, 2]), 5);
+  });
+});
+
+describe("positionDrift", () => {
+  // A 300 m leg scheduled to take 60s — 5 m/s, so 100 m of error is 20s of clock.
+  const LEG_M = 300;
+  const LEG_MS = 60_000;
+
+  test("converts metres of error into milliseconds of plan drift", () => {
+    // 100 m ahead × 0.6 gain = 60 m worth of correction = 12s at this leg's pace.
+    assert.equal(positionDrift(100, LEG_M, LEG_MS), 12_000);
+  });
+
+  test("is signed like offsetMs — ahead of the fix pushes the plan later", () => {
+    assert.ok(positionDrift(100, LEG_M, LEG_MS)! > 0);
+    assert.equal(positionDrift(-100, LEG_M, LEG_MS), -12_000);
+  });
+
+  test("shrinks the residual rather than believing it whole", () => {
+    // The uncorrected conversion would be 20s; the gain holds it to 12s because successive residuals
+    // only correlate 0.6-0.8.
+    assert.ok(Math.abs(positionDrift(100, LEG_M, LEG_MS)!) < 20_000);
+    assert.equal(DRIFT_GAIN, 0.6);
+  });
+
+  test("refuses a residual too large to be drift", () => {
+    assert.equal(positionDrift(DRIFT_MAX_METRES + 1, LEG_M, LEG_MS), null);
+    assert.equal(positionDrift(-DRIFT_MAX_METRES - 1, LEG_M, LEG_MS), null);
+  });
+
+  test("refuses a leg with no pace to convert through", () => {
+    assert.equal(positionDrift(100, 0, LEG_MS), null);
+    assert.equal(positionDrift(100, LEG_M, 0), null);
+  });
+
+  test("converges rather than compounding when applied repeatedly", () => {
+    // Each cycle measures the residual against the already-corrected model, so a gain under 1 is a
+    // first-order filter: a standing 100 m error decays instead of oscillating.
+    let residual = 100;
+    const seen: number[] = [];
+    for (let cycle = 0; cycle < 5; cycle++) {
+      const correction = positionDrift(residual, LEG_M, LEG_MS)!;
+      residual -= (correction / LEG_MS) * LEG_M; // the correction moves us back by that much
+      seen.push(Math.round(residual));
+    }
+    assert.deepEqual(seen, [40, 16, 6, 3, 1]);
   });
 });
