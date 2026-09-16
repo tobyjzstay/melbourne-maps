@@ -200,6 +200,10 @@ function Maps() {
       style: "/map-style.json",
       center: [CENTER.lng, CENTER.lat],
       zoom: ZOOM,
+      // We render the credits ourselves, in the FAB rail — see MapCredit. MapLibre's own control sits
+      // inside the map container at the bottom right, which the mobile sheet covers at every snap, so
+      // this map had no reachable attribution at all on a phone. Ours follows the layout instead.
+      attributionControl: false,
     });
     m.on("error", (e) => console.error("[maplibre]", e.error));
     m.on("load", () => {

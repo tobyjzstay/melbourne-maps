@@ -7,7 +7,7 @@ import { FilterNavContext } from "../FilterNavContext";
 import { cn } from "../lib/cn";
 import { Filters } from "../filters";
 import { FloatingSearch } from "./FloatingSearch";
-import { FloatingLocateFab, LocateFab } from "./LocateFab";
+import { FabRail, FloatingFabRail } from "./FabRail";
 import { SearchPortal } from "./SearchPortal";
 import { Information } from "../information";
 import { FleetInformation } from "../information/FleetInformation";
@@ -136,10 +136,10 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
         )}
         {mode === "mobile" ? (
           <BottomSheet
-            // The locate button rides the sheet's top edge — mobile is the only layout with a sheet
-            // to ride. The other two float it in the map's bottom-right corner instead; same button,
-            // different placement (see FloatingLocateFab below).
-            aside={<LocateFab />}
+            // The floating buttons ride the sheet's top edge — mobile is the only layout with a
+            // sheet to ride. The other two float the same rail in the map's bottom-right corner
+            // instead (see FloatingFabRail below).
+            aside={<FabRail />}
             contentKey={details ? "details" : "filters"}
             growNonce={growNonce}
             halfExtra={halfExtra}
@@ -238,7 +238,7 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
             and its children size to their content, so the corner isn't a place this row can reach. The
             corner is the selection panel's whenever that panel reaches it — which only desktop's can,
             since tablet shows the selection in its LEFT panel instead. */}
-            <FloatingLocateFab panel={mode === "desktop" ? rightPanel : null} />
+            <FloatingFabRail panel={mode === "desktop" ? rightPanel : null} />
           </>
         )}
       </SheetContext.Provider>
