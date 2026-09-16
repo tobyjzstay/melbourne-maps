@@ -88,6 +88,19 @@ export const MAP = {
       gap: 1.25 * STROKE.route,
     },
   },
+  // The "you are here" dot: a filled circle with a white ring, plus a translucent halo the size of the
+  // fix's own accuracy. Radii in px, which is what MapLibre's circle-radius wants (the halo is the one
+  // part measured on the GROUND instead — see accuracyRing in app/map/user-location.tsx).
+  //
+  // 6 + 2 is a 16px dot overall, the same diameter as a roomy (touch) stop circle: this is a marker a
+  // finger has to find on a map full of 16px circles, so it is sized like one rather than guessed at.
+  location: {
+    dot: 6,
+    ring: 2,
+    // Faint enough to read the map through — the halo says "somewhere in here", so it covers ground the
+    // user still has to see. Same weight as a station hull's shading (MAP.station.fillOpacity).
+    haloOpacity: 0.15,
+  },
   text: {
     state: 16 * STROKE.road,
     suburb: 12 * STROKE.road,
@@ -97,6 +110,7 @@ export const MAP = {
   zoom: {
     default: 14,
     focus: {
+      location: 16,
       stop: 16,
       vehicle: 16,
     },
@@ -189,6 +203,9 @@ export const COLORS = {
     color: "#d92b26", // --color-ptv-red
     text: "#ffffff", // --color-ptv-white
   },
+  // The user's own position. Deliberately NOT the metro-train blue (#0072ce) every other blue thing on
+  // this map is: the dot has to read as "me", not as a train line running through wherever I stand.
+  location: "#2c5097", // --color-safety-blue
   white: "#ffffff", // --color-ptv-white
   black: "#000000", // --color-ptv-black
   night: "#041c2c", // --color-night-network

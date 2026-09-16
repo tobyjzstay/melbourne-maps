@@ -120,7 +120,9 @@ const GAP = 32;
 // feature lands in the clear area. They can't share a value — a custom property's declared value is what
 // getComputedStyle hands back (a calc() expression, not px) — so keep the two in step by hand; both are
 // derived from Tailwind's 0.25rem spacing unit, hence the *4.
-const PANEL_GAP = 3 * 4; // --panel-gap  (inset-3)
+// Exported because the bottom sheet positions the chrome riding its top edge in JS (see BottomSheet's
+// `aside`) and has to measure the same gap it offsets by.
+export const PANEL_GAP = 3 * 4; // --panel-gap  (inset-3)
 // --panel-width, which has two values for the same reason everything else does: w-90 (360px) for a
 // finger, w-80 (320px) for a mouse. A function, since a fit is computed at call time anyway.
 const panelWidth = () => (isCompact() ? 80 : 90) * 4;

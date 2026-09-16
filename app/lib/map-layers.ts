@@ -8,6 +8,7 @@ export const SOURCES = {
   stops: "stops",
   stopTicks: "stop-ticks",
   tramTrack: "tram-track",
+  userLocation: "user-location",
 } as const;
 
 export const LAYERS = {
@@ -59,6 +60,12 @@ export const LAYERS = {
   },
   tramTrack: {
     line: "tram-track-line",
+  },
+  userLocation: {
+    // The accuracy halo, and the dot at the middle of it. Added in that order (halo first) so the dot
+    // sits on top of its own halo; both go above every other canvas layer.
+    halo: "user-location-halo",
+    dot: "user-location-dot",
   },
 } as const;
 

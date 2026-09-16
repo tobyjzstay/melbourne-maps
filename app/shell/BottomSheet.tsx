@@ -1,5 +1,9 @@
 import React from "react";
-import { setSheetHalfHeight, setSheetHeight } from "../hooks/useLayoutMode";
+import {
+  PANEL_GAP,
+  setSheetHalfHeight,
+  setSheetHeight,
+} from "../hooks/useLayoutMode";
 
 export type Snap = "peek" | "half" | "full";
 
@@ -8,6 +12,10 @@ const MAX_FRACTION = 0.92;
 
 // How far a press must travel before it's treated as a drag (below this it's a tap/click on a row).
 const DRAG_THRESHOLD = 6;
+
+// The settle animation, shared by the sheet's own height and by anything riding its top edge (see
+// `aside`) — ONE duration and curve, so the two can't drift apart mid-animation.
+const SETTLE = "260ms cubic-bezier(0.32, 0.72, 0, 1)";
 
 // Nearest scrollable ancestor of `from`, stopping before `within` (the sheet body, which never scrolls
 // itself). Used to arbitrate a drag-anywhere gesture against an inner list: while a list can still absorb
@@ -51,10 +59,20 @@ export function BottomSheet({
   snap,
   onSnapChange,
   halfExtra = 180,
+  aside,
   contentKey,
   growNonce = 0,
   children,
 }: {
+  /** Floating map chrome that RIDES THE SHEET'S TOP EDGE, bottom-right (the locate FAB). It is the
+   *  sheet's business because only the sheet knows where its edge is at any instant — including
+   *  mid-drag, so the control stays finger-locked to the edge rather than jumping between snaps.
+   *
+   *  It rides the edge only up to the MID snap, and the sheet is painted OVER it (z-20 vs z-10): growing
+   *  mid→full slides the sheet across it instead of pushing it further up the screen, which is what
+   *  Google Maps does and the reason it works — a control that kept climbing would end up in the status
+   *  bar, and it would move under a thumb that is busy dragging. */
+  aside?: React.ReactNode;
   children: React.ReactNode;
   // Identifies the current view (e.g. "filters" vs "details"). When it changes, the height difference
   // between the two views animates even at the same snap — see the settle effect.
@@ -70,6 +88,10 @@ export function BottomSheet({
   const sheetRef = React.useRef<HTMLDivElement>(null);
   const handleRef = React.useRef<HTMLDivElement>(null);
   const bodyRef = React.useRef<HTMLDivElement>(null);
+  const asideRef = React.useRef<HTMLDivElement>(null);
+  // The aside's own height, cached rather than read in apply(): that runs on every pointermove of a
+  // drag, and an offsetHeight read between two style writes forces a synchronous layout each frame.
+  const asideHeight = React.useRef(0);
   const drag = React.useRef<{
     // Was the sheet at its smallest snap when the finger went down? Decided once per gesture, not per
     // move: an upward drag from peek grows the sheet, and re-deciding as it grows would hand the rest of
@@ -200,16 +222,46 @@ export function BottomSheet({
     return () => body.removeEventListener("selectstart", block);
   }, []);
 
-  const appliedH = React.useRef<number | null>(null);
-  const apply = React.useCallback((h: number, withAnim: boolean) => {
-    const el = sheetRef.current;
+  // Track the aside's height, which apply() needs to tell whether the sheet has covered it. Observed
+  // rather than assumed so a second control in the slot doesn't silently break the test. Declared ABOVE
+  // the settle effect so the first measurement lands before the first apply() reads it.
+  React.useLayoutEffect(() => {
+    const el = asideRef.current;
     if (!el) return;
-    el.style.transition = withAnim
-      ? "height 260ms cubic-bezier(0.32, 0.72, 0, 1)"
-      : "none";
-    el.style.height = `${h}px`;
-    appliedH.current = h;
-  }, []);
+    asideHeight.current = el.offsetHeight;
+    const ro = new ResizeObserver(() => {
+      asideHeight.current = el.offsetHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [aside]);
+
+  const appliedH = React.useRef<number | null>(null);
+  // `half` is passed in rather than read from state so that a settle aiming at a FRESH measurement
+  // positions the aside against that same measurement — see the settle effect.
+  const apply = React.useCallback(
+    (h: number, withAnim: boolean, half: number) => {
+      const el = sheetRef.current;
+      if (!el) return;
+      el.style.transition = withAnim ? `height ${SETTLE}` : "none";
+      el.style.height = `${h}px`;
+      const aside = asideRef.current;
+      if (aside) {
+        // One gap above the sheet's top edge, and never above the MID snap's — so mid→full leaves it
+        // exactly where it was and the sheet grows across it. Same curve as the height, so the two move
+        // as one piece.
+        aside.style.transition = withAnim ? `bottom ${SETTLE}` : "none";
+        aside.style.bottom = `${Math.min(h, half) + PANEL_GAP}px`;
+        // Fully behind the sheet → out of the tab order and off the a11y tree. The sheet already eats
+        // the taps (higher z-index, opaque), but a control nobody can see must not be focusable either.
+        // Not simply `snap === "full"`: where the mid snap has clamped to the max the two heights are
+        // equal, and the control is then still sitting visibly above a fully-open sheet.
+        aside.inert = h > Math.min(h, half) + PANEL_GAP + asideHeight.current;
+      }
+      appliedH.current = h;
+    },
+    [],
+  );
 
   // Settle to the current snap's measured height. Animate when the snap itself changes (drag, selection)
   // OR when the view switches (contentKey change — e.g. filters ⇄ details), so navigating between the two
@@ -235,7 +287,11 @@ export function BottomSheet({
       // would otherwise re-apply the SAME height with transition:none — instantly killing the animation
       // this pass just started. Only a genuine height change (tab switch content load) re-applies.
       if (target !== appliedH.current) {
-        apply(target, animate.current && (snapChanged || viewChanged));
+        apply(
+          target,
+          animate.current && (snapChanged || viewChanged),
+          fresh ? fresh.half : heights.half,
+        );
         // Consume the view switch only once its resize has actually been applied. A view swap lands its
         // fresh height a render after contentKey flips (measure → setHeights → re-render); consuming here
         // (not unconditionally) keeps `viewChanged` true across that gap so the resize animates.
@@ -258,7 +314,7 @@ export function BottomSheet({
     const tick = (t: number) => {
       if (!drag.current) {
         const h = computeHeights();
-        if (h) apply(h[snap], false);
+        if (h) apply(h[snap], false, h.half);
       }
       if (t - start < 320) raf = requestAnimationFrame(tick);
       else measure(); // one final measure to sync `heights` state to the settled size
@@ -273,7 +329,7 @@ export function BottomSheet({
     (delta: number) => {
       const cur = appliedH.current ?? sheetRef.current?.offsetHeight ?? 0;
       const next = Math.max(heights.peek, Math.min(heights.full, cur + delta));
-      if (next !== cur) apply(next, false);
+      if (next !== cur) apply(next, false, heights.half);
       return delta - (next - cur);
     },
     [apply, heights],
@@ -402,56 +458,73 @@ export function BottomSheet({
       const dist = Math.abs(heights[s] - h);
       if (dist < best) [best, nearest] = [dist, s];
     }
-    apply(heights[nearest], true);
+    apply(heights[nearest], true, heights.half);
     if (nearest !== snap) onSnapChange(nearest);
   };
 
   return (
-    // overflow-hidden clips the body to the container box.
-    //
-    // A SOLID surface, deliberately unlike the glass PANEL_SURFACE every other panel wears: a
-    // viewport-wide blurred sheet is costly on low-end devices and hurts contrast over a busy map.
-    //
-    // absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it when
-    // the viewport is below the min width, instead of pinning to a narrower viewport. The container is
-    // h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise — and being dvh rather
-    // than vh, that position is the visible bottom edge on mobile, not one address-bar's height below it.
-    <div
-      className="absolute inset-x-0 bottom-0 z-20 flex select-none flex-col overflow-hidden rounded-t-xl bg-ptv-black-10 text-text shadow-2xl"
-      ref={sheetRef}
-    >
-      {/* Drag handle. */}
+    <>
+      {/* Map chrome riding the sheet's top edge — positioned imperatively by apply(), so it tracks the
+        edge through a drag as well as a settle. `bottom` is left unset here on purpose: the first
+        apply() runs in a layout effect, before paint, and a React-managed style would fight it (a
+        background re-render mid-drag would snap it back to the last rendered snap).
+
+        No left inset, so the box is only as wide as the control and the rest of the map stays tappable
+        through it. z-10 against the sheet's z-20 is what lets the sheet grow over it. */}
+      {aside && (
+        <div
+          className="pointer-events-none absolute right-(--panel-gap) z-10 flex flex-col items-end gap-2"
+          ref={asideRef}
+        >
+          {aside}
+        </div>
+      )}
+      {/* overflow-hidden clips the body to the container box.
+
+        A SOLID surface, deliberately unlike the glass PANEL_SURFACE every other panel wears: a
+        viewport-wide blurred sheet is costly on low-end devices and hurts contrast over a busy map.
+
+        absolute (not fixed) so the sheet lives inside the app's min-w container and scrolls with it when
+        the viewport is below the min width, instead of pinning to a narrower viewport. The container is
+        h-dvh at top:0, so bottom-0 is the same visual position as fixed otherwise — and being dvh rather
+        than vh, that position is the visible bottom edge on mobile, not one address-bar's height below it. */}
       <div
-        className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
-        onPointerCancel={onUp}
-        onPointerDown={onHandleDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        ref={handleRef}
+        className="absolute inset-x-0 bottom-0 z-20 flex select-none flex-col overflow-hidden rounded-t-xl bg-ptv-black-10 text-text shadow-2xl"
+        ref={sheetRef}
       >
-        <div className="h-1.5 w-10 rounded-full bg-white/40" />
+        {/* Drag handle. */}
+        <div
+          className="flex shrink-0 touch-none cursor-grab items-center justify-center pt-2 active:cursor-grabbing"
+          onPointerCancel={onUp}
+          onPointerDown={onHandleDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          ref={handleRef}
+        >
+          <div className="h-1.5 w-10 rounded-full bg-white/40" />
+        </div>
+        <div
+          // Drag-anywhere (sheet only): the body drives a single vertical scroll chain (inner list → sheet)
+          // from a press anywhere — see onMove/onBodyDown. We scroll the inner lists manually, so the browser
+          // must never claim a native scroll (that fires pointercancel and kills the drag). touch-action:none is
+          // needed on the SCROLLERS themselves, not just the body: the intersection that decides a touch's
+          // allowed actions stops at the nearest scroll container, so an ancestor's touch-none doesn't reach an
+          // inner overflow list. `[&_*]:touch-none` applies it to every descendant.
+          // keeps default touch-action so its lists scroll natively.
+          className={`flex flex-1 flex-col overflow-hidden ${"touch-none [&_*]:touch-none"}`}
+          onPointerCancel={onUp}
+          onPointerDown={onBodyDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          ref={bodyRef}
+          // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
+          // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
+          // rather than compressing the lists; above mid it grows (flex-1).
+          style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
+        >
+          {children}
+        </div>
       </div>
-      <div
-        // Drag-anywhere (sheet only): the body drives a single vertical scroll chain (inner list → sheet)
-        // from a press anywhere — see onMove/onBodyDown. We scroll the inner lists manually, so the browser
-        // must never claim a native scroll (that fires pointercancel and kills the drag). touch-action:none is
-        // needed on the SCROLLERS themselves, not just the body: the intersection that decides a touch's
-        // allowed actions stops at the nearest scroll container, so an ancestor's touch-none doesn't reach an
-        // inner overflow list. `[&_*]:touch-none` applies it to every descendant.
-        // keeps default touch-action so its lists scroll natively.
-        className={`flex flex-1 flex-col overflow-hidden ${"touch-none [&_*]:touch-none"}`}
-        onPointerCancel={onUp}
-        onPointerDown={onBodyDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        ref={bodyRef}
-        // Sheet: the body never shrinks below the MID content height (header + section chrome + 5 rows) —
-        // below mid the sheet keeps this layout and overflow-hidden clips it off the bottom of the screen
-        // rather than compressing the lists; above mid it grows (flex-1).
-        style={{ minHeight: Math.max(0, heights.half - heights.handle) }}
-      >
-        {children}
-      </div>
-    </div>
+    </>
   );
 }

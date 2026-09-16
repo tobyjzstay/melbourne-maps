@@ -19,6 +19,7 @@ import { computeMainShapeIds } from "../lib/variants";
 import { RailStations } from "./rail-stations";
 import { RailTrack } from "./rail-track";
 import { ResponsiveLayout } from "../shell/ResponsiveLayout";
+import { UserLocation } from "./user-location";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
 import { DisruptionsContext, useDisruptions } from "../hooks/useDisruptions";
@@ -1004,6 +1005,7 @@ function Maps() {
               <TramTrack />
               <Stops />
               <RailStations />
+              <UserLocation />
               <MarkersMapContext.Provider value={markersMapRef}>
                 <div
                   className="absolute inset-0 z-0 h-full"
