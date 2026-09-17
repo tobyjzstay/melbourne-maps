@@ -17,8 +17,17 @@ describe("statusOf", () => {
     );
   });
 
-  test("a TramTracker estimate on a scheduled trip is RUNNING", () => {
-    assert.equal(statusOf({ tracker: true, scheduled: true }), Status.RUNNING);
+  // Was RUNNING (a hollow ring) until the estimate was measured against later observations and came
+  // out CLOSER than the ~100s-old fix it was ranked below — see the note in status.ts.
+  test("a TramTracker estimate on a scheduled trip is LIVE", () => {
+    assert.equal(statusOf({ tracker: true, scheduled: true }), Status.LIVE);
+  });
+
+  test("statusOf — the two live sources give the same dot", () => {
+    assert.equal(
+      statusOf({ tracker: true, scheduled: true }),
+      statusOf({ gtfsr: true, scheduled: true }),
+    );
   });
 
   test("a TramTracker estimate with no scheduled trip is UNSCHEDULED", () => {
@@ -51,7 +60,7 @@ describe("statusOf", () => {
   test("live evidence wins over the timetable", () => {
     assert.equal(
       statusOf({ tracker: true, scheduled: true, runningNow: true }),
-      Status.RUNNING,
+      Status.LIVE,
     );
     assert.equal(
       statusOf({ gtfsr: true, scheduled: false, runningNow: true }),

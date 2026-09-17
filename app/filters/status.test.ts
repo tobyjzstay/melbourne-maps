@@ -44,17 +44,23 @@ describe("variantStatus", () => {
 
   // The case the tracker set was added for: TramTracker can see a tram the GTFS-R feed has lost. 98 of
   // 334 trams were in exactly this state when this was written, and they lit no dot at all before.
-  test("a TramTracker-only vehicle on a scheduled variant is RUNNING", () => {
+  test("a TramTracker-only vehicle on a scheduled variant is LIVE", () => {
     assert.equal(
       variantStatus(variant(), NONE, LIVE_SHAPE, WEDNESDAY_10AM),
-      Status.RUNNING,
+      Status.LIVE,
     );
   });
 
-  test("a GTFS-R vehicle outranks a TramTracker one on the same variant", () => {
+  // The two sources no longer rank against each other — either one means we know the variant is running
+  // now, and the estimate is the more accurate of the two on position (see status.ts).
+  test("either live source alone gives a variant the same dot", () => {
     assert.equal(
       variantStatus(variant(), LIVE_SHAPE, LIVE_SHAPE, WEDNESDAY_10AM),
       Status.LIVE,
+    );
+    assert.equal(
+      variantStatus(variant(), LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(variant(), NONE, LIVE_SHAPE, WEDNESDAY_10AM),
     );
   });
 
@@ -166,12 +172,10 @@ describe("routeStatus", () => {
     );
   });
 
-  // A route whose only evidence is TramTracker reads RUNNING rather than LIVE — which is why route rows
-  // mostly show LIVE while the tracker-only trams surface on their variant rows.
-  test("a route with only TramTracker evidence is RUNNING", () => {
+  test("a route with only TramTracker evidence is LIVE", () => {
     assert.equal(
       routeStatus([variant()], NONE, LIVE_SHAPE, WEDNESDAY_10AM),
-      Status.RUNNING,
+      Status.LIVE,
     );
   });
 

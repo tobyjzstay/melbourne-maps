@@ -35,7 +35,6 @@ import { useRouteLabels } from "../hooks/useRouteLabels";
 import { useSelection } from "../hooks/useSelection";
 import { stopFollowing } from "../hooks/useGeolocation";
 import { useVehicleFollow } from "../hooks/useVehicleFollow";
-import { appNow } from "../hooks/useClock";
 import { HistoryContext, useHistory } from "../hooks/useHistory";
 import { useVehiclePolling } from "../hooks/useVehiclePolling";
 import { PatternSchedule, ShapeMeta } from "../util";
@@ -567,131 +566,46 @@ function Maps() {
     const timestamp = stampedAt
       ? Math.floor(Date.parse(stampedAt) / 1000)
       : undefined;
-    // Metres between two points, for the divergence test below. Flat-earth approximation: over the few
-    // hundred metres this compares, the error is centimetres.
-    const metresBetween = (
-      aLat: number,
-      aLon: number,
-      bLat: number,
-      bLon: number,
-    ) =>
-      Math.hypot(
-        (aLat - bLat) * 111_320,
-        (aLon - bLon) * 111_320 * Math.cos((aLat * Math.PI) / 180),
-      );
-    // Smallest angle between two compass bearings, 0-180.
-    const angleBetween = (a: number, b: number) => {
-      const diff = Math.abs(a - b) % 360;
-      return diff > 180 ? 360 - diff : diff;
-    };
-    // Read in this memo rather than passed in: it recomputes on every vehicle poll, which is the only
-    // cadence staleness is measured at — the same reasoning as the staleness check in the Vehicles layer.
-    // The APP clock, so a frozen snapshot weighs its archived fixes against their own moment; against the
-    // wall clock every one of them is stale and the sweep's estimate wins by default.
-    const nowSeconds = Math.floor(appNow() / 1000);
     const selectedFleetNumber = selected.vehicle?.vehicle?.id ?? null;
     for (const [fleetNumber, tram] of sweptTrams.byFleet) {
       if (!tram.routeId || tram.lat == null || tram.lon == null) continue;
-      // GTFS-R wins outright on a fleet number it reports: a real position beats an interpolated one.
-      // (In "tramtracker" mode its trams are already gone, so every one falls through.)
+      // THE ESTIMATE IS THE DEFAULT MARKER for a tram the sweep has placed, even when the feed reports
+      // that same tram. It used to be the other way round — "a real position beats an interpolated one" —
+      // and that was measured wrong: over 1365 (tram, instant) pairs, scored against a GTFS-R fix
+      // timestamped at the instant in question, the estimate sat a median 125m away and the drawn fix
+      // 318m, with the estimate the closer of the two in 82% of cases. The cause is structural rather
+      // than incidental: the tram feed never delivers a fix fresher than 76s (median 83s, p75 94s), which
+      // at Melbourne's ~16km/h door-to-door average is ~370m of travel. An accurate observation of a
+      // place the tram has left loses to a current estimate of where it is.
       //
-      // Two exceptions, both about a tram the feed also reports.
+      // The estimate still joins `swept`, so it draws as a GHOST and reads as approximate everywhere
+      // downstream (see approximateIds). That is the honest split: the information behind it is live —
+      // which is why its status dot is live too, see statusOf — but the POSITION is derived, and the
+      // marker says so.
       //
-      // 1. STALE FIX — the feed's last report is older than a marker is allowed to be. The reported
-      //    position is then worse than the estimate: it says where the tram WAS, minutes ago, while the
-      //    sweep is still tracking it stop by stop. So the marker moves to the estimate and joins
-      //    `swept`, which draws it translucent (see approximateIds) and makes everything downstream read
-      //    it as approximate rather than live. It reverts by itself the moment a fresh fix arrives —
-      //    this runs on every poll, so there is no state to unwind.
-      // 2. SELECTED — for the one tram the user has open, the estimate is drawn TOO, as a second marker
-      //    under a suffixed key, so the gap between reported and estimated is visible rather than
-      //    described. Only for the selection: doing it for the whole fleet doubles every tram marker.
-      //    The key is suffixed so the layer mounts a separate marker; the vehicle id inside stays the
-      //    real fleet number so a click still resolves the tram's fleet data, and the markersMap
-      //    collision that causes is harmless (each marker removes itself on unmount — that map is only a
-      //    belt-and-braces cleanup for vehicles dropping off the feed).
+      // The reported fix is kept as a SECOND marker, solid, for the one tram the user has open: the gap
+      // between observation and estimate is then visible rather than described. Only for the selection,
+      // because doing it for the fleet doubles every tram marker. Its key is suffixed so the layer mounts
+      // a separate marker; the vehicle id inside stays the real fleet number so a click still resolves
+      // the tram's fleet data, and the markersMap collision that causes is harmless (each marker removes
+      // itself on unmount — that map is only a belt-and-braces cleanup for vehicles dropping off the
+      // feed). vehicleEvidence skips `~feed` keys so this duplicate can't double-count as evidence.
+      //
+      // Gone with the inversion: three tests that used to decide when the estimate should override the
+      // fix — stale (older than VEHICLES.staleSeconds), diverged (further apart than the fix's age could
+      // explain, VEHICLES.estimateSlackMetres of slack on top), and wrong-leg (the feed's heading opposed
+      // to the tram's matched stop pattern, which is how route 30's persistently reverse-tagged trams
+      // were caught). None of them arises now: the estimate wins unconditionally, so a late, divergent or
+      // reverse-tagged fix can no longer be the marker in the first place. What they do NOT cover is the
+      // mirror case — the ~3% of instants where the estimate itself is >500m out — for which the fix
+      // would be the better marker. Nothing detects that yet.
       const reported = merged.get(fleetNumber);
-      if (reported) {
-        const fixAge = nowSeconds - Number(reported.timestamp ?? 0);
-        // Three reasons to stop believing the reported POSITION — all of them about the position itself,
-        // since that is what this decides. Any one moves the marker to the estimate.
-        //
-        // STALE — the fix is older than a marker is allowed to be (VEHICLES.staleSeconds, set at 3
-        //   minutes because the tram feed itself runs ~100s behind), so it says where the tram WAS.
-        //
-        // (A disagreement about the TRIP is deliberately NOT one of them. The sweep's trip already wins
-        //   server-side, and a feed entry can be late onto the next run while its GPS is perfectly
-        //   current — which is the normal state of affairs at a turnaround. Discarding the position for
-        //   it made a tram bounce onto the estimate and back as the flag armed and lapsed on its 2-minute
-        //   TTL: tram 2088 was thrown away with its fix 106s old, 154m from the estimate and its heading
-        //   agreeing to 20°. Live, 11 trams carried the flag; 7 were caught by the position tests below
-        //   anyway, and the other 4 all had sound positions. Where the feed really is on the opposite
-        //   leg — the case this was written for — the heading test catches it directly.)
-        //
-        // IRRECONCILABLE — the two positions are further apart than the estimate's own error plus the
-        //   distance the tram could have covered since the fix. Melbourne trams average ~16 km/h
-        //   door-to-door, so a 100-second-old fix sits ~440m back; the slack on top of that is what the
-        //   estimate itself is worth, since it interpolates along a leg rather than measuring (see
-        //   VEHICLES.estimateSlackMetres). Past the two combined the feed is not late, it is wrong.
-        //
-        //   The slack is the whole reason this test isn't backwards. Age-proportional alone, a FRESH fix
-        //   got almost no allowance, so every GTFS-R update was immediately overridden by the estimate
-        //   and then handed back as the fix aged — the flicker you get when the marker is redrawn every
-        //   five seconds by one source and every fifteen by the other.
-        const reachMetres =
-          VEHICLES.estimateSlackMetres + Math.max(fixAge, 0) * (16_000 / 3600);
-        const reportedLat = reported.position?.latitude;
-        const reportedLon = reported.position?.longitude;
-        const diverged =
-          reportedLat != null &&
-          reportedLon != null &&
-          metresBetween(tram.lat, tram.lon, reportedLat, reportedLon) >
-            reachMetres;
-        // WRONG LEG — the feed's own heading points the opposite way to the direction the tram's matched
-        //   stop pattern has it travelling. TramTracker's pattern is the stronger claim: it comes from
-        //   the tram's own predicted stops, in order, while the feed states a heading without ever
-        //   reconciling it against the run. So a reversed heading condemns the whole entry — a position
-        //   on the reverse leg is not a late fix, it's the wrong tram's worth of data.
-        //
-        //   This is what the two tests above miss on route 30, whose trams the feed persistently tags
-        //   with the reverse leg: the trip id AGREES with ours (so nothing was replaced) and both legs
-        //   run down the same streets, so the gap can be tens of metres and sit well inside the reach
-        //   (tram 2097 reported 15m away, facing 179° wrong). Distance can't separate those, and being
-        //   distance-based it also flickered — the reach grows with the age of the fix, so the same
-        //   entry was distrusted on one poll and believed on the next. A heading is age-independent, so
-        //   a tram whose feed entry is on the wrong leg now STAYS on its TramTracker position.
-        const reportedBearing = reported.position?.bearing;
-        const wrongLeg =
-          tram.bearing != null &&
-          reportedBearing != null &&
-          angleBetween(reportedBearing, tram.bearing) >
-            VEHICLES.reversedBearingDegrees;
-        const distrusted =
-          fixAge > VEHICLES.staleSeconds || diverged || wrongLeg;
-        if (distrusted) {
-          merged.set(fleetNumber, {
-            ...reported,
-            position: {
-              latitude: tram.lat,
-              longitude: tram.lon,
-              ...(tram.bearing != null ? { bearing: tram.bearing } : {}),
-            },
-            // The estimate's own freshness, so the age badge stops counting up from the dead fix.
-            timestamp,
-          });
-          swept.add(fleetNumber);
-          // Selected: keep the REPORTED position too, under its own key, so the disagreement is visible
-          // rather than silently resolved. Not added to `swept` — it is a real fix, whatever else is
-          // wrong about the entry, and should draw solid against the translucent estimate.
-          if (fleetNumber === selectedFleetNumber)
-            merged.set(`${fleetNumber}~feed`, reported);
-          continue;
-        }
-        if (fleetNumber !== selectedFleetNumber) continue;
-      }
-      const key = reported ? `${fleetNumber}~tt` : fleetNumber;
-      swept.add(key);
-      merged.set(key, {
+      const position = {
+        latitude: tram.lat,
+        longitude: tram.lon,
+        ...(tram.bearing != null ? { bearing: tram.bearing } : {}),
+      };
+      const estimate = {
         vehicle: { id: fleetNumber },
         // The trip the sweep ASSIGNED this tram — resolved across the whole fleet, so it's unique and
         // trustworthy (see assignTramTrips). Carrying it makes the tram resolvable by trip everywhere a
@@ -707,13 +621,38 @@ function Maps() {
         // The bearing is derived from the route's stop order, not reported — see TramSighting.bearing.
         // Supplying it means the marker points the right way like any other vehicle; the layer only
         // infers a heading from the trip's shape, which a tram with no trip doesn't have.
-        position: {
-          latitude: tram.lat,
-          longitude: tram.lon,
-          ...(tram.bearing != null ? { bearing: tram.bearing } : {}),
-        },
+        position,
         timestamp,
-      });
+      };
+      if (reported) {
+        // DISPUTED: a reported position that passed every test we have for it has put this estimate
+        // more than two stops from where we drew it, twice running (see nextDispute in the sweep). The
+        // two then swap roles — the observation takes the primary marker and draws SOLID, and the
+        // estimate becomes the second marker, ghosted, for the selected tram only. The estimate is the
+        // better marker in general; it is not the better marker when an observation keeps insisting it
+        // is somewhere else entirely, and an honestly-late position beats a confident fabrication.
+        //
+        // `reported` already occupies the primary key (merged starts as a copy of vehicleMap), so this
+        // case adds the ghost and leaves the rest alone. A tram whose fix has vanished from the feed
+        // since the sweep flagged it falls through to the no-report branch and keeps its estimate:
+        // a demotion is only ever worth having while there is something to demote TO.
+        if (tram.disputed) {
+          if (fleetNumber === selectedFleetNumber) {
+            merged.set(`${fleetNumber}~tt`, estimate);
+            swept.add(`${fleetNumber}~tt`);
+          }
+          continue;
+        }
+        // Keep the feed entry's own fields (its trip, label, occupancy) and swap in the estimate's
+        // position and freshness, so the age badge stops counting up from the fix behind it.
+        merged.set(fleetNumber, { ...reported, position, timestamp });
+        swept.add(fleetNumber);
+        if (fleetNumber === selectedFleetNumber)
+          merged.set(`${fleetNumber}~feed`, reported);
+        continue;
+      }
+      swept.add(fleetNumber);
+      merged.set(fleetNumber, estimate);
     }
     return { vehicleMapWithTrams: merged, sweptIds: swept };
   }, [vehicleMap, sweptTrams, selected.vehicle]);

@@ -25,6 +25,11 @@ export type TramService = {
 
 /** One tram, as the sweep saw it. */
 export type TramSighting = {
+  /** A trusted reported position has put this tram's ESTIMATE more than DRIFT_MAX_METRES from where we
+   *  drew it, on two consecutive comparisons — see nextDispute. The map then prefers the reported
+   *  position for this tram: the estimate is the better marker in general, but not when an observation
+   *  that has passed every test we have keeps saying it is two stops wrong. Absent means undisputed. */
+  disputed?: boolean;
   airConditioned: boolean;
   /** The tram is parked at a layover: TramTracker's own `AtLayover`, taken from the per-tram response the
    *  sweep already fetches for the plan. It does NOT mean the tram has no predictions — 8 of 9 flagged

@@ -69,15 +69,15 @@ export type EvidenceVehicle = VehicleLiveness & {
  *
  * Two rules beyond isRunning, both of them "what the map already believes":
  *
- *  · A SELECTION'S DUPLICATE (`~feed`) is skipped. When a tram's own fix is distrusted the map draws the
- *    estimate AND, for the selected tram only, keeps the reported fix as a second marker so the
- *    disagreement is visible. It is the same vehicle twice, and it is deliberately not marked
- *    approximate — so counting it made selecting a tram change its own route's dot from RUNNING to LIVE.
+ *  · A SELECTION'S DUPLICATE (`~feed`) is skipped. For the selected tram the map draws its estimate AND
+ *    its reported fix, so the gap between them is visible; it is the same vehicle twice, and the fix is
+ *    deliberately not marked approximate, so counting it would let selecting a tram change its own
+ *    route's dot.
  *
- *  · A STALE FIX is not live evidence. Past staleSeconds a position says where the vehicle WAS, and the
- *    map has already stopped believing it — that is exactly when it moves the marker onto the estimate.
- *    Where TramTracker can see the tram it arrives here as approximate and reads RUNNING; where nothing
- *    can, it contributes nothing and the row falls back to its timetable.
+ *  · A STALE FIX is not live evidence. Past staleSeconds a position says where the vehicle WAS. Where
+ *    TramTracker can see the tram it arrives here as approximate — which is the normal case for a tram
+ *    now, since the estimate is the default marker (see the merge in maps.tsx) — and where nothing can,
+ *    it contributes nothing and the row falls back to its timetable.
  */
 export function vehicleEvidence(
   vehicle: EvidenceVehicle,

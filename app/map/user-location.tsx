@@ -129,6 +129,13 @@ export function UserLocation() {
       insertMapLayerBefore(map, ZIndexLayer.MARKER),
     );
     return () => {
+      // The map may already be gone: map.remove() drops its style, and every getLayer/getSource below
+      // reads through it, so they throw on a torn-down map. That happens in dev — editing maps.tsx
+      // re-runs the init effect, which removes the old map while this layer's cleanup is still pending —
+      // and the throw made Fast Refresh do a full reload, after which the vehicle markers animated
+      // against the dead map and filled the console. getStyle() is the safe question to ask: it returns
+      // undefined rather than throwing when there is no style left to remove anything from.
+      if (!map.getStyle()) return;
       for (const layer of [DOT, HALO])
         if (map.getLayer(layer)) map.removeLayer(layer);
       if (map.getSource(SOURCE)) map.removeSource(SOURCE);

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
-  DRIFT_GAIN,
+  driftGain,
+  nextDispute,
   DRIFT_MAX_METRES,
   DWELL_MS,
   ETA_QUANTUM_MS,
@@ -549,36 +550,157 @@ describe("runPlanEnd — one step back is not a turnaround", () => {
   });
 });
 
+describe("driftGain", () => {
+  // The gate applyPositionDrift uses, and so the age at which trust must have reached zero.
+  const STALE = 180;
+
+  test("driftGain — a fix taken now is believed whole", () => {
+    assert.equal(driftGain(0, STALE), 1);
+  });
+
+  test("driftGain — trust is gone exactly where the staleness gate is", () => {
+    assert.equal(driftGain(STALE, STALE), 0);
+    assert.equal(driftGain(STALE + 60, STALE), 0);
+  });
+
+  test("driftGain — a fix from the future is clamped, not extrapolated", () => {
+    assert.equal(driftGain(-30, STALE), 1);
+  });
+
+  test("driftGain — tracks the measured autocorrelations", () => {
+    // Measured on archived fixes: 0.80 at 45s, 0.64 at 90s, 0.45 at 135s. The curve has to hit 1 at 0
+    // and 0 at STALE as well, so it cannot pass through all three exactly — 0.05 is the slack that
+    // costs, and the fit is much tighter than a straight line (out by up to 0.20) manages.
+    for (const [age, measured] of [
+      [45, 0.8],
+      [90, 0.64],
+      [135, 0.45],
+    ] as const)
+      assert.ok(
+        Math.abs(driftGain(age, STALE) - measured) < 0.05,
+        `age ${age}s: ${driftGain(age, STALE).toFixed(3)} vs measured ${measured}`,
+      );
+  });
+
+  test("driftGain — falls the whole way down, never rising", () => {
+    let previous = Infinity;
+    for (let age = 0; age <= STALE; age += 5) {
+      const gain = driftGain(age, STALE);
+      assert.ok(gain <= previous, `rose at ${age}s`);
+      assert.ok(gain >= 0 && gain <= 1, `out of range at ${age}s`);
+      previous = gain;
+    }
+  });
+
+  test("driftGain — corrects harder than the flat 0.6 it replaced while a fix is fresh", () => {
+    // Most fixes are: the median is 27s old at publication. Past ~100s it is the more cautious of the
+    // two, which is the point of making it depend on the age at all.
+    assert.ok(driftGain(27, STALE) > 0.9);
+    assert.ok(driftGain(60, STALE) > 0.6);
+    assert.ok(driftGain(120, STALE) < 0.6);
+  });
+
+  test("driftGain — a nonsensical staleness window trusts nothing", () => {
+    assert.equal(driftGain(10, 0), 0);
+    assert.equal(driftGain(10, -5), 0);
+  });
+});
+
+describe("nextDispute", () => {
+  const BIG = DRIFT_MAX_METRES + 1;
+  const SMALL = DRIFT_MAX_METRES - 1;
+
+  test("nextDispute — one disagreement is a strike, not a demotion", () => {
+    assert.deepEqual(nextDispute(BIG, 0), { disputed: false, strikes: 1 });
+  });
+
+  test("nextDispute — the second consecutive one demotes", () => {
+    assert.deepEqual(nextDispute(BIG, 1), { disputed: true, strikes: 2 });
+  });
+
+  test("nextDispute — and it stays demoted while the fix keeps saying so", () => {
+    assert.deepEqual(nextDispute(BIG, 2), { disputed: true, strikes: 3 });
+  });
+
+  test("nextDispute — a residual back inside the window clears it outright", () => {
+    assert.deepEqual(nextDispute(SMALL, 5), { disputed: false, strikes: 0 });
+    assert.deepEqual(nextDispute(0, 5), { disputed: false, strikes: 0 });
+  });
+
+  test("nextDispute — no comparison clears it too, rather than holding it", () => {
+    // A demotion draws the reported position, so it must not outlive the evidence: a tram that loses
+    // its fix goes back to its estimate rather than keeping a position nothing can confirm.
+    assert.deepEqual(nextDispute(null, 4), { disputed: false, strikes: 0 });
+  });
+
+  test("nextDispute — condemns a disagreement in either direction", () => {
+    assert.equal(nextDispute(-BIG, 1).disputed, true);
+    assert.equal(nextDispute(BIG, 1).disputed, true);
+  });
+
+  test("nextDispute — the threshold is the one positionDrift refuses to convert", () => {
+    // The same number, deliberately: past it the two sources are not disagreeing about timing at all,
+    // so there is nothing to convert and something to doubt.
+    assert.equal(nextDispute(DRIFT_MAX_METRES, 1).strikes, 0);
+    assert.equal(positionDrift(DRIFT_MAX_METRES + 1, 300, 60_000, 0.6), null);
+    assert.equal(nextDispute(DRIFT_MAX_METRES + 1, 1).disputed, true);
+  });
+
+  test("nextDispute — a run of bad cycles broken by a good one starts over", () => {
+    let state = { disputed: false, strikes: 0 };
+    for (const residual of [BIG, SMALL, BIG, BIG]) {
+      state = nextDispute(residual, state.strikes);
+    }
+    // Strike, cleared, strike, strike → demoted on the last, not on the third.
+    assert.deepEqual(state, { disputed: true, strikes: 2 });
+  });
+});
+
 describe("positionDrift", () => {
   // A 300 m leg scheduled to take 60s — 5 m/s, so 100 m of error is 20s of clock.
   const LEG_M = 300;
   const LEG_MS = 60_000;
+  // The gain is the caller's business now (see driftGain); these pin the conversion, so they state one.
+  const GAIN = 0.6;
 
   test("converts metres of error into milliseconds of plan drift", () => {
     // 100 m ahead × 0.6 gain = 60 m worth of correction = 12s at this leg's pace.
-    assert.equal(positionDrift(100, LEG_M, LEG_MS), 12_000);
+    assert.equal(positionDrift(100, LEG_M, LEG_MS, GAIN), 12_000);
   });
 
   test("is signed like offsetMs — ahead of the fix pushes the plan later", () => {
-    assert.ok(positionDrift(100, LEG_M, LEG_MS)! > 0);
-    assert.equal(positionDrift(-100, LEG_M, LEG_MS), -12_000);
+    assert.ok(positionDrift(100, LEG_M, LEG_MS, GAIN)! > 0);
+    assert.equal(positionDrift(-100, LEG_M, LEG_MS, GAIN), -12_000);
   });
 
   test("shrinks the residual rather than believing it whole", () => {
-    // The uncorrected conversion would be 20s; the gain holds it to 12s because successive residuals
-    // only correlate 0.6-0.8.
-    assert.ok(Math.abs(positionDrift(100, LEG_M, LEG_MS)!) < 20_000);
-    assert.equal(DRIFT_GAIN, 0.6);
+    // The uncorrected conversion would be 20s; a gain under 1 holds it short of that.
+    assert.ok(Math.abs(positionDrift(100, LEG_M, LEG_MS, GAIN)!) < 20_000);
+  });
+
+  test("believes a residual whole at a gain of 1", () => {
+    // Which is what driftGain returns for a fix with no age at all.
+    assert.equal(positionDrift(100, LEG_M, LEG_MS, 1), 20_000);
+  });
+
+  test("applies nothing at all at a gain of 0 — the kill switch", () => {
+    assert.equal(positionDrift(100, LEG_M, LEG_MS, 0), 0);
   });
 
   test("refuses a residual too large to be drift", () => {
-    assert.equal(positionDrift(DRIFT_MAX_METRES + 1, LEG_M, LEG_MS), null);
-    assert.equal(positionDrift(-DRIFT_MAX_METRES - 1, LEG_M, LEG_MS), null);
+    assert.equal(
+      positionDrift(DRIFT_MAX_METRES + 1, LEG_M, LEG_MS, GAIN),
+      null,
+    );
+    assert.equal(
+      positionDrift(-DRIFT_MAX_METRES - 1, LEG_M, LEG_MS, GAIN),
+      null,
+    );
   });
 
   test("refuses a leg with no pace to convert through", () => {
-    assert.equal(positionDrift(100, 0, LEG_MS), null);
-    assert.equal(positionDrift(100, LEG_M, 0), null);
+    assert.equal(positionDrift(100, 0, LEG_MS, GAIN), null);
+    assert.equal(positionDrift(100, LEG_M, 0, GAIN), null);
   });
 
   test("converges rather than compounding when applied repeatedly", () => {
@@ -587,10 +709,32 @@ describe("positionDrift", () => {
     let residual = 100;
     const seen: number[] = [];
     for (let cycle = 0; cycle < 5; cycle++) {
-      const correction = positionDrift(residual, LEG_M, LEG_MS)!;
+      const correction = positionDrift(residual, LEG_M, LEG_MS, GAIN)!;
       residual -= (correction / LEG_MS) * LEG_M; // the correction moves us back by that much
       seen.push(Math.round(residual));
     }
     assert.deepEqual(seen, [40, 16, 6, 3, 1]);
+  });
+
+  test("converges from a fresh fix too, where the gain is near 1", () => {
+    // The age curve corrects much harder than the flat gain did, so the filter has to stay monotone
+    // there as well: one step at 0.91 removes most of the error rather than overshooting past it.
+    let residual = 100;
+    const seen: number[] = [];
+    for (let cycle = 0; cycle < 4; cycle++) {
+      const correction = positionDrift(
+        residual,
+        LEG_M,
+        LEG_MS,
+        driftGain(27, 180),
+      )!;
+      residual -= (correction / LEG_MS) * LEG_M;
+      seen.push(Math.round(residual));
+    }
+    assert.deepEqual(seen, [9, 1, 0, 0]);
+    assert.ok(
+      seen.every((value) => value >= 0),
+      "never overshoots past zero",
+    );
   });
 });

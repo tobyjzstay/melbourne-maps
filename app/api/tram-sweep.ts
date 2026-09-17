@@ -14,8 +14,9 @@ import {
   awaitingRunStart,
   currentLeg,
   dequantisePlan,
-  DRIFT_GAIN,
+  driftGain,
   legProgress,
+  nextDispute,
   positionDrift,
   currentRunEstimates,
   runPlanEnd,
@@ -512,21 +513,27 @@ function advanceTram(
  *     pointing the other way. Only applied when a heading is actually present.
  *   · OFF THE RUN — the fix doesn't project near the tram's own stop chain, so it isn't on this journey.
  *   · TOO BIG TO BE DRIFT — positionDrift refuses a residual beyond DRIFT_MAX_METRES. */
-function applyPositionDrift(
+/** The along-track disagreement between where we SAID this tram was and where the feed reports it was,
+ *  measured at the fix's own instant — plus how old that fix is, which is how much of the disagreement
+ *  is worth believing (see driftGain).
+ *
+ *  Null when no trustworthy comparison is available at all, with the reason counted. Every one of those
+ *  is a reason to say nothing rather than a reason to doubt the estimate: two of them (wrongLeg,
+ *  sideways) are the FIX failing its own tests, and the rest are simply an absence of evidence. */
+function measureResidual(
   tram: TramSighting,
   track: TramTrack,
-  points: Map<number, TramStopPoint>,
   now: number,
-): void {
+): { age: number; residual: number } | null {
   const fix = getTramFix(String(tram.vehicleNo));
   if (!fix?.at) {
     driftSkipped.noFix++;
-    return;
+    return null;
   }
   const age = (now - fix.at) / 1000;
   if (age < 0 || age > VEHICLES.staleSeconds) {
     driftSkipped.stale++;
-    return;
+    return null;
   }
   // A heading that opposes ours condemns the entry outright — the route 30 case. Absent leaves the test
   // unused; the tram feed states no heading of its own, so this is deriveBearings' value.
@@ -536,7 +543,7 @@ function applyPositionDrift(
     bearingDiff(fix.bearing, tram.bearing) > VEHICLES.reversedBearingDegrees
   ) {
     driftSkipped.wrongLeg++;
-    return;
+    return null;
   }
   // Compare against what we PUBLISHED at the fix's own instant, not against where we are now — otherwise
   // the difference is mostly the feed's lag (median 27s, p90 106s) rather than our error.
@@ -548,7 +555,7 @@ function applyPositionDrift(
   const past = trailAt(tram.vehicleNo, fix.at);
   if (!past) {
     driftSkipped.noTrail++;
-    return;
+    return null;
   }
   // Along-track, projected onto the direction we had the tram travelling then: a fix a few metres to the
   // side of the track must not read as being early or late.
@@ -566,8 +573,36 @@ function applyPositionDrift(
   // along this one isn't a measurement of it.
   if (sideways > MAX_FIX_OFFSET_METRES) {
     driftSkipped.sideways++;
-    return;
+    return null;
   }
+  return { age, residual };
+}
+
+/** Re-time the plan from a reported position, and decide whether that position condemns the plan
+ *  outright.
+ *
+ *  Two outcomes from one measurement, at opposite ends of its scale:
+ *
+ *   · a SMALL disagreement is drift — the run is a few seconds early or late — and converts into the
+ *     plan's clock through the leg's own pace (positionDrift).
+ *   · a LARGE one isn't drift at all, so there is nothing to convert. It goes to nextDispute instead,
+ *     which demotes the estimate once the fix has said so twice running; the map then draws the reported
+ *     position for this tram rather than ours.
+ *
+ *  And no measurement at all clears any dispute — see nextDispute for why that matters. */
+function applyPositionDrift(
+  tram: TramSighting,
+  track: TramTrack,
+  points: Map<number, TramStopPoint>,
+  now: number,
+): void {
+  const measured = measureResidual(tram, track, now);
+  const dispute = nextDispute(measured?.residual ?? null, track.disputeStrikes);
+  track.disputeStrikes = dispute.strikes;
+  track.disputed = dispute.disputed;
+  if (dispute.disputed) driftDisputed++;
+  if (!measured) return;
+
   // Convert through the CURRENT leg's pace — how far it is against how long it is meant to take.
   const from = track.prevStopNo != null ? points.get(track.prevStopNo) : null;
   const to = points.get(track.nextStopNo);
@@ -576,12 +611,15 @@ function applyPositionDrift(
   if (!leg?.prev) return;
   const legMs =
     motionMs(leg.next, track.offsetMs) - motionMs(leg.prev, track.offsetMs);
+  // How much of the residual to believe, from how old the fix that measured it is — see driftGain.
   const correction = positionDrift(
-    residual,
+    measured.residual,
     haversine(from, to),
     legMs,
-    DRIFT_GAIN_OVERRIDE,
+    driftGain(measured.age, VEHICLES.staleSeconds) * DRIFT_GAIN_SCALE,
   );
+  // Beyond DRIFT_MAX_METRES there is no correction to make: that residual is the dispute above, not a
+  // few seconds of lateness.
   if (correction == null) {
     driftSkipped.tooBig++;
     return;
@@ -590,14 +628,17 @@ function applyPositionDrift(
   driftApplied.push(correction);
 }
 
-/** How much of a measured residual to believe, overridable for a kill switch and for A/B runs — this is a
- *  feedback loop on live positions, so it needs to be turn-off-able without a deploy. `TRAM_DRIFT_GAIN=0`
- *  disables the correction outright while leaving every gate and measurement in place. */
-const DRIFT_GAIN_OVERRIDE = Number(process.env.TRAM_DRIFT_GAIN ?? DRIFT_GAIN);
+/** Scales the age-dependent gain (see driftGain), for a kill switch and for A/B runs — this is a feedback
+ *  loop on live positions, so it needs to be turn-off-able without a deploy. `TRAM_DRIFT_GAIN=0` disables
+ *  the correction outright while leaving every gate and measurement in place; 1 is the curve as measured.
+ *  It scales rather than replaces, because the gain is no longer one number to replace. */
+const DRIFT_GAIN_SCALE = Number(process.env.TRAM_DRIFT_GAIN ?? 1);
 /** Corrections applied this cycle, and why the rest were declined — for the sweep's log line. A feedback
  *  loop that silently does nothing is worse than no loop, so every rejection is counted. Cleared at the
  *  start of each cycle. */
 let driftApplied: number[] = [];
+/** Trams whose estimate a trusted fix has condemned twice running — see nextDispute. */
+let driftDisputed = 0;
 let driftSkipped = {
   noFix: 0,
   stale: 0,
@@ -657,6 +698,9 @@ function writePosition(
   const from =
     track.prevStopNo != null ? points.get(track.prevStopNo) : undefined;
   const to = points.get(track.nextStopNo);
+  // Whether the map should prefer the reported position over this one — see nextDispute. Written here
+  // because this is where the estimate is published, and the two travel together.
+  tram.disputed = track.disputed || undefined;
   tram.nextStopNo = track.nextStopNo;
   tram.nextStopName = to?.name ?? "";
   tram.predicted =
@@ -1124,6 +1168,7 @@ function startSweep(): Promise<TramSweep> {
   const run = (async (): Promise<TramSweep> => {
     const started = Date.now();
     driftApplied = [];
+    driftDisputed = 0;
     driftSkipped = {
       noFix: 0,
       stale: 0,
@@ -1444,6 +1489,10 @@ function startSweep(): Promise<TramSweep> {
         lastAt: now,
         lastEta: continued ? existing!.lastEta : plan[0].eta,
         legsSeen: continued ? existing!.legsSeen : 0,
+        // A continued run keeps any dispute it had accrued; a fresh plan has nothing to condemn yet —
+        // and a re-plan is itself the likeliest cure for the disagreement that caused one.
+        disputeStrikes: continued ? existing!.disputeStrikes : 0,
+        disputed: continued ? existing!.disputed : false,
         // The freshest word on it. Cleared again by advanceTram the moment the plan says the tram has
         // left its first stop, so a departed tram doesn't stay flagged until its next recapture.
         atLayover: capture.atLayover,
@@ -2171,6 +2220,7 @@ function startSweep(): Promise<TramSweep> {
               ] / 1000,
             )}s)`
           : "") +
+        (driftDisputed ? `, ${driftDisputed} estimate(s) disputed` : "") +
         ` [skipped ${Object.entries(driftSkipped)
           .filter(([, count]) => count > 0)
           .map(([reason, count]) => `${reason} ${count}`)

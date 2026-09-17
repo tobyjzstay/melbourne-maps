@@ -79,11 +79,73 @@ export type PlanStop = {
 /** The clock a stop's motion runs on — its spread time where it has one, else its stated one. */
 const motionTime = (stop: PlanStop) => stop.motionEta ?? stop.eta;
 
-/** How much of a measured along-track residual to believe. See positionDrift. */
-export const DRIFT_GAIN = 0.6;
+/** Exponent of the trust curve — see driftGain. */
+const DRIFT_TRUST_EXPONENT = 0.6;
+
+/** How much of a measured residual to believe, given how old the fix that measured it is.
+ *
+ *  The gain IS an autocorrelation. The residual was measured at the fix's own instant and is being
+ *  applied `age` seconds later, so what we need is how much of a residual still holds after that long —
+ *  and that was measured on archived fixes: 0.80 at 45s, 0.64 at 90s, 0.45 at 135s.
+ *
+ *  Two endpoints are stipulated rather than measured. A fix taken NOW is fully predictive of itself, so
+ *  the curve starts at 1. And trust reaches exactly zero where the sweep stops believing the fix at all
+ *  (VEHICLES.staleSeconds, which applyPositionDrift gates on), so there is no cliff at that gate — the
+ *  last fix before it is worth almost nothing, rather than 0.6 of everything.
+ *
+ *  `(1 - age/stale)^0.6` is the one-parameter family that fits the three measurements between those two
+ *  endpoints: 0.841 / 0.660 / 0.435 against 0.80 / 0.64 / 0.45, so at worst 0.04 out. Least squares
+ *  picks the exponent — 0.55 and 0.65 are both worse. A straight line misses by up to 0.20, and every
+ *  exponential shifted to reach zero at 180s misses by 0.26 or more, because the true correlation there
+ *  is still ~0.4: forcing it to zero has to bend the curve late, which is what the exponent does and a
+ *  decaying exponential cannot.
+ *
+ *  The exponent being 0.6, the same number as the flat gain this replaced, is a coincidence — that was a
+ *  gain, this is the shape of one. In practice it corrects harder than the old constant did, because
+ *  most fixes are fresh: at the observed median age of 27s it returns 0.91, and only past ~100s does it
+ *  fall below the old 0.6. */
+export function driftGain(ageSeconds: number, staleSeconds: number): number {
+  if (!(staleSeconds > 0)) return 0;
+  const remaining = 1 - ageSeconds / staleSeconds;
+  // Covers a fix from the future (negative age) as well as one already past the gate.
+  if (remaining >= 1) return 1;
+  if (remaining <= 0) return 0;
+  return remaining ** DRIFT_TRUST_EXPONENT;
+}
 /** Beyond this, a residual is not drift. Two stops' spacing: a disagreement that big means the fix is on
  *  another run, another lap of a loop, or another tram — not this tram running early or late. */
 export const DRIFT_MAX_METRES = 600;
+
+/** How many consecutive comparisons must condemn the estimate before the map stops preferring it. Two,
+ *  at the 15s recompute cadence, is ~30s of sustained disagreement. */
+export const DISPUTE_STRIKES = 2;
+
+/** Does a trustworthy observation say the ESTIMATE is wrong — not merely that the run is running late?
+ *
+ *  positionDrift is for small disagreements: it converts them into a few seconds of clock. This is the
+ *  other end of the same measurement. Past DRIFT_MAX_METRES the two sources are not disagreeing about
+ *  TIMING at all — no amount of early or late puts a tram two stops from where it is — so there is
+ *  nothing to convert, and one of the two is simply wrong about where the tram is. The fix reached this
+ *  point having passed every test we have for it (fresh, heading with us, close enough to our own line to
+ *  be about this run), so the one left to doubt is the estimate.
+ *
+ *  It has to be said twice. A single fix can be wrong in ways those tests don't catch — route 30's
+ *  entries carry another tram's position while agreeing about both heading and trip — so one
+ *  disagreement buys a strike, and only DISPUTE_STRIKES consecutive ones demote.
+ *
+ *  `null` means no comparison was possible this cycle: no fix, a stale one, no published position at its
+ *  instant, or a fix too far to the side to be about this run. That CLEARS the count rather than holding
+ *  it. A demotion draws the reported position in place of the estimate, so one outliving the evidence
+ *  for it would leave the map showing a fix nothing has confirmed for minutes — the exact failure the
+ *  estimate is there to avoid. */
+export function nextDispute(
+  residualMetres: number | null,
+  strikes: number,
+): { disputed: boolean; strikes: number } {
+  if (residualMetres == null) return { disputed: false, strikes: 0 };
+  const next = Math.abs(residualMetres) > DRIFT_MAX_METRES ? strikes + 1 : 0;
+  return { disputed: next >= DISPUTE_STRIKES, strikes: next };
+}
 
 /** Turn "the reported position says we are N metres out" into a correction to the plan's clock.
  *
@@ -95,18 +157,18 @@ export const DRIFT_MAX_METRES = 600;
  *  Sign follows offsetMs: ahead of the fix ⇒ a POSITIVE correction, which pushes the plan's times later
  *  and so drags the estimate back.
  *
- *  Two things keep it honest. It is SHRUNK by DRIFT_GAIN rather than applied whole, because the residual
- *  is only partly predictive of the next one — measured on archived fixes the correlation between
- *  successive residuals is 0.80 at 45s, 0.64 at 90s and 0.45 at 135s, so believing a residual outright
- *  over-corrects. And because each cycle measures the residual against the ALREADY-corrected model, a
- *  gain below 1 makes this a first-order filter that converges rather than a loop that compounds.
+ *  Two things keep it honest. It is SHRUNK by `gain` rather than applied whole, because a residual is
+ *  only partly predictive of the one that will apply when the correction lands — see driftGain, which is
+ *  where that number comes from and why it depends on the fix's age. And because each cycle measures the
+ *  residual against the ALREADY-corrected model, a gain at or below 1 makes this a first-order filter
+ *  that converges rather than a loop that compounds.
  *
  *  Null when the leg has no pace to convert through, or the residual is too large to be drift. */
 export function positionDrift(
   residualMetres: number,
   legMetres: number,
   legMs: number,
-  gain: number = DRIFT_GAIN,
+  gain: number,
 ): number | null {
   if (
     !Number.isFinite(residualMetres) ||
@@ -380,6 +442,11 @@ export type TramTrack = {
    *  Without that, a tram would stay flagged for the whole run it left the layover to start, since a
    *  tram with a working plan isn't recaptured. */
   atLayover: boolean;
+  /** Whether a trusted fix has condemned this tram's estimate on DISPUTE_STRIKES consecutive
+   *  comparisons, and the running count — see nextDispute. While `disputed`, the map prefers the
+   *  reported position for this tram instead of the estimate. */
+  disputed: boolean;
+  disputeStrikes: number;
   /** Wall clock of the last update, and the arrival it was told — for the next interval's maths. */
   lastAt: number;
   lastEta: number | null;
