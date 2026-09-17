@@ -26,7 +26,7 @@ import {
 } from "../map/maps";
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { StopIcon } from "../components/StopIcon";
-import { getFitPadding } from "../hooks/useLayoutMode";
+import { focusZoom, getFitPadding } from "../hooks/useLayoutMode";
 import {
   buildSearchIndex,
   buildVehicleIndex,
@@ -473,7 +473,10 @@ export function SearchBar({
               b.extend([s.stop_lon, s.stop_lat]);
           if (!b.isEmpty())
             requestAnimationFrame(() =>
-              map.fitBounds(b, { padding: getFitPadding(), maxZoom: 17 }),
+              map.fitBounds(b, {
+                padding: getFitPadding(),
+                maxZoom: focusZoom(),
+              }),
             );
         }
         return;

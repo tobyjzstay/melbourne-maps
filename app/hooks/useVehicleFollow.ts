@@ -1,23 +1,19 @@
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { MAP, VEHICLES } from "../constants";
+import { VEHICLES } from "../constants";
 import { easeInOutQuad } from "../lib/ease";
 import { haversine, zoomToFitSpan } from "../lib/geo";
 import { useUserCameraMove } from "./useUserCameraMove";
 import type { Selected } from "../map/maps";
 import { useLocation } from "./useGeolocation";
 import {
+  focusZoom,
   getFitOffset,
   getFitPadding,
   hasMapRoom,
   useSheetHeight,
 } from "./useLayoutMode";
-
-// The most this will zoom in, whether it is framing one thing or two: the same figure a single focus
-// uses, so following a vehicle looks the same whether or not the user's own dot is in the picture.
-// A pair fit is free to come out SMALLER — that is the point of fitting.
-const MAX_ZOOM = Math.min(MAP.zoom.focus.vehicle, MAP.zoom.focus.location);
 
 // How much the zoom a pair fit asks for has to differ from the one in use before we act on it. Both
 // endpoints move every second — the tram interpolates along its leg, the fix updates — and re-fitting to
@@ -120,8 +116,11 @@ export function useVehicleFollow({
       );
       // zoomToFitSpan is Infinity for an axis with no span, so an axis the two are level on never
       // binds; both being zero leaves the cap to decide, which is right — there is nothing to fit.
+      // focusZoom() is the same figure a single focus uses, so following a vehicle looks the same
+      // whether or not the dot is in the picture; a pair fit is free to come out SMALLER, which is the
+      // point of fitting.
       const needed = Math.min(
-        MAX_ZOOM,
+        focusZoom(),
         zoomToFitSpan(spanX, availableX, centre.latitude),
         zoomToFitSpan(spanY, availableY, centre.latitude),
       );
@@ -148,7 +147,7 @@ export function useVehicleFollow({
     // a frame after selection, re-running this effect) would cancel the zoom, leaving the vehicle merely
     // centred at the old zoom. Passing the same target keeps the zoom-in going / holds it steady.
     const targetZoom = zoomIn
-      ? Math.max(map.getZoom() ?? 0, MAP.zoom.focus.vehicle)
+      ? Math.max(map.getZoom() ?? 0, focusZoom())
       : session.current.zoom;
     session.current = { sel: selected, focused: true, zoom: targetZoom };
     void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles

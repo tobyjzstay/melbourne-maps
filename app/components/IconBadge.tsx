@@ -1,13 +1,12 @@
 import { Route, RouteType, Stop } from "@/types/gtfs";
 import React from "react";
-import { MAP } from "../constants";
 import { FilterNavContext } from "../FilterNavContext";
 import { getName } from "../filters/format";
 import { IconEntry } from "../lib/icon-order";
 import { railStationIndex, stationCode } from "../lib/rail-stations";
 import { MapContext, SelectedContext } from "../map/maps";
 import { IconSize, RouteIcon } from "./RouteIcon";
-import { getFitOffset } from "../hooks/useLayoutMode";
+import { focusZoom, getFitOffset } from "../hooks/useLayoutMode";
 
 export function IconBadge({
   entry,
@@ -85,7 +84,11 @@ function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
             [Math.min(...lons), Math.min(...lats)],
             [Math.max(...lons), Math.max(...lats)],
           ],
-          { padding: 120, maxZoom: 17, offset: getFitOffset() },
+          {
+            padding: 120,
+            maxZoom: focusZoom(),
+            offset: getFitOffset(),
+          },
         );
       return;
     }
@@ -94,7 +97,7 @@ function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
     if (map && stop.stop_lat != null && stop.stop_lon != null)
       map.flyTo({
         center: [stop.stop_lon, stop.stop_lat],
-        zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+        zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
         offset: getFitOffset(),
       });
   };

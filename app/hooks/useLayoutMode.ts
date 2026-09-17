@@ -1,4 +1,5 @@
 import React from "react";
+import { MAP } from "../constants";
 
 // Which responsive layout the panels use. Named for the LAYOUT, not the width: desktop keeps the two
 // floating cards; tablet merges them into one side panel; mobile merges them into a drag-up bottom sheet.
@@ -109,6 +110,15 @@ export const isCompact = () => mediaMatches(COMPACT, true);
  *  does — rows reach it through useRowIconSize. And the map markers, which are imperative DOM built
  *  inside an effect, so nothing re-renders them on their own. */
 export const useCompact = () => useMedia(COMPACT, true);
+
+/** How close a focus gets, for the pointer in use — the target of a point focus and the cap on a bounds
+ *  fit alike. See MAP.zoom.focus for the two numbers and why a finger gets the wider one.
+ *
+ *  A function read at CALL time, like panelWidth and getFitPadding beside it, so a focus fired after the
+ *  window changed hands (resized past the breakpoint, a mouse plugged in) uses the scale that matches
+ *  what is on screen now rather than whatever was true when the module loaded. */
+export const focusZoom = () =>
+  MAP.zoom.focus[isCompact() ? "compact" : "roomy"];
 
 // A uniform breathing gap kept between the focused feature and every viewport edge. Each edge's fit
 // padding is this gap PLUS whatever panel occupies that edge (nothing on an open edge, the side panel or

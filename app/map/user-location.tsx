@@ -2,6 +2,7 @@ import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP, VEHICLES } from "../constants";
 import {
+  focusZoom,
   getFitOffset,
   hasMapRoom,
   useSheetHeight,
@@ -199,9 +200,7 @@ export function UserLocation() {
     if (!focusing && !hasMapRoom()) return;
     map.easeTo({
       center: [fix.lon, fix.lat],
-      ...(focusing
-        ? { zoom: Math.max(map.getZoom(), MAP.zoom.focus.location) }
-        : {}),
+      ...(focusing ? { zoom: Math.max(map.getZoom(), focusZoom()) } : {}),
       offset: getFitOffset(),
       // Per-fix pans run for exactly as long as the dot's glide, with the same curve, so the camera and
       // the dot move as one piece and the dot stays pinned to the focus point throughout — see

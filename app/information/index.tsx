@@ -38,7 +38,7 @@ import { Panel } from "../components/Panel";
 import { Separator } from "../components/Separator";
 import { Summary } from "../components/Summary";
 import { Tabs } from "../components/Tabs";
-import { COLORS, MAP } from "../constants";
+import { COLORS } from "../constants";
 import { getName } from "../filters/format";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { cn } from "../lib/cn";
@@ -74,7 +74,7 @@ import {
   collectDisruptions,
   DisruptionsContext,
 } from "../hooks/useDisruptions";
-import { getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
+import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import {
   connectionRoutes,
@@ -1261,7 +1261,7 @@ export const Information = React.memo(function Information({
     // zoom (setZoom + panTo snapped the zoom first, then panned in a quick jump).
     map.flyTo({
       center: [latLng.lng, latLng.lat],
-      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+      zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
       offset: getFitOffset(),
     });
   }, [map, latLng, setAutoFocus, refocus]);
@@ -1287,7 +1287,7 @@ export const Information = React.memo(function Information({
       refocus();
       map.flyTo({
         center: [lng, lat],
-        zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+        zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
         offset: getFitOffset(),
       });
     },

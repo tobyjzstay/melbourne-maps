@@ -18,6 +18,7 @@ import { ZIndexLayer } from "../lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
 import { useTramPattern } from "../lib/tram-pattern";
 import {
+  focusZoom,
   getFitOffset,
   hasMapRoom,
   useCompact,
@@ -684,7 +685,7 @@ export function Stops() {
     }
     map.flyTo({
       center: [stop.stop_lon, stop.stop_lat],
-      zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+      zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
       offset: getFitOffset(),
     });
   }, [map, stop, sheetHalfHeight]);

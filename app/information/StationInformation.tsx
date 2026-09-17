@@ -9,7 +9,6 @@ import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
 import { Summary } from "../components/Summary";
-import { MAP } from "../constants";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { stationCode } from "../lib/rail-stations";
@@ -20,7 +19,7 @@ import {
   collectDisruptions,
   DisruptionsContext,
 } from "../hooks/useDisruptions";
-import { getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
+import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
 import { Disruptions } from "./Disruptions";
@@ -104,7 +103,10 @@ export function StationInformation({
         bounds.extend([s.stop_lon, s.stop_lat]);
     }
     if (!bounds.isEmpty())
-      map.fitBounds(bounds, { padding: getFitPadding(), maxZoom: 17 });
+      map.fitBounds(bounds, {
+        padding: getFitPadding(),
+        maxZoom: focusZoom(),
+      });
   }, [map, station.stops]);
 
   // The station's coded platforms (Southern Cross etc. have none → no Platforms list). Selecting a row
@@ -119,7 +121,7 @@ export function StationInformation({
       if (map && stop.stop_lat != null && stop.stop_lon != null)
         map.flyTo({
           center: [stop.stop_lon, stop.stop_lat],
-          zoom: Math.max(map.getZoom() ?? 0, MAP.zoom.focus.stop),
+          zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
           offset: getFitOffset(),
         });
     },

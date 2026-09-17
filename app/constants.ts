@@ -109,10 +109,23 @@ export const MAP = {
   },
   zoom: {
     default: 14,
+    // How close a FOCUS gets — a stop, a vehicle, the user's own dot, a station, a search result. Used
+    // two ways, and the same number for both: as the target of a point focus (`max(current, this)`, so
+    // it zooms in but never pulls back) and as the cap on a bounds fit (which zooms out as far as the
+    // box needs, and is only stopped from going closer than this).
+    //
+    // Split by POINTER, like MAP.stroke.stop and --panel-width, and for the same reason: a phone is
+    // showing the same scene through a fifth of the glass. 16 puts you a couple of streets from the
+    // thing you focused, which is right when the map is a window and wrong when it is a porthole — on a
+    // phone that is a street name and not much else, so a finger gets two levels of context back. Read
+    // through focusZoom() in useLayoutMode, which picks at call time so it follows a resize.
+    //
+    // One pair rather than one per kind: these were four separate entries (stop / vehicle / location /
+    // bounds) that never once disagreed, and having four of them is how the bounds cap quietly drifted
+    // to 17. Split it again when something actually needs to differ.
     focus: {
-      location: 16,
-      stop: 16,
-      vehicle: 16,
+      compact: 16,
+      roomy: 14,
     },
     stop: 14,
     stopLabel: 18,

@@ -7,7 +7,7 @@ import { LAYERS, SOURCES } from "../lib/map-layers";
 import { buildRailStations, RAIL_MODES } from "../lib/rail-stations";
 import { ZIndexLayer } from "../lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
-import { useCompact } from "../hooks/useLayoutMode";
+import { focusZoom, useCompact } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 
 const SOURCE = SOURCES.railStations;
@@ -216,7 +216,7 @@ export function RailStations() {
       const bounds = new maplibregl.LngLatBounds();
       for (const s of station.stops)
         bounds.extend([s.stop_lon as number, s.stop_lat as number]);
-      map.fitBounds(bounds, { padding: 120, maxZoom: 17 });
+      map.fitBounds(bounds, { padding: 120, maxZoom: focusZoom() });
     };
     const onEnter = () => void (map.getCanvas().style.cursor = "pointer");
     const onLeave = () => void (map.getCanvas().style.cursor = "");
