@@ -1335,6 +1335,69 @@ export async function getStopTimeData(request: Request): Promise<Response> {
   });
 }
 
+/** A trip's timetable and the shape it runs on — everything needed to work out where a vehicle SHOULD
+ *  be, for the modes with no TramTracker (see app/lib/scheduled-position.ts).
+ *
+ *  One query rather than a stop_times read plus a stops read per stop: the join is what makes this
+ *  affordable at ~900 vehicles a cycle, and the result is static for the trip's life so the caller caches
+ *  it. Stops with no coordinate are dropped — a leg cannot be placed from a stop that has no place.
+ *
+ *  Null when the trip is unknown here, which is the normal case for an archived or mis-stamped trip id. */
+export function getTripSchedule(tripId: string): {
+  routeId: string | null;
+  shapeId: string | null;
+  stops: {
+    arrival_time: string | null;
+    departure_time: string | null;
+    latitude: number;
+    longitude: number;
+    stop_id: string;
+    stop_sequence: number;
+  }[];
+} | null {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT st.stop_id, st.stop_sequence, st.arrival_time, st.departure_time,
+              s.stop_lat AS latitude, s.stop_lon AS longitude
+       FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id
+       WHERE st.trip_id = ? ORDER BY st.stop_sequence`,
+    )
+    .all(tripId) as {
+    arrival_time: string | null;
+    departure_time: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    stop_id: string;
+    stop_sequence: number;
+  }[];
+  const stops = rows.filter(
+    (row): row is typeof row & { latitude: number; longitude: number } =>
+      row.latitude != null && row.longitude != null,
+  );
+  if (stops.length < 2) return null;
+  const trip = db
+    .prepare("SELECT json FROM trips WHERE trip_id = ?")
+    .get(tripId) as { json?: string } | undefined;
+  let shapeId: string | null = null;
+  let routeId: string | null = null;
+  if (trip?.json) {
+    try {
+      const parsed = JSON.parse(trip.json) as {
+        route_id?: string;
+        shape_id?: string;
+      };
+      shapeId = parsed.shape_id ?? null;
+      // The route is what lets a caller COLOUR a marker for this trip. A synthesised vehicle carrying
+      // only a trip id resolves no route on the client, and the layer draws nothing at all.
+      routeId = parsed.route_id ?? null;
+    } catch {
+      shapeId = null;
+    }
+  }
+  return { routeId, shapeId, stops };
+}
+
 // The UNION of stops served by a merged variant's patterns, in physical order — for the stop timeline
 // of a merged selection. A single representative trip is wrong: an express skips stops that other
 // members of the group stop at, so they'd show greyed. Instead, merge every group pattern's stop

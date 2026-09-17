@@ -25,11 +25,6 @@ export type TramService = {
 
 /** One tram, as the sweep saw it. */
 export type TramSighting = {
-  /** A trusted reported position has put this tram's ESTIMATE more than DRIFT_MAX_METRES from where we
-   *  drew it, on two consecutive comparisons — see nextDispute. The map then prefers the reported
-   *  position for this tram: the estimate is the better marker in general, but not when an observation
-   *  that has passed every test we have keeps saying it is two stops wrong. Absent means undisputed. */
-  disputed?: boolean;
   airConditioned: boolean;
   /** The tram is parked at a layover: TramTracker's own `AtLayover`, taken from the per-tram response the
    *  sweep already fetches for the plan. It does NOT mean the tram has no predictions — 8 of 9 flagged
@@ -57,6 +52,11 @@ export type TramSighting = {
    *  has no neighbour to take a bearing from. */
   bearing: number | null;
   destination: string;
+  /** A trusted reported position has put this tram's ESTIMATE more than DRIFT_MAX_METRES from where we
+   *  drew it, on two consecutive comparisons — see nextDispute. The map then prefers the reported
+   *  position for this tram: the estimate is the better marker in general, but not when an observation
+   *  that has passed every test we have keeps saying it is two stops wrong. Absent means undisputed. */
+  disputed?: boolean;
   /** TramTracker's predicted arrival for THIS tram at each stop of its current run, bridged to GTFS stop
    *  ids, ACCUMULATED over the life of the run.
    *
@@ -234,12 +234,12 @@ export type TramSweep = {
    *  stays at the last board read — the observation these positions are extrapolated from. */
   positionsAt?: string;
   remembered: RememberedTram[];
-  /** Trams TramTracker names but won't place — identity, never placement. See UnplacedTram. */
-  unplaced: UnplacedTram[];
   /** Boards that errored. Non-zero means this sweep saw less than it should have. */
   stopsFailed: number;
   /** Sweep cost + freshness, so a caller can tell a fresh sweep from a cached one. */
   stopsPolled: number;
   sweptAt: string;
   trams: TramSighting[];
+  /** Trams TramTracker names but won't place — identity, never placement. See UnplacedTram. */
+  unplaced: UnplacedTram[];
 };

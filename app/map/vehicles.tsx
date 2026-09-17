@@ -1,5 +1,5 @@
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { Route, Shape } from "@/types/gtfs";
+import { Route, RouteType, Shape } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -137,10 +137,13 @@ function inViewport(
 }
 
 export const Vehicles = React.memo(function Vehicles({
+  endedIds,
   map,
+  placedTramIds,
   routeMap,
   shapesMap,
   tripShapeMap,
+  unschedulableIds,
   shapeMetaMap,
   vehicleMap,
   vehicleSuffixes,
@@ -155,6 +158,9 @@ export const Vehicles = React.memo(function Vehicles({
   // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
   // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
   approximateIds?: Set<string>;
+  /** Vehicle ids whose run the TIMETABLE says has finished — see planEnded and the finished-run gate
+   *  below. Keyed by the vehicle's own id, so it covers every marker drawn for it. */
+  endedIds?: Set<string>;
   /** Map key → a colour that replaces the route colour. Debug only: the TramTracker estimate markers are
    *  drawn in the same per-tram hue as their connector and reach ring, so which estimate belongs to which
    *  reported marker is readable at a glance instead of inferred from proximity. */
@@ -163,6 +169,9 @@ export const Vehicles = React.memo(function Vehicles({
   // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
   layoverIds?: Set<string>;
   map: maplibregl.Map | null;
+  /** Fleet numbers TramTracker can place right now — see placedTramIds in maps.tsx. A tram that is in
+   *  neither this set nor a fresh fix is hidden from the browse view: nothing can say where it is. */
+  placedTramIds?: Set<string>;
   routeMap: Map<string, Route> | null;
   // A selected route/variant (no pinned vehicle): show only the vehicles running that variant, matched by
   // this shape's pattern rather than the shape itself — see selectedVariantKey below.
@@ -174,6 +183,9 @@ export const Vehicles = React.memo(function Vehicles({
   shapeMetaMap: Map<string, ShapeMeta> | null;
   shapesMap: Map<string, Shape[]> | null;
   tripShapeMap: Map<string, string> | null;
+  /** Vehicle ids whose trip is absent from the static feed — no plan and no shape, so nothing can date
+   *  their run. See the unschedulable gate below and `unschedulable` in app/api/scheduled-positions.ts. */
+  unschedulableIds?: Set<string>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
   // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
@@ -348,6 +360,42 @@ export const Vehicles = React.memo(function Vehicles({
           now - updatedMs > VEHICLES.staleSeconds * 1000
         )
           return null;
+        // ...and the same rule again, asked of the TIMETABLE instead of the shape metadata. The cutoff
+        // above can only fire where a duration resolves, so a trip whose shape doesn't — a live-only
+        // trip id absent from the static feed, `vic:02SUY:_:R:vpt._Sunbury_Z358_20260917` being one
+        // running the night this was written — had no end at all, and its marker could not be dropped
+        // however old its fix got. The schedule pass answers from the trip's own stop_times, allowing
+        // for the lateness GTFS-R publishes, and hands over the runs it has seen finish (see planEnded).
+        //
+        // Both halves are still required: the run is over AND the vehicle has stopped reporting. A
+        // service running late past its booked end keeps its marker for as long as it keeps reporting,
+        // which is the whole point of the pairing — the timetable decides when a run is due to be over,
+        // the vehicle decides whether it is still speaking for itself.
+        if (
+          !isSelected &&
+          endedIds?.has(fleetNumber) &&
+          updatedMs != null &&
+          now - updatedMs > VEHICLES.staleSeconds * 1000
+        )
+          return null;
+        // ...and the residue neither of those two can judge: a run NOTHING can date. Its trip is absent
+        // from the static feed, so there is no plan to reach the end of and no shape to take a duration
+        // from — PTV runs some services under a live-only trip id, and on 18 Sep 2026 the two Sunbury
+        // HCMTs (sets E038 and E060, ids like `vic:02SUY:_:R:vpt._Sunbury_Z358_20260917`) were exactly
+        // that: no static Sunbury trip departs at their stated time in any service period, so
+        // resolveTripId rightly refuses to guess one and every schedule-based test above is blind.
+        //
+        // The age of the fix is then the only evidence there is, so it is used alone — and held to the
+        // longer cutoff, hideSeconds rather than staleSeconds, because unlike the tests above it has no
+        // second opinion behind it. Those two sat on 40-minute-old positions until this existed.
+        if (
+          !isSelected &&
+          unschedulableIds?.has(fleetNumber) &&
+          endMs == null &&
+          updatedMs != null &&
+          now - updatedMs > VEHICLES.hideSeconds * 1000
+        )
+          return null;
         // Only render vehicles we can attribute to a real GTFS route — never a
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
@@ -453,6 +501,31 @@ export const Vehicles = React.memo(function Vehicles({
         // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
         // selected vehicle, which stays visible even with its mode (or the master toggle) off.
         if (!isSelected && !activeFeeds.has(routeFeed)) return null;
+        // NOTHING CAN PLACE THIS TRAM. Its last GTFS-R fix has gone stale — past staleSeconds a position
+        // says where the tram WAS, not where it is — and TramTracker has no live sighting to draw an
+        // estimate from instead, so both sources are silent about where it is now. Tram 6025 named this
+        // one: a single fix 90s after its 00:41 departure, its last board sighting in the same minute,
+        // and a marker still sitting on that point 23 minutes later. It was not alone — 25 of the 38
+        // trams in the feed were in that state at 01:05, their fixes between 4 and 60 minutes old.
+        //
+        // Trams ONLY, because only trams have a second source that can say "I cannot see it". For a bus
+        // or a train a quiet feed is all there is, so a vehicle still mid-journey keeps rendering — that
+        // is the finished-and-quiet cutoff above, and it stays their rule.
+        //
+        // This is the same state vehicleEvidence already declines to call live (neither gtfsr nor
+        // tracker), so the route's status dot has never claimed such a tram; this stops the MAP claiming
+        // it. Hidden from the browse view only, like the layover and finished gates — selecting or
+        // searching the fleet number still reveals it, badge and all, showing how old the fix is.
+        if (
+          !isSelected &&
+          route.route_type === RouteType.Tram &&
+          placedTramIds != null &&
+          placedTramIds.size > 0 &&
+          !placedTramIds.has(fleetNumber) &&
+          updatedMs != null &&
+          now - updatedMs > VEHICLES.staleSeconds * 1000
+        )
+          return null;
         // A selection isolates the map to this route drawn in its OWN colour (matching the selected-route
         // line highlight, which always uses the route colour), so the service-network / Night-Network
         // single-colour override is dropped for the shown (selected) markers. Browse view keeps the overlay.

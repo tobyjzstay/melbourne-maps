@@ -753,7 +753,15 @@ export const Information = React.memo(function Information({
   const tramTrackerFromStart = onSelectedTrip && !!sweptTram?.runStartKnown;
   const tramTrackerDestination = onSelectedTrip
     ? (ttRun.destination ?? sweptTram?.destination ?? null)
-    : null;
+    : // The run doesn't match the trip the feed named — which on route 30 it never will, the feed tagging
+      // those trams with the reverse leg. For a selected VEHICLE that is no reason to drop what the boards
+      // say about the tram: this line names where THIS TRAM is going, and the alternative was a header
+      // reading "N/A" beside a marker whose headboard the map was already drawing. Boards only here, not
+      // the run endpoint, for the same reason as the variant letter above.
+      //
+      // A trip/departure selection keeps the gate, unchanged: there the question is what THAT service is
+      // titled, and a tram that has moved on to another run must not retitle it.
+      (vehicle && !departure ? (sweptTram?.destination ?? null) : null);
   const trip_headsign =
     // FIRST for a tram, because it's the only OBSERVED destination here: the trip below is often a
     // representative pattern picked for the route+direction (see findTramRun), so its headsign is where
@@ -1113,11 +1121,37 @@ export const Information = React.memo(function Information({
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
   const selectedKind = shapeId ? shapeMetaMap?.get(shapeId)?.kind : undefined;
+  // The headboard from the sweep's stop BOARDS, under the same gate the map marker applies: the boards
+  // name this tram, and name it on the route being drawn (see sweptSuffixes in maps.tsx, and the Services
+  // rows below, which already read it this way).
+  //
+  // It goes FIRST because it is a statement about the TRAM. The run match below is a statement about the
+  // trip, and it fails whenever the feed has attached the tram to the wrong one — which on route 30 it
+  // does reliably, tagging those trams with the reverse leg. `onSelectedTrip` then went false on its
+  // direction test, the panel dropped TramTracker's answer entirely, and the header derived a letter from
+  // the wrong leg's shape: a marker reading "30a" with a header beside it reading "30", and the flip the
+  // other way as soon as the run matched again. Remembered sightings second and never over a live one,
+  // exactly as the map orders them.
+  //
+  // A VEHICLE selection only. A clicked DEPARTURE is a specific future service, and the tram's headboard
+  // today describes the run it is on now: tram 6038, out as "86", opened its 23:24 run as "86d" when this
+  // was read for a departure — which is why `departure.suffix`, the board row that produced that row,
+  // still comes first below.
+  const sweptHeadboard =
+    vehicleId && vehicle && !departure
+      ? (sweptShapes.byFleet.get(vehicleId) ??
+        sweptShapes.remembered.get(vehicleId))
+      : undefined;
+  const sweptSuffix =
+    sweptHeadboard && route && sweptHeadboard.routeNo === getRouteCode(route)
+      ? sweptHeadboard.headBoardRouteNo.replace(/^\d+/, "")
+      : undefined;
   // A TramTracker run that resolved is AUTHORITATIVE, including when it reports no suffix: its headboard
   // states the running variant, so an empty answer means "main route", not "unknown". Falling through to
   // the guess below would brand every swept tram a variant (they never resolve a shape). Matches the map,
   // which is passed the same headboard-derived suffix.
-  const knownTramVariant = onSelectedTrip && ttRun.routeNo !== "";
+  const knownTramVariant =
+    sweptSuffix != null || (onSelectedTrip && ttRun.routeNo !== "");
   // A trip that RESOLVED to no shape (an absent-trip tram) defaults to the variant suffix ("a" for
   // trams), not main: the main route's shape almost always resolves, so a run that doesn't is more
   // likely an off-schedule variant. A trip we haven't resolved YET is a different thing — unknown, not
@@ -1133,7 +1167,7 @@ export const Information = React.memo(function Information({
   // Rows with no TramTracker behind them leave `suffix` undefined and still fall through, which is the
   // GTFS fallback. Matches DeparturesBoard, which already reads it this way.
   const iconSuffix = knownTramVariant
-    ? tramTrackerSuffix
+    ? (sweptSuffix ?? tramTrackerSuffix)
     : (departure?.suffix ??
       (shapeResolved
         ? variantSuffix(

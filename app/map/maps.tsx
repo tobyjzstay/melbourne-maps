@@ -33,7 +33,9 @@ import {
 import { MapSettingsContext, useMapSettings } from "../hooks/useMapSettings";
 import { useRouteLabels } from "../hooks/useRouteLabels";
 import { useSelection } from "../hooks/useSelection";
+import { appNow } from "../hooks/useClock";
 import { stopFollowing } from "../hooks/useGeolocation";
+import { useScheduledMarkers } from "../lib/scheduled-markers";
 import { useVehicleFollow } from "../hooks/useVehicleFollow";
 import { HistoryContext, useHistory } from "../hooks/useHistory";
 import { useVehiclePolling } from "../hooks/useVehiclePolling";
@@ -548,9 +550,125 @@ function Maps() {
   // Returns the swept ids alongside the map: which markers ended up coming from the SWEEP, so the layer
   // can draw those as the approximations they are. Collected during the merge rather than taken from the
   // sweep wholesale, because a tram GTFS-R also reports keeps its real position and is not approximate.
+  // Where every non-tram vehicle SHOULD be, recomputed server-side every 15s. Folded in below.
+  const scheduled = useScheduledMarkers();
+  // Teach the app the trip→shape pairs the estimates carry. The poller only learns a trip's shape from
+  // the GTFS-R VEHICLE feed, so a trip nothing is reporting a position for is precisely the case it
+  // never sees — and without the pair the marker has no shape, which means it vanishes as soon as any
+  // route is selected (the isolation test compares variant keys) and its info panel has no journey to
+  // lay out. One write per new trip; the guard makes the re-run a no-op.
+  React.useEffect(() => {
+    const pairs: [string, string][] = [];
+    for (const estimate of [
+      ...scheduled.byTripId.values(),
+      ...scheduled.byVehicleId.values(),
+    ])
+      if (estimate.shapeId && !tripShapeMap?.has(estimate.tripId))
+        pairs.push([estimate.tripId, estimate.shapeId]);
+    if (pairs.length === 0) return;
+    setTripShapeMap((previous) => {
+      const next = new Map(previous ?? []);
+      for (const [tripId, shapeId] of pairs) next.set(tripId, shapeId);
+      return next;
+    });
+  }, [scheduled, tripShapeMap, setTripShapeMap]);
   const { vehicleMapWithTrams, sweptIds } = React.useMemo(() => {
+    // The schedule-derived estimates, folded in after the trams. Applied to whatever the tram pass
+    // produced, so the two are independent: trams never reach here (the sweep places them), and this
+    // never touches a tram's entry.
+    //
+    // A vehicle-sourced estimate REPLACES a reported position only once that fix has gone stale, which
+    // is the whole of its remit: measured against fresh fixes these sit a median ~300m out for a bus and
+    // ~500m for a metro train, against ~125m for a TramTracker estimate, because a minute-resolution
+    // timetable and a handful of published delays cannot match a per-stop prediction. Past
+    // VEHICLES.staleSeconds the fix is worse than that — the layer stops drawing it at all past
+    // hideSeconds — so a rough current estimate beats an accurate old one, and before that it doesn't.
+    // For the SELECTED vehicle both are drawn, so the disagreement is visible rather than described.
+    //
+    // A trip-sourced estimate has no fix to wait for: GTFS-R is predicting that trip's stops while no
+    // vehicle reports running it, so the estimate is the only thing there is to draw.
+    const foldEstimates = (
+      map: Map<string, transit_realtime.IVehiclePosition>,
+      swept: Set<string>,
+    ) => {
+      // `at` is what the estimates are current TO, and there are none without it — so this guard also
+      // keeps the clock out of the render below.
+      if (
+        !scheduled.at ||
+        (scheduled.byVehicleId.size === 0 && scheduled.byTripId.size === 0)
+      )
+        return { vehicleMapWithTrams: map, sweptIds: swept };
+      const merged = map === vehicleMap ? new Map(map) : map;
+      // When these positions were RECOMPUTED (every 15s, server-side), which is what a ghost's badge
+      // counts from — the same rule as a tram's estimate, stamped with the sweep's positionsAt. The
+      // badge on an estimate-positioned marker is the age of the estimate; the age of the last reported
+      // position is a different fact, and the one place it belongs is the panel's chip, which reads the
+      // `~feed` entry beside it (see LastUpdated).
+      const timestamp = Math.floor(Date.parse(scheduled.at) / 1000);
+      const nowSeconds = Math.floor(appNow() / 1000);
+      const selectedId = selected.vehicle?.vehicle?.id ?? null;
+      for (const [vehicleId, estimate] of scheduled.byVehicleId) {
+        const reported = merged.get(vehicleId);
+        // A tram's entry is the sweep's business; and an estimate for a vehicle the feed has dropped
+        // entirely has nothing to attach to.
+        if (!reported || swept.has(vehicleId)) continue;
+        const position = {
+          latitude: estimate.latitude,
+          longitude: estimate.longitude,
+          bearing: estimate.bearing,
+        };
+        const fixAge = nowSeconds - Number(reported.timestamp ?? 0);
+        if (fixAge <= VEHICLES.staleSeconds) {
+          // The fix is current, so it stays the marker. The estimate is drawn beside it only for the
+          // one vehicle the user has open.
+          if (vehicleId === selectedId) {
+            merged.set(`${vehicleId}~sched`, { ...reported, position, timestamp });
+            swept.add(`${vehicleId}~sched`);
+          }
+          continue;
+        }
+        // Keep the feed entry's own fields (its trip, label, occupancy) and swap in the estimate's
+        // position and freshness, exactly as the tram pass does: the badge on a ghost is the age of the
+        // ESTIMATE, so it counts from the recompute rather than from a fix this marker is not drawn at.
+        // The fix's own age is still one click away — selecting the vehicle adds the `~feed` marker
+        // below, and the panel's chip reads it.
+        merged.set(vehicleId, { ...reported, position, timestamp });
+        swept.add(vehicleId);
+        if (vehicleId === selectedId) merged.set(`${vehicleId}~feed`, reported);
+      }
+      for (const [tripId, estimate] of scheduled.byTripId) {
+        const key = `sched:${tripId}`;
+        merged.set(key, {
+          // An id of its own, so the marker can be SELECTED. Without one the layer fell back to the
+          // trip id for the marker's identity but compared it against the map key, so the selection
+          // matched nothing and every marker — including the one just clicked — failed the isolation
+          // test and disappeared. The trip id is the only name this thing has.
+          vehicle: { id: tripId },
+          trip: {
+            tripId,
+            ...(estimate.routeId ? { routeId: estimate.routeId } : {}),
+          },
+          position: {
+            latitude: estimate.latitude,
+            longitude: estimate.longitude,
+            bearing: estimate.bearing,
+          },
+          timestamp,
+        });
+        swept.add(key);
+        // The chip must stay silent for this one. It reads the last reported POSITION — for a ghost, by
+        // looking past it to the `~feed` entry beside it — and nothing has ever reported this trip's
+        // position: there is no vehicle on it, which is the whole reason the marker exists. The chip
+        // keys off the VEHICLE ID while the layer keys off the map key, and those differ here (the id is
+        // the trip id, the key is prefixed), so the id is registered as approximate too. It then finds
+        // no `${tripId}~feed` and renders nothing, instead of counting up from the recompute and
+        // claiming a sighting no source made.
+        swept.add(tripId);
+      }
+      return { vehicleMapWithTrams: merged, sweptIds: swept };
+    };
     if (sweptTrams.byFleet.size === 0)
-      return { vehicleMapWithTrams: vehicleMap, sweptIds: new Set<string>() };
+      return foldEstimates(vehicleMap, new Set<string>());
     const merged = new Map(vehicleMap);
     const swept = new Set<string>();
     // When these POSITIONS were computed, not when the boards behind them were read. The two differ: the
@@ -654,8 +772,8 @@ function Maps() {
       swept.add(fleetNumber);
       merged.set(fleetNumber, estimate);
     }
-    return { vehicleMapWithTrams: merged, sweptIds: swept };
-  }, [vehicleMap, sweptTrams, selected.vehicle]);
+    return foldEstimates(merged, swept);
+  }, [vehicleMap, sweptTrams, selected.vehicle, scheduled]);
 
   // The running variant per swept tram, from its headboard ("3a" → "a", "57" → ""). Without this the
   // Vehicles layer falls back to assuming an unresolvable tram is a variant, which would suffix every
@@ -742,6 +860,20 @@ function Maps() {
     const out = new Set<string>();
     for (const [fleetNumber, tram] of sweptTrams.byFleet)
       if (tram.atLayover || tram.awaitingRun) out.add(fleetNumber);
+    return out;
+  }, [sweptTrams]);
+
+  // Trams TramTracker can place RIGHT NOW: a live board sighting with coordinates, which is exactly what
+  // the merge above turns into an estimate. Its absence is the thing the layer needs — a tram in neither
+  // this set nor a fresh fix is one nothing can currently locate (see the unplaceable gate in Vehicles).
+  //
+  // Positive signal on purpose. Were it inverted, a TramTracker outage — an empty sweep — would read as
+  // "nothing can place any tram" and take the whole fleet off the map, when the honest answer is the one
+  // we had before the sweep existed: draw what the feed reports.
+  const placedTramIds = React.useMemo(() => {
+    const out = new Set<string>();
+    for (const [fleetNumber, tram] of sweptTrams.byFleet)
+      if (tram.lat != null && tram.lon != null) out.add(fleetNumber);
     return out;
   }, [sweptTrams]);
 
@@ -973,9 +1105,11 @@ function Maps() {
                 />
                 <Vehicles
                   approximateIds={sweptIds}
+                  endedIds={scheduled.ended}
                   getVisibility={getVisibility}
                   layoverIds={layoverIds}
                   map={map}
+                  placedTramIds={placedTramIds}
                   routeMap={routeMap}
                   selectedShapeId={selectedShapeId}
                   selectedVehicleId={selectedVehicleId}
@@ -983,6 +1117,7 @@ function Maps() {
                   shapeMetaMap={shapeMetaMap}
                   shapesMap={vehicleShapesMap}
                   tripShapeMap={tripShapeMap}
+                  unschedulableIds={scheduled.unschedulable}
                   vehicleMap={vehicleMapWithTrams}
                   vehicleSuffixes={sweptSuffixes}
                 />

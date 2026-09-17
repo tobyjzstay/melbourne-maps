@@ -1,0 +1,108 @@
+import React from "react";
+import type { ScheduledPosition } from "@/app/api/scheduled-positions";
+
+/** WHERE EVERY NON-TRAM VEHICLE SHOULD BE, polled for the map.
+ *
+ *  The server recomputes these every 15s (see app/api/scheduled-positions.ts) from each trip's timetable
+ *  and whatever lateness GTFS-R publishes for it, so asking faster returns the same answer. One store for
+ *  the whole app rather than a fetch per consumer, for the same reason the tram sweep has one: it is a
+ *  single shared snapshot, and the map is the only thing that needs it.
+ *
+ *  These are ESTIMATES and the map treats them as such — drawn as ghosts, and (for a vehicle that has a
+ *  fix) only once that fix has gone stale. Measured against fresh fixes they sit a median ~300m out for a
+ *  bus and ~500m for a metro train, against ~125m for the TramTracker estimates: a minute-resolution
+ *  timetable and a handful of published delays cannot match a per-stop prediction. Which is why they are
+ *  the fallback rather than the default — see the merge in app/map/maps.tsx. */
+
+export type ScheduledMarkers = {
+  /** When the server computed them, ISO. Null before the first response. */
+  at: string | null;
+  /** Keyed by trip, for the trips no vehicle is reporting a position for. */
+  byTripId: Map<string, ScheduledPosition>;
+  byVehicleId: Map<string, ScheduledPosition>;
+  /** Vehicles whose run the TIMETABLE says has finished — the one thing here that is not a position.
+   *  The map drops a marker that is both on this list and no longer reporting; see the finished-run gate
+   *  in app/map/vehicles.tsx and planEnded for why the schedule answers this better than the shape
+   *  metadata the map used to derive an end from. */
+  ended: Set<string>;
+  /** Vehicles whose trip is absent from the static feed, so no plan and no shape can date their run —
+   *  see the unschedulable gate in app/map/vehicles.tsx. */
+  unschedulable: Set<string>;
+};
+
+const EMPTY: ScheduledMarkers = {
+  at: null,
+  byVehicleId: new Map(),
+  byTripId: new Map(),
+  ended: new Set(),
+  unschedulable: new Set(),
+};
+
+let state: ScheduledMarkers = EMPTY;
+const listeners = new Set<() => void>();
+let timer: ReturnType<typeof setInterval> | null = null;
+let subscribers = 0;
+
+/** In step with the server's own recompute. */
+const REFRESH_MS = 15_000;
+
+async function load(): Promise<void> {
+  try {
+    const response = await fetch("/api/scheduled-positions");
+    if (!response.ok) return;
+    const body = (await response.json()) as {
+      at: string;
+      ended?: string[];
+      unschedulable?: string[];
+      vehicles: ScheduledPosition[];
+    };
+    const byVehicleId = new Map<string, ScheduledPosition>();
+    const byTripId = new Map<string, ScheduledPosition>();
+    for (const entry of body.vehicles ?? []) {
+      if (entry.source === "vehicle" && entry.vehicleId)
+        byVehicleId.set(entry.vehicleId, entry);
+      else if (entry.source === "trip") byTripId.set(entry.tripId, entry);
+    }
+    state = {
+      at: body.at,
+      byVehicleId,
+      byTripId,
+      ended: new Set(body.ended ?? []),
+      unschedulable: new Set(body.unschedulable ?? []),
+    };
+    for (const listener of listeners) listener();
+  } catch {
+    // A failed poll leaves the previous snapshot in place: an estimate a few seconds old is better than
+    // dropping every ghost off the map for one bad response.
+  }
+}
+
+export function useScheduledMarkers(poll = true): ScheduledMarkers {
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      listeners.add(listener);
+      if (poll) {
+        subscribers++;
+        if (!timer) {
+          void load();
+          timer = setInterval(() => void load(), REFRESH_MS);
+        }
+      }
+      return () => {
+        listeners.delete(listener);
+        if (!poll) return;
+        subscribers--;
+        if (subscribers === 0 && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
+    },
+    [poll],
+  );
+  return React.useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => EMPTY,
+  );
+}

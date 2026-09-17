@@ -1,3 +1,4 @@
+import { resolveTripId } from "@/app/api/util";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
@@ -58,10 +59,59 @@ function getConfigs(): FeedConfig[] {
   return out;
 }
 
-let pending: Promise<Map<string, StopDelay[]>> | null = null;
+let pending: Promise<Delays> | null = null;
 
-async function buildIndex(): Promise<Map<string, StopDelay[]>> {
+/** Resolved trip ids, keyed the same way the vehicle-positions pass keys its own cache. */
+const resolvedTripCache = new Map<string, string>();
+
+/** The id the REST of the app will ask for, alongside the one the feed states.
+ *
+ *  The vehicle-positions feed rewrites every trip id through resolveTripId, because PTV's realtime
+ *  references a different schedule version than the GTFS we ingest — so the app keys everything off the
+ *  resolved id. This index was keyed off the RAW one, which meant a caller could never find what it held
+ *  for any mode whose versions differ wholesale. Measured when this was fixed: 68 of 68 tram vehicles and
+ *  18 of 18 V/Line vehicles had their id rewritten, every raw id WAS in this feed, and none of the
+ *  resolved ones were — so both modes' estimated times were silently unreachable, while metro and bus
+ *  mostly matched and so looked fine. (For those two the rewrite HELPS: the resolved id matched more
+ *  often than the raw one, 79 against 71 and 227 against 191.)
+ *
+ *  Indexed under both, rather than resolved-only: the raw id is what an archived or otherwise
+ *  unresolvable trip is still known by, and the two agree for most trips anyway. */
+function indexKeys(trip: transit_realtime.ITripDescriptor): {
+  /** The raw id, when it differs from the resolved one: the same trip's second key. An enumerating
+   *  caller has to skip these or it sees every trip twice — which drew a second ghost next to the real
+   *  marker for every vehicle whose id gets rewritten (all V/Line and all trams). */
+  alias: string | null;
+  keys: string[];
+} {
+  const tripId = trip.tripId;
+  if (!tripId) return { alias: null, keys: [] };
+  const key = `${tripId}|${trip.routeId ?? ""}|${trip.startTime ?? ""}|${trip.startDate ?? ""}|${trip.directionId ?? ""}`;
+  let resolved = resolvedTripCache.get(key);
+  if (resolved === undefined) {
+    try {
+      resolved = resolveTripId(tripId, {
+        routeId: trip.routeId,
+        startTime: trip.startTime,
+        startDate: trip.startDate,
+        directionId: trip.directionId ?? null,
+      });
+    } catch {
+      resolved = tripId; // DB not ready / lookup failed — the raw id still works for most trips
+    }
+    if (resolvedTripCache.size > 20_000) resolvedTripCache.clear();
+    resolvedTripCache.set(key, resolved);
+  }
+  return resolved === tripId
+    ? { alias: null, keys: [tripId] }
+    : { alias: tripId, keys: [tripId, resolved] };
+}
+
+type Delays = { aliases: Set<string>; index: Map<string, StopDelay[]> };
+
+async function buildIndex(): Promise<Delays> {
   const index = new Map<string, StopDelay[]>();
+  const aliases = new Set<string>();
   await Promise.all(
     getConfigs().map(async ({ url, key, keyHeader }) => {
       try {
@@ -90,20 +140,25 @@ async function buildIndex(): Promise<Map<string, StopDelay[]>> {
               delay,
             });
           }
-          if (updates.length) index.set(tripId, updates);
+          // Under both the feed's id and the one the app resolves it to — see indexKeys.
+          if (updates.length) {
+            const { keys, alias } = indexKeys(tu.trip!);
+            for (const key of keys) index.set(key, updates);
+            if (alias) aliases.add(alias);
+          }
         }
       } catch (error) {
         console.error(getTimestamp(), "trip-updates fetch failed", url, error);
       }
     }),
   );
-  return index;
+  return { index, aliases };
 }
 
 // The whole trip-updates index (all modes), cached briefly. Coalesces concurrent
 // callers onto one in-flight fetch.
-async function getIndex(): Promise<Map<string, StopDelay[]>> {
-  const hit = cache.get(CACHE_KEY) as Map<string, StopDelay[]> | null;
+async function getIndex(): Promise<Delays> {
+  const hit = cache.get(CACHE_KEY) as Delays | null;
   if (hit) return hit;
   if (pending) return pending;
   pending = buildIndex()
@@ -117,8 +172,23 @@ async function getIndex(): Promise<Map<string, StopDelay[]>> {
   return pending;
 }
 
+/** Every trip the feed carries delays for.
+ *
+ *  For callers that need to ENUMERATE the feed rather than ask about one trip — scheduled-positions
+ *  places trips whose vehicle isn't reporting a position at all, and those exist in numbers: metro
+ *  publishes 131 trip-updates against 86 vehicles with a trip, buses 333 against 306.
+ *
+ *  Note the index holds each trip under both its raw and resolved id (see indexKeys), so an enumerating
+ *  caller sees some trips twice. Filtering by what the static schedule knows drops the duplicates, since
+ *  the raw id is the one our GTFS does not have. */
+export async function getAllTripDelays(): Promise<Map<string, StopDelay[]>> {
+  const { index, aliases } = await getIndex();
+  // One entry per trip: the resolved id, which is what the rest of the app keys off.
+  return new Map([...index].filter(([tripId]) => !aliases.has(tripId)));
+}
+
 // Per-stop delays for one live trip, or [] when the feed carries none for it.
 export async function getTripStopDelays(tripId: string): Promise<StopDelay[]> {
-  const index = await getIndex();
+  const { index } = await getIndex();
   return index.get(tripId) ?? [];
 }
