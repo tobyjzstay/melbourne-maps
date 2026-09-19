@@ -139,7 +139,9 @@ function inViewport(
 export const Vehicles = React.memo(function Vehicles({
   endedIds,
   map,
+  observedIds,
   placedTramIds,
+  reportedAt,
   routeMap,
   shapesMap,
   tripShapeMap,
@@ -169,9 +171,21 @@ export const Vehicles = React.memo(function Vehicles({
   // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
   layoverIds?: Set<string>;
   map: maplibregl.Map | null;
+  /** Map keys drawn from an estimate that still rests MAINLY on the vehicle's own reported position (see
+   *  observedIds in maps.tsx). They are in `approximateIds` like any other estimate — the dots and the
+   *  badge treat them the same — but they are drawn SOLID rather than as ghosts: there is an observation
+   *  of this vehicle underneath, carried along its own route, and it measures closer than the fix it came
+   *  from. Translucency is reserved for a position with no observation behind it, and for either of a
+   *  selected vehicle's two markers, where the contrast between them is the point. */
+  observedIds?: Set<string>;
   /** Fleet numbers TramTracker can place right now — see placedTramIds in maps.tsx. A tram that is in
    *  neither this set nor a fresh fix is hidden from the browse view: nothing can say where it is. */
   placedTramIds?: Set<string>;
+  /** Map key → when the vehicle behind that marker last actually REPORTED a position, in seconds. An
+   *  estimate-positioned marker carries the estimate's recompute time instead (that is when the position
+   *  was worked out), which is no use to the gates below: they ask whether the VEHICLE has gone quiet,
+   *  and only its own reports answer that. See reportedAt in maps.tsx. */
+  reportedAt?: Map<string, number>;
   routeMap: Map<string, Route> | null;
   // A selected route/variant (no pinned vehicle): show only the vehicles running that variant, matched by
   // this shape's pattern rather than the shape itself — see selectedVariantKey below.
@@ -304,7 +318,12 @@ export const Vehicles = React.memo(function Vehicles({
         // for the sweep's estimate, keyed "<fleet>~tt" so the layer mounts a separate marker while the
         // vehicle inside stays the real fleet number — comparing the key would show the reported marker
         // and silently drop the estimate beside it.
-        const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
+        // WHICH VEHICLE this marker is, for the selection tests below — not which KEY it is drawn
+        // under. The two differ for the extra markers a selection draws (`~feed`, `~tt`, `~sched`, all
+        // the same vehicle as their plain key) and for a schedule ghost, which has no vehicle at all and
+        // is known by its trip. Matches selectedVehicleId in maps.tsx, which falls back the same way.
+        const fleetNumber =
+          vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? vehicleId;
         const isSelected =
           selectedVehicleId != null && fleetNumber === selectedVehicleId;
         // Parked at a layover between runs — present in the data, but not in service. Left out of the
@@ -319,8 +338,13 @@ export const Vehicles = React.memo(function Vehicles({
         // Hidden from the browse view only: search indexes the vehicle map rather than what the layer
         // drew, so such a vehicle stays findable and selecting it reveals it.
         const sweptEntry = vehicleSuffixes?.get(vehicleId);
-        const updatedMs =
-          vehicle.timestamp != null ? Number(vehicle.timestamp) * 1000 : null;
+        // When this VEHICLE last reported — the thing every "has it gone quiet" test below has to count
+        // from. For a marker drawn at an estimate that is not the entry's own timestamp, which is the
+        // recompute; the vehicle's own fix is carried alongside instead (see reportedAt).
+        const reportedSeconds =
+          reportedAt?.get(vehicleId) ??
+          (vehicle.timestamp != null ? Number(vehicle.timestamp) : null);
+        const updatedMs = reportedSeconds != null ? reportedSeconds * 1000 : null;
         if (
           !isSelected &&
           !isRunning({
@@ -573,6 +597,10 @@ export const Vehicles = React.memo(function Vehicles({
             heading={heading}
             key={vehicleId}
             networkColor={networkColor}
+            // Solid only while it stands ALONE for the vehicle. Selecting it draws the reported fix
+            // beside it (`~feed`), and then the estimate goes back to being a ghost so the two can be
+            // told apart — the observation is the solid one of the pair.
+            observed={(observedIds?.has(vehicleId) ?? false) && !isSelected}
             onClick={() => setSelected({ vehicle })}
             route={route}
             suffix={suffix}
@@ -592,12 +620,16 @@ function Marker({
   suffix,
   networkColor,
   approximate,
+  observed,
 }: {
   /** Debug colour that wins over both the night-network colour and the route's own. */
   // Position is an approximation, not a report — see Vehicles' approximateIds.
   approximate: boolean;
   heading: number | null;
   networkColor?: string;
+  /** The approximation is the vehicle's own reported position carried forward, so it is drawn solid —
+   *  see Vehicles' observedIds. */
+  observed: boolean;
   onClick: () => void;
   route: Route;
   suffix: string;
@@ -762,7 +794,9 @@ function Marker({
     // because Marker owns element.style.opacity — it rewrites it every frame for terrain occlusion, so
     // setting it directly is silently reverted. Reapplied each pass, since a tram can gain or lose a
     // GTFS-R fix between polls and the marker element is reused across both.
-    markerRef.current.setOpacity(approximate ? "0.8" : undefined);
+    // Translucent for a position nothing observed. An anchored one is an observation of THIS vehicle
+    // moved along its own route, so it reads as solid — see observedIds.
+    markerRef.current.setOpacity(approximate && !observed ? "0.8" : undefined);
 
     markersMap.current.set(vehicleId, [markerRef.current]);
     // onClick is intentionally excluded — the click handler reads onClickRef, so a
@@ -772,6 +806,7 @@ function Marker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     approximate,
+    observed,
     compact,
     effectiveColor,
     effectiveTextColor,

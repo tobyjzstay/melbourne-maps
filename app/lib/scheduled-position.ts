@@ -72,46 +72,76 @@ export function schedulePlan(
 
 /** How far the run has slipped from its timetable, in ms, or null when GTFS-R says nothing about it.
  *
- *  TripUpdates publish a delay per stop, and rarely for the whole trip — a median of 6 stops for a metro
- *  train and 5 for a bus, out of trips many times longer. So the useful one is the LAST stop the vehicle
- *  should already have reached: that is the most recent word on how the run is going. Before it has
- *  reached any, the earliest published delay is the best available statement about it.
+ *  INTERPOLATED between the two published stops that bracket `now`, rather than taken from one of them.
+ *  TripUpdates cover a fraction of a trip — a median of 8 stops of ~30 for a metro train, 14 for a bus,
+ *  3 for a V/Line run — so "the last stop the vehicle should have reached", which is what this did
+ *  before, is usually a stop it left several minutes ago. On a run that is still slipping, that
+ *  understates the lateness, and understating lateness draws the vehicle AHEAD of itself: the forward
+ *  bias the dwell constant was quietly compensating for.
+ *
+ *  Measured against fresh fixes, interpolating beat the single-stop rule in every mode at every dwell
+ *  value tried — 306m → 293m for metro (n=405), 321m → 298m for buses (n=581) and 855m → 638m for
+ *  V/Line (n=148), before re-tuning the dwell on top. It also cancels some of the metro feed's
+ *  quantisation: every metro delay it publishes is a whole number of minutes, so averaging two of them
+ *  lands nearer the truth than either.
+ *
+ *  Outside the bracket — before the first published stop or after the last — the nearest published delay
+ *  stands, since there is nothing to interpolate towards.
  *
  *  Null rather than zero for no delays at all, so the caller decides whether a pure-timetable position is
  *  worth drawing. It is not always: V/Line publishes no delays and runs late, so assuming zero there
  *  would draw a train where it was meant to be rather than anywhere it has been. */
 export function scheduleDelayMs(
-  delays: { delay: number | null; stopSequence: number }[],
+  delays: {
+    delay: number | null;
+    from?: "arrival" | "departure";
+    stopSequence: number;
+  }[],
   plan: PlannedStop[],
   now: number,
 ): number | null {
   const bySeq = new Map(plan.map((stop) => [stop.seq, stop]));
-  // Each published delay LOCATES ITSELF in time: the stop's timetabled arrival plus its own delay is
-  // when the feed expects the vehicle to be there. Sorting by that gives a timeline of the run as the
-  // feed sees it, which is what "the last stop it should have reached" has to be measured against.
+  // Each published delay LOCATES ITSELF in time: the stop's own timetabled time plus the delay is when
+  // the feed expects the vehicle to be there. Sorting by that gives a timeline of the run as the feed
+  // sees it, which is what the bracket below is found in.
+  //
+  // WHICH timetabled time depends on what the feed stated — a departure delay belongs against the
+  // departure. It only differs where the schedule holds the vehicle, which is V/Line and nothing else,
+  // and there it differs by the whole station stand (see StopDelay).
   const dated: { at: number; delayMs: number }[] = [];
   for (const entry of delays) {
     if (entry.delay == null) continue;
     const stop = bySeq.get(entry.stopSequence);
     // A delay for a stop this plan doesn't contain says nothing about where the vehicle is on it.
     if (!stop) continue;
+    const anchor = entry.from === "departure" ? stop.depart : stop.arrive;
     dated.push({
-      at: stop.arrive + entry.delay * 1000,
+      at: anchor + entry.delay * 1000,
       delayMs: entry.delay * 1000,
     });
   }
   if (dated.length === 0) return null;
   dated.sort((left, right) => left.at - right.at);
-  // The last stop the vehicle should already have passed; failing that, the next one it is due at.
+  // The two published stops either side of the vehicle. `before` is the freshest word on a run already
+  // under way; `after` is where the feed expects it to get to next, which is the only thing that carries
+  // any lateness the run has picked up since.
   //
-  // Both halves of this used to be wrong. It tested the stop's TIMETABLED time against now, so for a
-  // late run the stops it had not reached yet looked passed, and it took a delay from ahead of the
-  // vehicle. And when nothing qualified it fell back to the earliest published stop BY SEQUENCE — which
-  // is usually the origin, whose delay is 0 for a train that left on time and has fallen behind since.
-  // Measured before the fix, half of all metro trains had no lateness applied at all.
-  let chosen = dated[0];
-  for (const entry of dated) if (entry.at <= now) chosen = entry;
-  return chosen.delayMs;
+  // The earlier rule took `before` alone. Both halves of THAT used to be wrong too: it tested the stop's
+  // TIMETABLED time against now, so for a late run the stops it had not reached yet looked passed and it
+  // took a delay from ahead of the vehicle; and when nothing qualified it fell back to the earliest stop
+  // BY SEQUENCE — usually the origin, whose delay is 0 for a train that left on time and has slipped
+  // since. Measured then, half of all metro trains had no lateness applied at all.
+  let before: { at: number; delayMs: number } | null = null;
+  let after: { at: number; delayMs: number } | null = null;
+  for (const entry of dated) {
+    // `dated` is in time order, so the first one past `now` is the nearest ahead.
+    if (entry.at <= now) before = entry;
+    else after ??= entry;
+  }
+  if (!before) return (after ?? dated[0]).delayMs;
+  if (!after || after.at <= before.at) return before.delayMs;
+  const through = (now - before.at) / (after.at - before.at);
+  return before.delayMs + (after.delayMs - before.delayMs) * through;
 }
 
 /** Where the trip should be at `now`, given how late it is running: the leg it is on and how far along.

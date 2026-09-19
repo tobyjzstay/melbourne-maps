@@ -11,8 +11,18 @@ import cache from "memory-cache";
 // reusing the same key. Each mode's URL is taken from its PTV_GTFSR_*_TRIPUPDATES_URL
 // env var when set, otherwise derived from the vehicle-positions URL.
 
-// One flattened stop update: the schedule delay (seconds, +late/-early) at a stop.
-export type StopDelay = { delay: number | null; stopSequence: number };
+// One flattened stop update: the schedule delay (seconds, +late/-early) at a stop, and WHICH of the
+// stop's two timetabled times it is a delay against. The distinction is vacuous for trams, metro and
+// buses — their stop_times repeat one time for arrival and departure at every intermediate stop — but
+// V/Line states real dwells (25% of its intermediate stops, 2 minutes at the 90th percentile, 12 at the
+// worst) and publishes a departure-only update at 32% of the stops it covers. Anchoring one of those at
+// the arrival put the train a whole station stand from where the feed had said it would be.
+export type StopDelay = {
+  delay: number | null;
+  /** Which timetabled time `delay` is measured against. Absent means the feed stated neither. */
+  from?: "arrival" | "departure";
+  stopSequence: number;
+};
 
 const CACHE_KEY = "gtfs:tripupdates:index";
 const CACHE_MS = 20_000; // estimates refresh often; matches the run/departures TTL
@@ -138,6 +148,12 @@ async function buildIndex(): Promise<Delays> {
             updates.push({
               stopSequence: Number(stu.stopSequence ?? 0),
               delay,
+              // Recorded rather than assumed, so a reader can place the delay against the right time.
+              ...(stu.arrival?.delay != null
+                ? ({ from: "arrival" } as const)
+                : stu.departure?.delay != null
+                  ? ({ from: "departure" } as const)
+                  : {}),
             });
           }
           // Under both the feed's id and the one the app resolves it to — see indexKeys.

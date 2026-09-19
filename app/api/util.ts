@@ -2075,6 +2075,21 @@ export function getShapeTrips(
   return out.slice(0, limit);
 }
 
+// Just the TRIP IDS in the same block as `tripId` — one train's chain of consecutive services, with no
+// service-day filtering and none of the per-trip subqueries getBlockTrips below needs for the panel. The
+// caller is asking a membership question: which trips can no OTHER vehicle be running, because this one
+// is booked to run them. Empty when the trip carries no block (trams, buses, live-only trip ids).
+export function getBlockTripIds(tripId: string): string[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT t2.trip_id AS trip_id
+         FROM trips t1 JOIN trips t2 ON t2.block_id = t1.block_id
+        WHERE t1.trip_id = ? AND t1.block_id IS NOT NULL`,
+    )
+    .all(tripId) as Array<{ trip_id: string }>;
+  return rows.map((row) => row.trip_id);
+}
+
 // The trips one vehicle runs across the day: the GTFS block (block_id) that `tripId` belongs to. block_id
 // chains a single train's consecutive services, so this is that vehicle's own run chain — NOT the whole
 // line. Only metro trains carry a block_id (it's null everywhere else), so a non-train trip returns [].
@@ -2264,6 +2279,55 @@ export function getBlockTrips(
 // unreliable (PTV mangles it for trams), whereas the static first-stop time is authoritative. Timed to
 // today regardless of the calendar (the vehicle is running it now); unscheduled iff its service isn't
 // active in either frame — matching getBlockTrips' current-trip fallback.
+/** A trip's first scheduled departure, as seconds into its own service day — so a late-night trip reads
+ *  25:44:00 rather than 01:44:00, which is what it is. Cached: the sweep asks about the same trips every
+ *  cycle, and stop_times does not change under it. */
+const firstDepartureCache = new Map<string, number | null>();
+function firstDepartureSec(tripId: string): number | null {
+  const hit = firstDepartureCache.get(tripId);
+  if (hit !== undefined) return hit;
+  const row = getDb()
+    .prepare(
+      `SELECT COALESCE(departure_time, arrival_time) AS t FROM stop_times
+        WHERE trip_id = ? ORDER BY stop_sequence LIMIT 1`,
+    )
+    .get(tripId) as { t: string | null } | undefined;
+  const value = gtfsTimeToSec(row?.t ?? null);
+  if (firstDepartureCache.size > 50_000) firstDepartureCache.clear();
+  firstDepartureCache.set(tripId, value ?? null);
+  return value ?? null;
+}
+
+/**
+ * Whether this trip has yet to DEPART, by more than `slackMs`, at the instant `at`.
+ *
+ * Compared on the local clock modulo the day rather than by resolving the trip to a service date. The
+ * service-day version of this question is the harder one and it is not the one being asked: a trip
+ * stated 25:44:00 belongs to yesterday's service day and departs at 01:44 tonight, and a caller asking
+ * "has this started?" at 01:34 wants "no, in ten minutes" — not a date. Placing it instead would need
+ * the trip's own active service frame, and getting that wrong reads a late-night trip as a whole day
+ * away, which is how a first cut of this dropped 51 of 63 trams' trips instead of 4.
+ *
+ * False when the trip has no stop_times to date it by, so a caller's default is to keep what it has.
+ */
+export function tripStartsAfter(
+  tripId: string,
+  at: number,
+  slackMs: number,
+): boolean {
+  const first = firstDepartureSec(tripId);
+  if (first == null) return false;
+  const parts = melbParts(new Date(at));
+  const nowSec = parts.sec;
+  // Both onto one 24-hour clock, and the difference taken the short way round: a trip 23 hours "ahead"
+  // is one that departed an hour ago, which is the reading that matters here.
+  const delta =
+    ((((first % DAY_SECS) - nowSec + DAY_SECS / 2 + DAY_SECS) % DAY_SECS) -
+      DAY_SECS / 2) *
+    1000;
+  return delta > slackMs;
+}
+
 export function getTripOrigins(
   tripIds: string[],
   opts: { now?: Date } = {},
@@ -2738,6 +2802,10 @@ export function matchTramTrip(
      *  276 trams. See app/api/history-sweep.ts. */
     at?: number;
     minStops?: number;
+    /** Every stop ANY tram of this route+direction is currently predicted at — the fleet's own evidence
+     *  about which parts of the route are running at all. Used only to rank the line to DRAW (see
+     *  `drawn`), never the trip. Omitted where there aren't enough trams out to say. */
+    servedNow?: Set<string>;
   } = {},
 ): {
   candidates: { deltaMs: number; tripId: string }[];
@@ -2762,7 +2830,7 @@ export function matchTramTrip(
   // the debug panel can say how strong the match behind a tram's trip actually is.
   tier: "today" | "catalogue";
 } | null {
-  const { minStops = 3, at } = opts;
+  const { minStops = 3, at, servedNow } = opts;
   if (!routeId || ttStops.length < minStops) return null;
   const dir = up ? 1 : 0;
 
@@ -2874,11 +2942,13 @@ export function matchTramTrip(
   //    a variant scoring below zero ahead carries more unserved stops in front of the tram than served
   //    ones, and cannot be the pattern it's running.
   //  · BEHIND — the stops we watched it pass, kept from the last prediction TramTracker gave for each.
-  //    This is only as complete as our own watching. A tram we picked up mid-journey has nothing here,
-  //    so its correct pattern looks full of stops it "skipped" — which is why this half only ranks and
-  //    never rejects. Tram 6093 during the Peel St works was drawn over 23 stops from West Coburg it
-  //    could not have run, and no rule keyed on the stops behind it could tell that from a genuine short
-  //    working. `TramSighting.runStartKnown` reports which case a tram is in.
+  //    This is only as complete as our own watching, which is why this half only ranks and never
+  //    rejects, and why it starts where our watching does: scoring runs from the variant's first stop we
+  //    hold anything for, not from its origin. Before that point nobody was listening, so an unmentioned
+  //    stop is ignorance rather than a skip, and counting it made longer variants lose by their length
+  //    alone (see `watchedFrom`). Tram 6093 during the Peel St works was drawn over 23 stops from West
+  //    Coburg it could not have run, and no rule keyed on the stops behind it could tell that from a
+  //    genuine short working. `TramSighting.runStartKnown` reports which case a tram is in.
   //
   // The TOTAL is what ranks the survivors, and it is allowed to go negative — for a tram picked up near
   // the end of its run every variant scores badly behind, and the least-bad of them is still the answer.
@@ -2902,28 +2972,79 @@ export function matchTramTrip(
     // remaining stops at all) is scored entirely as behind, and so can't be rejected on nothing.
     let boundary = variant.stops.findIndex((stop) => ahead.has(stop));
     if (boundary < 0) boundary = variant.stops.length;
+    // ...and where our own watching starts on it: the first stop we hold anything for. Nothing before
+    // that is scored, in either direction — see the BEHIND bullet above.
+    //
+    // Tram 3008 is the case. It held eight stops, Spencer St to Beacon Cove, which are the last nine of
+    // BOTH route 109's 29-stop short working and its 56-stop main pattern, so the two had identical
+    // ahead halves; the short one won by 27 points of stops nobody had watched, and took a trip 95
+    // minutes from the tram's own prediction with it where the main pattern had one 5.5 minutes away.
+    // A works pattern is untouched by this, diverging in the MIDDLE of a run: the full route's extra
+    // stops there are interleaved with ones we did watch, and still count against it.
+    const watchedFrom = variant.stops.findIndex((stop) => mentioned.has(stop));
     let scoreAhead = 0;
     let scoreBehind = 0;
+    // Stops this variant runs BEFORE we started watching that no tram of this route+direction is
+    // predicted at — see `drawn` for what they mean and `servedNow` for where they come from.
+    let deadHead = 0;
     variant.stops.forEach((stop, index) => {
       const delta = mentioned.has(stop) ? 1 : -1;
       if (index >= boundary) scoreAhead += delta;
-      else scoreBehind += delta;
+      else if (watchedFrom >= 0 && index >= watchedFrom) scoreBehind += delta;
+      else if (servedNow && !servedNow.has(stop)) deadHead += 1;
     });
-    return { scoreAhead, scoreBehind, total: scoreAhead + scoreBehind };
+    return {
+      deadHead,
+      scoreAhead,
+      scoreBehind,
+      total: scoreAhead + scoreBehind,
+    };
   };
-  const scored = [
+  const survivors = [
     ...hitsFor(tramVariantIndex()).map((v) => ({ v, today: true })),
     ...hitsFor(tramVariantIndex(false)).map((v) => ({ v, today: false })),
   ]
     .map((hit) => ({ ...hit, ...scoreOf(hit.v) }))
-    .filter((hit) => hit.scoreAhead >= 0)
-    .sort(
+    .filter((hit) => hit.scoreAhead >= 0);
+  const rank = (
+    by: (hit: (typeof survivors)[number]) => number,
+  ): (typeof survivors)[number] | undefined =>
+    [...survivors].sort(
       (a, b) =>
-        b.total - a.total ||
+        by(b) - by(a) ||
         Number(b.today) - Number(a.today) ||
         Number(b.v.isMain) - Number(a.v.isMain) ||
         b.v.trips - a.v.trips,
     )[0];
+  // The variant whose TRIPS this tram's times come from.
+  const scored = rank((hit) => hit.total);
+  // ...and the variant to DRAW, which is not always the same one, because the two questions rest on
+  // different evidence.
+  //
+  // A trip is a claim about which SERVICE this is, and there the stops before our first prediction say
+  // nothing (see the BEHIND bullet). A shape is a claim about where the tram GOES, and there they can
+  // say something — but only through the rest of the fleet. On its own, "this tram was never predicted
+  // at West Coburg" is just as true of a tram that started there before we looked; what separates the
+  // cases is whether ANY tram on this leg is predicted there. `servedNow` is that question, and a stop
+  // it does not contain is one no tram is running to.
+  //
+  // So the line is ranked on the trip score less its DEAD head. Two live examples, identical in this
+  // tram's own stops and opposite in the fleet's:
+  //
+  //  · Route 58 inbound under the Peel St works. Tram 6089's 19 held stops fit today's 53-stop main,
+  //    today's 33- and 26-stop workings, and three catalogue patterns. The main's head carries 24 stops
+  //    from Bell St/Melville Rd to Flemington Rd/Peel St that NO inbound 58 is predicted at — the
+  //    stretch the replacement buses are covering — so it loses to the 26-stop working, which has none.
+  //    Its TRIP still comes from the main, whose trips run today and fit to 6 seconds, where the
+  //    working's are from expired service days and land 80-90 minutes out.
+  //  · Route 96 outbound. Tram 6073's 19 held stops likewise fit a 38-stop main and 21- and 24-stop
+  //    workings, and its own stops cannot tell them apart either — but all 19 of the main's head stops
+  //    ARE served, by the other six 96s out on that leg. Nothing is penalised, the main wins on
+  //    is_main, and the tram is drawn over the full run it is in fact making from St Kilda.
+  //
+  // With no `servedNow` there is no penalty and the line follows the trip, which is the honest default
+  // for a leg too thinly run to say anything.
+  const drawn = rank((hit) => hit.total - hit.deadHead);
   const scheduledPick = scored
     ? scored.today
       ? scored.v
@@ -2943,7 +3064,7 @@ export function matchTramTrip(
   // than draw the least-wrong of a set we've just ruled out, no shape is returned and the caller falls
   // back: the GTFS trip's own shape, then the route's main pattern. The TRIP still stands — it's matched
   // on times at a stop we're sure of, and having no shape doesn't weaken that.
-  const shapeId = scored ? pick.shapeId : null;
+  const shapeId = scored ? (drawn ?? scored).v.shapeId : null;
 
   // Pick the variant's active trip whose scheduled arrival at the tram's NEXT stop is closest — in
   // ABSOLUTE time — to the tram's prediction there. Absolute (not minute-of-day) is essential: the
@@ -3291,20 +3412,35 @@ export function shapeIdForTrip(tripId: string): string | null {
  * Taking the trip's shape is safe for what is DRAWN: in none of those 110 did the geometry differ. It
  * can in principle — 165 of 3846 patterns carry more than one geometry — but not for any tram the sweep
  * has placed, and where it did, the trip's own line is the more truthful one to draw anyway.
+ *
+ * WHICH IS WHY IT IS SCOPED TO ONE PATTERN. The 110 are a naming difference and nothing else, and that
+ * is the disagreement worth settling. Where the two name different patterns the trip is no longer
+ * stating the tram's variant: matchTramTrip now picks the line and the clock separately on purpose, so
+ * a tram on a works pattern can take its times from a full-length trip that actually runs today (see
+ * `drawn` there). Handing the shape to the trip in that case undid the choice — route 58's tram 6089
+ * was drawn 23 stops on to West Coburg, over the stretch the replacement buses are covering. The line
+ * scored against the tram's own stops is the one that was measured, so it stands.
  */
 export function coherentShapeForTrip(
   scoredShapeId: string | null,
   tripId: string,
 ): string | null {
-  return pickCoherentShape(scoredShapeId, shapeIdForTrip(tripId));
+  const tripShapeId = shapeIdForTrip(tripId);
+  const samePattern =
+    !!scoredShapeId &&
+    !!tripShapeId &&
+    patternForShape(scoredShapeId) === patternForShape(tripShapeId);
+  return pickCoherentShape(scoredShapeId, tripShapeId, samePattern);
 }
 
 /** The rule itself, without the lookups — see coherentShapeForTrip. */
 export function pickCoherentShape(
   scoredShapeId: string | null,
   tripShapeId: string | null,
+  samePattern: boolean,
 ): string | null {
-  return tripShapeId ?? scoredShapeId;
+  if (!scoredShapeId) return tripShapeId;
+  return samePattern && tripShapeId ? tripShapeId : scoredShapeId;
 }
 
 /** A shape's stop-pattern id. Null when the shape is unknown or unclassified. */

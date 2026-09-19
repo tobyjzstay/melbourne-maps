@@ -486,13 +486,37 @@ export const Information = React.memo(function Information({
   // Hence both guards. Suppress only on a positive mismatch — a direction never stated cannot be one.
   const ttRunHasStops = ttRun.stops.length > 0;
   const ttRunDirection = ttRunUp;
+  // ...and it must not be one of this tram's OWN LATER RUNS. Route and direction can't tell those apart
+  // from the current one — a tram's next run is usually the same route in the opposite direction, and its
+  // run after that is the same route in the same direction — so clicking one of its upcoming services
+  // painted the run happening now across that trip's timeline. Tram 3009's 03:14 Port Melbourne service
+  // read "04:06" struck through with a live "02:04" beside it, an estimate from the run it was on two
+  // hours earlier, and the current-stop highlight landed there: a service that hadn't started looked
+  // half-completed.
+  //
+  // Tested against the sweep's OWN list of this tram's later runs rather than by comparing the shown trip
+  // with the tram's current one. That comparison looks stronger and is worse: the trip this panel shows
+  // comes from the GTFS-R entry, which for a tram the feed has stopped updating is minutes out of date —
+  // tram 170, fix 18 minutes old, carried the trip it was on then while the sweep had since matched its
+  // current one, and an identity test threw away every estimate and scheduled time it had. `upcoming` is
+  // the sweep's positive statement that a trip is a run this tram has NOT started, which is exactly the
+  // claim being guarded against, and it cannot misfire on a stale feed entry.
+  //
+  // Read off the same store as `sweptShapeId` above, since `sweptTram` is not declared until later.
+  const laterRuns = vehicleId
+    ? sweptShapes.byFleet.get(vehicleId)?.upcoming
+    : null;
+  const onThisTramsRun = !(
+    tripId && (laterRuns ?? []).some((run) => run.tripId === tripId)
+  );
   const onSelectedTrip =
-    ttRun.routeNo === "" ||
-    ((route?.route_short_name == null ||
-      routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
-      (direction_id == null ||
-        ttRunDirection == null ||
-        ttRunDirection === (Number(direction_id) === 1)));
+    onThisTramsRun &&
+    (ttRun.routeNo === "" ||
+      ((route?.route_short_name == null ||
+        routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
+        (direction_id == null ||
+          ttRunDirection == null ||
+          ttRunDirection === (Number(direction_id) === 1))));
   // The tram's run as an ordered list, which makes TramTracker authoritative for the STOP
   // PATTERN, not just the times: it can mark a GTFS stop the tram skips, and add one GTFS is missing.
   // Gated on the same `onSelectedTrip` match — a tram that has moved on to another service must not
@@ -687,12 +711,19 @@ export const Information = React.memo(function Information({
   }, [sweptTram]);
   // The stop the MARKER is heading for, bridged to a GTFS stop id, so the timeline's current stop is the
   // same stop rather than a second opinion derived from the estimates (see StopTimeline's currentStopId).
+  //
+  // Gated on the run being THIS trip, like the estimates below. The tram's next stop is only this
+  // timeline's current stop while the tram is on this timeline's trip — and a later run of the same tram
+  // calls at the same stops, so without the gate the highlight landed inside a service that had not
+  // started: tram 3009's 03:14 Port Melbourne timeline marked Graham St & Station St as current because
+  // that is where the tram was at 02:04, on the run before it. With it null, StopTimeline falls back to
+  // its own time-based rule, which finds nothing current in a trip whose stops are all still ahead.
   const sweptNextStopId = React.useMemo(
     () =>
-      sweptTram?.nextStopNo != null
+      onSelectedTrip && sweptTram?.nextStopNo != null
         ? (TRAM_STOP_MAP[sweptTram.nextStopNo] ?? null)
         : null,
-    [sweptTram],
+    [onSelectedTrip, sweptTram],
   );
   const tramTrackerByStop = React.useMemo(() => {
     if (!onSelectedTrip) return EMPTY_TT_BY_STOP;

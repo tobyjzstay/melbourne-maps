@@ -14,6 +14,7 @@ import {
   awaitingRunStart,
   currentLeg,
   dequantisePlan,
+  DRIFT_MAX_METRES,
   driftGain,
   legProgress,
   nextDispute,
@@ -50,6 +51,7 @@ import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { TRAM_STOP_MAP, TRAM_SWEEP_STOPS } from "@/app/lib/tram-stops";
 import {
   coherentShapeForTrip,
+  tripStartsAfter,
   getRouteIdByNumber,
   getStopCoords,
   matchTramServiceTrip,
@@ -175,6 +177,11 @@ const MIN_SWEEP_GAP_MS = 5_000;
 const MAX_TRIP_CANDIDATES = 3;
 /** Longest believable gap between two adjacent tram stops. Beyond this the pair isn't really a leg. */
 const MAX_LEG_METRES = 1500;
+
+/** How many trams a route+direction needs out on it before their silence about a stop counts as evidence
+ *  that nothing is running there — see `servedNow` in matchTramTrip. Below this the absence describes
+ *  the sample rather than the service. Route 58's bussed inbound end had five trams behind it. */
+const MIN_LEG_TRAMS = 3;
 
 /** Metres between two stops. Flat-earth is ample over a tram leg. */
 function haversine(
@@ -443,6 +450,11 @@ const runEstimates = new Map<number, RunEstimates>();
  *  Bounded at an hour: long enough to cover any turnaround, short enough that a tram back from the depot
  *  is treated as new rather than as having "changed run" from this morning. */
 const RUN_KEY_MEMORY_MS = 60 * 60_000;
+
+/** How far into a trip the earliest stop we hold may sit and still count as the run's beginning. Two,
+ *  because TramTracker not predicting the very first call of a run it is otherwise describing from the
+ *  start is ordinary, and dropping one scheduled row is not what the flag guards against. */
+const RUN_START_SLACK_STOPS = 2;
 const lastRunKeys = new Map<number, { at: number; key: string }>();
 
 /** Advance one tram's interpolated position to `now`, from the plan and progress the last sweep left
@@ -597,6 +609,12 @@ function applyPositionDrift(
   now: number,
 ): void {
   const measured = measureResidual(tram, track, now);
+  // Whether the feed's position for this tram is worth believing — see TramSighting.fixTrusted. Every
+  // gate in measureResidual had to pass, AND the two then had to agree to within two stops: a residual
+  // past DRIFT_MAX_METRES is the dispute below, and a fix that condemns our estimate is not corroboration
+  // of it. Recorded for every tram each cycle, so it is never a stale verdict.
+  tram.fixTrusted =
+    !!measured && Math.abs(measured.residual) <= DRIFT_MAX_METRES;
   const dispute = nextDispute(measured?.residual ?? null, track.disputeStrikes);
   track.disputeStrikes = dispute.strikes;
   track.disputed = dispute.disputed;
@@ -754,9 +772,22 @@ function writePosition(
       tram.lon = placed.at.longitude;
       tram.bearing = Math.round(placed.heading) % 360;
     } else {
+      // The shape couldn't explain this LEG — the two stops aren't consecutive on it, which is what a
+      // tram standing at the start of its next run looks like: 6055 at Central Pier carried the leg it
+      // arrived on, from a stop the outbound shape never touches. The chord is then the honest answer
+      // about how far along it is, but it is still drawn between two stop RECORDS, so at progress 1 it
+      // lands on the platform rather than the track — undoing the foot placed above. Put the chord's
+      // point back on the line where the line reaches it.
+      //
+      // The BEARING stays the chord's, for the reason the foot above keeps its own: a tangent is
+      // ambiguous wherever a shape passes the same place twice.
       const at = interpolate(from, to, track.progress);
-      tram.lat = at.lat;
-      tram.lon = at.lon;
+      const snapped = snapToShape(tram.shapeId, {
+        latitude: at.lat,
+        longitude: at.lon,
+      });
+      tram.lat = snapped?.latitude ?? at.lat;
+      tram.lon = snapped?.longitude ?? at.lon;
       tram.bearing =
         ((Math.round(
           bearingBetween(
@@ -789,6 +820,33 @@ const legCache = new Map<string, ShapeLeg | null>();
 // is a guard against an unexpected key explosion, not a working limit.
 const LEG_CACHE_CAP = 20_000;
 
+/** How far off its shape a point may sit and still be snapped onto it WHERE THE FOOT IS THE POLYLINE'S
+ *  OWN END. A terminus is the one place the line legitimately stops short of the stop: route 30's
+ *  outbound shape begins on the Harbour Esplanade track 41.5 m from the Central Pier stop record it
+ *  departs from, while the inbound shape ends 1.7 m from the same stop. Tram 6055 standing there was
+ *  drawn 41.5 m off its own line, just past the 40 m interior limit.
+ *
+ *  Interior feet keep that limit, where a large offset really does mean the wrong variant or the wrong
+ *  lap of a loop. Measured over a full sweep, 6055 was the only tram of 242 more than 10 m off its
+ *  shape, and its foot was the shape's first vertex — so this is the whole of the case it covers. */
+const MAX_TERMINUS_OFFSET_METRES = 120;
+
+/** Where the line passes a point — the point itself moved onto the shape. Null when the shape can't
+ *  explain it, which leaves the caller with the position it already had. */
+function snapToShape(shapeId: string | null, point: Point): Point | null {
+  if (!shapeId) return null;
+  const shape = shapePath(shapeId);
+  if (!shape) return null;
+  const projected = projectOnPath(point, shape.path, shape.cum);
+  if (!projected) return null;
+  const total = shape.cum[shape.cum.length - 1];
+  const atEnd = projected.along <= 1 || projected.along >= total - 1;
+  return projected.offset <=
+    (atEnd ? MAX_TERMINUS_OFFSET_METRES : MAX_STOP_OFFSET_METRES)
+    ? pointAtDistance(shape.path, shape.cum, projected.along)
+    : null;
+}
+
 /** A stop's own foot on a shape — where the line passes it. Cached per (shape, stop) for the same reason
  *  legOnShape is: static answer, asked for every tram on every refresh. */
 const footCache = new Map<string, Point | null>();
@@ -802,19 +860,10 @@ function footOnShape(
   const key = `${shapeId}|${stopNo}`;
   const hit = footCache.get(key);
   if (hit !== undefined) return hit;
-  const shape = shapePath(shapeId);
-  let value: Point | null = null;
-  if (shape) {
-    const projected = projectOnPath(
-      { latitude: stop.lat, longitude: stop.lon },
-      shape.path,
-      shape.cum,
-    );
-    // Too far off and this shape doesn't serve the stop — a wrong-variant match. Leave the stop as it is
-    // rather than dragging the marker onto an unrelated line.
-    if (projected && projected.offset <= MAX_STOP_OFFSET_METRES)
-      value = pointAtDistance(shape.path, shape.cum, projected.along);
-  }
+  const value = snapToShape(shapeId, {
+    latitude: stop.lat,
+    longitude: stop.lon,
+  });
   if (footCache.size >= LEG_CACHE_CAP) footCache.clear();
   footCache.set(key, value);
   return value;
@@ -898,7 +947,20 @@ const sightedHeadboards = new Map<
  *  real, since a tram we can place has no need of a stand-in.
  *
  *  Bounded by the fleet, like its mirror. */
+/** How far into the future a matched trip's departure may sit and still be taken as the run the tram is
+ *  on. Minutes, not seconds: a tram rolling up to its origin a little early is on that run, while the
+ *  case this rejects — the plan having moved on to the next run — was 6 to 19 minutes out. */
+const UNSTARTED_TRIP_SLACK_MS = 5 * 60_000;
+
+/** Matches dropped as not-yet-started this cycle, for the log line. */
+let unstartedTrips = 0;
+
 const unplacedRuns = new Map<string, UnplacedTram>();
+
+/** How long an unconfirmed identity may stand. Generous, because the thing it guards against is an
+ *  upstream wobble rather than a wrong answer — a tram TramTracker declines to describe for half an hour
+ *  is not one we should still be naming a route for. */
+const UNPLACED_MAX_AGE_MS = 30 * 60_000;
 
 /** What the boards say a tram is displaying, or null if the sweep hasn't seen it.
  *
@@ -1011,7 +1073,23 @@ async function capturePlan(vehicleNo: number): Promise<{
         endedAt: stops.length
           ? new Date(Math.max(...stops.map((stop) => stop.eta))).toISOString()
           : null,
+        seenAt: new Date(now).toISOString(),
       });
+    } else {
+      // TRAMTRACKER ANSWERED AND NAMES NOTHING, so whatever it said last time is no longer its answer.
+      //
+      // Without this the map was only ever added to: `unplacedRuns` is module state, pruned for the
+      // trams that get PLACED and for nothing else, so an identity recorded once outlived the claim
+      // behind it for as long as the process ran. The roster pass asks every number every cycle and most
+      // of those answers are empty — a stabled tram's call returns its last run or its next shift — so
+      // the list filled up with trams that had finished hours earlier. Measured at 01:18 with 86 trams
+      // placed: 257 unplaced claims published, and of 20 sampled, TramTracker still named a route for
+      // exactly none. That is how 5123 came to read "route 30" and 5103 "96" long after either ran.
+      //
+      // Safe to delete here because reaching this line means the call SUCCEEDED: ttGet throws on a bad
+      // status and on an error envelope, and the catch below returns before this. Not being able to ask
+      // is not an answer, and leaves the previous claim standing.
+      unplacedRuns.delete(String(vehicleNo));
     }
     if (stale) return null;
     return stops.length
@@ -1543,6 +1621,15 @@ function startSweep(): Promise<TramSweep> {
       tripId: string;
       vehicleNo: number;
     }[] = [];
+    // FIRST, every tram's stop list; the matching needs the whole fleet's before it can start. Which
+    // parts of a route are running is a question only the fleet can answer — one tram's silence about a
+    // stop is indistinguishable from our having found it further along — and matchTramTrip uses the
+    // answer to choose the line it draws (see `servedNow` there).
+    const listed: {
+      planStops: { estimated: string; stopId: string }[];
+      tram: TramSighting;
+      ttStops: { estimated: string; stopId: string }[];
+    }[] = [];
     for (const tram of trams.values()) {
       const track = tracks.get(tram.vehicleNo);
       // Every tram, before the plan gate below drops the ones without one: whether TramTracker describes
@@ -1593,12 +1680,38 @@ function startSweep(): Promise<TramSweep> {
       const ttStops = [...known]
         .map(([stopId, estimated]) => ({ stopId, estimated }))
         .sort((a, b) => a.estimated.localeCompare(b.estimated));
+      listed.push({ tram, ttStops, planStops });
+    }
+
+    // What each route+direction is ACTUALLY running: every stop any of its trams is predicted at. A
+    // stop missing from this is one no tram is going to — route 58's West Coburg end under the Peel St
+    // works — as opposed to one we simply haven't watched this tram reach.
+    //
+    // Thinly-run legs are left out entirely rather than guessed at: with one or two trams on a leg, a
+    // stop's absence says more about the sample than the service, and matchTramTrip then falls back to
+    // letting the line follow the trip.
+    const servedByLeg = new Map<string, Set<string>>();
+    const tramsByLeg = new Map<string, number>();
+    for (const entry of listed) {
+      const key = `${entry.tram.routeId}|${entry.tram.up ? 1 : 0}`;
+      const served = servedByLeg.get(key) ?? new Set<string>();
+      for (const stop of entry.ttStops) served.add(stop.stopId);
+      servedByLeg.set(key, served);
+      tramsByLeg.set(key, (tramsByLeg.get(key) ?? 0) + 1);
+    }
+
+    for (const { tram, ttStops, planStops } of listed) {
+      const leg = `${tram.routeId}|${tram.up ? 1 : 0}`;
+      const servedNow =
+        (tramsByLeg.get(leg) ?? 0) >= MIN_LEG_TRAMS
+          ? servedByLeg.get(leg)
+          : undefined;
       // Falls back to the plan alone when the fuller list matches nothing: one stray stop in the history —
       // a transposed pair, a stop TramTracker mentioned once — would otherwise fail containment and cost
       // the tram its trip entirely, which is worse than matching on less evidence.
       const match =
-        matchTramTrip(tram.routeId, tram.up ?? false, ttStops) ??
-        matchTramTrip(tram.routeId, tram.up ?? false, planStops);
+        matchTramTrip(tram.routeId, tram.up ?? false, ttStops, { servedNow }) ??
+        matchTramTrip(tram.routeId, tram.up ?? false, planStops, { servedNow });
       if (!match) continue;
       // How decisive this tram's own ranking was, carried on every offer it makes: the gap between its
       // best and second-best fit. Near zero means two trips fitted almost equally well.
@@ -1635,6 +1748,7 @@ function startSweep(): Promise<TramSweep> {
       takenTrip.add(offer.tripId);
     }
     tripAssignments.clear();
+    unstartedTrips = 0;
     for (const [vehicleNo, at] of assigned) {
       // An infinite delta is matchTramTrip's representative-trip fallback: nothing scheduled fitted, so
       // it handed back the index's trip for the PATTERN. Its own comment says the times "aren't this
@@ -1994,6 +2108,27 @@ function startSweep(): Promise<TramSweep> {
             laterRunStops,
           )
         : timeOrdered;
+
+      // ...and now CHECK the claim that those estimates begin where the run does, instead of inferring
+      // it. `fromRunStart` above is an inference from run-key memory — we remember this tram on another
+      // run recently, so this must be one we watched begin — and it is wrong whenever a tram goes quiet
+      // and comes back MID-RUN. Tram 6023 claimed it with its earliest held stop 15th of 38: the run
+      // began at Blyth St at 07:45, the boards only named it at Spring St at 08:00, and the timeline
+      // then dropped fourteen scheduled rows and presented Spring St as where the run started. Measured
+      // across the fleet, 14 of 131 claims were wrong that way, the worst holding nothing before stop 27
+      // of 53.
+      //
+      // The assigned trip's own stop order settles it: if the earliest stop we hold is not at the run's
+      // beginning, we did not see it begin, whatever the run keys say. Two stops of slack, because
+      // TramTracker does not always predict the first call of a run it is otherwise describing whole.
+      if (tram.runStartKnown && tripOrder) {
+        const earliest = Math.min(
+          ...tram.estimates.map(
+            (stop) => tripOrder.get(stop.stopId) ?? Number.POSITIVE_INFINITY,
+          ),
+        );
+        tram.runStartKnown = earliest <= RUN_START_SLACK_STOPS;
+      }
     }
 
     // ── One trip per upcoming run ─────────────────────────────────────────────
@@ -2160,9 +2295,52 @@ function startSweep(): Promise<TramSweep> {
     for (const tram of trams.values())
       tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, now);
 
+    // A TRIP THAT HAS NOT STARTED IS NOT THE TRIP THIS TRAM IS ON.
+    //
+    // TramTracker's per-tram plan looks forward, and near the end of a run it switches to the NEXT one
+    // before the tram has finished the current one. The matcher then does its job correctly on what it
+    // was given and returns that next run's trip — a perfect fit, delta 0.0 — while the tram's own
+    // estimates and position still describe the run it is completing. Everything keyed off `tripId`
+    // then points at the wrong service: the Services list stamps this tram onto a row for a departure
+    // that has not happened, so one tram appears as the live vehicle on a future scheduled trip while
+    // its actual run is listed separately. Tram 3016 on route 109 read that way at 01:18 — drawn
+    // inbound to Port Melbourne, due at Beacon Cove 01:29, and matched to the 01:44 Box Hill departure.
+    //
+    // A tram at a LAYOVER, or one AWAITING its run, is the legitimate form of the same state: it is
+    // parked at the origin and its next run is the only run it has, which is what those flags are for
+    // and what the map and panel already act on. So the guard is only about the case they exclude — a
+    // tram still working through an earlier run.
+    //
+    // The shape is kept, as it is for a match with no scheduled trip at all: the pattern is right, only
+    // the claim about WHICH service is dropped. The run then reads as unscheduled, which is the honest
+    // answer — we know the tram is running and cannot say what.
+    const claiming = [...trams.values()].filter(
+      (tram) => tram.tripId && !tram.atLayover && !tram.awaitingRun,
+    );
+    if (claiming.length > 0) {
+      let dropped = 0;
+      for (const tram of claiming) {
+        if (!tripStartsAfter(tram.tripId!, now, UNSTARTED_TRIP_SLACK_MS))
+          continue;
+        tram.tripId = null;
+        // Out of the feed rewrite too, or the vehicle-positions pass would put the same future trip on
+        // the tram's GTFS-R entry and the client would read it back from there.
+        tripAssignments.delete(String(tram.vehicleNo));
+        dropped++;
+      }
+      if (dropped > 0) unstartedTrips = dropped;
+    }
+
     // A tram we placed this cycle needs no stand-in, whatever an earlier cycle recorded.
     for (const tram of trams.values())
       unplacedRuns.delete(String(tram.vehicleNo));
+    // A claim nobody has re-confirmed in UNPLACED_MAX_AGE_MS is dropped whether or not we managed to ask
+    // again. Deleting on a successful empty answer (see capturePlan) covers the ordinary case; this
+    // covers the tram whose call keeps failing, which would otherwise carry its last claim for as long
+    // as the process ran — the same fault in a slower form.
+    const cutoff = Date.now() - UNPLACED_MAX_AGE_MS;
+    for (const [key, entry] of unplacedRuns)
+      if (Date.parse(entry.seenAt) < cutoff) unplacedRuns.delete(key);
     for (const entry of unplacedRuns.values())
       entry.routeId = routeIdByNumber.get(entry.routeNo) ?? null;
 
@@ -2212,6 +2390,9 @@ function startSweep(): Promise<TramSweep> {
       getTimestamp(),
       `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) + ` +
         `${planTargets.length} runs (${planned} captured, ${needPlan.length} needed one), ` +
+        (unstartedTrips > 0
+          ? `${unstartedTrips} matched to a trip that hadn't started, `
+          : "") +
         `${driftApplied.length} re-timed from a reported position` +
         (driftApplied.length
           ? ` (median ${Math.round(

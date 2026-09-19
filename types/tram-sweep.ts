@@ -79,6 +79,16 @@ export type TramSighting = {
    *  either — the map draws the estimate instead, and keeps the reported position for the selected
    *  vehicle only, where the two can be compared. */
   feedTripReplaced: boolean;
+  /** The GTFS-R position for this tram passed every test the sweep has for it THIS CYCLE: present,
+   *  fresher than staleSeconds, heading with us rather than against us (which is what condemns route
+   *  30's reverse-tagged entries), on our own line rather than a street beside it, and with a position of
+   *  ours published at its own instant to compare against — and it then agreed with us to within
+   *  DRIFT_MAX_METRES. In other words, a reported position worth believing about this tram.
+   *
+   *  Absent means only that: not corroborated this cycle. The map reads it to decide whether to draw the
+   *  estimate solid (see observedIds) — an estimate with a trustworthy fix behind it is an observed tram,
+   *  one without is a prediction and says so. See measureResidual, which is the test. */
+  fixTrusted?: boolean;
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
   /** The headboard number, which carries the variant suffix ("3a") the bare route drops. */
@@ -126,7 +136,12 @@ export type TramSighting = {
    *  run began, which is what tells a truncated working from the full-length pattern that contains it
    *  (see matchTramTrip's `startsAt`). */
   runStartKnown: boolean;
-  /** The shape to draw for `tripId`, assigned with it. Null on the same terms. */
+  /** The line to DRAW, assigned with `tripId` and null on the same terms — but not always the trip's own
+   *  pattern. The two are scored separately: the trip answers "which service is this", where stops
+   *  nobody watched carry no evidence, and the shape answers "where does it go", where they carry all of
+   *  it. A tram on route 58's Peel St works pattern is drawn on that pattern and timed off a
+   *  full-length trip that runs today (see `drawn` in matchTramTrip). The stop timeline follows this
+   *  field rather than the trip where they differ — see `patternShapeId` in the info panel. */
   shapeId: string | null;
   /** How many sweep stops saw it. 1 means a single sighting, so treat the direction as weaker evidence. */
   sightings: number;
@@ -224,6 +239,11 @@ export type UnplacedTram = {
   headBoardRouteNo: string;
   routeId: string | null;
   routeNo: string;
+  /** When TramTracker last actually made this claim. A claim is dropped as soon as a successful call
+   *  stops making it, so ordinarily this is the current cycle — but a call that FAILS leaves the claim
+   *  standing (not being able to ask is not an answer), and this is what bounds how long that can go on.
+   *  It is also the only age an empty run has, `endedAt` being null for those. */
+  seenAt: string;
   up: boolean | null;
   vehicleNo: number;
 };
