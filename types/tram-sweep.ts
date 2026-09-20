@@ -189,6 +189,17 @@ export type TramSighting = {
      *  endpoint returns nothing) — weaker, and the fields below are mostly null for it. */
     via: "stop pattern" | "stop + time";
   } | null;
+  /** The GTFS service day (YYYYMMDD) `tripId`'s times anchor to — today's, or yesterday's for a run in
+   *  the ≥24:00 tail. Null when there is no trip, or when the trip is the representative-pattern
+   *  fallback whose times aren't this run's.
+   *
+   *  Carried because a trip id alone does not say WHICH running of it this is, and the surfaces that
+   *  print a timetable need one. The info panel had been taking it from the GTFS-R entry's `startDate`,
+   *  which 58% of trams don't have and a replay of a past instant almost never does — tram 6015 at
+   *  20:01 on 11 Sep matched its trip to 12 seconds and still showed every row untimed, because nothing
+   *  on the map could say which day that trip belonged to. The matcher knew all along: it resolved the
+   *  candidate through that very service-day frame. */
+  tripServiceDate: string | null;
   /** Direction, inferred from the sweep stop that saw it — the board itself doesn't report one. Null if
    *  the stop serves both directions (CBD/Docklands loops), where the sighting can't settle it. */
   up: boolean | null;

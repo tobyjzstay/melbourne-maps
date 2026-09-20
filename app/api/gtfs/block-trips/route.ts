@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { getBlockTrips } from "@/app/api/util";
+import { requestedAt } from "@/app/api/debug-time";
 
 export async function GET(request: Request) {
   // `trip_id` identifies the selected vehicle's current trip; its GTFS block (block_id) chains the
@@ -11,5 +12,5 @@ export async function GET(request: Request) {
       headers: { "Content-Type": "application/json" },
     });
   if (!tripId) return json([]);
-  return json(getBlockTrips(tripId));
+  return json(getBlockTrips(tripId, { now: requestedAt(request) }));
 }

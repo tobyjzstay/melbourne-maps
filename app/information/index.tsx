@@ -55,6 +55,7 @@ import {
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
 import {
+  drawnShapeIds,
   fansOutToVariant,
   mergeGroupShapeIds,
   variantSuffix,
@@ -822,6 +823,16 @@ export const Information = React.memo(function Information({
       : shapeId
         ? [shapeId]
         : [];
+  // ...and of those, the ones that are actually a LINE on the map: the group is mostly the same path
+  // reissued under a new shape_id per service period, and the debug chip named every one of them. Route
+  // 96's outbound group is six ids over one geometry, so selecting tram 6019 listed six shapes for the
+  // single line under it. See drawnShapeIds, which keeps the selection's own id for its own path and
+  // still names both halves of a genuine merge (route 59's express beside its all-stops twin).
+  const renderedShapeIds = drawnShapeIds(
+    groupShapeIds,
+    shapeMetaMap ?? new Map(),
+    shapeId,
+  );
   // A merged variant's services combine every shape in its group. Only for a bare route/variant selection
   // — a selected vehicle shows its own run chain instead (see vehicleBlockTripId below).
   const serviceShapeIds = isRouteSelection ? groupShapeIds : undefined;
@@ -1392,10 +1403,22 @@ export const Information = React.memo(function Information({
   // ahead of this, and a trip selected from the map or the Services board isn't a vehicle selection.
   const sweepMatchedTrip =
     !!sweptTram?.tripId && gtfsTripId === sweptTram.tripId;
+  // The sweep's own answer sits between the feed's and the board's, and it is the one that survives
+  // time travel. `startDate` comes from the GTFS-R entry, which 58% of trams don't have at all and a
+  // past instant usually doesn't either; `matchedServiceDate` comes from the Services board, which
+  // resolves against TODAY (see getTripOrigins) and so goes blank — or worse, wrong — for any other
+  // day. Tram 6015 at 20:01 on 11 Sep was both at once: absent from the archived feed, on a Friday
+  // trip that doesn't run today, matched to 12 seconds, and showing every row untimed.
+  //
+  // `tripServiceDate` is the day the MATCHER resolved the trip in, so it is right on both counts, and
+  // it is only read once sweepMatchedTrip has already vouched for the trip being shown.
   const vehicleServiceDate =
     isTram && !!vehicleId && !sweepMatchedTrip
       ? null
-      : (startDate ?? matchedServiceDate ?? null);
+      : (startDate ??
+        sweptTram?.tripServiceDate ??
+        matchedServiceDate ??
+        null);
 
   const {
     timelineStops,
@@ -1743,13 +1766,14 @@ export const Information = React.memo(function Information({
                   {routeId}
                 </Chip>
               )}
-              {/* For a merged variant, join every shape in the group with ", " — including for a
-                  selected vehicle, whose one shape doesn't tell you which filter row it came from. The
-                  trip chip stays the vehicle's OWN trip: the group's other trips are not the one it is
-                  running. A bare route/variant selection lists each shape's representative trip. */}
-              {groupShapeIds.length ? (
+              {/* The shapes being DRAWN, one per line — a merged variant still lists both of its paths,
+                  but the reissues of one path collapse to the id the selection is actually on (see
+                  renderedShapeIds). The trip chip stays the vehicle's OWN trip: the group's other trips
+                  are not the one it is running. A bare route/variant selection lists each shape's
+                  representative trip. */}
+              {renderedShapeIds.length ? (
                 <Chip icon={Bug} title="Shape ID">
-                  {joinIds(groupShapeIds)}
+                  {joinIds(renderedShapeIds)}
                 </Chip>
               ) : null}
               {stopId && (

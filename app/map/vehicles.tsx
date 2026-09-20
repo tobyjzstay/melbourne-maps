@@ -645,6 +645,9 @@ function Marker({
   const markersMap = React.useContext(MarkersMapContext);
   const markerRef = React.useRef<maplibregl.Marker | null>(null);
   const renderedSuffixRef = React.useRef<string | null>(null);
+  /** The route the badge currently SHOWS, which is not always the route the vehicle is on — see the
+   *  rebuild test below. */
+  const renderedRouteRef = React.useRef<string | null>(null);
   const renderedDisplayRef = React.useRef<[boolean, boolean, IconSize]>([
     false,
     false,
@@ -736,10 +739,26 @@ function Marker({
       markerContent.style.backgroundColor = routeFeed;
       if (route_long_name) markerContent.title = route_long_name;
       renderedSuffixRef.current = suffix;
+      renderedRouteRef.current = route_id;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
-    } else if (suffix !== renderedSuffixRef.current || displayChanged) {
-      // Suffix resolved after initial render, or display toggle changed — rebuild inner HTML.
-      // renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
+    } else if (
+      suffix !== renderedSuffixRef.current ||
+      // THE ROUTE can change under a marker that keeps its identity, and the badge is markup: built
+      // once at creation and then only patched for colour, heading and age. A vehicle id outlives the
+      // run it is on, so a tram that finishes a 96 and starts an 11 kept reading 96 until it dropped
+      // off the feed entirely. Nothing else in this test noticed, because for trams it could not: every
+      // tram route shares one colour, so `effectiveColor` is identical across the change, and the
+      // suffix ("" → "") usually is too.
+      //
+      // Time travel is where it becomes loud rather than occasional — moving the picker re-routes much
+      // of the fleet at once. Tram 6019 at 20:01 on 11 Sep was drawn at its archived position, on its
+      // archived line, with its panel reading 96 East Brunswick, and a badge reading 11: the route it
+      // is running tonight.
+      route_id !== renderedRouteRef.current ||
+      displayChanged
+    ) {
+      // Suffix resolved after initial render, the route changed, or a display toggle did — rebuild the
+      // inner HTML. renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
@@ -750,7 +769,10 @@ function Marker({
           vehicle={vehicle.vehicle}
         />,
       );
+      // The hover title names the route too, so it goes stale the same way.
+      if (route_long_name) markerContent.title = route_long_name;
       renderedSuffixRef.current = suffix;
+      renderedRouteRef.current = route_id;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     }
 
@@ -816,6 +838,8 @@ function Marker({
     map,
     markersMap,
     pictogram,
+    route_id,
+    route_long_name,
     showVehicleId,
     showVehicleLabel,
     showVehicleUpdated,

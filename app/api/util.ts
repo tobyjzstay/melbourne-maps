@@ -2567,13 +2567,16 @@ type TramVariant = {
   trips: number; // active-today trip count — the tie-break when no hit is is_main (weekends)
 };
 
-// Services running "today" — today's service day plus yesterday's after-midnight tail. Cached per date.
-function activeTodaySet(): Set<string> {
-  const today = melbParts(new Date());
+// Services running on a given day — its own service day plus the previous one's after-midnight tail.
+// Cached per date. `at` is the instant being asked about; a replay passes the archived one, and without
+// it every variant index built for a past moment described today's timetable instead.
+function activeTodaySet(at?: number): Set<string> {
+  const anchor = at == null ? new Date() : new Date(at);
+  const today = melbParts(anchor);
   const key = `active-set:${today.dateStr}`;
   const hit = cache.get(key) as Set<string> | null;
   if (hit) return hit;
-  const yesterday = melbParts(new Date(Date.now() - DAY_SECS * 1000));
+  const yesterday = melbParts(new Date(anchor.getTime() - DAY_SECS * 1000));
   // Copied, not mutated: activeServices now hands back a memoised Set shared with every other caller.
   const s = new Set(activeServices(today.dateStr, today.weekday));
   for (const k of activeServices(yesterday.dateStr, yesterday.weekday))
@@ -2590,14 +2593,22 @@ function activeTodaySet(): Set<string> {
 // patterns whose services all expired days ago, so the tram running one matched nothing at all. The
 // geometry is still right, which is what the map needs. See matchVariantByTramRun, which prefers a
 // scheduled variant and only falls back to this.
-function tramVariantIndex(activeOnly = true): Map<string, TramVariant[]> {
+//
+// `at` is the instant the index describes. The catalogue half doesn't move, but "active today" does, and
+// a replay asking about last Friday was being handed this morning's services — so its trams were scored
+// against variants that weren't running then and missed ones that were.
+function tramVariantIndex(
+  activeOnly = true,
+  at?: number,
+): Map<string, TramVariant[]> {
+  const dateStr = melbParts(at == null ? new Date() : new Date(at)).dateStr;
   const key = activeOnly
-    ? `tram-variant-index:v3:${melbParts(new Date()).dateStr}`
-    : `tram-variant-index:all:v1:${melbParts(new Date()).dateStr}`;
+    ? `tram-variant-index:v3:${dateStr}`
+    : `tram-variant-index:all:v1:${dateStr}`;
   const hit = cache.get(key) as Map<string, TramVariant[]> | null;
   if (hit) return hit;
   const db = getDb();
-  const active = activeTodaySet();
+  const active = activeTodaySet(at);
   const idx = new Map<string, TramVariant[]>();
   const byKey = new Map<string, TramVariant>();
   const seqStmt = db.prepare(
@@ -2747,12 +2758,14 @@ function containsInOrder(hay: string[], needle: string[][]): boolean {
 export function tramRouteStops(
   routeId: string,
   direction: number | null,
+  at?: number,
 ): Set<string> {
-  const key = `tram-route-stops:v1:${melbParts(new Date()).dateStr}:${routeId}|${direction ?? "both"}`;
+  const dateStr = melbParts(at == null ? new Date() : new Date(at)).dateStr;
+  const key = `tram-route-stops:v1:${dateStr}:${routeId}|${direction ?? "both"}`;
   const hit = cache.get(key) as Set<string> | null;
   if (hit) return hit;
   const out = new Set<string>();
-  for (const index of [tramVariantIndex(), tramVariantIndex(false)])
+  for (const index of [tramVariantIndex(true, at), tramVariantIndex(false, at)])
     for (const variant of index.get(routeId) ?? [])
       if (direction == null || variant.direction === direction)
         for (const stop of variant.stops) out.add(stop);
@@ -2808,7 +2821,15 @@ export function matchTramTrip(
     servedNow?: Set<string>;
   } = {},
 ): {
-  candidates: { deltaMs: number; tripId: string }[];
+  candidates: {
+    deltaMs: number;
+    /** The GTFS service day (YYYYMMDD) this candidate's times anchor to — today's, or yesterday's for
+     *  the ≥24:00 tail. The caller needs it to print a timetable: a trip id alone doesn't say WHICH
+     *  running of it this is, and a replay of last Friday must not anchor to this morning. Null only for
+     *  the representative-trip fallback, whose times aren't this run's anyway. */
+    serviceDate: string | null;
+    tripId: string;
+  }[];
   // How many of the tram's stops the pattern had to contain, i.e. the evidence the match rests on.
   planStops: number;
   /** The winning variant's score, `scoreAhead + scoreBehind`. May be negative: only the ahead half
@@ -2847,7 +2868,7 @@ export function matchTramTrip(
   // Measured live, 35 trams carried such a stop, 22 of them entirely same-named twins, and 16 had fallen
   // back to the weaker stop+time match because of it. Dropping them loses nothing — a stop no variant
   // serves can never help containment, and the score only ever counts the variant's own stops.
-  const servedByRoute = tramRouteStops(routeId, dir);
+  const servedByRoute = tramRouteStops(routeId, dir, at);
   if (servedByRoute.size > 0) {
     const served = ttStops.filter((stop) => servedByRoute.has(stop.stopId));
     // Only when something survives: a route whose variants we can't see at all (no served set) or a run
@@ -2959,7 +2980,11 @@ export function matchTramTrip(
   //
   // Scored across today AND the catalogue together, since a works pattern often exists only in an expired
   // service period; a catalogue winner keeps its shape and takes its times from a trip running today.
-  const nowMs = Date.now();
+  // Split at the instant being ASKED about, not the wall clock. A replay of a past moment has every
+  // prediction in the past by definition, so reading the clock here put every stop behind the tram:
+  // measured on 11 Sep 20:01, tram 6015 scored 0 ahead and 37 behind, and the ahead half — the only
+  // one that can REJECT a variant — was silently switched off for the whole replayed fleet.
+  const nowMs = at ?? Date.now();
   const ahead = new Set(
     ttStops
       .filter((stop) => Date.parse(stop.estimated) >= nowMs)
@@ -3001,8 +3026,8 @@ export function matchTramTrip(
     };
   };
   const survivors = [
-    ...hitsFor(tramVariantIndex()).map((v) => ({ v, today: true })),
-    ...hitsFor(tramVariantIndex(false)).map((v) => ({ v, today: false })),
+    ...hitsFor(tramVariantIndex(true, at)).map((v) => ({ v, today: true })),
+    ...hitsFor(tramVariantIndex(false, at)).map((v) => ({ v, today: false })),
   ]
     .map((hit) => ({ ...hit, ...scoreOf(hit.v) }))
     .filter((hit) => hit.scoreAhead >= 0);
@@ -3049,8 +3074,9 @@ export function matchTramTrip(
     ? scored.today
       ? scored.v
       : null
-    : choose(tramVariantIndex());
-  const pick = scored?.v ?? scheduledPick ?? choose(tramVariantIndex(false));
+    : choose(tramVariantIndex(true, at));
+  const pick =
+    scored?.v ?? scheduledPick ?? choose(tramVariantIndex(false, at));
   if (!pick) return null;
   // A catalogue pick describes the right STOPS but is, by definition, not running today — none of its
   // trips are. Its times are therefore from whatever service day it last ran (one route 58 tram matched a
@@ -3104,26 +3130,39 @@ export function matchTramTrip(
     svc: string | null;
     tid: string;
   }>;
-  const candidates: { deltaMs: number; tripId: string }[] = [];
+  const candidates: {
+    deltaMs: number;
+    serviceDate: string | null;
+    tripId: string;
+  }[] = [];
   for (const t of trips) {
     if (t.svc == null) continue;
     const sec = gtfsTimeToSec(t.sched);
     if (sec == null) continue;
     const key = `${t.feed}|${t.svc}`;
     let best = Infinity;
+    let bestDate: string | null = null;
     for (const frame of frames) {
       if (!frame.services.has(key)) continue;
       const inst = new Date(melbServiceTimeToUtc(frame.dateStr, sec)).getTime();
-      best = Math.min(best, Math.abs(inst - refInstant));
+      const delta = Math.abs(inst - refInstant);
+      if (delta >= best) continue;
+      best = delta;
+      // The frame that WON, not the trip's nominal day: a 24:30 service belongs to yesterday.
+      bestDate = frame.dateStr;
     }
     if (best <= MATCH_HORIZON_MS)
-      candidates.push({ tripId: t.tid, deltaMs: best });
+      candidates.push({ tripId: t.tid, deltaMs: best, serviceDate: bestDate });
   }
   candidates.sort((a, b) => a.deltaMs - b.deltaMs);
   // Nothing scheduled fits, so fall back to the index's representative trip — the pattern is right even
   // though its times aren't this run's.
   if (candidates.length === 0)
-    candidates.push({ tripId: pick.tripId, deltaMs: Infinity });
+    candidates.push({
+      tripId: pick.tripId,
+      deltaMs: Infinity,
+      serviceDate: null,
+    });
   return {
     shapeId,
     score: scored?.total ?? null,

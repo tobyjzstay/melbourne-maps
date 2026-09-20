@@ -506,27 +506,36 @@ export type ShapeTrip = {
 };
 
 // A single shape, or several (a merged variant) whose trips are combined into one list.
+//
+// `at` is the debug instant, when one is held: which trips run, and whether they are scheduled at all,
+// is a question about a service DAY, so a board shown for a past moment has to ask about that day.
 export async function getShapeTrips(
   shapeId: string | string[],
+  at?: number | null,
 ): Promise<ShapeTrip[]> {
   const param = Array.isArray(shapeId) ? shapeId.join(",") : shapeId;
   const res = await tryFetch(
-    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}`,
+    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}` +
+      (at == null ? "" : `&at=${at}`),
   );
   if (!res?.ok) return [];
   return res.json();
 }
 
-// Real GTFS origin (first-stop time, today's service day) + scheduled/unscheduled status for a batch of
-// trip_ids. Used to place a live vehicle running an off-schedule trip into the Services list at its true
+// Real GTFS origin (first-stop time on the service day of `at`, or today's) + scheduled/unscheduled
+// status for a batch of trip_ids. Used to place a live vehicle running an off-schedule trip into the Services list at its true
 // origin — the realtime start_time is unreliable (mangled for trams). Returns one ShapeTrip per trip
 // that exists in the static feed.
-export async function getTripOrigins(tripIds: string[]): Promise<ShapeTrip[]> {
+export async function getTripOrigins(
+  tripIds: string[],
+  at?: number | null,
+): Promise<ShapeTrip[]> {
   if (tripIds.length === 0) return [];
   const res = await tryFetch("/api/gtfs/trip-origins", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ trip_ids: tripIds }),
+    // In the body with the ids: the list is why this is a POST at all.
+    body: JSON.stringify({ trip_ids: tripIds, at: at ?? undefined }),
   });
   if (!res?.ok) return [];
   try {
@@ -540,9 +549,13 @@ export async function getTripOrigins(tripIds: string[]): Promise<ShapeTrip[]> {
 // plus the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a
 // blockless mode like trams/buses — then it's the lone service). Same ShapeTrip shape as getShapeTrips,
 // so the Services board renders it identically. Used to show a selected vehicle's own run chain.
-export async function getBlockTrips(tripId: string): Promise<ShapeTrip[]> {
+export async function getBlockTrips(
+  tripId: string,
+  at?: number | null,
+): Promise<ShapeTrip[]> {
   const res = await tryFetch(
-    `/api/gtfs/block-trips?trip_id=${encodeURIComponent(tripId)}`,
+    `/api/gtfs/block-trips?trip_id=${encodeURIComponent(tripId)}` +
+      (at == null ? "" : `&at=${at}`),
   );
   if (!res?.ok) return [];
   return res.json();

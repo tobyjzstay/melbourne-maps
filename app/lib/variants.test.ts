@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
+  drawnShapeIds,
   fansOutToVariant,
   mergeGroupShapeIds,
   routeRepScore,
@@ -224,5 +225,55 @@ describe("routeRepScore", () => {
     assert.ok(
       routeRepScore(live("other", 0)) > routeRepScore(archived("main", 1e8)),
     );
+  });
+});
+
+// A variant's group is mostly the same path reissued under a new shape_id each service period; the map
+// draws them on top of each other. See drawnShapeIds.
+describe("drawnShapeIds", () => {
+  const meta = new Map<string, { geom?: number }>([
+    ["3-96-vpt-5.3.H", { geom: 777 }],
+    ["3-96-vpt-8.3.H", { geom: 777 }],
+    ["3-96-vpt-9.3.H", { geom: 777 }],
+    ["3-59-express", { geom: 12 }],
+    ["3-59-all-stops", { geom: 13 }],
+    ["no-geometry", {}],
+  ]);
+
+  test("route 96: six reissues of one path collapse to one id", () => {
+    assert.deepEqual(
+      drawnShapeIds(
+        ["3-96-vpt-5.3.H", "3-96-vpt-8.3.H", "3-96-vpt-9.3.H"],
+        meta,
+        "3-96-vpt-8.3.H",
+      ),
+      ["3-96-vpt-8.3.H"],
+    );
+  });
+
+  test("the selection's own shape represents its line", () => {
+    assert.deepEqual(
+      drawnShapeIds(["3-96-vpt-5.3.H", "3-96-vpt-9.3.H"], meta, "3-96-vpt-9.3.H"),
+      ["3-96-vpt-9.3.H"],
+    );
+  });
+
+  // Route 59's express beside its all-stops twin: one variant, two paths, two lines drawn.
+  test("a real merge keeps one id per path", () => {
+    assert.deepEqual(
+      drawnShapeIds(["3-59-express", "3-59-all-stops"], meta, null).sort(),
+      ["3-59-all-stops", "3-59-express"],
+    );
+  });
+
+  test("a shape with no geometry id stands alone", () => {
+    assert.deepEqual(drawnShapeIds(["no-geometry", "3-96-vpt-5.3.H"], meta), [
+      "no-geometry",
+      "3-96-vpt-5.3.H",
+    ]);
+  });
+
+  test("no shapes, nothing drawn", () => {
+    assert.deepEqual(drawnShapeIds([], meta, null), []);
   });
 });

@@ -9,7 +9,7 @@ import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
-import { useNow } from "../hooks/useClock";
+import { useFrozenAt, useNow } from "../hooks/useClock";
 
 // Compare at whole-minute granularity (times render as HH:MM) — a service departing this minute is
 // still the "next", not yet passed.
@@ -156,10 +156,12 @@ export function ServicesBoard({
     key: string;
     map: Map<string, ShapeTrip>;
   }>({ key: "", map: EMPTY_ORIGINS });
+  // A row's origin is stated on the service day being viewed, not on this one — see getTripOrigins.
+  const frozenAt = useFrozenAt();
   React.useEffect(() => {
     if (!injectKey) return;
     let cancelled = false;
-    getTripOrigins(injectKey.split(","))
+    getTripOrigins(injectKey.split(","), frozenAt)
       .then((trips) => {
         if (!cancelled)
           setOriginState({
@@ -171,7 +173,7 @@ export function ServicesBoard({
     return () => {
       cancelled = true;
     };
-  }, [injectKey]);
+  }, [injectKey, frozenAt]);
   const originMap =
     originState.key === injectKey ? originState.map : EMPTY_ORIGINS;
 

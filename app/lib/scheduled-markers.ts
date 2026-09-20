@@ -1,4 +1,5 @@
 import React from "react";
+import { useFrozenAt } from "@/app/hooks/useClock";
 import type { ScheduledPosition } from "@/app/api/scheduled-positions";
 
 /** WHERE EVERY NON-TRAM VEHICLE SHOULD BE, polled for the map.
@@ -77,11 +78,21 @@ async function load(): Promise<void> {
   }
 }
 
+/** These estimates CANNOT time-travel, and say so rather than lying.
+ *
+ *  Every other layer answers for the instant the debug picker holds: the sweep replays archived
+ *  TramTracker, the vehicle feed replays archived GTFS-R. This one is computed from the live feeds'
+ *  delays for metro, bus and V/Line — none of which are archived (archive-trams.ts captures the TRAM
+ *  feeds only) — so there is nothing to recompute a past moment from. Drawing the live snapshot over a
+ *  historical map would put this afternoon's trains on last Friday, which is the one reading of a
+ *  marker that can't be argued with, so the layer goes empty instead and the map draws no schedule
+ *  ghosts while an instant is held. */
 export function useScheduledMarkers(poll = true): ScheduledMarkers {
+  const frozen = useFrozenAt() != null;
   const subscribe = React.useCallback(
     (listener: () => void) => {
       listeners.add(listener);
-      if (poll) {
+      if (poll && !frozen) {
         subscribers++;
         if (!timer) {
           void load();
@@ -90,7 +101,7 @@ export function useScheduledMarkers(poll = true): ScheduledMarkers {
       }
       return () => {
         listeners.delete(listener);
-        if (!poll) return;
+        if (!poll || frozen) return;
         subscribers--;
         if (subscribers === 0 && timer) {
           clearInterval(timer);
@@ -98,11 +109,12 @@ export function useScheduledMarkers(poll = true): ScheduledMarkers {
         }
       };
     },
-    [poll],
+    [poll, frozen],
   );
-  return React.useSyncExternalStore(
+  const live = React.useSyncExternalStore(
     subscribe,
     () => state,
     () => EMPTY,
   );
+  return frozen ? EMPTY : live;
 }

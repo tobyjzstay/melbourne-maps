@@ -223,3 +223,34 @@ export function zoomToFitSpan(
   const scale = METRES_PER_PIXEL_Z0 * Math.cos(toRadians(latitude));
   return Math.log2((scale * pixels) / metres);
 }
+
+/** How far a reported fix sits ALONG the direction a tram was travelling, and how far to the SIDE of it.
+ *
+ *  The split is the whole point. Along-track is a statement about progress — the tram is early or late
+ *  by this many metres — and is the only part worth converting into time. Sideways is a statement about
+ *  whether the fix is describing this street at all: a few metres is the width of the road, a hundred is
+ *  another route. Measuring the raw distance between the two points would mix them and read a fix parked
+ *  beside the track as being late.
+ *
+ *  Flat-earth, like haversine above: over the length of a tram leg the error is centimetres.
+ *
+ *  Shared by the live sweep (measureResidual) and the archive replay, which have to reach the same
+ *  verdict about the same fix or the map disagrees with itself between now and ten minutes ago. */
+export function alongAcross(
+  past: { bearing: number; lat: number; lon: number },
+  fix: { lat: number; lon: number },
+): { across: number; along: number; } {
+  const north = (past.lat - fix.lat) * METRES_PER_DEGREE;
+  const east =
+    (past.lon - fix.lon) *
+    METRES_PER_DEGREE *
+    Math.cos((past.lat * Math.PI) / 180);
+  const heading = (past.bearing * Math.PI) / 180;
+  return {
+    along: north * Math.cos(heading) + east * Math.sin(heading),
+    across: Math.abs(-north * Math.sin(heading) + east * Math.cos(heading)),
+  };
+}
+
+/** Metres per degree of latitude. */
+const METRES_PER_DEGREE = 111_320;

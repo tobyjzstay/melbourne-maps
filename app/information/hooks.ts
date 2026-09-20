@@ -28,6 +28,9 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
   // A merged variant passes several shapes; a comma-joined key is both a stable effect dep and the
   // exact `shape_id` param the server splits back apart.
   const key = Array.isArray(shapeIds) ? shapeIds.join(",") : (shapeIds ?? "");
+  // The debug instant, when one is held: which trips run, and whether they are scheduled, is a
+  // question about a service DAY, and these endpoints answer about today unless told otherwise.
+  const at = useFrozenAt();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -38,7 +41,7 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
       }
       if (initial) setLoading(true);
       try {
-        const d = await getShapeTrips(key);
+        const d = await getShapeTrips(key, at);
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);
@@ -52,7 +55,7 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
       cancelled = true;
       if (id) clearInterval(id);
     };
-  }, [key]);
+  }, [key, at]);
 
   return { data, loading };
 }
@@ -64,6 +67,9 @@ export function useBlockTrips(tripId: string | null | undefined) {
   const [data, setData] = React.useState<ShapeTrip[]>([]);
   const [loading, setLoading] = React.useState(false);
   const key = tripId ?? "";
+  // The debug instant, when one is held: which trips run, and whether they are scheduled, is a
+  // question about a service DAY, and these endpoints answer about today unless told otherwise.
+  const at = useFrozenAt();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -74,7 +80,7 @@ export function useBlockTrips(tripId: string | null | undefined) {
       }
       if (initial) setLoading(true);
       try {
-        const d = await getBlockTrips(key);
+        const d = await getBlockTrips(key, at);
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);
@@ -88,7 +94,7 @@ export function useBlockTrips(tripId: string | null | undefined) {
       cancelled = true;
       if (id) clearInterval(id);
     };
-  }, [key]);
+  }, [key, at]);
 
   return { data, loading };
 }
@@ -109,6 +115,9 @@ export function useBlockTrips(tripId: string | null | undefined) {
 export function useTripOrigin(tripId: string | null | undefined) {
   const [data, setData] = React.useState<ShapeTrip | null>(null);
   const key = tripId ?? "";
+  // The debug instant, when one is held: which trips run, and whether they are scheduled, is a
+  // question about a service DAY, and these endpoints answer about today unless told otherwise.
+  const at = useFrozenAt();
 
   React.useEffect(() => {
     let cancelled = false;
@@ -120,7 +129,7 @@ export function useTripOrigin(tripId: string | null | undefined) {
         return;
       }
       try {
-        const origins = await getTripOrigins([key]);
+        const origins = await getTripOrigins([key], at);
         if (!cancelled) setData(origins[0] ?? null);
       } catch {
         if (!cancelled) setData(null);
@@ -129,7 +138,7 @@ export function useTripOrigin(tripId: string | null | undefined) {
     return () => {
       cancelled = true;
     };
-  }, [key]);
+  }, [key, at]);
 
   return data;
 }

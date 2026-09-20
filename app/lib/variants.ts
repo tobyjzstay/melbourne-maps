@@ -222,6 +222,41 @@ export function mergeGroupShapeIds(
   return out.length ? out : [shapeId];
 }
 
+/** The shapes a selection actually DRAWS, one per distinct line.
+ *
+ *  A variant's group is mostly REISSUES: PTV files the same physical path under a new shape_id each
+ *  service period, so route 96's outbound group is six ids — 5.3.H through 10.3.H — and one geometry.
+ *  The map draws all six, exactly on top of each other, and the debug chip listing them read as six
+ *  lines where there is one. Deduped by `geom`, which is the exact identity the ingest assigns to a
+ *  path, that group collapses to the single id the vehicle is on.
+ *
+ *  What it does NOT collapse is a genuine merge. Route 59's express and its all-stops twin are one
+ *  variant with two different paths, and the map really does draw both, so both are named.
+ *
+ *  `preferred` — the selection's own shape — is kept as the representative of its own line, so a
+ *  vehicle's chip names the shape its trip is on rather than whichever reissue sorted first. A shape
+ *  with no geometry id stands alone, since nothing says it shares a path with anything.
+ */
+export function drawnShapeIds(
+  shapeIds: readonly string[],
+  meta: Map<string, { geom?: number }>,
+  preferred?: string | null,
+): string[] {
+  const byGeom = new Map<number, string>();
+  const out: string[] = [];
+  for (const shapeId of shapeIds) {
+    const geom = meta.get(shapeId)?.geom;
+    if (geom == null) {
+      out.push(shapeId);
+      continue;
+    }
+    const held = byGeom.get(geom);
+    if (held == null) byGeom.set(geom, shapeId);
+    else if (shapeId === preferred) byGeom.set(geom, shapeId);
+  }
+  return [...out, ...byGeom.values()];
+}
+
 /**
  * Does this selection stand for a whole merged VARIANT, or only for the one service it names?
  *

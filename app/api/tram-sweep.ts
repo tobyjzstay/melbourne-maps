@@ -1,14 +1,13 @@
 import {
-  bearingAtDistance,
-  legAlongPath,
-  MAX_STOP_OFFSET_METRES,
-  pointAtDistance,
-  projectOnPath,
-} from "@/app/lib/along-shape";
+  footOnShape,
+  MAX_LEG_METRES,
+  placeOnShape,
+  snapToShape,
+} from "./shape-place";
 import {
+  alongAcross,
   bearing as bearingBetween,
   bearingDiff,
-  type Point,
 } from "@/app/lib/geo";
 import {
   awaitingRunStart,
@@ -57,7 +56,6 @@ import {
   matchTramServiceTrip,
   matchTramServiceTrips,
   matchTramTrip,
-  shapePath,
   stopOrderForTrip,
   stopTimesForTrip,
   tramRouteStops,
@@ -176,12 +174,11 @@ const MIN_SWEEP_GAP_MS = 5_000;
  *  break the observed collisions without letting a tram drift onto a trip that barely fits. */
 const MAX_TRIP_CANDIDATES = 3;
 /** Longest believable gap between two adjacent tram stops. Beyond this the pair isn't really a leg. */
-const MAX_LEG_METRES = 1500;
 
 /** How many trams a route+direction needs out on it before their silence about a stop counts as evidence
  *  that nothing is running there — see `servedNow` in matchTramTrip. Below this the absence describes
  *  the sample rather than the service. Route 58's bussed inbound end had five trams behind it. */
-const MIN_LEG_TRAMS = 3;
+export const MIN_LEG_TRAMS = 3;
 
 /** Metres between two stops. Flat-earth is ample over a tram leg. */
 function haversine(
@@ -571,16 +568,7 @@ function measureResidual(
   }
   // Along-track, projected onto the direction we had the tram travelling then: a fix a few metres to the
   // side of the track must not read as being early or late.
-  const north = (past.lat - fix.lat) * METRES_PER_DEGREE;
-  const east =
-    (past.lon - fix.lon) *
-    METRES_PER_DEGREE *
-    Math.cos((past.lat * Math.PI) / 180);
-  const heading = (past.bearing * Math.PI) / 180;
-  const residual = north * Math.cos(heading) + east * Math.sin(heading);
-  const sideways = Math.abs(
-    -north * Math.sin(heading) + east * Math.cos(heading),
-  );
+  const { along: residual, across: sideways } = alongAcross(past, fix);
   // Off the run: a fix that far to the SIDE is describing another street, so what it says about progress
   // along this one isn't a measurement of it.
   if (sideways > MAX_FIX_OFFSET_METRES) {
@@ -665,8 +653,6 @@ let driftSkipped = {
   sideways: 0,
   tooBig: 0,
 };
-const METRES_PER_DEGREE = 111_320;
-
 /** The last few positions we PUBLISHED for each tram, so a fix can be compared against what we were
  *  saying at the time it was taken. Bounded per tram and pruned with the tracks. */
 const trails = new Map<
@@ -699,7 +685,7 @@ function trailAt(
 }
 
 /** How far to the SIDE a fix may sit and still be a measurement of this run. Beyond it, another street. */
-const MAX_FIX_OFFSET_METRES = 80;
+export const MAX_FIX_OFFSET_METRES = 80;
 
 /** The motion clock of a plan stop, shifted by the run's drift (mirrors legProgress's own reading). */
 const motionMs = (stop: PlanStop, offsetMs: number) =>
@@ -752,25 +738,17 @@ function writePosition(
     // marker inside the block. The tram runs on a polyline the store already holds, so the same fraction
     // of the leg is walked along that instead — and the polyline's own tangent is then the bearing,
     // exactly, rather than the chord's average of a curve.
-    const leg = legOnShape(tram.shapeId, track, from, to);
-    const placed = leg
-      ? {
-          at: pointAtDistance(
-            leg.path,
-            leg.cum,
-            leg.from + leg.metres * clamp01(track.progress),
-          ),
-          heading: bearingAtDistance(
-            leg.path,
-            leg.cum,
-            leg.from + leg.metres * clamp01(track.progress),
-          ),
-        }
-      : null;
-    if (placed?.at && placed.heading != null) {
-      tram.lat = placed.at.latitude;
-      tram.lon = placed.at.longitude;
-      tram.bearing = Math.round(placed.heading) % 360;
+    const placed = placeOnShape(tram.shapeId, {
+      from,
+      fromStopNo: track.prevStopNo!,
+      to,
+      toStopNo: track.nextStopNo,
+      progress: track.progress,
+    });
+    if (placed) {
+      tram.lat = placed.latitude;
+      tram.lon = placed.longitude;
+      tram.bearing = placed.bearing;
     } else {
       // The shape couldn't explain this LEG — the two stops aren't consecutive on it, which is what a
       // tram standing at the start of its next run looks like: 6055 at Central Pier carried the leg it
@@ -800,106 +778,6 @@ function writePosition(
         360;
     }
   }
-}
-
-const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
-
-/** Where this leg sits on the tram's own shape: the along-distance of the stop behind it and the length
- *  of the leg from there.
- *
- *  Cached per (shape, leg) because the answer is static — the stops don't move and neither does the
- *  polyline — while `writePosition` runs for every tracked tram on every position refresh. Projecting
- *  two stops onto a 2,000-point shape each time would be ~1.6M distance tests a refresh; with this it is
- *  a binary search. A DECLINED leg is cached as null for the same reason: the geometry will not start
- *  explaining it later in the process's life.
- *
- *  Keyed on the stops rather than the tram, so every tram on the same route shares the entry. */
-type ShapeLeg = { cum: number[]; from: number; metres: number; path: Point[] };
-const legCache = new Map<string, ShapeLeg | null>();
-// One entry per (shape, leg): ~100 tram shapes × ~70 legs, so this settles in the low thousands. The cap
-// is a guard against an unexpected key explosion, not a working limit.
-const LEG_CACHE_CAP = 20_000;
-
-/** How far off its shape a point may sit and still be snapped onto it WHERE THE FOOT IS THE POLYLINE'S
- *  OWN END. A terminus is the one place the line legitimately stops short of the stop: route 30's
- *  outbound shape begins on the Harbour Esplanade track 41.5 m from the Central Pier stop record it
- *  departs from, while the inbound shape ends 1.7 m from the same stop. Tram 6055 standing there was
- *  drawn 41.5 m off its own line, just past the 40 m interior limit.
- *
- *  Interior feet keep that limit, where a large offset really does mean the wrong variant or the wrong
- *  lap of a loop. Measured over a full sweep, 6055 was the only tram of 242 more than 10 m off its
- *  shape, and its foot was the shape's first vertex — so this is the whole of the case it covers. */
-const MAX_TERMINUS_OFFSET_METRES = 120;
-
-/** Where the line passes a point — the point itself moved onto the shape. Null when the shape can't
- *  explain it, which leaves the caller with the position it already had. */
-function snapToShape(shapeId: string | null, point: Point): Point | null {
-  if (!shapeId) return null;
-  const shape = shapePath(shapeId);
-  if (!shape) return null;
-  const projected = projectOnPath(point, shape.path, shape.cum);
-  if (!projected) return null;
-  const total = shape.cum[shape.cum.length - 1];
-  const atEnd = projected.along <= 1 || projected.along >= total - 1;
-  return projected.offset <=
-    (atEnd ? MAX_TERMINUS_OFFSET_METRES : MAX_STOP_OFFSET_METRES)
-    ? pointAtDistance(shape.path, shape.cum, projected.along)
-    : null;
-}
-
-/** A stop's own foot on a shape — where the line passes it. Cached per (shape, stop) for the same reason
- *  legOnShape is: static answer, asked for every tram on every refresh. */
-const footCache = new Map<string, Point | null>();
-
-function footOnShape(
-  shapeId: string | null,
-  stopNo: number,
-  stop: TramStopPoint,
-): Point | null {
-  if (!shapeId) return null;
-  const key = `${shapeId}|${stopNo}`;
-  const hit = footCache.get(key);
-  if (hit !== undefined) return hit;
-  const value = snapToShape(shapeId, {
-    latitude: stop.lat,
-    longitude: stop.lon,
-  });
-  if (footCache.size >= LEG_CACHE_CAP) footCache.clear();
-  footCache.set(key, value);
-  return value;
-}
-
-function legOnShape(
-  shapeId: string | null,
-  track: TramTrack,
-  from: TramStopPoint,
-  to: TramStopPoint,
-): ShapeLeg | null {
-  if (!shapeId || track.prevStopNo == null) return null;
-  const key = `${shapeId}|${track.prevStopNo}|${track.nextStopNo}`;
-  const hit = legCache.get(key);
-  if (hit !== undefined) return hit;
-  const shape = shapePath(shapeId);
-  let value: ShapeLeg | null = null;
-  if (shape) {
-    const placed = legAlongPath(
-      shape.path,
-      shape.cum,
-      { latitude: from.lat, longitude: from.lon },
-      { latitude: to.lat, longitude: to.lon },
-      MAX_LEG_METRES,
-    );
-    if (placed)
-      value = {
-        path: shape.path,
-        cum: shape.cum,
-        from: placed.from,
-        metres: placed.metres,
-      };
-  }
-  if (legCache.size >= LEG_CACHE_CAP) legCache.clear();
-  legCache.set(key, value);
-  return value;
 }
 
 /** Fleet number → the trip it's running, assigned across the whole fleet so the mapping is one-to-one.
@@ -1346,6 +1224,7 @@ function startSweep(): Promise<TramSweep> {
             tripId: null,
             shapeId: null,
             tripMatch: null,
+            tripServiceDate: null,
             estimates: [],
             upcoming: [],
             routeId: routeIdByNumber.get(routeNo) ?? null,
@@ -1482,6 +1361,7 @@ function startSweep(): Promise<TramSweep> {
             tripId: null,
             shapeId: null,
             tripMatch: null,
+            tripServiceDate: null,
             estimates: [],
             upcoming: [],
             routeId: routeIdByNumber.get(capture.routeNo) ?? null,
@@ -1615,6 +1495,7 @@ function startSweep(): Promise<TramSweep> {
       score: number | null;
       scoreAhead: number | null;
       scoreBehind: number | null;
+        serviceDate: string | null;
       shapeId: string | null;
       // Carried through so an assignment can report the evidence behind it (see TramSighting.tripMatch).
       tier: "today" | "catalogue";
@@ -1730,6 +1611,7 @@ function startSweep(): Promise<TramSweep> {
             scoreBehind: match.scoreBehind,
             tripId: candidate.tripId,
             deltaMs: candidate.deltaMs,
+            serviceDate: candidate.serviceDate,
             tier: match.tier,
             planStops: match.planStops,
             candidates: match.candidates.length,
@@ -1776,6 +1658,7 @@ function startSweep(): Promise<TramSweep> {
       const tram = trams.get(vehicleNo);
       if (tram) {
         tram.tripId = fits ? at.tripId : null;
+        tram.tripServiceDate = fits ? at.serviceDate : null;
         tram.shapeId = shapeId;
         tram.tripMatch = {
           via: "stop pattern",
@@ -1858,6 +1741,7 @@ function startSweep(): Promise<TramSweep> {
         shapeId: match.shapeId ?? null,
       });
       tram.tripId = match.tripId;
+      tram.tripServiceDate = match.serviceDate;
       tram.shapeId = match.shapeId;
       tram.tripMatch = {
         via: "stop + time",
