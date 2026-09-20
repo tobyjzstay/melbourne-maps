@@ -1123,6 +1123,19 @@ function startSweep(): Promise<TramSweep> {
 
   const run = (async (): Promise<TramSweep> => {
     const started = Date.now();
+    // Where the cycle's time goes, split at the two upstream fan-outs. A sweep's total says nothing
+    // about who it costs: the board and plan halves are `await`s, and the event loop serves every other
+    // request straight through them, while what follows is one uninterrupted synchronous run — matching
+    // every tram against its route's variants over synchronous node:sqlite. Measured against a request
+    // probe, that tail is the only thing on this server that stalls anything: five sweeps, five stalls
+    // of 150-270ms landing on the exact second each one finished, against a 4ms median.
+    let phaseAt = started;
+    const phases: Record<string, number> = {};
+    const mark = (name: string) => {
+      const now = Date.now();
+      phases[name] = now - phaseAt;
+      phaseAt = now;
+    };
     driftApplied = [];
     driftDisputed = 0;
     driftSkipped = {
@@ -1271,6 +1284,8 @@ function startSweep(): Promise<TramSweep> {
       }
     });
 
+    mark("boards");
+
     // ── Position between stops ────────────────────────────────────────────────
     // Everything above puts each tram ON its next stop. Now place it along the leg it's actually on.
     const now = Date.now();
@@ -1321,9 +1336,11 @@ function startSweep(): Promise<TramSweep> {
       ...priority,
       ...tramFleetNumbers().filter((vehicleNo) => !priority.has(vehicleNo)),
     ];
+    mark("tracks");
     const captured = await pool(planTargets, CONCURRENCY, (vehicleNo) =>
       capturePlan(vehicleNo),
     );
+    mark("plans");
     // A number that answered with an EMPTY run captures as null (see capturePlan), so this is "trams
     // TramTracker described", not "calls that succeeded" — the gap between it and planTargets is the
     // roster's dead weight, which is what a cheaper cadence for the tail would be trading against.
@@ -1476,6 +1493,8 @@ function startSweep(): Promise<TramSweep> {
 
       advanceTram(tram, track, points, now);
     }
+
+    mark("splice");
 
     // ── One trip per tram ─────────────────────────────────────────────────────
     // Trip matching is per tram, and a tram on its own has no way of knowing another has already claimed
@@ -2046,6 +2065,8 @@ function startSweep(): Promise<TramSweep> {
       if (gtfsId && !stopNoByGtfs.has(gtfsId))
         stopNoByGtfs.set(gtfsId, Number(stopNo));
 
+    mark("match");
+
     // ── The fleet's plans, inverted by stop ───────────────────────────────────
     // Each track holds the tram's whole remaining run with a predicted time per stop. Turned inside out
     // — stop → trams due there — that answers the stop-board question for the 1200-odd stops the sweep
@@ -2256,6 +2277,7 @@ function startSweep(): Promise<TramSweep> {
         })),
       durationMs: Date.now() - started,
     };
+    mark("publish");
     // TTL measured from when the cycle STARTED, not from now. Keyed off completion the period was
     // SWEEP_TTL_MS *plus* however long the cycle took — measured 37-40s against a 30s TTL — so the beat
     // drifted with upstream latency instead of being a beat. Clamped by MIN_SWEEP_GAP_MS for an overrun,
@@ -2290,7 +2312,14 @@ function startSweep(): Promise<TramSweep> {
           .filter(([, count]) => count > 0)
           .map(([reason, count]) => `${reason} ${count}`)
           .join(", ")}]` +
-        ` in ${sweep.durationMs}ms`,
+        ` in ${sweep.durationMs}ms` +
+        // Upstream halves marked (io) — everything else held the loop.
+        ` [${Object.entries(phases)
+          .map(
+            ([name, ms]) =>
+              `${name} ${ms}ms${name === "boards" || name === "plans" ? " io" : ""}`,
+          )
+          .join(", ")}]`,
     );
     return sweep;
   })().finally(() => {
