@@ -1,3 +1,4 @@
+import { pollForever } from "@/app/lib/poll";
 import { resolveTripId } from "@/app/api/util";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
@@ -197,6 +198,12 @@ async function getIndex(): Promise<Delays> {
  *  Note the index holds each trip under both its raw and resolved id (see indexKeys), so an enumerating
  *  caller sees some trips twice. Filtering by what the static schedule knows drops the duplicates, since
  *  the raw id is the one our GTFS does not have. */
+/** Keep the delay index current: it is one upstream call behind every estimated time on the map, and
+ *  the first caller should not be the one who pays for it. */
+export function startDelayPolling(): void {
+  pollForever("trip updates", CACHE_MS, () => getAllTripDelays(), 6_000);
+}
+
 export async function getAllTripDelays(): Promise<Map<string, StopDelay[]>> {
   const { index, aliases } = await getIndex();
   // One entry per trip: the resolved id, which is what the rest of the app keys off.

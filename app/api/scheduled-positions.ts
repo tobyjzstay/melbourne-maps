@@ -1,3 +1,4 @@
+import { pollForever } from "@/app/lib/poll";
 import { getBlockTripIds, getTripSchedule, shapePath } from "@/app/api/util";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
@@ -705,6 +706,18 @@ async function compute(now: number): Promise<ScheduledPositions> {
 }
 
 let pending: Promise<ScheduledPositions> | null = null;
+
+/** Recompute on a loop rather than on demand. The work is local — the whole non-tram fleet walked
+ *  against its timetable — so a cold request pays the lot; kept warm, it is a cache read. Runs a little
+ *  after boot so the vehicle poller has landed a feed to anchor against. */
+export function startScheduledPolling(): void {
+  pollForever(
+    "scheduled positions",
+    CACHE_MS,
+    () => getScheduledPositions(),
+    8_000,
+  );
+}
 
 /** The current answer, recomputed at most every CACHE_MS and shared by concurrent callers. */
 export async function getScheduledPositions(): Promise<ScheduledPositions> {

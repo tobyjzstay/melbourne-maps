@@ -1,3 +1,4 @@
+import { pollForever } from "@/app/lib/poll";
 import {
   Disruption,
   DisruptionCause,
@@ -255,6 +256,12 @@ let pending: Promise<Disruption[]> | null = null;
 
 // Every PTV disruption across all modes, cached briefly. Coalesces concurrent callers. Empty when the
 // Timetable API isn't configured — the source is then simply inert, and GTFS-R carries the feature alone.
+/** The other half of the disruptions union, kept warm on the same terms as the GTFS-R half — one warm
+ *  without the other still leaves a client waiting on the cold one. */
+export function startDisruptionPolling(): void {
+  pollForever("ptv disruptions", CACHE_MS, () => getPtvDisruptions(), 5_000);
+}
+
 export async function getPtvDisruptions(): Promise<Disruption[]> {
   const hit = cache.get(CACHE_KEY) as Disruption[] | null;
   if (hit) return hit;

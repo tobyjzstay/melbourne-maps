@@ -366,6 +366,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
           // attached below where one exists.
           hasDisruption: false,
           hasSpecialEvent: false,
+          specialEventMessage: null,
           nextStopNo: stopNo,
           nextStopName: point?.name ?? "",
           predicted: row.predicted,

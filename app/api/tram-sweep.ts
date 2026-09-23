@@ -38,6 +38,7 @@ import { getTramFix } from "@/app/api/tram-fixes";
 import { getFleetRoster } from "@/app/lib/fleet";
 import { once } from "@/app/lib/once";
 import { getTimestamp } from "@/app/lib/timestamp";
+import { pollForever } from "@/app/lib/poll";
 import cache from "memory-cache";
 import { RouteType } from "@/types/gtfs";
 import {
@@ -857,6 +858,19 @@ const UNPLACED_MAX_AGE_MS = 30 * 60_000;
  *  is the right way to recover a shape and the wrong thing to print a timetable from. Tram 6018 on 86a
  *  was unscheduled at 20:16 and the panel showed it running the 05:12, because that is the representative
  *  trip of 3-86-vpt-8.5.R. */
+/** Everything the last sweep knows about one tram, or null when it knows none.
+ *
+ *  The sweep asks TramTracker about every roster number every cycle, so for any tram that is running it
+ *  already holds — at most SWEEP_TTL_MS old — the same answer a fresh per-tram call would return. This
+ *  is what lets a click be served without one (see app/api/tramtracker/run). */
+export function sweptTram(vehicleNo: string): TramSighting | null {
+  return (
+    lastSweep?.trams.find(
+      (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
+    ) ?? null
+  );
+}
+
 export function sweptTramAssignment(
   vehicleNo: string,
 ): { shapeId: string | null; tripId: string | null } | null {
@@ -901,6 +915,8 @@ async function capturePlan(vehicleNo: number): Promise<{
   // The run's own account of what this tram is doing. Redundant when a board named it too, and the only
   // source when none did — which is the case the full sweep exists to cover.
   routeNo: string;
+  /** The notice text behind `hasSpecialEvent` — see TramSighting.specialEventMessage. */
+  specialEventMessage: string | null;
   stops: PlanStop[];
   up: boolean;
 } | null> {
@@ -981,6 +997,7 @@ async function capturePlan(vehicleNo: number): Promise<{
           up: run?.Up === true,
           hasDisruption: run?.HasDisruption === true,
           hasSpecialEvent: run?.HasSpecialEvent === true,
+          specialEventMessage: run?.SpecialEventMessage?.trim() || null,
         }
       : null;
   } catch {
@@ -1094,6 +1111,27 @@ export function refreshTramPositions(): void {
   }
   sweep.positionsAt = new Date(now).toISOString();
   positionsComputedAt = now;
+}
+
+/** Keep sweeping whether or not anyone is watching.
+ *
+ *  A sweep is the most expensive thing this server does — ~1000 TramTracker calls — and it used to
+ *  happen only because a client asked, which meant the first person to open the map waited the whole
+ *  cycle for it: measured cold, `/api/tramtracker/live` took 11.8s, all of it the sweep it had just
+ *  started. Warm, the same request is served from the last snapshot in 10ms.
+ *
+ *  The cadence is SWEEP_TTL_MS, the same window the cache uses, so a warm tick lands about when the
+ *  entry expires rather than recomputing something still current. sweepLiveTrams itself decides what
+ *  that tick costs: a fresh entry is returned as-is, a stale one is served while the next sweep runs
+ *  behind it, and concurrent callers coalesce onto the one cycle.
+ *
+ *  Started from instrumentation.ts at boot, beside the vehicle-position poller it mirrors. */
+export function startSweepPolling(): void {
+  console.info(
+    getTimestamp(),
+    `tram sweep: polling every ${SWEEP_TTL_MS}ms so the fleet is known before it is asked for.`,
+  );
+  pollForever("tram sweep", SWEEP_TTL_MS, () => sweepLiveTrams(), 1_000);
 }
 
 /** Every tram currently running, from a stop-board sweep. Cached for SWEEP_TTL_MS. */
@@ -1226,6 +1264,7 @@ function startSweep(): Promise<TramSweep> {
             airConditioned: row.AirConditioned,
             hasDisruption: row.HasDisruption,
             hasSpecialEvent: row.HasSpecialEvent,
+            specialEventMessage: row.SpecialEventMessage?.trim() || null,
             nextStopNo: stopNo,
             nextStopName: point?.name ?? "",
             predicted,
@@ -1367,6 +1406,7 @@ function startSweep(): Promise<TramSweep> {
             airConditioned: false,
             hasDisruption: capture.hasDisruption,
             hasSpecialEvent: capture.hasSpecialEvent,
+            specialEventMessage: capture.specialEventMessage,
             nextStopNo: first.stopNo,
             nextStopName: point?.name ?? "",
             predicted: new Date(first.eta).toISOString(),

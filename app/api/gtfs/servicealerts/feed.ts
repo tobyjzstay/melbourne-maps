@@ -1,3 +1,4 @@
+import { pollForever } from "@/app/lib/poll";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
@@ -191,6 +192,13 @@ let pending: Promise<Disruption[]> | null = null;
 
 // Every active GTFS-R alert (tram + metro only — see COVERAGE above), cached briefly. Coalesces concurrent callers. Empty when no
 // service-alerts feed is configured — the feature is then simply inert.
+/** Keep the alert feed current without waiting to be asked — a cold fetch is an upstream round trip
+ *  per mode, and the map wants disruptions flagged on the first paint. Cadence is this module's own
+ *  CACHE_MS, so a tick lands as its entry expires. */
+export function startAlertPolling(): void {
+  pollForever("service alerts", CACHE_MS, () => getServiceAlerts(), 4_000);
+}
+
 export async function getServiceAlerts(): Promise<Disruption[]> {
   const hit = cache.get(CACHE_KEY) as Disruption[] | null;
   if (hit) return hit;
