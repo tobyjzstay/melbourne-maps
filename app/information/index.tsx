@@ -1208,9 +1208,16 @@ export const Information = React.memo(function Information({
   // named at McKimmies Rd & Plenty Rd with headboard "86" while its GTFS shape is a depot variant.
   // Rows with no TramTracker behind them leave `suffix` undefined and still fall through, which is the
   // GTFS fallback. Matches DeparturesBoard, which already reads it this way.
+  // A departure's letter belongs to the departure's ROUTE. Applying it to whatever route the panel is
+  // showing invents one: tram 5002's "1d" row, clicked while the tram still ran route 6, put the "d" on
+  // the 6 and read "6d". Same guard as the current-run row above, for the same reason.
+  const departureSuffix =
+    departure && (!departure.routeId || departure.routeId === routeId)
+      ? departure.suffix
+      : undefined;
   const iconSuffix = knownTramVariant
     ? (sweptSuffix ?? tramTrackerSuffix)
-    : (departure?.suffix ??
+    : (departureSuffix ??
       (shapeResolved
         ? variantSuffix(
             selectedKind,

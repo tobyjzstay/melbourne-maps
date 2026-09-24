@@ -131,8 +131,21 @@ export function useSelectDeparture() {
           // representative pattern: the representative can be any trip of the day (often the wrong time),
           // giving a schedule that mismatches the vehicle's live times. Omitting `trip` makes the panel
           // fall back to the vehicle's current trip — the same timeline as clicking the vehicle.
+          //
+          // ...UNLESS the row is for a different ROUTE than the one the vehicle is on. Then the
+          // vehicle's own trip is not this service by any reading, and falling back to it describes
+          // the wrong journey while the row's headboard letter is still applied to the panel: tram
+          // 5002, running route 1 with a "1d" to Holmes & Moreland Rds queued behind it, opened that
+          // row as "6d" with route 6's timeline — a route it was neither on nor going to be. Works
+          // along Moreland Rd make that sequence ordinary for this tram: 6a, then 1, then 1d, then 6.
+          //
+          // The representative pattern is the honest fallback there, the same one an untracked
+          // TramTracker row gets: the right route, the right direction, and no claim about times (see
+          // the rep-pattern fallback the panel already draws untimed).
+          const differentRoute =
+            !!d.routeId && !!byNo.trip?.routeId && byNo.trip.routeId !== d.routeId;
           setSelected(
-            d.tripId
+            d.tripId || (differentRoute && clickedTrip)
               ? { vehicle: byNo, trip: clickedTrip, departure: d }
               : { vehicle: byNo, departure: d },
           );

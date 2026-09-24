@@ -47,7 +47,7 @@ export const TRAIN_STATION_ROUTES: Record<string, RouteId[]> = {
   "Ripponlea Station": [RouteId.ROUTE_02_SHM],
   "Riversdale Station": [RouteId.ROUTE_02_ALM],
   "Royal Park Station": [RouteId.ROUTE_02_UFD],
-  "South Yarra Station": [RouteId.ROUTE_02_FKN, RouteId.ROUTE_02_PKM, RouteId.ROUTE_02_SHM],
+  "South Yarra Station": [RouteId.ROUTE_02_CBE, RouteId.ROUTE_02_FKN, RouteId.ROUTE_02_PKM, RouteId.ROUTE_02_SHM],
   "Southern Cross Station": [RouteId.ROUTE_01_ABY, RouteId.ROUTE_01_ART, RouteId.ROUTE_01_BAT, RouteId.ROUTE_01_BDE, RouteId.ROUTE_01_BGO, RouteId.ROUTE_01_ECH, RouteId.ROUTE_01_GEL, RouteId.ROUTE_01_MBY, RouteId.ROUTE_01_SER, RouteId.ROUTE_01_SNH, RouteId.ROUTE_01_SWL, RouteId.ROUTE_01_TRN, RouteId.ROUTE_01_WBL, RouteId.ROUTE_02_ALM, RouteId.ROUTE_02_BEG, RouteId.ROUTE_02_CCL, RouteId.ROUTE_02_CGB, RouteId.ROUTE_02_FKN, RouteId.ROUTE_02_GWY, RouteId.ROUTE_02_HBE, RouteId.ROUTE_02_LIL, RouteId.ROUTE_02_MDD, RouteId.ROUTE_02_RCE, RouteId.ROUTE_02_UFD, RouteId.ROUTE_02_WER, RouteId.ROUTE_02_WIL],
   "State Library": [RouteId.ROUTE_02_SUY],
   "Thornbury Station": [RouteId.ROUTE_02_MDD],

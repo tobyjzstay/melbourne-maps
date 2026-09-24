@@ -342,6 +342,13 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   // Same rule as the live sweep: a tram seen from several stops is pinned by the SOONEST of them, which
   // is the next stop it reaches. Everything derived from the sighting moves together with it.
   const trams = new Map<number, TramSighting>();
+  /** Every board row per tram, in the order the boards gave them. The sighting above keeps only the
+   *  SOONEST, which is the right answer for where a tram is; the later runs below need the rest, because
+   *  a board naming a tram for a run it has not started is the only evidence those runs exist. */
+  const allSightings = new Map<
+    number,
+    { at: number; dest: string; head: string; routeNo: string; stopNo: number }[]
+  >();
   for (const [key, rows] of Object.entries(boards.boards)) {
     const stopNo = Number(key);
     const up = directionAt(stopNo);
@@ -352,6 +359,18 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
         RouteNo: row.routeNo,
         HeadBoardRouteNo: row.headBoardRouteNo,
       });
+      const seenAt = Date.parse(row.predicted ?? "");
+      if (Number.isFinite(seenAt)) {
+        const list = allSightings.get(row.vehicleNo) ?? [];
+        list.push({
+          at: seenAt,
+          stopNo,
+          routeNo,
+          head: row.headBoardRouteNo,
+          dest: row.destination,
+        });
+        allSightings.set(row.vehicleNo, list);
+      }
       const existing = trams.get(row.vehicleNo);
       if (!existing) {
         trams.set(row.vehicleNo, {
@@ -699,6 +718,92 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       rank: offer.rank,
       marginMs: offer.marginMs,
     };
+  }
+
+  // ── Later runs ────────────────────────────────────────────────────────────
+  // The runs a tram is named for but has not started yet. A board lists a tram against the service it
+  // will work next, so these exist in the archive exactly as they do live — the replay simply never
+  // read them, and published `upcoming: []` for every tram. Measured against the live sweep that is 0%
+  // where live is 81%, which quietly emptied the Services board, the next-run markers on the matching
+  // debug page, and any analysis run over a replay.
+  //
+  // Same two boundaries the live sweep splits on (see its own Later runs section, which is the account
+  // of why): a change of route+destination starts a new run, and so does a sighting that has fallen off
+  // the assigned trip's stop order — the case a loop's unchanging destination cannot show. The trip
+  // order is only consulted inside the first run, because past its end every later sighting is off it
+  // by definition and testing them all splits one run into a run per stop.
+  const upcomingOffers: {
+    match: ReturnType<typeof matchTramServiceTrips>[number];
+    run: NonNullable<TramSighting["upcoming"]>[number];
+    vehicleNo: number;
+  }[] = [];
+  for (const tram of trams.values()) {
+    const sightings = (allSightings.get(tram.vehicleNo) ?? []).sort(
+      (a, b) => a.at - b.at,
+    );
+    if (sightings.length === 0) continue;
+    const sightingStops = await gtfsStopIdsForStopNos(
+      sightings.map((sighting) => sighting.stopNo),
+    );
+    const tripOrder = tram.tripId ? stopOrderForTrip(tram.tripId) : null;
+    let lastPosition = -1;
+    let lastKey = "";
+    const runs: NonNullable<TramSighting["upcoming"]> = [];
+    for (const [index, sighting] of sightings.entries()) {
+      const key = `${sighting.routeNo}|${sighting.dest}`;
+      let pastEnd = false;
+      if (tripOrder && runs.length <= 1) {
+        const stopId = sightingStops[index];
+        const position = stopId ? tripOrder.get(stopId) : undefined;
+        if (position == null || position <= lastPosition) pastEnd = true;
+        else lastPosition = position;
+      }
+      if (key === lastKey && !pastEnd) continue;
+      lastKey = key;
+      runs.push({
+        routeNo: sighting.routeNo,
+        headBoardRouteNo: sighting.head,
+        destination: sighting.dest,
+        stopNo: sighting.stopNo,
+        stopName: points.get(sighting.stopNo)?.name ?? "",
+        at: new Date(sighting.at).toISOString(),
+        tripId: null,
+        shapeId: null,
+        directionId: null,
+        serviceDate: null,
+      });
+    }
+    // The first run is the one the tram is on; the rest are ahead of it.
+    tram.upcoming = runs.slice(1);
+    const routeId = tram.routeId;
+    if (!routeId) continue;
+    const runStops = await gtfsStopIdsForStopNos(
+      tram.upcoming.map((run) => run.stopNo),
+    );
+    tram.upcoming.forEach((run, index) => {
+      const stopId = runStops[index];
+      if (!stopId) return;
+      const [match] = matchTramServiceTrips(routeId, stopId, run.at, {
+        limit: 1,
+        at,
+      });
+      if (match) upcomingOffers.push({ run, match, vehicleNo: tram.vehicleNo });
+    });
+  }
+  // One trip per run, closest fit first — the same settlement the live sweep applies, and for the same
+  // reason: each run is matched on its own, so two could otherwise resolve to one trip. The trips the
+  // current runs already hold are seeded as taken, being the stronger evidence.
+  const takenUpcoming = new Set(
+    [...trams.values()].flatMap((tram) => (tram.tripId ? [tram.tripId] : [])),
+  );
+  upcomingOffers.sort((a, b) => a.match.deltaMs - b.match.deltaMs);
+  for (const { run, match } of upcomingOffers) {
+    if (takenUpcoming.has(match.tripId)) continue;
+    takenUpcoming.add(match.tripId);
+    run.tripId = match.tripId;
+    run.shapeId = match.shapeId;
+    run.directionId = match.directionId;
+    run.serviceDate = match.serviceDate;
   }
 
   // ── Back onto the line ────────────────────────────────────────────────────
