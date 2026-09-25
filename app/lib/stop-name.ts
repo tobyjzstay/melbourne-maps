@@ -35,3 +35,19 @@ export function formatStopName(name: string | undefined | null): string {
     .trim();
   return cleaned || name;
 }
+
+/** The canonical form of a connecting-station name, used as the key in generated/stations.ts.
+ *
+ *  TramTracker's own capitalisation varies — it reports both "Flagstaff Station" and "Flagstaff
+ *  station", which used to be two separate entries in that file. Only the first letter of each word is
+ *  touched, never the rest, so names that carry internal capitals survive: "Jolimont-MCG" keeps MCG and
+ *  "McKinnon" keeps its K, where a lowercase-then-capitalise pass would give "Jolimont-Mcg" and
+ *  "Mckinnon". Match on `stationKey(a) === stationKey(b)` case-insensitively — see getTramTrackerStopInfo. */
+export const stationKey = (name: string): string =>
+  name
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(
+      /(^|[\s\-(/])([a-z])/g,
+      (_, sep, letter) => sep + letter.toUpperCase(),
+    );

@@ -202,7 +202,11 @@ function modalRouteType(routes: Route[]): string {
     );
   let best = "";
   let bestN = -1;
-  for (const [k, n] of counts) if (n > bestN) ((bestN = n), (best = k));
+  for (const [k, n] of counts)
+    if (n > bestN) {
+      bestN = n;
+      best = k;
+    }
   return best;
 }
 
@@ -489,7 +493,10 @@ async function ingest(archivePath: string) {
             folder,
             JSON.stringify(t),
           );
-          if (++n % BATCH === 0) (db.exec("COMMIT"), db.exec("BEGIN"));
+          if (++n % BATCH === 0) {
+            db.exec("COMMIT");
+            db.exec("BEGIN");
+          }
         }
         db.exec("COMMIT");
         log(`  folder ${folder} (${folderMode}): ${n} trips`);
@@ -536,7 +543,10 @@ async function ingest(archivePath: string) {
             NULLABLE(st.pickup_type),
             NULLABLE(st.drop_off_type),
           );
-          if (++n % BATCH === 0) (db.exec("COMMIT"), db.exec("BEGIN"));
+          if (++n % BATCH === 0) {
+            db.exec("COMMIT");
+            db.exec("BEGIN");
+          }
         }
         db.exec("COMMIT");
         log(`  folder ${folder}: ${n} stop_times  (${rss()})`);

@@ -252,7 +252,7 @@ function coordsToShapes(coords: number[]): Shape[] {
  * The live maps with an archived snapshot merged in. LIVE WINS every key it has — the current feed is
  * the truth about anything still running, and the archive only fills in what it no longer carries.
  *
- * That ordering is the same rule the generated RouteId merge applies (see generate-route-ids.js), and it
+ * That ordering is the same rule the generated RouteId merge applies (see generate-route-ids.ts), and it
  * matters most for the newest snapshot, whose shape_ids are the live ones: without it, selecting it
  * would quietly replace live shapes with copies carrying no pattern or schedule.
  */

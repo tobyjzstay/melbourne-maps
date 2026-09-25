@@ -91,12 +91,6 @@ export type TramSighting = {
   fixTrusted?: boolean;
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
-  /** The special-event notice text behind `hasSpecialEvent`, when TramTracker gives one.
-   *
-   *  Carried because the panel PRINTS it, and the panel is now served from this sighting rather than
-   *  from a per-tram call of its own — see app/api/tramtracker/run. A flag with no text would have made
-   *  the banner appear empty. */
-  specialEventMessage: string | null;
   /** The headboard number, which carries the variant suffix ("3a") the bare route drops. */
   headBoardRouteNo: string;
   /** The tram's estimated position: interpolated along the leg from the stop it last called at to the one
@@ -151,6 +145,12 @@ export type TramSighting = {
   shapeId: string | null;
   /** How many sweep stops saw it. 1 means a single sighting, so treat the direction as weaker evidence. */
   sightings: number;
+  /** The special-event notice text behind `hasSpecialEvent`, when TramTracker gives one.
+   *
+   *  Carried because the panel PRINTS it, and the panel is now served from this sighting rather than
+   *  from a per-tram call of its own — see app/api/tramtracker/run. A flag with no text would have made
+   *  the banner appear empty. */
+  specialEventMessage: string | null;
   /** The GTFS trip this tram is running. Assigned centrally across the whole fleet so no two trams claim
    *  the same trip — see assignTramTrips. Null when the tram's stops match nothing confidently, or when
    *  another tram was a better fit for every trip it could have had. */

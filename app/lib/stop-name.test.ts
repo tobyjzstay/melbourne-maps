@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { formatStopName } from "./stop-name";
+import { formatStopName, stationKey } from "./stop-name";
 
 describe("formatStopName", () => {
   test("returns empty for null/undefined/blank", () => {
@@ -130,6 +130,29 @@ describe("formatStopName", () => {
         "Royal Melbourne Hospital-Parkville Station/Royal Pde (Melbo... #10",
       ),
       "Royal Melbourne Hospital-Parkville Station/Royal Pde (Melbo...",
+    );
+  });
+});
+
+describe("stationKey", () => {
+  test("stationKey: capitalises the first letter of each word", () => {
+    assert.equal(stationKey("Flagstaff station"), "Flagstaff Station");
+    assert.equal(stationKey("south yarra station"), "South Yarra Station");
+  });
+
+  test("stationKey: leaves internal capitals alone", () => {
+    assert.equal(stationKey("Jolimont-MCG"), "Jolimont-MCG");
+    assert.equal(stationKey("McKinnon Station"), "McKinnon Station");
+  });
+
+  test("stationKey: collapses surrounding and repeated whitespace", () => {
+    assert.equal(stationKey("  Flagstaff   station "), "Flagstaff Station");
+  });
+
+  test("stationKey: agrees case-insensitively across TramTracker's variants", () => {
+    assert.equal(
+      stationKey("Flagstaff station").toLowerCase(),
+      stationKey("Flagstaff Station").toLowerCase(),
     );
   });
 });

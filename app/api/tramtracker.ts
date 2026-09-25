@@ -1,10 +1,8 @@
 import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { stationKey } from "@/app/lib/stop-name";
 import { getTimestamp } from "@/app/lib/timestamp";
-import {
-  TRAIN_STATION_IDS,
-  TRAIN_STATION_ROUTES,
-} from "@/generated/train-station-routes";
+import { TRAIN_STATION_IDS, TRAIN_STATION_ROUTES } from "@/generated/stations";
 import { RouteId } from "@/generated/route-ids";
 import { RouteType } from "@/types/gtfs";
 import {
@@ -652,6 +650,11 @@ async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
   return stopInfoCache;
 }
 
+// Lowercased station name → the key the generated app/lib/stations.ts actually uses.
+const STATION_BY_NAME = new Map(
+  Object.keys(TRAIN_STATION_ROUTES).map((name) => [name.toLowerCase(), name]),
+);
+
 // Assemble the StopInfo (@/types/tramtracker) for a GTFS stop, merged across its StopNo(s):
 // physical-stop attributes are OR'd/maxed/unioned across a 2:1 mapping's two platforms, and
 // connecting tram/bus route numbers + train station names are resolved to GTFS route_ids
@@ -719,7 +722,10 @@ export async function getTramTrackerStopInfo(
     add(trams, i.connectingTrams);
     add(buses, i.connectingBuses);
     for (const part of (i.connectingTrains ?? "").split(",")) {
-      const station = part.trim();
+      if (!part.trim()) continue;
+      // Matched case-insensitively against the generated keys: TramTracker writes the same station
+      // both ways ("Flagstaff Station" / "Flagstaff station"), and only one spelling would hit.
+      const station = STATION_BY_NAME.get(stationKey(part).toLowerCase());
       if (!station) continue;
       const stationId = TRAIN_STATION_IDS[station];
       if (stationId && !seenStation.has(stationId)) {

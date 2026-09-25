@@ -21,7 +21,8 @@ async function inspect(zipPath: string) {
   const folders = Object.keys(entries)
     .map((name) => /^([^/]+)\/google_transit\.zip$/.exec(name)?.[1])
     .filter((f): f is string => !!f);
-  let from: string | null = null, to: string | null = null;
+  let from: string | null = null,
+    to: string | null = null;
   const feedInfo = new Set<string>();
   const stamps = new Set<string>();
   for (const name of Object.keys(entries)) {
@@ -29,7 +30,9 @@ async function inspect(zipPath: string) {
     if (t) stamps.add(new Date(t).toISOString().slice(0, 10));
   }
   for (const folder of folders) {
-    const zip = await JSZip.loadAsync(await outer.entryData(`${folder}/google_transit.zip`));
+    const zip = await JSZip.loadAsync(
+      await outer.entryData(`${folder}/google_transit.zip`),
+    );
     const info = zip.file("feed_info.txt");
     if (info) {
       const text = await info.async("string");
@@ -37,18 +40,31 @@ async function inspect(zipPath: string) {
       const cols = head.split(",").map((c) => c.replace(/^﻿?"|"$/g, "").trim());
       for (const line of rest.slice(0, 1)) {
         const f = line.split(",").map((c) => c.replace(/^"|"$/g, "").trim());
-        const pick = (k: string) => (cols.indexOf(k) >= 0 ? f[cols.indexOf(k)] : "");
-        feedInfo.add([pick("feed_version"), pick("feed_start_date"), pick("feed_end_date")].filter(Boolean).join(" "));
+        const pick = (k: string) =>
+          cols.indexOf(k) >= 0 ? f[cols.indexOf(k)] : "";
+        feedInfo.add(
+          [pick("feed_version"), pick("feed_start_date"), pick("feed_end_date")]
+            .filter(Boolean)
+            .join(" "),
+        );
       }
     }
     const cal = zip.file("calendar.txt");
     if (!cal) continue;
-    const lines = createInterface({ input: cal.nodeStream("nodebuffer"), crlfDelay: Infinity });
+    const lines = createInterface({
+      input: cal.nodeStream("nodebuffer"),
+      crlfDelay: Infinity,
+    });
     let cols: string[] | null = null;
     for await (const line of lines) {
       if (!line) continue;
-      const fields = line.split(",").map((f) => f.replace(/^﻿?"|"$/g, "").trim());
-      if (!cols) { cols = fields; continue; }
+      const fields = line
+        .split(",")
+        .map((f) => f.replace(/^﻿?"|"$/g, "").trim());
+      if (!cols) {
+        cols = fields;
+        continue;
+      }
       const start = fields[cols.indexOf("start_date")];
       const end = fields[cols.indexOf("end_date")];
       if (start && (from === null || start < from)) from = start;
@@ -56,15 +72,29 @@ async function inspect(zipPath: string) {
     }
   }
   await outer.close();
-  return { from, to, folders: folders.length, stamps: [...stamps].sort(), feedInfo: [...feedInfo].slice(0, 2) };
+  return {
+    from,
+    to,
+    folders: folders.length,
+    stamps: [...stamps].sort(),
+    feedInfo: [...feedInfo].slice(0, 2),
+  };
 }
 
 async function main() {
   const db = new DatabaseSync("data/gtfs-layers.sqlite", { readOnly: true });
   const ingested = new Map<string, string>(
-    (db.prepare("SELECT label, source_sha FROM layers").all() as any[]).map((r) => [r.source_sha, r.label]));
+    (
+      db.prepare("SELECT label, source_sha FROM layers").all() as Array<{
+        label: string;
+        source_sha: string;
+      }>
+    ).map((r) => [r.source_sha, r.label]),
+  );
 
-  const files = (await readdir(DIR)).filter((f) => f.endsWith(".zip") && f !== "future.zip").sort();
+  const files = (await readdir(DIR))
+    .filter((f) => f.endsWith(".zip") && f !== "future.zip")
+    .sort();
   const seen = new Map<string, string>();
   for (const file of files) {
     const path = `${DIR}/${file}`;
@@ -74,16 +104,24 @@ async function main() {
     const info = await inspect(path);
     console.log(
       file.padEnd(30) +
-        " sha " + digest +
-        "  cal " + (info.from ?? "?") + "-" + (info.to ?? "?") +
-        "  folders " + String(info.folders).padStart(2) +
-        "  stamps " + info.stamps.join("/") +
-        (ingested.has(digest) ? "  INGESTED as " + ingested.get(digest) : "  not ingested") +
+        " sha " +
+        digest +
+        "  cal " +
+        (info.from ?? "?") +
+        "-" +
+        (info.to ?? "?") +
+        "  folders " +
+        String(info.folders).padStart(2) +
+        "  stamps " +
+        info.stamps.join("/") +
+        (ingested.has(digest)
+          ? "  INGESTED as " + ingested.get(digest)
+          : "  not ingested") +
         (dup ? "  DUPLICATE of " + dup : ""),
     );
-    if (info.feedInfo.length) console.log("".padEnd(30) + " feed_info: " + info.feedInfo.join(" | "));
+    if (info.feedInfo.length)
+      console.log("".padEnd(30) + " feed_info: " + info.feedInfo.join(" | "));
   }
   process.exit(0);
-
 }
 void main();

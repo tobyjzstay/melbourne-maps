@@ -2,7 +2,16 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+First, build what the app reads locally — the GTFS store under `data/`, and the GTFS-derived source
+under `generated/` (`route-ids.ts`, `station-ids.ts`, `stations.ts`). Both are gitignored, being
+functions of whichever feed is currently ingested, so a fresh checkout has neither and will not
+typecheck until this has run:
+
+```bash
+pnpm bootstrap
+```
+
+Then, run the development server:
 
 ```bash
 npm run dev

@@ -14,6 +14,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Gitignored build output: `data/` is the ingested GTFS store plus ad-hoc probe scripts, and
+    // `generated/` is written by `pnpm generate:derived`. Neither is hand-edited, so a finding in
+    // either is a finding about a generator, not about code anyone can fix in place.
+    "data/**",
+    "generated/**",
   ]),
   {
     files: ["**/*.ts", "**/*.tsx", "**/*.mts"],
@@ -35,6 +40,10 @@ const eslintConfig = defineConfig([
       //
       // NOT perfectionist/sort-jsx-props, which does the same job — one rule per kind of node, or the two
       // disagree and the fixers fight. JSX is react's, types are perfectionist's.
+      "@typescript-eslint/no-unused-vars": [
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+      ],
       "react/jsx-sort-props": ["error", { ignoreCase: true }],
       "perfectionist/sort-object-types": [
         "error",

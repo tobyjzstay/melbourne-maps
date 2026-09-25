@@ -7,9 +7,11 @@
 // editable mapping. Names the match misses (e.g. Metro Tunnel stations not yet in the
 // GTFS) are written as `[]  // CHECK` for a manual fill.
 //
-//   pnpm run generate:train-station-routes
+//   pnpm run generate:stations
 import { DB_PATH, TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
 import { RouteId } from "@/generated/route-ids";
+import { StationId } from "@/generated/station-ids";
+import { stationKey } from "@/app/lib/stop-name";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -21,8 +23,13 @@ const ROUTE_KEY_BY_ID = new Map<string, string>(
   Object.entries(RouteId).map(([k, v]) => [v, k]),
 );
 
-// Top-level generated/ dir (== the `@/generated/…` import path, alongside route-ids.ts).
-const OUT_PATH = "generated/train-station-routes.ts";
+const STATION_KEY_BY_ID = new Map<string, string>(
+  Object.entries(StationId).map(([k, v]) => [v, k]),
+);
+
+// Written into app/lib beside route-ids.ts, whose RouteId it imports — the two are generated from the
+// same GTFS store, so they are regenerated (and committed) together whenever the feed is re-ingested.
+const OUT_PATH = "generated/stations.ts";
 
 // Normalise a station name for matching: drop the "Railway Station"/"Station" suffix and
 // all non-alphanumerics (so "Glen Huntly", "Glenhuntly Station" and "GLENHUNTLY" agree).
@@ -72,11 +79,16 @@ async function main() {
   const blob = JSON.parse(
     zlib.gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString(),
   ) as Record<string, { connectingTrains: string | null }>;
-  const names = new Set<string>();
+  // Keyed on the canonical Title Case name, which is what collapses TramTracker's own variants: it
+  // reports both "Flagstaff Station" and "Flagstaff station", and the two used to be separate entries
+  // carrying the same routes.
+  const names = new Map<string, string>();
   for (const v of Object.values(blob)) {
     for (const part of (v.connectingTrains ?? "").split(",")) {
       const t = part.trim();
-      if (t) names.add(t);
+      if (!t) continue;
+      const key = stationKey(t);
+      names.set(key.toLowerCase(), key);
     }
   }
 
@@ -94,7 +106,7 @@ async function main() {
   const resolveParent = (name: string): string | null =>
     lookup(parentByStation, name)[0] ?? null;
 
-  const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  const sorted = [...names.values()].sort((a, b) => a.localeCompare(b));
   let matched = 0;
   const lines = sorted.map((name) => {
     const routes = resolve(name);
@@ -108,28 +120,32 @@ async function main() {
     return `  ${JSON.stringify(name)}: ${value},${check}`;
   });
 
-  // Station name → its GTFS parent-station id, for the station's own badge in the connections grid.
+  // Station name → its GTFS parent-station id, as StationId members so a station the feed drops fails
+  // to compile. An unmatched name is emitted COMMENTED OUT — "" is not a StationId, and callers already
+  // read a missing name as no station (see getTramTrackerStopInfo).
   let matchedIds = 0;
-  const idLines = sorted.map((name) => {
+  const idLines = sorted.flatMap((name) => {
     const parent = resolveParent(name);
-    if (parent) matchedIds++;
-    return `  ${JSON.stringify(name)}: ${JSON.stringify(parent ?? "")},${parent ? "" : " // CHECK — no GTFS station match"}`;
+    if (!parent)
+      return [
+        `  // CHECK — no GTFS station match: ${JSON.stringify(name)}: StationId.STATION_,`,
+      ];
+    matchedIds++;
+    const key = STATION_KEY_BY_ID.get(parent);
+    // The raw literal keeps the id rather than dropping the station; tsc then flags it.
+    return [
+      `  ${JSON.stringify(name)}: ${key ? `StationId.${key}` : JSON.stringify(parent)},`,
+    ];
   });
 
   const file = `import { RouteId } from "@/generated/route-ids";
+import { StationId } from "@/generated/station-ids";
 
-// Connecting-train station name (as TramTracker reports it) → the GTFS train route_ids
-// (metro lines + V/Line) that serve that station, for rendering interchange route badges
-// in the stop panel. Bootstrapped by scripts/build-train-station-routes.ts from the GTFS
-// stops the train routes serve; hand-editable for names the match misses (flagged CHECK).
 export const TRAIN_STATION_ROUTES: Record<string, RouteId[]> = {
 ${lines.join("\n")}
 };
 
-// The same station names → the station's own GTFS parent-station id ("vic:rail:MCE"). The connections
-// grid badges the station itself alongside its lines; the badge text is the id's last colon-segment.
-// Empty string where no GTFS station matched.
-export const TRAIN_STATION_IDS: Record<string, string> = {
+export const TRAIN_STATION_IDS: Record<string, StationId> = {
 ${idLines.join("\n")}
 };
 `;
