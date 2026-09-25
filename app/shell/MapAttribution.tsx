@@ -17,10 +17,28 @@ import { MapContext } from "../map/maps";
  *  data under ODbL); OpenFreeMap's own terms call their part optional, but they serve the planet for
  *  free and it is the only thing they ask, so it stays.
  *
- *  The one thing removed is MapLibre's self-credit, via the `customAttribution` option below. It is not
- *  a source credit at all, and BSD-3-Clause asks for its notice in "the documentation and/or other
- *  materials", not on the map. Nothing else carries that notice today; an About/licences page is its
- *  proper home if one ever appears.
+ *  WHAT IT ADDS is the timetable. The map's own TileJSON can only credit the BASEMAP, and everything
+ *  drawn on top of it — every route, stop, timetable and live vehicle — comes from Victoria's GTFS and
+ *  GTFS-Realtime feeds, which are CC BY 4.0 and whose dataset record answers "use allowed without
+ *  attribution" with No. So the credit is required, and there was nowhere else on screen carrying it.
+ *
+ *  Named as Transport Victoria, the brand the data is published under and the one a rider recognises.
+ *  The dataset's own publisher field says Department of Transport and Planning, so that is the stricter
+ *  reading of "credit the licensor" — swap it back if that ever matters more than legibility.
+ *
+ *  The licence is named WITH its version and linked to the deed, which is what CC's own attribution
+ *  guidance asks for: the version is part of the licence's identity (3.0 and 4.0 differ, not least in
+ *  4.0 making the title optional), and CC BY 4.0 §3(a)(1) requires the licence notice and a link to it
+ *  so far as reasonably practicable. Title and source are the parts dropped here — 4.0 makes the title
+ *  optional, and a map credit is exactly the "medium and means" the guidance says to suit.
+ *
+ *  NOT yet covered here: the tram/rail track geometry, the SRL and the Airport Rail alignments are built
+ *  from OpenStreetMap via Overpass, a separate use from the basemap tiles. "Data from OpenStreetMap" is
+ *  already in the line above, so the credit exists in substance, but it reads as a basemap credit.
+ *
+ *  MapLibre's own self-credit stays removed — it is not a source credit at all, and BSD-3-Clause asks
+ *  for its notice in "the documentation and/or other materials", not on the map. Nothing else carries
+ *  that notice today; an About/licences page is its proper home if one ever appears.
  *
  *  Two things we impose, both to undo consequences of the move rather than to restyle it: its corner
  *  margin, and the font it used to inherit from the map element. See below. */
@@ -37,10 +55,21 @@ export function MapAttribution() {
     // and anything not restated is silently lost. Passing customAttribution by itself therefore dropped
     // `compact` too, which left the control in its responsive mode: no ⓘ at desktop widths, and the wide
     // form's translucent background in place of the compact pill's. Both are restated here, so the only
-    // difference from stock is the empty customAttribution — no MapLibre self-credit.
+    // differences from stock are the timetable credit and the absent MapLibre self-credit.
+    //
+    // WHERE it lands in the line is not ours to pick: the control sorts every attribution by string
+    // LENGTH (`sort((a, b) => a.length - b.length)`), so this sat after the basemap credits while it
+    // carried a "Timetable data" prefix and a link to the portal, and moved in front of them when both
+    // came off. Nothing to fix — just don't write a comment promising an order.
+    //
+    // Only the LICENCE is linked: CC BY needs the licence reachable, while the licensor's portal is not
+    // something the credit has to carry. rel is set because target="_blank" without it leaves the
+    // opened page a handle on this one.
     const control = new maplibregl.AttributionControl({
       compact: true,
-      customAttribution: [],
+      customAttribution: [
+        '© Transport Victoria (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>)',
+      ],
     });
     const element = control.onAdd(map);
     // Their compact rule carries `margin: 10px` for sitting in a map corner; the rail does the spacing

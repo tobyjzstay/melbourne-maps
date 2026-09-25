@@ -334,6 +334,13 @@ body {
   background: #0a0a0a;
   color: #ededed;
   font-family: var(--font-sans), Arial, Helvetica, sans-serif;
+  /* The document itself never scrolls: this is a full-viewport map, every scrollable region inside it
+     owns its own overflow, and maps.tsx sizes the shell with 100dvh precisely so there is nothing to
+     scroll. That was left implicit, which held only while nothing painted outside the viewport —
+     selecting the attribution text in Firefox draws its touch selection handles just past the pill,
+     and with the root scrollable those few pixels became real page overflow. Sizing cannot prevent
+     that; refusing to scroll can. */
+  overflow: hidden;
 }
 
 /* Live vehicle markers (content is built imperatively and queried by class). */
