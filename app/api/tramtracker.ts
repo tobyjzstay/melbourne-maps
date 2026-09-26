@@ -18,10 +18,11 @@ import {
   TtStopRoute,
   TtTramRun,
   TtUpdatesSince,
+  UnmappedTramStop,
 } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
-import { TRAM_STOP_INFO_PATH } from "./gtfs-data";
+import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "./gtfs-data";
 import { getRouteIdByNumber, matchVariantByTramRun } from "./util";
 import { assignedTramTrip } from "./tram-sweep";
 
@@ -224,6 +225,46 @@ export async function getTramTrackerStopNos(
   return bridge.byGtfs[gtfsStopId] ?? [];
 }
 
+/** TramTracker's own stop directory: every StopNo it listed, at its own coordinates. TramTracker's data
+ *  and nothing of ours — the pairing with a GTFS stop lives in TRAM_STOP_MAP, which is where a caller
+ *  should ask for it. This exists because the bridge is ids alone and carries no coordinates.
+ *  Cached for the process; it is a build artefact and does not change under us. */
+export type TramTrackerDirectoryStop = {
+  connections: { buses: boolean; trains: boolean; trams: boolean };
+  description: string;
+  isCityStop: boolean;
+  isPlatformStop: boolean;
+  lat: number;
+  lon: number;
+  name: string;
+  // Which routes call here, in TramTracker's own terms: `up` is its direction flag, `sequence` the
+  // stop's position along that route.
+  routes: { routeNo: string; sequence: number; up: boolean }[];
+  stopLength: number;
+  stopNo: number;
+  suburb: string;
+};
+
+let directoryCache: TramTrackerDirectoryStop[] | undefined;
+
+export async function getTramTrackerStopDirectory(): Promise<
+  TramTrackerDirectoryStop[]
+> {
+  if (directoryCache) return directoryCache;
+  try {
+    const buf = await readFile(TRAM_STOPS_PATH);
+    const blob = JSON.parse(zlib.gunzipSync(buf).toString()) as {
+      stops?: TramTrackerDirectoryStop[];
+    };
+    directoryCache = blob.stops ?? [];
+  } catch {
+    // No blob yet (a checkout that has not run `pnpm generate:tram-stops`) — an empty overlay is the
+    // right answer, not a 500.
+    directoryCache = [];
+  }
+  return directoryCache;
+}
+
 /** The GTFS stop_id a TramTracker StopNo maps to, for callers working in StopNos (the sweep). Everything
  *  downstream of TramTracker matches on GTFS ids, so a StopNo has to cross this bridge first. */
 export async function gtfsStopIdsForStopNos(
@@ -321,6 +362,24 @@ export function mergePredictions(
 // Predicted next trams at a GTFS stop. A single-platform stop can carry several
 // TramTracker StopNos (2:1) — query them all and merge. Returns null when the stop
 // has no TramTracker mapping or the service is unavailable → the caller falls back to PTV.
+/** The board for a TramTracker StopNo, for a stop the bridge has no GTFS id for. Same merge as the
+ *  GTFS-keyed form below; it just skips the bridge, because there is nothing to cross. */
+export async function getTramTrackerStopBoardByNo(
+  stopNo: number,
+): Promise<TtStopPrediction[] | null> {
+  try {
+    return mergePredictions([await fetchStopPredictions(stopNo)]);
+  } catch (error) {
+    console.error(
+      getTimestamp(),
+      "TramTracker stop board failed for",
+      stopNo,
+      error,
+    );
+    return null;
+  }
+}
+
 export async function getTramTrackerStopBoard(
   gtfsStopId: string,
 ): Promise<TtStopPrediction[] | null> {
@@ -664,7 +723,19 @@ export async function getTramTrackerStopInfo(
   gtfsStopId: string,
 ): Promise<StopInfo | null> {
   const bridge = await loadBridge();
-  const stopNos = bridge.byGtfs[gtfsStopId] ?? [];
+  return stopInfoForStopNos(bridge.byGtfs[gtfsStopId] ?? []);
+}
+
+/** The same detail for a stop identified by its TramTracker StopNo — a stop the bridge has no GTFS id
+ *  for. Everything below answers to the StopNo, so there is nothing the GTFS-keyed form can show that
+ *  this cannot. */
+export async function getTramTrackerStopInfoByNo(
+  stopNo: number,
+): Promise<StopInfo | null> {
+  return stopInfoForStopNos([stopNo]);
+}
+
+async function stopInfoForStopNos(stopNos: number[]): Promise<StopInfo | null> {
   if (stopNos.length === 0) return null;
   const info = await loadStopInfo();
 
@@ -700,7 +771,11 @@ export async function getTramTrackerStopInfo(
   let stopLength = 0;
 
   for (const stopNo of stopNos) {
-    const i = info[String(stopNo)];
+    // The offline blob only covers StopNos the bridge knows, because that is the list it was built
+    // from. A stop the bridge has no id for is therefore absent from it — and is exactly the stop the
+    // debug overlay asks about — so fall back to TramTracker itself, which has the same detail live.
+    const i =
+      info[String(stopNo)] ?? (await getTramTrackerStopInformation(stopNo));
     if (!i) continue;
     if (!found) {
       // Per-platform fields: take the first StopNo's as representative.
@@ -750,6 +825,14 @@ export async function getTramTrackerStopInfo(
   const byBus = getRouteIdByNumber(RouteType.Bus);
   const toRouteIds = (nums: string[], m: Map<string, string>): RouteId[] =>
     nums.map((n) => m.get(n)).filter((id): id is RouteId => id != null);
+  // The numbers that resolved to nothing. TramTracker names services the GTFS feed doesn't carry (bus
+  // 340), and a stop that connects to one still connects to it — so they travel on as numbers, and the
+  // panel badges them without a route behind them.
+  const unmatchedOf = (
+    nums: string[],
+    m: Map<string, string>,
+    routeType: RouteType,
+  ) => nums.filter((n) => !m.has(n)).map((number) => ({ number, routeType }));
   return {
     name,
     flagStopNo,
@@ -768,6 +851,10 @@ export async function getTramTrackerStopInfo(
     trains,
     buses: toRouteIds([...buses].sort(byNumber), byBus),
     stations,
+    unmatched: [
+      ...unmatchedOf([...trams].sort(byNumber), byTram, RouteType.Tram),
+      ...unmatchedOf([...buses].sort(byNumber), byBus, RouteType.Bus),
+    ],
   };
 }
 
@@ -792,6 +879,35 @@ export async function getTramStopNames(): Promise<Record<string, string>> {
     }
   }
   stopNamesCache = out;
+  return out;
+}
+
+// The stops TramTracker CURRENTLY SERVES that the bridge has no GTFS id for. There is no GTFS stop
+// behind them, so they reach the client from here rather than through the stops payload: enough to find
+// one by name or number, put it on the map and open it.
+//
+// Assembled from three stores the app already keeps, each answering the part it owns: the directory says
+// which stops TramTracker serves (and where they are), the bridge's `null`s say which of those have no
+// GTFS equivalent, and the stop-info blob — the same one every other stop's TramTracker detail comes
+// from — supplies the flag number. Driving it from the DIRECTORY is what keeps a retired StopNo out: the
+// bridge remembers stops TramTracker has stopped listing, and those are not stops to offer.
+let unmappedCache: UnmappedTramStop[] | undefined;
+export async function getUnmappedTramStops(): Promise<UnmappedTramStop[]> {
+  if (unmappedCache !== undefined) return unmappedCache;
+  const bridge = TRAM_STOP_MAP as Record<number, string | null>;
+  const info = await loadStopInfo();
+  const out: UnmappedTramStop[] = [];
+  for (const stop of await getTramTrackerStopDirectory()) {
+    if (bridge[stop.stopNo] != null) continue;
+    out.push({
+      stopNo: stop.stopNo,
+      name: stop.name,
+      flagStopNo: info[String(stop.stopNo)]?.flagStopNo || null,
+      lat: stop.lat,
+      lon: stop.lon,
+    });
+  }
+  unmappedCache = out;
   return out;
 }
 

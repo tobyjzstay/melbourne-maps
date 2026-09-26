@@ -1,7 +1,7 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
 import { Route, Shape, Stop, Trip } from "@/types/gtfs";
 import { TramSweep } from "@/types/tram-sweep";
-import { StopInfo } from "@/types/tramtracker";
+import { StopInfo, UnmappedTramStop } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
 
 /**
@@ -351,6 +351,19 @@ export async function getTramStopNames(): Promise<Map<string, string>> {
   }
 }
 
+// The stops TramTracker serves that the bridge has no GTFS id for. Fetched once alongside the stop map:
+// they are not in it (there is no GTFS stop to be in it) but they are searchable, drawable and openable
+// like any other stop. See /api/tramtracker/unmapped-stops.
+export async function getUnmappedTramStops(): Promise<UnmappedTramStop[]> {
+  try {
+    const response = await tryFetch("/api/tramtracker/unmapped-stops");
+    if (!response?.ok) return [];
+    return (await response.json()) as UnmappedTramStop[];
+  } catch {
+    return [];
+  }
+}
+
 export async function getTripMap() {
   const response = await tryFetch("/api/gtfs/trips");
   if (!response?.ok) return null;
@@ -697,9 +710,16 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
 
 // Full TramTracker detail for a stop (accessibility, fare zone, shelter, connecting
 // services, …). null when unmapped. See StopInfo in @/types/tramtracker.
-export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
+export async function getStopInfo(
+  stopId: string,
+  // A stop the bridge has no GTFS id for is identified by its TramTracker StopNo instead — see the
+  // debug overlay in app/map/tt-stops.tsx. Everything this returns is TramTracker's either way.
+  stopNo?: number,
+): Promise<StopInfo | null> {
   const res = await tryFetch(
-    `/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`,
+    stopNo
+      ? `/api/tramtracker/stop-info?stop_no=${stopNo}`
+      : `/api/tramtracker/stop-info?stop_id=${encodeURIComponent(stopId)}`,
   );
   if (!res?.ok) return null;
   return (await res.json()) as StopInfo | null;
@@ -709,12 +729,21 @@ export async function getStopInfo(stopId: string): Promise<StopInfo | null> {
 export async function getStopDepartures(
   stopId: string,
   at?: number | null,
+  // As above: a TramTracker-only stop asks by StopNo. There is no schedule behind such a stop, so the
+  // board is TramTracker's predictions alone — and no archive of it, hence live only.
+  //
+  // A marker clicked in the debug overlay asks the same way even where the bridge DOES pair it with a
+  // GTFS stop: the question there is what TramTracker says at that flag. The stop id rides along so the
+  // server can tell an arrival from a departure; it does not add the stop's schedule to the board.
+  stopNo?: number,
 ): Promise<import("@/types/departures").StopDeparturesResponse | null> {
   const stop = encodeURIComponent(stopId);
   const res = await tryFetch(
-    at == null
-      ? `/api/departures?stop_id=${stop}`
-      : `/api/history/departures?at=${at}&stop_id=${stop}`,
+    stopNo
+      ? `/api/departures?stop_no=${stopNo}${stopId ? `&stop_id=${stop}` : ""}`
+      : at == null
+        ? `/api/departures?stop_id=${stop}`
+        : `/api/history/departures?at=${at}&stop_id=${stop}`,
   );
   if (!res?.ok) return null;
   return res.json();

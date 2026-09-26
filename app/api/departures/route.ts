@@ -11,7 +11,11 @@ import {
   matchTramServiceTrip,
 } from "@/app/api/util";
 import { BOARD_TTL_MS } from "@/app/api/tram-boards";
-import { getTramTrackerStopBoard } from "@/app/api/tramtracker";
+import {
+  getTramTrackerStopBoard,
+  getTramTrackerStopBoardByNo,
+  type TtStopPrediction,
+} from "@/app/api/tramtracker";
 import { archivedStopBoardAt } from "@/app/api/history-sweep";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
@@ -256,6 +260,15 @@ async function tramTrackerBoard(
     at == null
       ? await getTramTrackerStopBoard(stopId)
       : await archivedStopBoardAt(at, stopId);
+  return tramRowsFromPredictions(stopId, preds);
+}
+
+/** The rows themselves, split out so a stop identified only by its TramTracker StopNo can build the
+ *  same board without a GTFS stop id to look anything up by. */
+function tramRowsFromPredictions(
+  stopId: string,
+  preds: TtStopPrediction[] | null,
+): StopDeparture[] | null {
   if (!preds || preds.length === 0) return null;
   const routeIdByNumber = getTramRouteIdByNumber();
   // Routes that only ever TERMINATE here. Our TramTracker rows are partly derived from the sweep's
@@ -729,12 +742,37 @@ export async function buildStopDepartures(
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const stopId = url.searchParams.get("stop_id");
-  if (!stopId)
-    return json(JSON.stringify({ error: "stop_id is required" }), 400);
-
   const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
   const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
+
+  // A TramTracker StopNo asks for THAT StopNo's board: TramTracker's predictions alone, with no GTFS
+  // schedule merged in. Two stops ask this way — one the bridge has no GTFS id for (there is no
+  // schedule to merge), and one selected through the debug overlay, where the question is what
+  // TramTracker says at this flag rather than what the stop as a whole is doing. A terminus is the
+  // case that makes the difference visible: StopNo 8014 takes arrivals only, while the GTFS stop it
+  // shares with its outbound twin has a full day of departures.
+  //
+  // `stop_id`, when given, is only used to CLASSIFY the rows — which routes terminate here, and
+  // whether a call is the last stop of its own trip. The predictions are the StopNo's either way.
+  const stopNo = Number(url.searchParams.get("stop_no"));
+  const stopIdParam = url.searchParams.get("stop_id");
+  if (stopNo) {
+    const preds = await getTramTrackerStopBoardByNo(stopNo);
+    const rows =
+      tramRowsFromPredictions(stopIdParam || String(stopNo), preds) ?? [];
+    return json(
+      JSON.stringify({
+        stopId: stopIdParam ?? "",
+        live: rows.length > 0,
+        source: rows.length ? "tramtracker" : "schedule",
+        departures: rows.slice(0, limit),
+      } satisfies StopDeparturesResponse),
+    );
+  }
+
+  const stopId = stopIdParam;
+  if (!stopId)
+    return json(JSON.stringify({ error: "stop_id is required" }), 400);
 
   const result = await buildStopDepartures(stopId, { windowMin, limit });
   return json(JSON.stringify(result));

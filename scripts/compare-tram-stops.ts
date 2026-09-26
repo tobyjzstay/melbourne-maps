@@ -8,13 +8,13 @@
 // silently change what's being compared against.
 import { getTramDirectory } from "@/app/api/tram-sweep";
 import {
-  TRAM_SWEEP_CITY_CIRCLE,
-  TRAM_SWEEP_CROSSOVERS,
-  TRAM_SWEEP_ORIGINS,
+  TRAM_CITY_CIRCLE_STOPS,
+  TRAM_CROSSOVER_STOPS,
+  TRAM_ORIGIN_STOPS,
   TRAM_SWEEP_STOPS,
-  TRAM_SWEEP_TARGETED,
-  TRAM_SWEEP_TERMINI,
-} from "@/app/lib/tram-stops";
+  TRAM_TARGETED_STOPS,
+  TRAM_TERMINUS_STOPS,
+} from "@/app/lib/tram-sweep-stops";
 import fs from "node:fs";
 import { promisify } from "node:util";
 import { gunzip as gunzipCb } from "node:zlib";
@@ -72,11 +72,11 @@ async function main() {
         `per-group rows below overlap, so their trams don't sum to the union's\n`,
     );
   const sets: [string, number[]][] = [
-    ["origins", TRAM_SWEEP_ORIGINS],
-    ["crossovers", TRAM_SWEEP_CROSSOVERS],
-    ["targeted", TRAM_SWEEP_TARGETED],
-    ["termini", TRAM_SWEEP_TERMINI],
-    ["city circle", TRAM_SWEEP_CITY_CIRCLE],
+    ["origins", TRAM_ORIGIN_STOPS],
+    ["crossovers", TRAM_CROSSOVER_STOPS],
+    ["targeted", TRAM_TARGETED_STOPS],
+    ["termini", TRAM_TERMINUS_STOPS],
+    ["city circle", TRAM_CITY_CIRCLE_STOPS],
     ["ALL (deduped)", unique],
   ];
   console.log(

@@ -33,7 +33,8 @@ import {
   replaceFlaggedSegments,
   ROGUE_JUMP_METERS,
 } from "@/app/lib/shape-fixes";
-import { depotStopIds, TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { depotStopIds } from "@/app/lib/tram-sweep-stops";
 import { Feed } from "@/types/feed";
 import type {
   Agency,

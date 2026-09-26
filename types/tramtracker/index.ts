@@ -14,3 +14,4 @@ export * from "./route-summaries";
 export * from "./stop-info";
 export * from "./stop-information";
 export * from "./stops-and-routes-updates-since";
+export * from "./unmapped-stop";

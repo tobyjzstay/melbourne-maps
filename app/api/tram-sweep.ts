@@ -48,7 +48,8 @@ import {
   TramSweep,
 } from "@/types/tram-sweep";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
-import { TRAM_STOP_MAP, TRAM_SWEEP_STOPS } from "@/app/lib/tram-stops";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { TRAM_SWEEP_STOPS } from "@/app/lib/tram-sweep-stops";
 import {
   coherentShapeForTrip,
   tripStartsAfter,
@@ -199,7 +200,7 @@ const SWEEP_KEY = "tram-sweep:trams:v2";
 const DIRECTORY_KEY = "tram-sweep:directory:v1";
 
 /** One direction of one route, its stops in running order. */
-export type TramRouteDirection = {
+type TramRouteDirection = {
   routeNo: string;
   stopNos: number[];
   up: boolean;
@@ -207,7 +208,7 @@ export type TramRouteDirection = {
 
 /** Where each stop is — the GTFS coordinate, bridged from the StopNo (see getTramDirectory for why not
  *  TramTracker's own). `name` is still TramTracker's, which is what its boards and run responses say. */
-export type TramStopPoint = { lat: number; lon: number; name: string };
+type TramStopPoint = { lat: number; lon: number; name: string };
 
 type TramDirectory = {
   directions: TramRouteDirection[];
@@ -302,11 +303,6 @@ export async function getTramDirectory(): Promise<TramDirectory> {
   const directory: TramDirectory = { directions, points };
   cache.put(DIRECTORY_KEY, directory, DIRECTORY_TTL_MS);
   return directory;
-}
-
-/** Just the route-directions, for callers that don't need coordinates. */
-export async function getTramRouteDirections(): Promise<TramRouteDirection[]> {
-  return (await getTramDirectory()).directions;
 }
 
 /**
@@ -869,29 +865,6 @@ export function sweptTram(vehicleNo: string): TramSighting | null {
       (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
     ) ?? null
   );
-}
-
-export function sweptTramAssignment(
-  vehicleNo: string,
-): { shapeId: string | null; tripId: string | null } | null {
-  const tram = lastSweep?.trams.find(
-    (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
-  );
-  return tram ? { tripId: tram.tripId, shapeId: tram.shapeId } : null;
-}
-
-/** One tram's accumulated stop estimates from the LAST sweep, or null when it wasn't in it.
- *
- *  The sweep's list is the better answer than a fresh per-tram call: it accumulates over the run, is cut
- *  to the current one, and a board reading outranks the plan on any stop both describe. The per-tram
- *  endpoint is a single call that can come back describing a journey the tram has already finished. */
-export function sweptTramEstimates(
-  vehicleNo: string,
-): { estimated: string; stopId: string }[] | null {
-  const tram = lastSweep?.trams.find(
-    (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
-  );
-  return tram?.estimates.length ? tram.estimates : null;
 }
 
 export function sweptTramHeadboard(vehicleNo: string): string | null {

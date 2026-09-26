@@ -37,11 +37,6 @@ export function getSweptBoard(stopNo: number): TtNextPredictedRoute[] | null {
   return boards.get(stopNo) ?? null;
 }
 
-/** For diagnostics: how many boards are held and how old the reading is. */
-export function sweptBoardStats(): { ageMs: number; stops: number } {
-  return { stops: boards.size, ageMs: Date.now() - readAt };
-}
-
 /** One tram's predicted call at a stop, derived from the tram's own run rather than from that stop's
  *  board. Shaped like the fields a departure row needs, so the stop board can consume it directly. */
 export type PlanCall = {
@@ -116,16 +111,6 @@ export function getPlanCalls(stopNo: number): PlanCall[] {
   return (planCalls.get(stopNo) ?? []).filter(
     (call) => Date.parse(call.predicted) >= now - 60_000,
   );
-}
-
-export function planCallStats(): {
-  ageMs: number;
-  calls: number;
-  stops: number;
-} {
-  let calls = 0;
-  for (const list of planCalls.values()) calls += list.length;
-  return { stops: planCalls.size, calls, ageMs: Date.now() - planReadAt };
 }
 
 /** Trams whose GTFS-R trip the sweep overruled, and when.

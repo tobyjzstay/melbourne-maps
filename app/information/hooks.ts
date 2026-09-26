@@ -210,7 +210,7 @@ const PENDING_RETRY_MS = 2_000;
 
 // Poll the next-departures board for a selected stop, refreshing estimates every
 // 20s while the panel is open (matches the server-side PTV cache TTL).
-export function useStopDepartures(stopId: string) {
+export function useStopDepartures(stopId: string, stopNo?: number) {
   const [data, setData] = React.useState<StopDeparturesResponse | null>(null);
   const [loading, setLoading] = React.useState(false);
   // Frozen clock: the board is built against that instant and never changes, so neither the 20s poll nor
@@ -226,7 +226,7 @@ export function useStopDepartures(stopId: string) {
         setLoading(true);
       }
       try {
-        const d = await getStopDepartures(stopId, frozenAt);
+        const d = await getStopDepartures(stopId, frozenAt, stopNo);
         if (cancelled) return;
         setData(d);
         // Schedule-first: the server returned the schedule while it builds the live board. Re-poll soon.
@@ -247,7 +247,7 @@ export function useStopDepartures(stopId: string) {
       clearInterval(id);
       clearTimeout(pendingRetry);
     };
-  }, [stopId, frozenAt]);
+  }, [stopId, stopNo, frozenAt]);
 
   return { data, loading };
 }
@@ -491,6 +491,7 @@ export function useTramTrackerStopNos(stopId: string | null | undefined) {
 // connecting services, …). null while loading / when unmapped.
 export function useStopInfo(
   stopId: string | null | undefined,
+  stopNo?: number,
 ): StopInfo | null {
   // Keyed by stop (see useTripStopDelays) — no synchronous reset in the effect; a missing/changed stop
   // renders null until the fetch lands, without leaking the previous stop's info.
@@ -498,17 +499,20 @@ export function useStopInfo(
     info: StopInfo | null;
     key: string;
   }>({ key: "", info: null });
+  // One key for both ways of naming a stop, so a TramTracker-only selection caches and resets like any
+  // other rather than sharing the previous stop's entry.
+  const key = stopNo ? `no:${stopNo}` : (stopId ?? "");
   React.useEffect(() => {
-    if (!stopId) return;
+    if (!key) return;
     let cancelled = false;
-    getStopInfo(stopId)
-      .then((d) => !cancelled && setState({ key: stopId, info: d }))
+    getStopInfo(stopId ?? "", stopNo)
+      .then((d) => !cancelled && setState({ key, info: d }))
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [stopId]);
-  return state.key === stopId ? state.info : null;
+  }, [key, stopId, stopNo]);
+  return state.key === key ? state.info : null;
 }
 
 // Dominant travel direction (GTFS direction_id 0 Outbound / 1 Inbound, or null when ambiguous) per

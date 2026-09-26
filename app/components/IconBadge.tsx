@@ -15,11 +15,16 @@ export function IconBadge({
   entry: IconEntry;
   size?: IconSize;
 }) {
-  return entry.kind === "station" ? (
-    <StationBadge size={size} stopId={entry.stopId} />
-  ) : (
-    <RouteBadge route={entry.route} size={size} />
-  );
+  if (entry.kind === "station")
+    return <StationBadge size={size} stopId={entry.stopId} />;
+  // A service TramTracker names that this feed has no route for (bus 340). The badge still says what
+  // connects here — number, in the mode's colour — but there is no route to reveal, so it is plain text
+  // rather than a button that leads nowhere.
+  if (entry.kind === "unmatched")
+    return (
+      <RouteIcon code={entry.number} routeType={entry.routeType} size={size} />
+    );
+  return <RouteBadge route={entry.route} size={size} />;
 }
 
 function BadgeButton({

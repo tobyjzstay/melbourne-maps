@@ -244,7 +244,9 @@ function buildStopFeatures(
         // route lines and vehicle markers.
         properties: {
           stop_id: id,
-          name: formatStopName(stop.stop_name),
+          // Both names travel with the feature; the label layer picks (see the debugMode effect below).
+          name: formatStopName(stop.tt_name ?? stop.stop_name),
+          gtfsName: formatStopName(stop.stop_name),
           mode,
           rr,
           // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
@@ -284,10 +286,10 @@ export function Stops() {
     activeFeeds,
     hiddenIds,
   } = React.useContext(MapContext);
-  const { networkModes, showStops, showTicks, nightMode } =
+  const { networkModes, showStops, showTicks, nightMode, debugMode } =
     React.useContext(MapSettingsContext);
   const { selected, setSelected } = React.useContext(SelectedContext);
-  const { trip, vehicle, stop, departure } = selected;
+  const { trip, vehicle, stop, departure, ttStop } = selected;
   // The sheet's live mid height — the focus effect re-runs when it settles (see below).
   const sheetHalfHeight = useSheetHalfHeight();
   // Drives the stop circle's size, and the label's with it — see the effect below.
@@ -663,15 +665,26 @@ export function Stops() {
   // camera that takes control back at arbitrary moments — long after you've panned somewhere else. A stop
   // has no "follow" state to consult (unlike a vehicle's autoFocus: panning deliberately does NOT clear it
   // here, so the timeline keeps auto-scrolling), so bounding it to one correction is the guard available.
+  //
+  // The target is the selected GTFS stop, or — for one of the 20 stops TramTracker serves that the bridge
+  // has no GTFS id for — TramTracker's own coordinate. Those select from search in any mode and from the
+  // debug overlay, and a selection that doesn't move the map is a selection you can't find.
   const focusedStopRef = React.useRef<{
     corrected: boolean;
-    stop: Stop;
+    target: unknown;
   } | null>(null);
+  // TramTracker's coordinate first, for the same reason the panel's Focus button prefers it: the
+  // selection came from that marker, and on a bridged stop the two coordinates are metres apart.
+  const focusTarget = ttStop ?? stop;
   React.useEffect(() => {
-    if (!map || !stop || stop.stop_lat == null || stop.stop_lon == null) return;
+    if (!map || !focusTarget) return;
+    const [lat, lon] = ttStop
+      ? [ttStop.lat, ttStop.lon]
+      : [stop?.stop_lat, stop?.stop_lon];
+    if (lat == null || lon == null) return;
     void sheetHalfHeight; // dependency-only: re-centre when the settled mid height changes
     const last = focusedStopRef.current;
-    if (last?.stop === stop) {
+    if (last?.target === focusTarget) {
       // Same stop → this run is a settle correction. Spend it, or bail if it's already been spent.
       if (last.corrected) return;
       // A correction has no user intent behind it — it exists to absorb the sheet's settled height. With
@@ -681,14 +694,14 @@ export function Stops() {
       if (!hasMapRoom()) return;
       last.corrected = true;
     } else {
-      focusedStopRef.current = { stop, corrected: false };
+      focusedStopRef.current = { target: focusTarget, corrected: false };
     }
     map.flyTo({
-      center: [stop.stop_lon, stop.stop_lat],
+      center: [lon, lat],
       zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
       offset: getFitOffset(),
     });
-  }, [map, stop, sheetHalfHeight]);
+  }, [map, focusTarget, stop, ttStop, sheetHalfHeight]);
 
   // ─── Stop circle + label size follow the density switch ──────────────────────
   // The circle IS the tap target — map.on("click", CIRCLE) hit-tests the rendered geometry and there is
@@ -713,6 +726,24 @@ export function Stops() {
       map.setLayoutProperty(layer, "text-offset", labelOffsetExpr(diameter));
     }
   }, [map, compact, stopMap]);
+
+  // Which of the two names a stop is labelled with. NORMALLY TramTracker's ("St Georges Rd & Miller
+  // St"), which is the cleaner of the pair and what this map has always shown; in DEBUG mode the GTFS
+  // one, because that is when the TramTracker circles are on screen carrying their own names, and a
+  // label reading the same on both sides of a dashed link would say nothing about the bridge.
+  //
+  // Only tram stops have a tt_name at all, so everywhere else this is the same string either way.
+  React.useEffect(() => {
+    if (!map || !map.getLayer(LABEL)) return;
+    const field = debugMode ? "gtfsName" : "name";
+    map.setLayoutProperty(LABEL, "text-field", ["get", field]);
+    map.setLayoutProperty(SELECTED_LABEL, "text-field", [
+      "case",
+      ["!=", ["get", "platform"], ""],
+      ["get", "platform"],
+      ["get", field],
+    ]);
+  }, [map, debugMode, stopMap]);
 
   // ─── Sync filters/appearance with current selection ──────────────────────────
   React.useEffect(() => {

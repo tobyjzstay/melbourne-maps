@@ -1,147 +1,3 @@
-// Every curated tram-stop list in one place, keyed the way TramTracker keys them.
-//
-// TramTracker's StopNo is the identifier these lists are written in, because that is the identifier you
-// read off TramTracker when adding to them. `TRAM_STOP_MAP` at the foot of this file is the bridge from
-// those numbers to GTFS stop_ids, and everything downstream of TramTracker crosses it: a StopNo with no
-// GTFS id has no verified coordinate, no stop_times to match a trip against and no marker to sit on.
-//
-// One list is deliberately NOT here: `tram-stops-unmapped.ts`, the StopNos this bridge has no GTFS id
-// for. Its generator (`pnpm generate:unmapped-tram-stops`) rewrites that file whole, so anything sharing
-// it would be destroyed on the next run. `TRAM_SWEEP_TERMINI` below is generated too, but by a splice
-// into its own array — hence the exact marker text it looks for, which must not be reformatted.
-
-// ─── The network sweep's stop list ─────────────────────────────────────────────
-// Which stops the fleet sweep reads boards at (see tram-sweep.ts). A hand-maintained list, not a rule:
-// measure a change against a stored scan with `pnpm compare:tram-stops` rather than reasoning about it.
-// The groups may overlap and are deduped by the caller — a StopNo can be an origin and sit beside a
-// crossover, and polling it twice would only cost a call.
-
-export const TRAM_SWEEP_ORIGINS: number[] = [
-  1052, 1068, 1096, 1123, 1135, 1147, 1165, 1175, 1201, 1207, 1208, 1242, 1275,
-  1281, 1286, 1288, 1294, 1320, 1332, 1349, 1374, 1387, 1410, 1419, 1440, 1455,
-  1480, 1527, 1544, 1551, 1577, 1659, 1670, 1708, 1712, 1724, 1727, 1729, 1758,
-  1793, 1841, 1871, 1896, 1938, 1975, 2053, 2083, 2110, 2125, 2167, 2206, 2288,
-  2289, 2428, 2457, 2543, 2643, 2725, 2729, 2843, 2940, 3001, 3013, 3058, 3066,
-  3074, 3166, 3171, 3177, 3178, 3209, 3256, 3301, 3309, 3357, 3396, 3403, 3512,
-  3551, 3594, 3596, 3597, 3600, 3604, 3651, 3714, 3725, 3726, 3801, 4036, 4165,
-  4364,
-];
-
-export const TRAM_SWEEP_CROSSOVERS: number[] = [
-  1022, 1025, 1029, 1036, 1041, 1052, 1085, 1089, 1102, 1108, 1123, 1129, 1140,
-  1165, 1180, 1207, 1216, 1255, 1270, 1294, 1301, 1306, 1313, 1333, 1339, 1346,
-  1366, 1373, 1417, 1426, 1434, 1444, 1448, 1521, 1535, 1536, 1541, 1543, 1572,
-  1659, 1661, 1663, 1671, 1709, 1716, 1727, 1729, 1732, 1743, 1751, 1771, 1772,
-  1782, 1825, 1842, 1855, 1860, 1867, 1883, 1921, 1923, 1950, 1959, 1966, 1970,
-  2015, 2022, 2030, 2038, 2042, 2053, 2086, 2091, 2103, 2110, 2124, 2130, 2141,
-  2166, 2215, 2224, 2227, 2253, 2256, 2271, 2281, 2283, 2295, 2303, 2308, 2314,
-  2322, 2335, 2340, 2348, 2352, 2353, 2367, 2374, 2398, 2420, 2428, 2436, 2444,
-  2453, 2522, 2531, 2536, 2537, 2543, 2554, 2561, 2573, 2626, 2652, 2661, 2662,
-  2665, 2707, 2710, 2718, 2729, 2731, 2733, 2744, 2753, 2761, 2775, 2783, 2825,
-  2843, 2856, 2861, 2868, 2884, 2922, 2925, 2929, 2951, 2960, 2967, 2971, 3001,
-  3004, 3010, 3013, 3014, 3020, 3022, 3052, 3055, 3061, 3069, 3074, 3103, 3107,
-  3108, 3111, 3113, 3114, 3119, 3120, 3156, 3160, 3170, 3174, 3177, 3201, 3203,
-  3207, 3209, 3252, 3257, 3303, 3304, 3309, 3310, 3312, 3351, 3356, 3399, 3403,
-  3405, 3408, 3412, 3498, 3501, 3503, 3506, 3512, 3550, 3551, 3555, 3558, 3597,
-  3600, 3601, 3603, 3604, 3608, 3613, 3622, 3624, 3653, 3656, 3659, 3660, 3696,
-  3699, 3700, 3702, 3703, 3706, 3711, 3724, 3726, 3805, 3809, 3813, 3818, 3829,
-  3903, 3907, 4042, 4051, 4057, 4141, 4150, 4156, 4254, 4353,
-];
-
-export const TRAM_SWEEP_TARGETED: number[] = [
-  1031, 1036, 1070, 1083, 1101, 1112, 1137, 1283, 1441, 1626, 3173, 3510, 3650,
-  3697, 3709, 3829, 3910, 3918,
-];
-
-// Rewritten by `pnpm generate:terminus-sweep-stops` — the stop BEFORE each pattern's terminus, where a
-// tram is still predicted before it drops off the boards. The generator finds this array by the exact
-// text of the line below, so don't reformat it.
-export const TRAM_SWEEP_TERMINI: number[] = [
-  1054, 1084, 1112, 1167, 1206, 1253, 1289, 1290, 1429, 1457, 1644, 1727, 1731,
-  1772, 1843, 1940, 2015, 2067, 2095, 2134, 2146, 2165, 2174, 2202, 2208, 2241,
-  2274, 2285, 2286, 2319, 2330, 2385, 2409, 2417, 2428, 2439, 2455, 2479, 2525,
-  2543, 2552, 2576, 2669, 2707, 2711, 2723, 2725, 2757, 2792, 2841, 2870, 2877,
-  2895, 2938, 2974, 3004, 3053, 3062, 3068, 3071, 3103, 3114, 3163, 3169, 3203,
-  3256, 3307, 3352, 3357, 3400, 3497, 3503, 3560, 3596, 3613, 3623, 3624, 3650,
-  3653, 3695, 3697, 3698, 3701, 3705, 3726, 3829, 3902, 4064, 4137, 4262, 4263,
-  4333,
-];
-
-export const TRAM_SWEEP_CITY_CIRCLE: number[] = [
-  3210, 3550, 3551, 3553, 3555, 3556, 3558, 3559, 3560, 3594, 3595, 3596, 3695,
-  3696, 3697, 3698, 3699, 3700, 3701, 3702, 3703, 3704, 3705, 3706, 3708, 3813,
-];
-
-export const TRAM_SWEEP_STOPS: number[] = [
-  ...TRAM_SWEEP_ORIGINS,
-  ...TRAM_SWEEP_CROSSOVERS,
-  ...TRAM_SWEEP_TARGETED,
-  ...TRAM_SWEEP_TERMINI,
-  ...TRAM_SWEEP_CITY_CIRCLE,
-];
-
-// ─── Depots ────────────────────────────────────────────────────────────────────
-// Depot stops, as TramTracker StopNos. A shape whose last stop is one of these is classified as a
-// "depot" variant (ingest → shapes.kind) rather than a real route branch.
-//
-// TramTracker's own numbers, because that is what a depot is identified from in practice — you read the
-// StopNo off TramTracker and add it here. `depotStopIds()` translates them to GTFS stop_ids through the
-// hand-maintained bridge, which is exactly 1:1: every one of these resolves, and a stop served in both
-// directions has a SEPARATE StopNo per record, numbered as a 1xxx/2xxx pair — Glenhuntly Tram Depot is
-// 1053 and 2053, Batman Park/Spencer St is 3356 and 3256. So list both numbers when trips terminate at
-// the stop in both directions, and expect a number whose record is never a trip's last stop to do
-// nothing at all (2053, 1708, 2427 and 1427 are in that state today, kept because the depot is real and
-// the timetable can change).
-export const DEPOT_STOP_NOS = new Set<number>([
-  1053, // Glenhuntly Tram Depot/Glenhuntly Rd #53
-  2053, // Glenhuntly Tram Depot/Glenhuntly Rd #53
-  1288, // 27-Essendon Tram Depot/Mt Alexander Rd
-  2288, // 27-Essendon Tram Depot/Mt Alexander Rd
-  1708, // Southbank Tram Depot/Light Rail #125A
-  2708, // Southbank Tram Depot/Light Rail #125A
-  2939, // Camberwell Tram Depot/Riversdale Rd #39
-  1939, // Camberwell Tram Depot/Riversdale Rd #39
-  2456, // Malvern Tram Depot/Glenferrie Rd #56
-  1456, // Malvern Tram Depot/Glenferrie Rd #56
-  1166, // Glenferrie Rd/High St #44
-  2166, // Glenferrie Rd/High St #44
-  2427, // Brunswick Tram Depot/Sydney Rd #27
-  1427, // Brunswick Tram Depot/Sydney Rd #27
-  1428, // Moreland Rd/Sydney Rd #28
-  2878, // Barkers Rd/Church St #26
-  2727, // Findon Cres/Barkers Rd #27
-  1729, // Barkers Rd/High St #29
-  2842, // Miller St/High St #42
-  1842, // Dundas St/Plenty Rd #42
-  1555, // Moreland Rd/Nicholson St #129
-  3356, // Batman Park/Spencer St #124
-  1643, // Glenferrie Rd/Malvern Rd #43
-  1289, // 28-Middle St/Mt Alexander Rd
-  2286, // 25-Mount Alexander College/Mt Alexander Rd
-  1083, // Hawthorn Rd/Balaclava Rd #51
-]);
-
-// The depot StopNos as GTFS stop_ids. A number the bridge doesn't know is REPORTED rather than dropped:
-// silently ignoring it would leave a depot variant classified as a route branch with nothing to say why.
-export function depotStopIds(): Set<string> {
-  const out = new Set<string>();
-  const missing: number[] = [];
-  for (const stopNo of DEPOT_STOP_NOS) {
-    const stopId = TRAM_STOP_MAP[stopNo];
-    if (stopId) out.add(stopId);
-    else missing.push(stopNo);
-  }
-  if (missing.length > 0)
-    console.warn(
-      `Depot StopNos absent from the TramTracker bridge, so not classified: ${missing.join(", ")}`,
-    );
-  return out;
-}
-
-// ─── The TramTracker ↔ GTFS bridge ─────────────────────────────────────────────
-// StopNo → GTFS stop_id, hand-maintained. `null` records a decision that the stop has no GTFS
-// equivalent, which is a different claim from simply being absent (see tram-stops-unmapped.ts).
-// Audited by `pnpm check:tram-stops`, which tests the Up/direction_id invariant on every pair.
 export const TRAM_STOP_MAP: Record<number, string | null> = {
   1010: "4474",
   1022: "19676",
@@ -356,8 +212,10 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1294: "19269",
   1295: "19270",
   1296: "46897",
+  1297: null,
   1298: "46899",
   1299: "19274",
+  1300: null,
   1301: "46901",
   1302: "19277",
   1303: "19376",
@@ -392,6 +250,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1338: "17937",
   1339: "17936",
   1340: "17935",
+  1341: null,
   1342: "1083",
   1343: "4945",
   1344: "13995",
@@ -524,6 +383,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1523: "6069",
   1524: "6070",
   1525: "6071",
+  1526: null,
   1527: "6147",
   1531: "20495",
   1532: "20497",
@@ -585,6 +445,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1649: "19057",
   1650: "19056",
   1652: "19053",
+  1653: null,
   1654: "19051",
   1655: "19050",
   1656: "19049",
@@ -812,6 +673,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   1975: "21127",
   1976: "46517",
   2015: "18491",
+  2021: null,
   2022: "19528",
   2023: "19539",
   2024: "19560",
@@ -1016,8 +878,10 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2294: "19608",
   2295: "19609",
   2296: "46898",
+  2297: null,
   2298: "19625",
   2299: "46900",
+  2300: null,
   2301: "46902",
   2302: "19657",
   2303: "19658",
@@ -1051,6 +915,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2338: "18516",
   2339: "18517",
   2340: "46903",
+  2341: null,
   2342: "18486",
   2343: "18487",
   2344: "18488",
@@ -1178,6 +1043,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2523: "6143",
   2524: "6144",
   2525: "6145",
+  2526: null,
   2531: "20494",
   2532: "20496",
   2533: "20498",
@@ -1235,6 +1101,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   2650: "18953",
   2651: "18954",
   2652: "18955",
+  2653: null,
   2654: "18957",
   2655: "18958",
   2656: "18959",
@@ -1496,6 +1363,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   3119: "19679",
   3120: "46831",
   3153: "18219",
+  3155: null,
   3156: "18217",
   3159: "18215",
   3160: "18214",
@@ -1531,6 +1399,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   3307: "17889",
   3309: "17891",
   3310: "17892",
+  3311: null,
   3312: "17894",
   3351: "18190",
   3352: "18189",
@@ -1566,9 +1435,12 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   3512: "17895",
   3550: "18040",
   3551: "46864",
+  3552: null,
   3553: "46865",
+  3554: null,
   3555: "18045",
   3556: "18046",
+  3557: null,
   3558: "46867",
   3559: "18049",
   3560: "18050",
@@ -1595,9 +1467,11 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   3623: "18108",
   3624: "18116",
   3625: "18118",
+  3627: null,
   3650: "20981",
   3651: "46863",
   3653: "18033",
+  3654: null,
   3655: "46866",
   3656: "18030",
   3658: "46868",
@@ -1659,6 +1533,7 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   3924: "18061",
   3925: "18060",
   3926: "18059",
+  3927: null,
   3929: "17961",
   4036: "18622", // 46876
   4037: "18621",
@@ -1754,36 +1629,36 @@ export const TRAM_STOP_MAP: Record<number, string | null> = {
   4362: "17932",
   4363: "17933",
   4364: "17934",
-  8001: "18663", // terminus
-  8002: "18451", // terminus
-  8003: "1575", // terminus
-  8004: "16757", // terminus
+  8001: "18663",
+  8002: "18451",
+  8003: "1575",
+  8004: "16757",
   8005: "19338",
   8007: "17877",
   8008: "46874",
-  8009: "18412", // terminus
-  8010: "18411", // terminus
-  8011: "19036", // terminus
+  8009: "18412",
+  8010: "18411",
+  8011: "19036",
   8012: "46876",
   8013: "20522",
-  8014: "19725", // terminus
-  8015: "4135", // terminus
+  8014: "19725",
+  8015: "4135",
   8016: null,
   8018: "46872",
-  9001: "19368", // terminus
+  9001: "19368",
   9002: "18725",
-  9003: "17306", // terminus
-  9004: "18566", // terminus
-  9005: "18086", // terminus
-  9006: "17944", // terminus
-  9007: "19482", // terminus
-  9008: "19421", // terminus
+  9003: "17306",
+  9004: "18566",
+  9005: "18086",
+  9006: "17944",
+  9007: "19482",
+  9008: "19421",
   9009: "46875",
-  9010: "18591", // terminus
-  9011: "17934", // terminus
+  9010: "18591",
+  9011: "17934",
   9012: "4174",
-  9013: "6147", // terminus
+  9013: "6147",
   9014: "46878",
   9015: "4484",
-  9016: "20595", // terminus
+  9016: "20595",
 };

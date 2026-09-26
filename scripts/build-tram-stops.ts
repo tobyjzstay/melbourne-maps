@@ -1,232 +1,190 @@
-// Offline builder for the GTFS-stop ↔ TramTracker-stop bridge. TramTracker uses its
-// own StopNo (neither the GTFS nor PTV id), so we enumerate its stop directory (all
-// tram routes × both directions), then match each stop to the nearest GTFS tram stop
-// by coordinates. The result is written as a gzipped blob so /api/... can map
-// TramTracker predictions to GTFS stops (and back) at runtime.
+// Offline builder for the TramTracker stop directory, and for the generated mirror of the bridge.
+//
+// It does NOT match anything. Pairing a TramTracker StopNo with a GTFS stop is a decision recorded by
+// hand in app/lib/tram-stops.ts, audited by `pnpm check:tram-stops`; an automatic matcher used to
+// propose those pairs here, and re-running it produced a fresh opinion on 1600 stops that were already
+// settled — noise around the handful that actually changed.
+//
+// So this asks a narrower question: what has TramTracker ADDED? Every StopNo it currently lists is
+// written to generated/tram-stops.ts with the bridge's own value for it, and a StopNo the bridge has
+// never seen is written as `null`. Diff that file against app/lib/tram-stops.ts and the only lines that
+// differ are the new stops, each waiting for a decision.
 //
 //   pnpm run generate:tram-stops
 import { DB_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
-import { getTramTrackerRouteStops, TtRouteStop } from "@/app/api/tramtracker";
-import { haversine } from "@/app/lib/geo";
+import { ttGetRouteStopsByRoute } from "@/app/api/tramtracker";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 
 const gzip = promisify(zlib.gzip);
-const NAME_RADIUS_M = 200; // consider name/number matches within this radius
-const NEAREST_FALLBACK_M = 50; // otherwise accept the nearest stop within this radius
 
-type GtfsStop = {
-  lat: number;
-  lon: number;
-  num: number | null;
-  stopId: string;
-  street: string;
-};
+// The bridge as it should look for TramTracker's CURRENT directory: every StopNo it lists, against the
+// value app/lib/tram-stops.ts holds for it (`null` where the bridge has none, and `null` for a StopNo
+// the bridge has never seen). Same declaration as the hand-maintained file so the two diff line for line.
+const MIRROR_PATH = "generated/tram-stops.ts";
+const BRIDGE_PATH = "app/lib/tram-stops.ts";
 
-// Normalise a street/place name to lowercase alphanumerics for comparison. "Railway"
-// is dropped so "Elsternwick Station" matches "Elsternwick Railway Station".
-const normStreet = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/\brailway\b/g, "")
-    .replace(/[^a-z0-9]/g, "");
+async function main() {
+  const routeNos = loadTramRouteNumbers();
+  console.log(`Fetching TramTracker stops for ${routeNos.length} routes…`);
+  const ttStops = await fetchTramTrackerStops(routeNos);
+  console.log(`TramTracker stops: ${ttStops.length}`);
 
-// TramTracker name is "<stop number> <street>" (e.g. "28 Bridport St").
-function parseTtName(name: string): { num: number | null; street: string } {
-  const m = /^\s*(\d+)\s+(.*?)\s*$/.exec(name);
-  return m
-    ? { num: Number(m[1]), street: normStreet(m[2]) }
-    : { num: null, street: normStreet(name) };
+  const bridge = TRAM_STOP_MAP as Record<number, string | null>;
+  const known = (stopNo: number) =>
+    Object.prototype.hasOwnProperty.call(bridge, stopNo);
+
+  // The directory itself: TramTracker's stops at TramTracker's own coordinates, with nothing of ours
+  // added. What the debug overlay draws (see app/map/tt-stops.tsx) and what the stop-info builder reads.
+  const stops = ttStops.map((ttStop) => ({
+    stopNo: ttStop.stopNo,
+    name: ttStop.name,
+    description: ttStop.description,
+    suburb: ttStop.suburb,
+    lat: ttStop.lat,
+    lon: ttStop.lon,
+    isCityStop: ttStop.isCityStop,
+    isPlatformStop: ttStop.isPlatformStop,
+    stopLength: ttStop.stopLength,
+    connections: ttStop.connections,
+    routes: ttStop.routes,
+  }));
+
+  const added = stops.filter((stop) => !known(stop.stopNo));
+  const gone = Object.keys(bridge)
+    .map(Number)
+    .filter((stopNo) => !stops.some((stop) => stop.stopNo === stopNo));
+  console.log(
+    `In the bridge: ${stops.length - added.length}/${stops.length}. New StopNos (written as null): ${added.length}`,
+  );
+  for (const stop of added)
+    console.log(`  + ${stop.stopNo} "${stop.name}" (${stop.suburb})`);
+  // Not written anywhere — the mirror only covers what TramTracker lists — but worth saying out loud,
+  // since a StopNo that has left the directory is the other half of the same drift.
+  if (gone.length > 0)
+    console.log(
+      `Bridge entries TramTracker no longer lists: ${gone.length} (${gone.join(", ")})`,
+    );
+
+  const body = await gzip(JSON.stringify({ stops }));
+  await writeFile(TRAM_STOPS_PATH, body);
+  console.log(
+    `Wrote ${TRAM_STOPS_PATH} — ${stops.length} stops, ${body.length} bytes gz`,
+  );
+
+  await mkdir(dirname(MIRROR_PATH), { recursive: true });
+  await writeFile(
+    MIRROR_PATH,
+    mirrorModule(
+      stops.map((stop) => stop.stopNo),
+      await bridgeComments(),
+    ),
+  );
+  console.log(`Wrote ${MIRROR_PATH} — ${stops.length} stops`);
 }
 
-// GTFS name is "<street>/<cross street> #<stop number>" (e.g. "Bridport St/Montague St #28").
-// The street the stop is *on* is the part before the slash; the number follows "#".
-function parseGtfsName(name: string): { num: number | null; street: string } {
-  const m = /#(\d+)\s*$/.exec(name);
-  const num = m ? Number(m[1]) : null;
-  const street = normStreet(name.replace(/#\d+\s*$/, "").split("/")[0]);
-  return { num, street };
-}
-
-// GTFS stops actually served by tram (route_type 0) trips, with coordinates + parsed name.
-function loadGtfsTramStops(): GtfsStop[] {
-  const db = new DatabaseSync(DB_PATH, { readOnly: true });
-  const rows = db
-    .prepare(
-      `SELECT DISTINCT s.stop_id AS stop_id, s.json AS json
-       FROM stops s
-       JOIN stop_times st ON st.stop_id = s.stop_id
-       JOIN trips t ON t.trip_id = st.trip_id
-       JOIN routes r ON r.route_id = t.route_id
-       WHERE r.route_type = 0`,
-    )
-    .all() as { json: string; stop_id: string }[];
-  const out: GtfsStop[] = [];
-  for (const r of rows) {
-    const j = JSON.parse(r.json) as {
-      stop_lat?: number;
-      stop_lon?: number;
-      stop_name?: string;
-    };
-    if (j.stop_lat == null || j.stop_lon == null) continue;
-    const p = parseGtfsName(j.stop_name ?? "");
-    out.push({
-      stopId: r.stop_id,
-      lat: j.stop_lat,
-      lon: j.stop_lon,
-      street: p.street,
-      num: p.num,
-    });
+/** The trailing comment on each bridge entry ("// terminus"), read off the file itself — the imported
+ *  object has values only. Carried into the mirror so a diff of the two files shows the StopNos that
+ *  differ and nothing else; without them, forty annotated lines differ on every run and bury the one
+ *  that matters. */
+async function bridgeComments(): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  for (const line of (await readFile(BRIDGE_PATH, "utf8")).split("\n")) {
+    const match = /^ {2}(\d+): (?:null|"[^"]*"),(\s*\/\/.*)$/.exec(line);
+    if (match) out.set(Number(match[1]), match[2]);
   }
   return out;
 }
 
-const streetsMatch = (a: string, b: string) =>
-  !!a && !!b && (a === b || a.includes(b) || b.includes(a));
-
-// Match a TramTracker stop to its GTFS stop by street name + stop number, not just
-// proximity — nearest-neighbour otherwise grabs the cross-street stop at the same
-// intersection (or a closer, unrelated stop). Prefer, within NAME_RADIUS_M, the
-// candidate whose GTFS street matches the TramTracker street; among those, the one
-// whose stop number also matches, then the nearest. With no name match, fall back to
-// the plain nearest stop within NEAREST_FALLBACK_M (else no match).
-function matchStop(
-  tt: { lat: number; lon: number; name: string },
-  gtfsStops: GtfsStop[],
-): { dist: number; stopId: string } | null {
-  const p = parseTtName(tt.name);
-  const here = { latitude: tt.lat, longitude: tt.lon };
-  const cands = gtfsStops
-    .map((g) => ({
-      g,
-      d: haversine(here, { latitude: g.lat, longitude: g.lon }),
-    }))
-    .filter((c) => c.d <= NAME_RADIUS_M);
-
-  const byStreet = cands.filter((c) => streetsMatch(p.street, c.g.street));
-  if (byStreet.length) {
-    byStreet.sort(
-      (a, b) =>
-        Number(b.g.num === p.num && p.num != null) -
-          Number(a.g.num === p.num && p.num != null) || a.d - b.d,
-    );
-    return { stopId: byStreet[0].g.stopId, dist: byStreet[0].d };
+function mirrorModule(
+  stopNos: number[],
+  comments: Map<number, string>,
+): string {
+  const bridge = TRAM_STOP_MAP as Record<number, string | null>;
+  let body = "";
+  for (const stopNo of [...stopNos].sort((a, b) => a - b)) {
+    const stopId = bridge[stopNo] ?? null;
+    const value = stopId === null ? "null" : `"${stopId}"`;
+    body += `  ${stopNo}: ${value},${comments.get(stopNo) ?? ""}\n`;
   }
-  const nearest = cands.sort((a, b) => a.d - b.d)[0];
-  return nearest && nearest.d <= NEAREST_FALLBACK_M
-    ? { stopId: nearest.g.stopId, dist: nearest.d }
-    : null;
+  return `export const TRAM_STOP_MAP: Record<number, string | null> = {\n${body}};\n`;
 }
 
-// Main passenger tram route numbers (GTFS short_name) — used only to sanity-check
-// the internal-route scan below (each of these must resolve to stops).
+// ─── TramTracker's directory ───────────────────────────────────────────────────
+// GetRouteStopsByRoute: one call per route covers BOTH directions and carries the sequence, suburb and
+// connection flags that GetListOfStopsByRouteNoAndDirection drops. 24 calls instead of 260.
+
+type TramTrackerStop = {
+  connections: { buses: boolean; trains: boolean; trams: boolean };
+  description: string;
+  isCityStop: boolean;
+  isPlatformStop: boolean;
+  lat: number;
+  lon: number;
+  name: string;
+  routes: { routeNo: string; sequence: number; up: boolean }[];
+  stopLength: number;
+  stopNo: number;
+  suburb: string;
+};
+
 function loadTramRouteNumbers(): string[] {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   const rows = db
     .prepare(
       `SELECT DISTINCT short_name FROM routes WHERE route_type = 0 AND short_name != ''`,
     )
-    .all() as {
-    short_name: string;
-  }[];
-  return rows.map((r) => r.short_name).filter(Boolean);
+    .all() as { short_name: string }[];
+  db.close();
+  return rows.map((row) => row.short_name).filter(Boolean);
 }
 
-// TramTracker route numbers are internal ids: each passenger route (e.g. 1) spans
-// several internal numbers for its variants, short-workings and depot runs — most of
-// which the route directory never lists. To capture every stop (including track the
-// main routes skip), scan the whole internal range and keep whatever TramTracker
-// recognises; unknown numbers return HTTP 500, so they self-filter.
-const MAX_INTERNAL_ROUTE = 130;
-
-async function fetchTramTrackerStops(): Promise<{
-  byStopNo: Map<number, TtRouteStop>;
-  live: number[];
-}> {
-  const byStopNo = new Map<number, TtRouteStop>();
-  const live: number[] = [];
-  for (let route = 1; route <= MAX_INTERNAL_ROUTE; route++) {
-    let hit = false;
-    for (const up of [true, false]) {
-      try {
-        const stops = await getTramTrackerRouteStops(String(route), up);
-        if (stops.length) hit = true;
-        for (const s of stops)
-          if (!byStopNo.has(s.stopNo)) byStopNo.set(s.stopNo, s);
-      } catch {
-        // Unknown internal route number → 500; expected across the gaps in the range.
+async function fetchTramTrackerStops(
+  routeNos: string[],
+): Promise<TramTrackerStop[]> {
+  const byStopNo = new Map<number, TramTrackerStop>();
+  for (const routeNo of routeNos) {
+    let rows;
+    try {
+      rows = await ttGetRouteStopsByRoute(routeNo);
+    } catch (error) {
+      console.warn(`  route ${routeNo}: ${String(error)}`);
+      continue;
+    }
+    for (const row of rows ?? []) {
+      let stop = byStopNo.get(row.StopNo);
+      if (!stop) {
+        stop = {
+          stopNo: row.StopNo,
+          name: row.StopName,
+          description: row.Description,
+          suburb: row.SuburbName,
+          lat: row.Latitude,
+          lon: row.Longitude,
+          isCityStop: row.IsCityStop,
+          isPlatformStop: row.IsPlatformStop,
+          stopLength: row.StopLength,
+          connections: {
+            buses: row.HasConnectingBuses,
+            trains: row.HasConnectingTrains,
+            trams: row.HasConnectingTrams,
+          },
+          routes: [],
+        };
+        byStopNo.set(row.StopNo, stop);
       }
-      await new Promise((r) => setTimeout(r, 40)); // be gentle on the upstream
+      stop.routes.push({ routeNo, up: row.UpStop, sequence: row.StopSequence });
     }
-    if (hit) live.push(route);
+    await new Promise((resolve) => setTimeout(resolve, 40));
   }
-  return { byStopNo, live };
+  return [...byStopNo.values()].sort((a, b) => a.stopNo - b.stopNo);
 }
 
-async function main() {
-  console.log("Loading GTFS tram stops…");
-  const gtfsStops = loadGtfsTramStops();
-  const mainRoutes = loadTramRouteNumbers();
-  console.log(
-    `GTFS tram stops: ${gtfsStops.length}, main routes: ${mainRoutes.join(", ")}`,
-  );
-
-  console.log(
-    `Fetching TramTracker stop directory (scanning internal routes 1–${MAX_INTERNAL_ROUTE})…`,
-  );
-  const { byStopNo: ttByStopNo, live } = await fetchTramTrackerStops();
-  const ttStops = [...ttByStopNo.values()];
-  console.log(
-    `TramTracker stops: ${ttStops.length} from ${live.length} live internal routes: ${live.join(", ")}`,
-  );
-
-  // Every main passenger route must resolve during the scan; if one doesn't, it's a
-  // transient upstream error (not a genuine gap) and the run should be repeated.
-  const missing = mainRoutes.filter((r) => !live.includes(Number(r)));
-  if (missing.length)
-    console.warn(
-      `  WARNING: main routes returned no stops (transient error? re-run): ${missing.join(", ")}`,
-    );
-
-  // Match each TramTracker stop to its GTFS stop by street name + stop number.
-  const byStopNo: Record<string, string> = {};
-  const byGtfs: Record<string, number> = {};
-  // Full directory with coordinates + the matched GTFS stop and distance, kept for
-  // the debug overlay and for bootstrapping the editable TRAM_STOP_MAP.
-  const stops: {
-    distM: number | null;
-    gtfsStopId: string | null;
-    lat: number;
-    lon: number;
-    name: string;
-    stopNo: number;
-  }[] = [];
-  for (const t of ttStops) {
-    const m = matchStop(t, gtfsStops);
-    if (m) {
-      byStopNo[String(t.stopNo)] = m.stopId;
-      byGtfs[m.stopId] = t.stopNo; // last write wins on the rare collision
-    }
-    stops.push({
-      stopNo: t.stopNo,
-      name: t.name,
-      lat: t.lat,
-      lon: t.lon,
-      gtfsStopId: m?.stopId ?? null,
-      distM: m ? Math.round(m.dist) : null,
-    });
-  }
-
-  const body = await gzip(JSON.stringify({ byGtfs, byStopNo, stops }));
-  await writeFile(TRAM_STOPS_PATH, body);
-  console.log(
-    `Wrote ${TRAM_STOPS_PATH} — ${Object.keys(byStopNo).length} matched / ${stops.length} stops, ${body.length} bytes gz`,
-  );
-}
-
-main().catch((err) => {
-  console.error(err);
+main().catch((error: unknown) => {
+  console.error(error);
   process.exit(1);
 });

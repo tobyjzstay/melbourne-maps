@@ -121,6 +121,7 @@ export function SearchBar({
   const {
     map,
     stopMap,
+    unmappedTramStops,
     routeMap,
     shapeMetaMap,
     shapesMap,
@@ -199,13 +200,22 @@ export function SearchBar({
     () =>
       buildSearchIndex({
         stopMap,
+        unmappedTramStops,
         routeMap,
         shapeMetaMap,
         shapesMap,
         patternSchedule,
         mainShapeIds,
       }),
-    [stopMap, routeMap, shapeMetaMap, shapesMap, patternSchedule, mainShapeIds],
+    [
+      stopMap,
+      unmappedTramStops,
+      routeMap,
+      shapeMetaMap,
+      shapesMap,
+      patternSchedule,
+      mainShapeIds,
+    ],
   );
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   // What the sweep knows about each running tram: its route icon, running variant and destination.
@@ -498,7 +508,13 @@ export function SearchBar({
         return;
       }
       // The stop-focus effect (app/map/stops.tsx) flies to it — no explicit fit here.
-      setSelected({ stop: row.result.stop });
+      // A TramTracker-only stop has no GTFS stop to select; it is identified by its StopNo, which the
+      // panel reads directly (see app/information/index.tsx).
+      setSelected(
+        row.result.stop
+          ? { stop: row.result.stop }
+          : { ttDebug: true, ttStop: row.result.ttStop },
+      );
     },
     [map, fitTrip, setSelected, setFocused],
   );
@@ -963,7 +979,14 @@ function RowButton({
     secondary = row.result.secondary;
   } else {
     const { stop } = row.result;
-    icon = <StopIcon className="size-5 compact:size-4" stop={stop} />;
+    // No GTFS stop → one of the stops TramTracker alone serves. Its mode is
+    // not in doubt — TramTracker only knows trams — so name the feed rather than let StopIcon fall back
+    // to the unknown red.
+    icon = stop ? (
+      <StopIcon className="size-5 compact:size-4" stop={stop} />
+    ) : (
+      <StopIcon className="size-5 compact:size-4" feed={Feed.Tram} />
+    );
     primary = row.result.label;
     secondary = row.result.sub;
   }

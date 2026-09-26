@@ -48,16 +48,26 @@ async function main() {
   // the same id convention disruptions use for affected stations.
   const byStation = new Map<string, Set<string>>();
   const parentByStation = new Map<string, Set<string>>();
-  const rows = db
-    .prepare(
-      `SELECT DISTINCT t.route_id AS route_id, s.json AS j
+  // Lines that RUN. Future rail (SRL East/North, Melbourne Airport Rail) is carried in this store as an
+  // ordinary route_type 400 feed, so it would otherwise badge as an interchange at every station it is
+  // planned to serve — Box Hill offering SRL East and SRL North beside Belgrave and Lilydale. Those are
+  // connections you cannot make, from feeds the map doesn't even draw by default (see
+  // DEFAULT_SHOWN_FEEDS). The agency is what says so: the mock feeds are all agency_id "future".
+  const rows = (
+    db
+      .prepare(
+        `SELECT DISTINCT t.route_id AS route_id, r.json AS rj, s.json AS j
        FROM stop_times st
        JOIN trips t ON t.trip_id = st.trip_id
        JOIN routes r ON r.route_id = t.route_id
        JOIN stops s ON s.stop_id = st.stop_id
        WHERE r.route_type IN (2, 400) AND t.route_id NOT LIKE '%-R:'`,
-    )
-    .all() as { j: string; route_id: string }[];
+      )
+      .all() as { j: string; rj: string; route_id: string }[]
+  ).filter(
+    (row) =>
+      (JSON.parse(row.rj) as { agency_id?: string }).agency_id !== "future",
+  );
   for (const row of rows) {
     const stop = JSON.parse(row.j) as {
       parent_station?: string;

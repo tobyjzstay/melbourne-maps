@@ -2,7 +2,7 @@ import { BUS_FOLDER } from "@/app/api/gtfs-data";
 import { joinArcs } from "@/app/lib/arcs";
 import { layerForDate, type Layer } from "@/app/lib/layers";
 import { routeGroupKeys } from "@/app/lib/route-group";
-import { depotStopIds } from "@/app/lib/tram-stops";
+import { depotStopIds } from "@/app/lib/tram-sweep-stops";
 import type { VariantKind } from "@/app/lib/variants";
 import { RouteType } from "@/types/gtfs";
 import cache from "memory-cache";

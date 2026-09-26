@@ -223,4 +223,7 @@ export const COLORS = {
   black: "#000000", // --color-ptv-black
   night: "#041c2c", // --color-night-network
   stale: "#d7d2cb", // --color-ptv-light-warm-grey
+  // The standard muted grey — what --color-scheduled and --color-subheading alias. For map paint, which
+  // cannot read a CSS variable, so the literal lives here beside the other canvas colours.
+  muted: "#707372", // --color-ptv-mid-grey
 } as const;

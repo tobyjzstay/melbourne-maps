@@ -1,4 +1,5 @@
 import { Route, Shape, Stop } from "@/types/gtfs";
+import { UnmappedTramStop } from "@/types/tramtracker";
 import React from "react";
 import { DEFAULT_SHOWN_FEEDS } from "../filters/groups";
 import {
@@ -7,6 +8,7 @@ import {
   getRouteMap,
   getStopMap,
   getTramStopNames,
+  getUnmappedTramStops,
   PatternSchedule,
   ShapeMeta,
 } from "../util";
@@ -37,6 +39,12 @@ export function useMapData() {
   // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
   // forward into this single map as each arrives.
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  // The stops TramTracker serves that have no GTFS stop at all — kept beside the stop map rather than in
+  // it, since everything that keys off a stop_id (drawing, trips, the archive diff) has nothing to key on
+  // for these. Search indexes them; selecting one draws it from TramTracker's own coordinate.
+  const [unmappedTramStops, setUnmappedTramStops] = React.useState<
+    UnmappedTramStop[]
+  >([]);
 
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the heavier 960 KB payload
   // doesn't delay the initial render. Future-rail lines (SRL/MAR) are ingested as a synthetic GTFS
@@ -99,6 +107,9 @@ export function useMapData() {
     let cancelled = false;
     const load = () => {
       if (cancelled) return;
+      void getUnmappedTramStops().then((stops) => {
+        if (!cancelled) setUnmappedTramStops(stops);
+      });
       void Promise.all([getStopMap(), getTramStopNames()]).then(
         ([stops, tramNames]) => {
           if (cancelled || !stops) return;
@@ -113,11 +124,13 @@ export function useMapData() {
               s.stop_name?.match(/^(\d+[A-Za-z]?)-(?=\D)/);
             if (m) s.designation = m[1];
           }
-          // Default tram stops to their TramTracker name (cleaner "A & B" form, no "#n"/"n-" clutter).
+          // TramTracker's name for each tram stop, kept BESIDE the GTFS one rather than replacing it. The
+          // map picks between them: TramTracker's normally (the cleaner "A & B" form), GTFS's in debug
+          // mode, where the TramTracker overlay draws its own stops and the two want telling apart.
           if (tramNames)
             for (const [id, name] of tramNames) {
               const s = stops.get(id);
-              if (s && s.stop_name !== name) s.stop_name = name;
+              if (s) s.tt_name = name;
             }
           setStopMap((prev) => {
             if (prev)
@@ -172,6 +185,7 @@ export function useMapData() {
     tripShapeMap,
     setTripShapeMap,
     stopMap,
+    unmappedTramStops,
     patternSchedule,
     ensureFeeds,
   };

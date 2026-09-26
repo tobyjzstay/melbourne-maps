@@ -185,8 +185,13 @@ async function main() {
 
     for (const no of scanStopNos)
       if (!mapStopNos.has(no)) report.newStopNos.push(no);
+    // Only entries that CLAIM a GTFS stop. A null entry records that a StopNo has no GTFS equivalent,
+    // and those stops are the ones the direction listings tend not to carry in the first place (they
+    // come from GetRouteStopsByRoute) — reporting them as "gone from the scan" would fail the audit on
+    // decisions that are still correct. There is nothing about a null entry left to go stale.
     for (const no of mapStopNos)
-      if (!scanStopNos.has(no)) report.removedStopNos.push(no);
+      if (!scanStopNos.has(no) && TRAM_STOP_MAP[no] != null)
+        report.removedStopNos.push(no);
     report.newStopNos.sort((a, b) => a - b);
     report.removedStopNos.sort((a, b) => a - b);
 

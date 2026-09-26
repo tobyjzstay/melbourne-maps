@@ -8,6 +8,10 @@ export const SOURCES = {
   stops: "stops",
   stopTicks: "stop-ticks",
   tramTrack: "tram-track",
+  tramTrackerStops: "tramtracker-stops",
+  tramTrackerStopLinks: "tramtracker-stop-links",
+  tramTrackerSelectedStop: "tramtracker-selected-stop",
+  tramSweepStops: "tram-sweep-stops",
   userLocation: "user-location",
 } as const;
 
@@ -60,6 +64,31 @@ export const LAYERS = {
   },
   tramTrack: {
     line: "tram-track-line",
+  },
+  // Debug only: the TramTracker stop directory at TramTracker's own coordinates, so its offset from the
+  // GTFS stop it was matched to is visible. See app/map/tt-stops.tsx.
+  // Which sweep group each swept stop belongs to, as concentric rings around it — debug only. One layer
+  // per group rather than one coloured layer, because the groups OVERLAP and the overlap is the
+  // interesting part (a stop can be an origin and a crossover at once).
+  tramSweepStops: {
+    cityCircle: "tram-sweep-stops-city-circle",
+    crossover: "tram-sweep-stops-crossover",
+    depot: "tram-sweep-stops-depot",
+    origin: "tram-sweep-stops-origin",
+    targeted: "tram-sweep-stops-targeted",
+    terminus: "tram-sweep-stops-terminus",
+  },
+  tramTrackerStops: {
+    circle: "tramtracker-stops-circle",
+    // TramTracker's OWN name for the stop, beside its own circle — the other half of the comparison
+    // the overlay exists to make (the GTFS stops carry their GTFS names while debug mode is on).
+    label: "tramtracker-stops-label",
+    // The tie from a TramTracker coordinate to the GTFS stop it bridges to — the offset, drawn.
+    link: "tramtracker-stops-link",
+    // The ONE selected TramTracker-only stop, drawn in every mode (the rest of this group is debug-only)
+    // so selecting one from search puts something on the map to look at.
+    selectedCircle: "tramtracker-stops-selected-circle",
+    selectedLabel: "tramtracker-stops-selected-label",
   },
   userLocation: {
     // The accuracy halo, and the dot at the middle of it. Added in that order (halo first) so the dot

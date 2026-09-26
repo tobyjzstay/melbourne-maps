@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import { Route, RouteType } from "@/types/gtfs";
 import { compareIconText } from "../filters/format";
 import { isReplacementBus } from "../filters/groups";
 import { stationCode } from "./rail-stations";
@@ -43,12 +43,18 @@ function modeRank(route: Route): number {
 // a station only V/Line calls at.
 const STATION_RANK = MODE_RANK.get(Feed.Train) ?? UNRANKED;
 
-// One badge in the grid: either a route or a railway station.
+// One badge in the grid: a route, a railway station, or a service TramTracker names that the GTFS feed
+// has no route for (bus 340) — number and mode only, which is enough to draw the badge.
 export type IconEntry =
-  { kind: "route"; route: Route } | { kind: "station"; stopId: string };
+  | { kind: "route"; route: Route }
+  | { kind: "station"; stopId: string }
+  | { kind: "unmatched"; number: string; routeType: RouteType };
 
 function rankOf(entry: IconEntry): number {
-  return entry.kind === "station" ? STATION_RANK : modeRank(entry.route);
+  if (entry.kind === "station") return STATION_RANK;
+  if (entry.kind === "unmatched")
+    return MODE_RANK.get(String(entry.routeType)) ?? UNRANKED;
+  return modeRank(entry.route);
 }
 
 // Rank within a mode group: stations, then real routes, then rail-replacement buses. Replacement buses
@@ -56,31 +62,40 @@ function rankOf(entry: IconEntry): number {
 // (they're part of the train mode), but they should follow the lines they stand in for, not interleave.
 function withinMode(entry: IconEntry): number {
   if (entry.kind === "station") return 0;
+  // An unmatched number sorts among the real routes of its mode — it is one of that mode's services,
+  // just one this feed can't name.
+  if (entry.kind === "unmatched") return 1;
   return isReplacementBus(entry.route) ? 2 : 1;
 }
 
 function textOf(entry: IconEntry): string {
-  return entry.kind === "station"
-    ? stationCode(entry.stopId)
-    : (getRouteCode(entry.route) ?? "");
+  if (entry.kind === "station") return stationCode(entry.stopId);
+  if (entry.kind === "unmatched") return entry.number;
+  return getRouteCode(entry.route) ?? "";
 }
 
 /** A stable React key for a grid cell — kind-prefixed, since a station id and a route_id are both
  *  arbitrary strings. Also the sort's last-resort tiebreak, so the order is total and stable. */
 export function iconKey(entry: IconEntry): string {
-  return entry.kind === "station"
-    ? `s:${entry.stopId}`
-    : `r:${entry.route.route_id}`;
+  if (entry.kind === "station") return `s:${entry.stopId}`;
+  if (entry.kind === "unmatched") return `u:${entry.routeType}:${entry.number}`;
+  return `r:${entry.route.route_id}`;
 }
 
 /** Routes + stations merged into one grid order — see the note above. */
 export function orderIcons(
   routes: Route[],
   stationIds: string[] = [],
+  unmatched: { number: string; routeType: RouteType }[] = [],
 ): IconEntry[] {
   const entries: IconEntry[] = [
     ...stationIds.map((stopId): IconEntry => ({ kind: "station", stopId })),
     ...routes.map((route): IconEntry => ({ kind: "route", route })),
+    ...unmatched.map(({ number, routeType }): IconEntry => ({
+      kind: "unmatched",
+      number,
+      routeType,
+    })),
   ];
   return entries.sort(
     (a, b) =>

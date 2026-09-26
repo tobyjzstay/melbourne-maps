@@ -31,6 +31,10 @@ export type Stop = {
   stop_lon?: Longitude;
   stop_name?: Text;
   stop_url?: Url;
+  // TramTracker's own name for this stop ("St Georges Rd & Miller St"), where it has one — the cleaner
+  // "A & B" form, with no "#n"/"n-" clutter. Carried BESIDE stop_name rather than replacing it so the
+  // map can show either: TramTracker's normally, GTFS's in debug mode beside the TramTracker overlay.
+  tt_name?: string;
   wheelchair_boarding?: WheelchairBoarding;
 };
 

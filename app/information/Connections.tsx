@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import { Route, RouteType } from "@/types/gtfs";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { Heading } from "../components/Heading";
@@ -34,6 +34,15 @@ export function connectionRoutes(
   return [...resolve(trams), ...resolve(trains), ...resolve(buses)];
 }
 
+// The connecting services TramTracker names that no GTFS route answers to (bus 340). Badged with the
+// routes, but as plain badges — there is nothing to open. Exported alongside the two above so a caller
+// counting cells counts these too.
+export function connectionUnmatched(
+  info: StopInfo | null,
+): { number: string; routeType: RouteType }[] {
+  return info?.unmatched ?? [];
+}
+
 export function Connections({
   info,
   routeMap,
@@ -47,6 +56,7 @@ export function Connections({
 }) {
   const routes = connectionRoutes(info, routeMap);
   const stations = connectionStations(info);
+  const unmatched = connectionUnmatched(info);
 
   // Through the same ladder the list rows use, so a badge in this grid is the size a badge in a row
   // beside it would be. It asked NEITHER question before — a fixed size while every row badge stepped
@@ -58,12 +68,13 @@ export function Connections({
     [size],
   );
 
-  if (routes.length === 0 && stations.length === 0) return null;
+  if (routes.length === 0 && stations.length === 0 && unmatched.length === 0)
+    return null;
 
   // Grouped by mode, stations leading their group — see orderIcons. IconBadge draws (and handles the
   // click on) either kind, the same component the disruptions grid uses, so a station or a route reads
   // and behaves identically wherever it appears.
-  const cells = orderIcons(routes, stations).map((entry) => (
+  const cells = orderIcons(routes, stations, unmatched).map((entry) => (
     <IconBadge entry={entry} key={iconKey(entry)} size={size} />
   ));
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;

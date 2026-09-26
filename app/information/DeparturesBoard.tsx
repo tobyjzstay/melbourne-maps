@@ -490,14 +490,15 @@ function DeparturesView({
 // Departures board for a bare stop selection.
 export const DeparturesBoard = React.memo(function DeparturesBoard({
   stopId,
+  stopNo,
   ...view
-}: ViewProps & { stopId: string }) {
-  const { data, loading } = useStopDepartures(stopId);
+}: ViewProps & { stopId: string; stopNo?: number }) {
+  const { data, loading } = useStopDepartures(stopId, stopNo);
   return (
     <DeparturesView
       loading={loading}
       pending={data?.pending}
-      resetKey={stopId}
+      resetKey={stopNo ? `no:${stopNo}` : stopId}
       rows={data?.departures ?? []}
       {...view}
     />
