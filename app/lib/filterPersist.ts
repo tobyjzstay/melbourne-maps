@@ -10,9 +10,10 @@ const KEY = "melbourne-maps:filters";
 const VERSION = 1;
 
 // The display settings as stored: MapSettings minus the runtime-only `debugMode`, with the `networkModes`
-// Set flattened to an array (JSON has no Set). All fields optional so a partial/older blob still hydrates
+// Sets flattened to arrays (JSON has no Set). All fields optional so a partial/older blob still hydrates
 // (missing keys fall back to defaults in useMapSettings).
 export type StoredSettings = {
+  fleetClasses: string[];
   networkModes: string[];
   nightMode: boolean;
   railTrack: boolean;

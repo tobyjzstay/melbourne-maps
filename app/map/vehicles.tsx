@@ -6,6 +6,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { COLORS, VEHICLES } from "../constants";
 import { isReplacementBus } from "../filters/groups";
+import { fleetClassOf } from "../lib/fleet";
 import { easeInOutQuad } from "../lib/ease";
 import {
   Bearing,
@@ -219,8 +220,13 @@ export const Vehicles = React.memo(function Vehicles({
 }) {
   const { activeFeeds, mainShapeIds, shapelessTripIds } =
     React.useContext(MapContext);
-  const { networkModes, nightMode, showVehicles, showVehicleUpdated } =
-    React.useContext(MapSettingsContext);
+  const {
+    fleetClasses,
+    networkModes,
+    nightMode,
+    showVehicles,
+    showVehicleUpdated,
+  } = React.useContext(MapSettingsContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // Recomputed on moveend so we only render markers inside the current viewport.
@@ -344,7 +350,8 @@ export const Vehicles = React.memo(function Vehicles({
         const reportedSeconds =
           reportedAt?.get(vehicleId) ??
           (vehicle.timestamp != null ? Number(vehicle.timestamp) : null);
-        const updatedMs = reportedSeconds != null ? reportedSeconds * 1000 : null;
+        const updatedMs =
+          reportedSeconds != null ? reportedSeconds * 1000 : null;
         if (
           !isSelected &&
           !isRunning({
@@ -453,6 +460,16 @@ export const Vehicles = React.memo(function Vehicles({
         const route = sweptRoute ?? feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
+        // The class filter, when one is set: draw ONLY the classes asked for. A vehicle whose class no
+        // roster claims — every bus, and any id outside the tables — goes too: asking for Z3s and being
+        // shown a screen of vehicles that merely aren't known not to be Z3s is not the filter anyone
+        // meant. A selected vehicle is always drawn, like every other browse gate here.
+        if (
+          !isSelected &&
+          fleetClasses.size > 0 &&
+          !fleetClasses.has(fleetClassOf(route.route_type, fleetNumber) ?? "")
+        )
+          return null;
         // The trip's shape, else the one the sweep matched. tripShapeMap is built from the metadata's
         // representative trips and grown by the vehicle poller, which only walks the GTFS-R feed — so a
         // tram the feed cannot see never has an entry, and resolving through that map alone left it with

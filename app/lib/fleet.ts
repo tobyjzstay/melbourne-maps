@@ -739,3 +739,34 @@ export const getFleetRoster = once((): FleetRosterEntry[] => {
   }
   return out;
 });
+
+/** Every fleet class in the roster, grouped by the mode that runs it — the options behind the map's
+ *  class filter (see FilterHeader). Built once: the roster is a pure function of the id tables above.
+ *
+ *  Keyed by `label ?? name`, which is what a class IS called on a marker and in search; an entry with
+ *  neither is skipped, since there would be nothing to show or to match on. */
+export const getFleetClassesByMode = once((): Map<RouteType, string[]> => {
+  const byMode = new Map<RouteType, Set<string>>();
+  for (const { routeType, fleet } of getFleetRoster()) {
+    const label = fleet.label ?? fleet.name;
+    if (!label) continue;
+    const set = byMode.get(routeType) ?? new Set<string>();
+    set.add(label);
+    byMode.set(routeType, set);
+  }
+  return new Map(
+    [...byMode].map(([routeType, set]) => [
+      routeType,
+      [...set].sort((a, b) => a.localeCompare(b, "en", { numeric: true })),
+    ]),
+  );
+});
+
+/** The class a vehicle belongs to, as the filter names it. Null when no roster claims the id. */
+export const fleetClassOf = (
+  routeType: RouteType | undefined,
+  vehicleId: string,
+): string | null => {
+  const fleet = getFleet(routeType, vehicleId);
+  return fleet?.label ?? fleet?.name ?? null;
+};

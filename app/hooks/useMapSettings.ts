@@ -16,6 +16,11 @@ import {
 export type MapSettings = {
   // Debug mode (development only): numbered shape vertices + raw ID fields in the info panel.
   debugMode: boolean;
+  // Fleet classes the map is narrowed to (Z3, HCMT, …). EMPTY means no filter rather than nothing shown
+  // — a filter nobody has set should not hide the fleet. Once one IS set, a vehicle whose class no
+  // roster claims (every bus, and any id outside the tables) is hidden with the rest: the filter names
+  // what to show, not what to rule out.
+  fleetClasses: Set<string>;
   // Modes drawn as a single-colour "service network" overlay rather than per-route.
   networkModes: Set<string>;
   // Night Network view: show only night routes, all in the night colour.
@@ -48,6 +53,7 @@ export type MapSettings = {
 };
 
 export const DEFAULT_SETTINGS: MapSettings = {
+  fleetClasses: new Set(),
   tramTrack: false,
   railTrack: false,
   showVehicles: true,
@@ -65,7 +71,7 @@ export const DEFAULT_SETTINGS: MapSettings = {
   showArchive: false,
 };
 
-// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes networkModes, a Set).
+// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes the Sets).
 type BooleanKeys<T> = {
   [K in keyof T]: T[K] extends boolean ? K : never;
 }[keyof T];
@@ -92,6 +98,7 @@ function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
+    fleetClasses: new Set(stored?.fleetClasses),
     networkModes: new Set(stored?.networkModes),
     debugMode: false,
   };
@@ -100,12 +107,17 @@ function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
 // The inverse: drop the runtime-only `debugMode` and flatten the Set for JSON.
 function serialize({
   debugMode,
+  fleetClasses,
   networkModes,
   ...rest
 }: MapSettings): StoredSettings {
   // Debug-only and deliberately not persisted — a reload should come back to the normal map.
   void debugMode;
-  return { ...rest, networkModes: [...networkModes] };
+  return {
+    ...rest,
+    fleetClasses: [...fleetClasses],
+    networkModes: [...networkModes],
+  };
 }
 
 export function useMapSettings(): MapSettingsValue {

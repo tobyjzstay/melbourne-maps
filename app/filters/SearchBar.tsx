@@ -1,7 +1,6 @@
 import { Feed } from "@/types/feed";
 import { Route as GtfsRoute, RouteType, Trip } from "@/types/gtfs";
-import type { LucideIcon } from "lucide-react";
-import { Car, ChevronRight, CircleSmall, Route, Search, X } from "lucide-react";
+import { ChevronRight, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
@@ -83,14 +82,6 @@ const CATEGORY_LABELS: Record<Category, string> = {
   stop: "Stop",
   vehicle: "Vehicle",
 };
-// Leading icon shown in the category field (like the search icon in the input): route → signpost,
-// stop → map pin, vehicle → car (matching the Vehicles toggle in FilterHeader).
-const CATEGORY_ICONS: Record<Category, LucideIcon> = {
-  route: Route,
-  stop: CircleSmall,
-  vehicle: Car,
-};
-
 // The search input under the app title (see FilterHeader), with a results dropdown over stops, rail
 // stations and routes — all matched in-memory against the already-loaded base data (no backend). Routes are
 // grouped: the route is the wrapper, its variants (destinations) nest under it. Picking any row selects +
@@ -675,10 +666,8 @@ export function SearchBar({
         {/* Category select + search box — both the light-grey ptv field colour, like the other fields. The
             category icon sits inside its field the same way the search icon sits inside the input. */}
         <Select
-          aria-label="Search category"
           className="shrink-0 compact:min-h-7"
-          icon={CATEGORY_ICONS[category]}
-          iconClassName="opacity-60"
+          label="Search category"
           onChange={(v) => {
             setCategory(v as Category);
             setActive(-1);

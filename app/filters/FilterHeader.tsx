@@ -16,13 +16,17 @@ import {
   TrainTrack,
 } from "lucide-react";
 import React from "react";
+import { fleetClassOf, getFleetClassesByMode } from "../lib/fleet";
+import { MODES } from "../lib/modes";
+import { RouteType } from "@/types/gtfs";
 import { Divider } from "../components/Divider";
+import { MultiSelect } from "../components/MultiSelect";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Summary } from "../components/Summary";
 import { HistoryPicker } from "./HistoryPicker";
 import { MAP } from "../constants";
-import { MapContext, SelectedContext } from "../map/maps";
+import { MapContext, SelectedContext, VehicleContext } from "../map/maps";
 import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 
@@ -37,6 +41,91 @@ import { MapSettingsContext } from "../hooks/useMapSettings";
 // STACK_MIN_HEIGHT) — and there the width test got both of them backwards: a "collapse all" for an
 // accordion that cannot expand, and no way to fold away the toggle row on the panel with the least
 // vertical room to spare.
+/** Classes that are variants of one another, gathered under the name they share: A1/A2 under "A",
+ *  E1/E1.5/E2 under "E", XT1/XT2 under "XT", 3VL/3VR/3VS under "3V".
+ *
+ *  The rule is the label's own shape rather than a hand-kept list, so a new variant joins its family by
+ *  being named like one. Two steps: cluster by the label minus its last run of same-kind characters
+ *  (letters or digits) — "A1"→"A", "XT1"→"XT", "3VL"→"3" — then name each cluster by what its members
+ *  actually share, which is what turns that last one into "3V" rather than "3".
+ *
+ *  A family of one is not a family: it stays a plain row, since nesting a single option under a heading
+ *  of the same name says nothing. */
+function familiesOf(
+  classes: string[],
+): (
+  | { label: string; options: { label: string; value: string }[] }
+  | { label: string; value: string }
+)[] {
+  const clusters = new Map<string, string[]>();
+  for (const name of classes) {
+    const runs = name.match(/\d+(?:\.\d+)?|[A-Za-z]+/g) ?? [name];
+    const key = runs.length > 1 ? runs.slice(0, -1).join("") : name;
+    (clusters.get(key) ?? clusters.set(key, []).get(key)!).push(name);
+  }
+  const commonPrefix = (names: string[]) => {
+    let prefix = names[0];
+    for (const name of names.slice(1)) {
+      let i = 0;
+      while (i < prefix.length && prefix[i] === name[i]) i++;
+      prefix = prefix.slice(0, i);
+    }
+    return prefix;
+  };
+  return [...clusters.values()].map((names) =>
+    names.length > 1
+      ? {
+          label: commonPrefix(names),
+          options: names.map((c) => ({ value: c, label: c })),
+        }
+      : { value: names[0], label: names[0] },
+  );
+}
+
+// The class filter's options, grouped by the mode that runs them (MODES order, so the groups read the
+// way the mode list does) and then by class family within a mode. Computed once — the roster is static.
+const FLEET_CLASS_GROUPS = (() => {
+  const byMode = getFleetClassesByMode();
+  return MODES.flatMap((mode) => {
+    const classes = byMode.get(Number(mode.feed) as RouteType);
+    return classes?.length
+      ? [
+          {
+            image: mode.image,
+            label: mode.label,
+            options: familiesOf(classes),
+          },
+        ]
+      : [];
+  });
+})();
+
+/** How many vehicles of each class are running right now, by the same route resolution the vehicle
+ *  search uses: the trip's route, else the route behind its shape. A vehicle with no resolvable route
+ *  has no class either — the roster is keyed by mode — so it counts towards nothing, which matches the
+ *  map, where the class filter hides it. */
+function useClassCounts(): Map<string, number> {
+  const vehicleMap = React.useContext(VehicleContext);
+  const { routeMap, shapeMetaMap, tripShapeMap } = React.useContext(MapContext);
+  return React.useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!routeMap) return counts;
+    for (const vehicle of vehicleMap.values()) {
+      const tripId = vehicle.trip?.tripId ?? vehicle.vehicle?.id ?? "";
+      const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
+      const routeId =
+        vehicle.trip?.routeId ??
+        (shapeId ? shapeMetaMap?.get(shapeId)?.route_id : undefined);
+      const route = routeId ? routeMap.get(routeId) : undefined;
+      const fleetClass = route
+        ? fleetClassOf(route.route_type, vehicle.vehicle?.id ?? "")
+        : null;
+      if (fleetClass) counts.set(fleetClass, (counts.get(fleetClass) ?? 0) + 1);
+    }
+    return counts;
+  }, [vehicleMap, routeMap, shapeMetaMap, tripShapeMap]);
+}
+
 export function FilterHeader({
   onCollapseAll,
   drillIn = false,
@@ -58,6 +147,7 @@ export function FilterHeader({
     showArrows,
     showStops,
     showTicks,
+    fleetClasses,
     update,
     toggle,
   } = React.useContext(MapSettingsContext);
@@ -80,6 +170,27 @@ export function FilterHeader({
   // Labels and arrows only render from their minzoom in — disable their toggles below it (like the
   // vehicle sub-toggles are disabled when vehicles are off), since flipping them has no visible effect.
   const labelsVisible = zoom >= MAP.zoom.label;
+  // The class options, with each class's live vehicle count beside it. Rebuilt when the counts change
+  // (a poll), not when the roster does — that never changes.
+  const classCounts = useClassCounts();
+  const classGroups = React.useMemo(
+    () =>
+      FLEET_CLASS_GROUPS.map((group) => ({
+        ...group,
+        options: group.options.map((option) =>
+          "options" in option
+            ? {
+                ...option,
+                options: option.options.map((child) => ({
+                  ...child,
+                  count: classCounts.get(child.value) ?? 0,
+                })),
+              }
+            : { ...option, count: classCounts.get(option.value) ?? 0 },
+        ),
+      })),
+    [classCounts],
+  );
   // The coloured arrows on every route appear from MAP.zoom.arrow, but the white arrow on the
   // selected route is drawn at any zoom — so the toggle is also live whenever a route is selected.
   const routeSelected = Boolean(selected.trip || selected.vehicle);
@@ -164,6 +275,18 @@ export function FilterHeader({
             >
               <Icon icon={Shapes} />
             </IconButton>
+            {/* ...and which classes the map draws at all. Beside the label toggle because the two are the
+                same subject: that one names the class on a marker, this one decides whose markers there
+                are. Empty = every class, so the control starts out doing nothing. */}
+            <MultiSelect
+              className="shrink-0"
+              disabled={!showVehicles}
+              emptyLabel="All"
+              groups={classGroups}
+              label="Fleet classes"
+              onChange={(fleetClasses) => update({ fleetClasses })}
+              value={fleetClasses}
+            />
             <IconButton
               active={showVehicleType}
               disabled={!showVehicles}
