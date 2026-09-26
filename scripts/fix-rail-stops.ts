@@ -1,5 +1,5 @@
 /**
- * Reclassify rail stops' `modes` from actual service rather than feed-folder
+ * Fix rail stops' `modes`, setting them from actual service rather than feed-folder
  * membership. GTFS lists a station's stop_ids in every rail feed it appears in, so a
  * platform at an interchange (e.g. Southern Cross) ends up tagged metro + regional +
  * interstate even though that specific platform only serves one of them — which then
@@ -16,7 +16,7 @@
  * distinct feed on route_type 3). Mirrors app/lib/route-geojson.ts's `feed ?? route_type`.
  *
  * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing
- * DB:  tsx scripts/reclassify-rail-stops.ts   (or: pnpm migrate:rail-stops)
+ * DB:  tsx scripts/fix-rail-stops.ts   (or: pnpm fix:rail-stops)
  */
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -34,7 +34,7 @@ const RAIL_FEEDS = new Set<string>([
   Feed.MAR,
 ]);
 
-export function reclassifyRailStopModes(db: DatabaseSync): {
+export function fixRailStopModes(db: DatabaseSync): {
   changed: number;
   served: number;
 } {
@@ -95,8 +95,8 @@ export function reclassifyRailStopModes(db: DatabaseSync): {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const db = new DatabaseSync(DB_PATH); // read-write
   const started = Date.now();
-  console.info(`Reclassifying rail stop modes in ${DB_PATH} …`);
-  const { changed, served } = reclassifyRailStopModes(db);
+  console.info(`Fixing rail stop modes in ${DB_PATH} …`);
+  const { changed, served } = fixRailStopModes(db);
   db.close();
   console.info(
     `Done: ${served} rail-served stops, ${changed} stops updated, in ${((Date.now() - started) / 1000).toFixed(1)}s.`,

@@ -1,5 +1,5 @@
 /**
- * Patch missing `platform_code`s that PTV's GTFS omits, so the Platforms list (app/information/
+ * Fix missing `platform_code`s that PTV's GTFS omits, so the Platforms list (app/information/
  * Platforms.tsx) can label them, and so a rail-replacement stop carries its "Replacement bus" sentinel
  * code (the one isRailReplacementStop matches on). Only stops that lack a code are touched — a real code
  * from the feed always wins, so this is a no-op once/if PTV starts publishing them.
@@ -17,7 +17,7 @@
  * trips → routes) cross-checked with PTV's published Southern Cross platform allocation.
  *
  * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing DB:
- *   tsx scripts/patch-stop-platforms.ts   (or: pnpm migrate:stop-platforms)
+ *   tsx scripts/fix-stop-platforms.ts   (or: pnpm fix:stop-platforms)
  */
 import { Stop } from "@/types/gtfs";
 import { DatabaseSync } from "node:sqlite";
@@ -39,7 +39,7 @@ const PLATFORM_PATCH: Record<string, string> = {
   "26282": REPLACEMENT_BUS_PLATFORM_CODE,
 };
 
-export function patchStopPlatforms(db: DatabaseSync): { patched: number } {
+export function fixStopPlatforms(db: DatabaseSync): { patched: number } {
   const get = db.prepare("SELECT json FROM stops WHERE stop_id = ?");
   const update = db.prepare("UPDATE stops SET json = ? WHERE stop_id = ?");
   let patched = 0;
@@ -62,8 +62,8 @@ export function patchStopPlatforms(db: DatabaseSync): { patched: number } {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const db = new DatabaseSync(DB_PATH); // read-write
   const started = Date.now();
-  console.info(`Patching missing stop platform codes in ${DB_PATH} …`);
-  const { patched } = patchStopPlatforms(db);
+  console.info(`Fixing missing stop platform codes in ${DB_PATH} …`);
+  const { patched } = fixStopPlatforms(db);
   db.close();
   console.info(
     `Done: ${patched} stops patched, in ${((Date.now() - started) / 1000).toFixed(1)}s.`,

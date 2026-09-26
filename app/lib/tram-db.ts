@@ -29,8 +29,9 @@ CREATE TABLE IF NOT EXISTS block (
   opened_at INTEGER NOT NULL,
   indexed_at INTEGER NOT NULL,
   calls     INTEGER NOT NULL,
-  -- How many sightings the block contributed; -1 for a block read before sightings existed. That is the
-  -- backfill's worklist, so it is a count and not a flag: see scripts/backfill-sightings.ts.
+  -- How many sightings the block contributed. -1 means "not read yet", which indexBlock overwrites in the
+  -- same transaction as the rows; it was also the worklist of a backfill for blocks read before sightings
+  -- existed, and that backfill has finished (no block carries -1).
   sightings INTEGER NOT NULL DEFAULT -1
 );
 

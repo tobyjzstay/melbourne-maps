@@ -33,11 +33,8 @@
     "ingest": "tsx scripts/ingest-gtfs.ts",
     "gtfs:layer": "tsx scripts/build-gtfs-layers.ts",
     "migrate:skips": "tsx scripts/build-skips.ts",
-    "migrate:stop-index": "tsx scripts/add-stop-index.ts",
-    "migrate:rail-stops": "tsx scripts/reclassify-rail-stops.ts",
-    "migrate:stop-platforms": "tsx scripts/patch-stop-platforms.ts",
-    "migrate:block-id": "tsx scripts/add-block-id.ts",
-    "migrate:sightings": "tsx scripts/backfill-sightings.ts",
+    "fix:rail-stops": "tsx scripts/fix-rail-stops.ts",
+    "fix:stop-platforms": "tsx scripts/fix-stop-platforms.ts",
     "index:trams": "tsx scripts/index-trams.ts",
     "check:tram-store": "tsx scripts/check-tram-store.ts",
     "build:tram-runs": "tsx scripts/build-tram-runs.ts"

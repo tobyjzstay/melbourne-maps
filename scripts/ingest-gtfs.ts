@@ -59,8 +59,8 @@ import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
-import { patchStopPlatforms } from "./patch-stop-platforms";
-import { reclassifyRailStopModes } from "./reclassify-rail-stops";
+import { fixStopPlatforms } from "./fix-stop-platforms";
+import { fixRailStopModes } from "./fix-rail-stops";
 
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
@@ -679,13 +679,13 @@ async function ingest(archivePath: string) {
   // route_types actually serving each stop so metro/regional/interstate platforms
   // colour correctly at interchanges. Needs the trip index just created.
   log("Reclassifying rail stop modes by service…");
-  const rc = reclassifyRailStopModes(db);
+  const rc = fixRailStopModes(db);
   log(`  rail-served stops=${rc.served}, stops updated=${rc.changed}`);
 
   // Fill in platform_codes the feed omits (e.g. Southern Cross metro platforms) so the Platforms list
-  // can label them. Real feed codes always win — see scripts/patch-stop-platforms.ts.
+  // can label them. Real feed codes always win — see scripts/fix-stop-platforms.ts.
   log("Patching missing stop platform codes…");
-  const pp = patchStopPlatforms(db);
+  const pp = fixStopPlatforms(db);
   log(`  platform codes patched=${pp.patched}`);
 
   // ─── shape tables (geometries + per-shape classification) ───────────────────

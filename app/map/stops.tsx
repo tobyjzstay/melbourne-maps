@@ -227,7 +227,7 @@ function buildStopFeatures(
     // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
     if (Number(stop.location_type ?? 0) !== 0) return;
     // `modes` is authoritative (rail modes are reclassified from actual service at
-    // ingest — see scripts/reclassify-rail-stops.ts). An explicitly-empty modes list
+    // ingest — see scripts/fix-rail-stops.ts). An explicitly-empty modes list
     // means nothing serves this stop (e.g. an unused duplicate station platform), so
     // skip it; only fall back to feed for stops that never had modes computed.
     const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
