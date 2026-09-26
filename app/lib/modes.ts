@@ -41,6 +41,14 @@ export const MODES: Mode[] = [
     label: "Regional Bus",
   },
   {
+    color: COLORS.mode.replacementBus,
+    feed: Feed.ReplacementBus,
+    // The bus roundel in the alert orange — the pictograms carry their own fill (they are drawn, not
+    // masked), so a mode with its own colour needs its own file. Same glyph as the bus, since it is one.
+    image: "replacement-bus",
+    label: "Replacement Bus",
+  },
+  {
     color: COLORS.mode.coach,
     feed: Feed.Coach,
     image: "coach",

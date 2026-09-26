@@ -182,6 +182,9 @@ export const COLORS = {
     regionalTrain: "#7f0d82", // --color-regional-train
     bus: "#ff8200", // --color-bus
     regionalBus: "#ff8200", // --color-bus
+    // The alert orange, not a bus orange: a replacement bus exists because something is disrupted, and
+    // the map already paints its stops with this (see isRailReplacementStop).
+    replacementBus: "#fe5000", // --color-alert-disruption
     coach: "#a57fb2", // --color-regional-coach
     skybus: "#ed1c24", // --color-skybus
     interstate: "#000000", // --color-interstate

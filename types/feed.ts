@@ -6,6 +6,7 @@ export const Feed = {
   RegionalTrain: `${RouteType.Rail}`,
   Bus: `${RouteType.Bus}`,
   RegionalBus: `${RouteType.RegionalBus}`,
+  ReplacementBus: `${RouteType.ReplacementBus}`,
   Coach: `${RouteType.RegionalCoach}`,
   SkyBus: "skybus",
   Interstate: `${RouteType.LongDistanceRail}`,

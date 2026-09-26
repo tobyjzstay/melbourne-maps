@@ -5,6 +5,7 @@ import { routeGroupKeys } from "../lib/route-group";
 export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
   Feed.Bus,
   Feed.RegionalBus,
+  Feed.ReplacementBus,
   Feed.Coach,
   Feed.Interstate,
   Feed.SkyBus,

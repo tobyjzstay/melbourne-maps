@@ -3,12 +3,10 @@ import { Feed } from "@/types/feed";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
 import { ChevronLeft } from "lucide-react";
 import React from "react";
-import { Heading } from "../components/Heading";
 import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
-import { Section } from "../components/Section";
 import { Summary } from "../components/Summary";
 import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
@@ -348,26 +346,17 @@ export function Filters({
     />
   );
 
-  // Rail-replacement-bus routes sort in with the train lines by icon code; pull
-  // them into their own section at the bottom rather than interleaved.
-  const routeRows = (groups: RouteGroup[]) => {
-    const lines = groups.filter((g) => !isReplacementBus(g.route));
-    const buses = groups.filter((g) => isReplacementBus(g.route));
-    return (
-      // px-2 is the content inset (row content and the section headings line up with
-      // it); the inner <ul>s bleed back out by the same amount (-mx-2) so each row's
-      // rounded hover fill overflows toward the panel edge — the information-panel look.
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-1">
-        <ul className="-mx-2">{lines.map(renderRow)}</ul>
-        {buses.length > 0 && (
-          <Section>
-            <Heading>Replacement buses</Heading>
-            <ul className="-mx-2">{buses.map(renderRow)}</ul>
-          </Section>
-        )}
-      </div>
-    );
-  };
+  // One list per mode. Replacement buses used to be pulled into a section of their own at the foot of
+  // the train list, because they sorted in among the real lines by icon code; they are their own mode
+  // now (see MODES), so the grouping does that work.
+  const routeRows = (groups: RouteGroup[]) => (
+    // px-2 is the content inset (row content and the section headings line up with it); the inner <ul>
+    // bleeds back out by the same amount (-mx-2) so each row's rounded hover fill overflows toward the
+    // panel edge — the information-panel look.
+    <div className="flex min-h-0 flex-1 flex-col gap-2 px-2 py-1">
+      <ul className="-mx-2">{groups.map(renderRow)}</ul>
+    </div>
+  );
 
   // Mobile drill-in: the open mode rendered as a full page, if there is one.
   const drilled =
