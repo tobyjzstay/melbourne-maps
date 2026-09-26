@@ -106,17 +106,34 @@ export function useLayerVisibility({
       ...nightOnly,
     ] as unknown as FilterExpr;
     map.setFilter(LAYERS.routes.line, filter);
+    // The trams redrawn above the double-line cover (see map-setup): same routes as routes-line, narrowed
+    // to trams, so the mode stacking survives a layer that would otherwise paint rail over them.
+    if (map.getLayer(LAYERS.routes.tram))
+      map.setFilter(LAYERS.routes.tram, [
+        "all",
+        ["==", ["get", "route_type"], RouteType.Tram],
+        ...(filter as unknown as unknown[]).slice(1),
+      ] as unknown as FilterExpr);
     // Direction arrows: same routes as routes-line (the layer's minzoom gates when it appears).
     if (map.getLayer(arrowLayer(SOURCES.routes, "outer")))
       map.setFilter(arrowLayer(SOURCES.routes, "outer"), filter);
     // The double-line white centre: same visibility, over the double-line routes (Stony Point,
     // Racecourse) only.
+    //
+    // ...and NOT while that mode is drawn as a service network. The network view flattens a mode to one
+    // colour on purpose — it is showing where the network goes, not which service runs there — and the
+    // white centre is a service-type distinction (a diesel shuttle, a special-event line) that would go
+    // on being asserted after every other distinction in the mode had been dropped.
+    const networkedFeeds = [...networkModes];
     if (map.getLayer(LAYERS.routes.double)) {
       map.setFilter(LAYERS.routes.double, [
         "all",
         notHidden,
         ...nightOnly,
         ["in", ["get", "route_id"], ["literal", [...DOUBLE_LINE_ROUTE_IDS]]],
+        ...(networkedFeeds.length > 0
+          ? [["!", ["in", ["get", "feed"], ["literal", networkedFeeds]]]]
+          : []),
       ] as unknown as FilterExpr);
     }
     // The double-line cover: the ordinary rail lines redrawn over the white centre, so it shows only on a
@@ -164,7 +181,7 @@ export function useLayerVisibility({
     // The combined labels are filtered at build time (hidden/night routes dropped from each label's
     // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
 
-    const networked = [...networkModes];
+    const networked = networkedFeeds;
     // The service-network single-colour override, keyed by feed — but rail-replacement buses ride in the
     // metro-train feed without being part of that network, so they fall through to their own colour.
     const networkMatch = [
@@ -186,6 +203,10 @@ export function useLayerVisibility({
         ? networkMatch
         : ["get", "color"]) as unknown as maplibregl.ExpressionSpecification;
     map.setPaintProperty(LAYERS.routes.line, "line-color", colorExpr);
+    // The tram redraw is the visible tram line, so it takes the same colour (night / service-network /
+    // its own) — otherwise a night or network view would leave the trams in their route colours.
+    if (map.getLayer(LAYERS.routes.tram))
+      map.setPaintProperty(LAYERS.routes.tram, "line-color", colorExpr);
     // The cover redraws the same lines, so it must track the same colour (night / service-network / own).
     if (map.getLayer(LAYERS.routes.doubleCover))
       map.setPaintProperty(LAYERS.routes.doubleCover, "line-color", colorExpr);

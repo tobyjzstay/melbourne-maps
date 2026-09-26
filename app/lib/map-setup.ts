@@ -86,30 +86,6 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
   );
-  // Hatched alternative services (PTV MSG p.168): tram routes that aren't the main route are
-  // drawn as a solid coloured line (routes-line, whose filter is widened to include them) with
-  // angled white hatch marks spanning the full width — the "route-hatch" line-pattern overlaid
-  // on top. The pattern's transparent gaps let the coloured base show through, and its height
-  // scales to the line width. Added before routes-line-double so the white centre sits on top of
-  // the marks. Filter set in the effect.
-  m.addLayer(
-    {
-      id: LAYERS.routes.hatch,
-      type: "line",
-      source: SOURCES.routes,
-      layout: { "line-join": "round", "line-cap": "butt" },
-      paint: {
-        "line-width": STROKE.route,
-        "line-pattern": "route-hatch",
-      },
-      filter: [
-        "all",
-        ["==", ["get", "is_main"], false],
-        ["==", ["get", "route_type"], RouteType.Tram],
-      ],
-    },
-    insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-  );
   // Double-line white centre (PTV MSG p.166): a white centre line of 1/3 x over the coloured
   // line — coloured/white/coloured thirds. Marks a different service type within a mode (Stony
   // Point, Flemington Racecourse). Filter set in the effect.
@@ -151,6 +127,59 @@ export function setupMapLayers(m: maplibregl.Map) {
         "line-width": STROKE.route,
       },
       filter: ["==", ["get", "route_id"], "__none__"],
+    },
+    insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+  );
+  // ...and the trams back on top of that cover.
+  //
+  // Route lines stack by MODE — trams over metro over regional, and so on down MODES (see
+  // routeStackOrder) — which routes-line gets from line-sort-key. But a sort key only orders features
+  // WITHIN a layer, and the cover above is a layer: it redraws every main rail line over the whole of
+  // routes-line, so a tram crossing a railway disappeared under it. Glenhuntly, where route 67 crosses
+  // the Frankston line on the level, is the plain case.
+  //
+  // So the trams are drawn again here, above the cover. All of them, main and alternative alike: the
+  // hatch marks for the alternative ones go over this in turn (below), and their own coloured line is
+  // whichever of the two layers is on top. Filter/colour synced in the effect, like the rest.
+  m.addLayer(
+    {
+      id: LAYERS.routes.tram,
+      type: "line",
+      source: SOURCES.routes,
+      layout: {
+        "line-join": "round",
+        "line-cap": "square",
+        "line-sort-key": ["get", "sortKey"],
+      },
+      paint: {
+        "line-color": ["get", "color"],
+        "line-width": STROKE.route,
+      },
+      filter: ["==", ["get", "route_type"], RouteType.Tram],
+    },
+    insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
+  );
+  // Hatched alternative services (PTV MSG p.168): tram routes that aren't the main route are
+  // drawn as a solid coloured line (routes-line, whose filter is widened to include them) with
+  // angled white hatch marks spanning the full width — the "route-hatch" line-pattern overlaid
+  // on top. The pattern's transparent gaps let the coloured base show through, and its height
+  // scales to the line width. Added after the tram redraw above, so the marks land on the tram line
+  // that is now the visible one. Filter set in the effect.
+  m.addLayer(
+    {
+      id: LAYERS.routes.hatch,
+      type: "line",
+      source: SOURCES.routes,
+      layout: { "line-join": "round", "line-cap": "butt" },
+      paint: {
+        "line-width": STROKE.route,
+        "line-pattern": "route-hatch",
+      },
+      filter: [
+        "all",
+        ["==", ["get", "is_main"], false],
+        ["==", ["get", "route_type"], RouteType.Tram],
+      ],
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );

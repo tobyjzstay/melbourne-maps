@@ -39,6 +39,10 @@ export const LAYERS = {
     // shares a (merged) corridor with. See map-setup.ts / useLayerVisibility.ts.
     doubleCover: "routes-double-cover",
     hatch: "routes-hatch",
+    // Tram lines redrawn ABOVE doubleCover. That cover paints every rail line over the whole route
+    // layer, and a MapLibre layer beats line-sort-key — so without this the mode stacking (trams over
+    // rail, see routeStackOrder) was lost wherever a tram crossed a railway.
+    tram: "routes-line-tram",
   },
   routeLabels: {
     code: "route-labels-code",
