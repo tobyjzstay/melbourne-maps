@@ -367,6 +367,141 @@ function wireGeometry(coords: string): number[] {
   return (JSON.parse(coords) as number[]).map(roundCoord);
 }
 
+/* "Runs no track of its own" — the geometry half of the shorter-version test below.
+ *
+ *  Station sets alone cannot tell a short working from a separate routing. The Werribee line is why:
+ *  its direct run calls at a subset of the via-Altona-Loop stations, yet it is a line of its own — it
+ *  leaves the corridor at Newport and rejoins at Laverton, on track the loop run never touches. The
+ *  Craigieburn run that omits Southern Cross is the opposite case: same rails end to end, just one stop
+ *  fewer, and drawing it would lay a second polyline over the first. So a pattern is only a shorter
+ *  version of another if its PATH also lies on that other's path.
+ *
+ *  Coordinates are the geometries table's flat [lat, lon, lat, lon, …]. Distances are planar, in metres
+ *  scaled for Melbourne's latitude — at a 60 m threshold the projection error over Victoria is ~2 m. */
+const COVER_EPS_M = 60; // a parallel track through a station throat sits well beyond this
+// Off-path metres a "covered" run may still have. Low enough to keep a short bus deviation that serves
+// no stop of its own, which costs the occasional few-hundred-metre stub where a short working leaves a
+// terminus from a different platform group — track the service genuinely runs. The routings this test
+// exists to keep apart (direct vs via City Loop, Werribee direct vs via Altona Loop) differ by km.
+const OWN_TRACK_M = 250;
+const SAMPLE_M = 30;
+const GRID_M = 120;
+const METRES_PER_DEGREE_LAT = 111_320;
+const METRES_PER_DEGREE_LON = 88_000; // 111_320 × cos(37.8°)
+
+type SegmentGrid = Map<string, number[]>; // cell key → index of each segment's first coordinate
+
+function segmentGrid(coords: number[]): SegmentGrid {
+  const grid: SegmentGrid = new Map();
+  for (let i = 0; i + 3 < coords.length; i += 2) {
+    const xA = (coords[i + 1] * METRES_PER_DEGREE_LON) / GRID_M;
+    const yA = (coords[i] * METRES_PER_DEGREE_LAT) / GRID_M;
+    const xB = (coords[i + 3] * METRES_PER_DEGREE_LON) / GRID_M;
+    const yB = (coords[i + 2] * METRES_PER_DEGREE_LAT) / GRID_M;
+    for (
+      let cx = Math.floor(Math.min(xA, xB));
+      cx <= Math.floor(Math.max(xA, xB));
+      cx++
+    )
+      for (
+        let cy = Math.floor(Math.min(yA, yB));
+        cy <= Math.floor(Math.max(yA, yB));
+        cy++
+      ) {
+        const key = `${cx}|${cy}`;
+        let cell = grid.get(key);
+        if (!cell) grid.set(key, (cell = []));
+        cell.push(i);
+      }
+  }
+  return grid;
+}
+
+/** Metres from (latitude, longitude) to the segment starting at `i`, both projected flat. */
+function distanceToSegment(
+  coords: number[],
+  i: number,
+  latitude: number,
+  longitude: number,
+): number {
+  const x = longitude * METRES_PER_DEGREE_LON;
+  const y = latitude * METRES_PER_DEGREE_LAT;
+  const xA = coords[i + 1] * METRES_PER_DEGREE_LON;
+  const yA = coords[i] * METRES_PER_DEGREE_LAT;
+  const dx = coords[i + 3] * METRES_PER_DEGREE_LON - xA;
+  const dy = coords[i + 2] * METRES_PER_DEGREE_LAT - yA;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared
+    ? Math.max(0, Math.min(1, ((x - xA) * dx + (y - yA) * dy) / lengthSquared))
+    : 0;
+  return Math.hypot(x - (xA + t * dx), y - (yA + t * dy));
+}
+
+function onPath(
+  grid: SegmentGrid,
+  coords: number[],
+  latitude: number,
+  longitude: number,
+): boolean {
+  const cx = Math.floor((longitude * METRES_PER_DEGREE_LON) / GRID_M);
+  const cy = Math.floor((latitude * METRES_PER_DEGREE_LAT) / GRID_M);
+  for (let gx = cx - 1; gx <= cx + 1; gx++)
+    for (let gy = cy - 1; gy <= cy + 1; gy++)
+      for (const i of grid.get(`${gx}|${gy}`) ?? [])
+        if (distanceToSegment(coords, i, latitude, longitude) <= COVER_EPS_M)
+          return true;
+  return false;
+}
+
+/** Metres of `inner` that run further than COVER_EPS_M from `outer` — the length of track `inner` has
+ *  to itself. Walked at SAMPLE_M so a shortcut between two on-path vertices is caught. */
+function ownTrackMetres(
+  inner: number[],
+  outer: number[],
+  outerGrid: SegmentGrid,
+): number {
+  let own = 0;
+  let previousOff = false;
+  let first = true;
+  for (let i = 0; i + 3 < inner.length; i += 2) {
+    const latitude = inner[i];
+    const longitude = inner[i + 1];
+    const deltaLatitude = inner[i + 2] - latitude;
+    const deltaLongitude = inner[i + 3] - longitude;
+    const length = Math.hypot(
+      deltaLatitude * METRES_PER_DEGREE_LAT,
+      deltaLongitude * METRES_PER_DEGREE_LON,
+    );
+    const steps = Math.max(1, Math.ceil(length / SAMPLE_M));
+    for (let step = 0; step < steps; step++) {
+      const t = step / steps;
+      const off = !onPath(
+        outerGrid,
+        outer,
+        latitude + t * deltaLatitude,
+        longitude + t * deltaLongitude,
+      );
+      // Each sample stands for the span back to the one before it: both ends off, the whole span is the
+      // run's own; one end off, half of it.
+      if (!first)
+        own += (length / steps) * ((off ? 1 : 0) + (previousOff ? 1 : 0)) * 0.5;
+      previousOff = off;
+      first = false;
+    }
+  }
+  return own;
+}
+
+/** Whether `inner`'s path lies on `outer`'s — no stretch of track of its own worth drawing. */
+function pathCoveredBy(
+  inner: number[],
+  outer: number[],
+  outerGrid: SegmentGrid,
+): boolean {
+  if (inner.length < 4 || outer.length < 4) return false;
+  return ownTrackMetres(inner, outer, outerGrid) <= OWN_TRACK_M;
+}
+
 // Full deduped shapes payload { g: geometries, s: shape_id→index }, assembled
 // from the geometries + shapes tables. Cached after first build.
 export async function getAllShapesData(): Promise<Response> {
@@ -444,7 +579,7 @@ export async function getMainShapesData(
 ): Promise<Response> {
   const { feeds, geometryOnly = false } = options;
   const scope = feeds ? [...feeds].sort().join(",") : "all";
-  const key = `shapes:main:v17:${melbParts(new Date()).dateStr}:${scope}:${
+  const key = `shapes:main:v18:${melbParts(new Date()).dateStr}:${scope}:${
     geometryOnly ? "geom" : "full"
   }`;
   const hit = cache.get(key) as Buffer | null;
@@ -462,7 +597,7 @@ type MainShapes = Awaited<ReturnType<typeof buildMainShapes>>;
 
 /** The whole payload, built once a day and shared by every narrowed variant served from it. */
 async function mainShapes(): Promise<MainShapes> {
-  const key = `shapes:main-object:v17:${melbParts(new Date()).dateStr}`;
+  const key = `shapes:main-object:v18:${melbParts(new Date()).dateStr}`;
   const hit = cache.get(key) as MainShapes | null;
   if (hit) return hit;
   const built = await buildMainShapes();
@@ -517,6 +652,8 @@ function projectFeeds(
 }
 
 async function buildMainShapes() {
+  // v18: the "shorter version" drop now needs geometry coverage as well as a station subset, so a
+  // routing with track of its own (Werribee direct, the direct CBD approaches) draws again.
   // v15: `m` gained `geom` (geom_idx) for tick matching.
   // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
   // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
@@ -690,6 +827,7 @@ async function buildMainShapes() {
   const canonicalLine = new Set<string>(); // representative shape_ids
   {
     type Group = {
+      bestGeom: number;
       bestShape: string;
       bestTrips: number;
       gid: number;
@@ -723,26 +861,51 @@ async function buildMainShapes() {
           gid,
           set,
           bestShape: r.shape_id,
+          bestGeom: r.geom_idx,
           bestTrips: trips,
           headsign: r.headsign ?? "",
         });
       else if (trips > g.bestTrips) {
         g.bestShape = r.shape_id;
+        g.bestGeom = r.geom_idx;
         g.bestTrips = trips;
         g.headsign = r.headsign ?? "";
       }
     }
     for (const { routeType, gids } of byRouteDir.values()) {
       const all = [...gids.values()];
-      // Drop "shorter versions": a group whose station set is a subset of another's (short-working /
-      // express — all its stops are covered by a fuller run).
+      // Drop "shorter versions": a group whose stations are a subset of another's AND whose path lies on
+      // that other's path (pathCoveredBy) — a short working or a run that simply stops less often, with
+      // no track of its own to draw.
+      //
+      // The subset half alone drops too much, and the Werribee line is why: its direct run calls at a
+      // subset of the via-Altona-Loop stations, so every non-loop shape was dropped and the direct line
+      // never drew. It is not a shorter version of the loop run — it leaves the corridor at Newport and
+      // rejoins at Laverton, track the loop run never touches. The geometry half keeps it, while still
+      // dropping the same-rails cases (the Craigieburn run that omits Southern Cross, the Belgrave run
+      // that omits East Richmond), which would otherwise lay a second polyline over the first.
+      const gridCache = new Map<number, SegmentGrid>();
+      const gridFor = (g: Group) => {
+        let grid = gridCache.get(g.bestGeom);
+        if (!grid)
+          gridCache.set(
+            g.bestGeom,
+            (grid = segmentGrid(geomByIdx.get(g.bestGeom) ?? [])),
+          );
+        return grid;
+      };
       let kept = all.filter(
         (g) =>
           !all.some(
             (o) =>
               o !== g &&
               g.set.size < o.set.size &&
-              [...g.set].every((x) => o.set.has(x)),
+              [...g.set].every((station) => o.set.has(station)) &&
+              pathCoveredBy(
+                geomByIdx.get(g.bestGeom) ?? [],
+                geomByIdx.get(o.bestGeom) ?? [],
+                gridFor(o),
+              ),
           ),
       );
       // Road modes only: merge variants that are "effectively the same" — same headsign AND same
