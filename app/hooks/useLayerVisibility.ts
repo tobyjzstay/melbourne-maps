@@ -42,6 +42,10 @@ export function useLayerVisibility({
       LAYERS.routes.line,
       LAYERS.routes.double,
       LAYERS.routes.doubleCover,
+      // The tram redraw is part of the base family and has to hide with it. It is listed explicitly
+      // because it was added later (for the mode stacking) and inheriting nothing, a selection left every
+      // tram line on the map beside the one shape it was meant to isolate.
+      LAYERS.routes.tram,
       LAYERS.routes.hatch,
       hatchEdgeLayer(LAYERS.routes.line, "a"),
       hatchEdgeLayer(LAYERS.routes.line, "b"),

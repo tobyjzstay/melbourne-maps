@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { formatStopName, stationKey } from "./stop-name";
+import { formatStopName, stationKey, stopDisplayName } from "./stop-name";
 
 describe("formatStopName", () => {
   test("returns empty for null/undefined/blank", () => {
@@ -154,5 +154,41 @@ describe("stationKey", () => {
       stationKey("Flagstaff station").toLowerCase(),
       stationKey("Flagstaff Station").toLowerCase(),
     );
+  });
+});
+
+describe("stopDisplayName", () => {
+  const melrose = {
+    stop_name: "Melrose St/Flemington Rd #20",
+    tt_name: "Melrose St & Flemington Rd",
+  };
+
+  test("prefers TramTracker's name", () => {
+    assert.equal(stopDisplayName(melrose), "Melrose St & Flemington Rd");
+  });
+
+  test("takes the feed's name in debug mode", () => {
+    assert.equal(stopDisplayName(melrose, true), "Melrose St/Flemington Rd");
+  });
+
+  test("falls back to the feed's name off the tram network", () => {
+    const station = {
+      stop_name: "Flinders Street Railway Station/Elizabeth St #1",
+    };
+    assert.equal(
+      stopDisplayName(station),
+      "Flinders Street Station/Elizabeth St",
+    );
+  });
+
+  test("falls back to TramTracker's name where the feed has no stop", () => {
+    assert.equal(
+      stopDisplayName({ tt_name: "Melrose St & Flemington Rd" }, true),
+      "Melrose St & Flemington Rd",
+    );
+  });
+
+  test("returns empty for no stop", () => {
+    assert.equal(stopDisplayName(null), "");
   });
 });

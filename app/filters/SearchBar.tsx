@@ -13,6 +13,7 @@ import { useLiveTrams } from "../lib/live-trams";
 import { tramRunIdentity } from "../lib/tram-run";
 import { MODES } from "../lib/modes";
 import { stationCode } from "../lib/rail-stations";
+import { stopDisplayName } from "../lib/stop-name";
 import { getRouteCode } from "../lib/routes";
 import {
   ApproximateVehiclesContext,
@@ -26,6 +27,7 @@ import {
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { StopIcon } from "../components/StopIcon";
 import { focusZoom, getFitPadding } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 import {
   buildSearchIndex,
   buildVehicleIndex,
@@ -891,6 +893,7 @@ function RowButton({
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md. Every kind below shares
   // it, so a route, a station code and a vehicle stay the same size as each other in a mixed list.
   const iconSize = useRowIconSize();
+  const { debugMode } = React.useContext(MapSettingsContext);
   let icon: React.ReactNode;
   let primary: string;
   let secondary: string | null = null;
@@ -976,7 +979,9 @@ function RowButton({
     ) : (
       <StopIcon className="size-5 compact:size-4" feed={Feed.Tram} />
     );
-    primary = row.result.label;
+    // The name the MAP is showing: TramTracker's normally, the feed's in debug mode. The index's own
+    // label is the feed's (it is built once, and debug is a live toggle), so the row resolves it here.
+    primary = stop ? stopDisplayName(stop, debugMode) : row.result.label;
     secondary = row.result.sub;
   }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { DateTimePicker } from "@/app/components/DateTimePicker";
-import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/hooks/useHistory";
+import { useArchiveCoverage } from "@/app/hooks/useHistory";
 import React from "react";
 
 // Trip-assignment debug view: a time–space (Marey) chart of one route, BOTH directions, with every tram the
@@ -262,7 +262,7 @@ export default function TripAssignmentDebug() {
   // The instant the sweep is asked about. The chart's RECORDED rows come from the archive either way;
   // this decides which sweep the live overlay and the triage list describe. Starts on the shared debug
   // default so this page and the map open on the same moment.
-  const [at, setAt] = React.useState<number | null>(DEBUG_DEFAULT_AT);
+  const [at, setAt] = React.useState<number | null>(null);
   const coverage = useArchiveCoverage();
 
   // The instant is a PARAMETER rather than read from state, so the picker's handler can load the new

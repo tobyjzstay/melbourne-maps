@@ -18,6 +18,7 @@ import { setupMapLayers } from "../lib/map-setup";
 import { buildRoutesGeoJSON } from "../lib/route-geojson";
 import { computeMainShapeIds } from "../lib/variants";
 import { RailStations } from "./rail-stations";
+import { ShapeFixes } from "./shape-fixes";
 import { RailTrack } from "./rail-track";
 import { ResponsiveLayout } from "../shell/ResponsiveLayout";
 import { UserLocation } from "./user-location";
@@ -1167,6 +1168,7 @@ function Maps() {
               <TramTrackerStops />
               <TramTrackerSelectedStop />
               <TramSweepRings />
+              <ShapeFixes />
               <Stops />
               <RailStations />
               <UserLocation />

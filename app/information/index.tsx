@@ -51,6 +51,7 @@ import {
   busStopNumber,
   formatStopName,
   isRailReplacementStop,
+  stopDisplayName,
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
@@ -1161,14 +1162,15 @@ export const Information = React.memo(function Information({
       (platformDir != null ? directionLabels[platformDir] : null));
 
   // Format the destination like the filter/search (getName strips the tram "- Stop Dn" suffix).
-  // GTFS names the stop unless this came from the TramTracker debug overlay, where TramTracker's own
-  // name is the point. `_name` is TramTracker's (from its stop info); `stop.stop_name` is the feed's.
+  // A stop is named the way the map labels it — TramTracker's name where there is one, the feed's in
+  // debug mode (stopDisplayName). `_name` is TramTracker's from its stop info, which is the only source
+  // for a stop TramTracker alone serves, so it stands in for the bridged `tt_name`. A ttDebug selection
+  // IS the TramTracker overlay, so it keeps TramTracker's name whatever the mode.
   const title =
     (trip_headsign && getName(route_type ?? RouteType.Bus, trip_headsign)) ||
-    formatStopName(
-      selected.ttDebug
-        ? (_name ?? stop?.stop_name)
-        : (stop?.stop_name ?? _name),
+    stopDisplayName(
+      { stop_name: stop?.stop_name, tt_name: _name ?? stop?.tt_name },
+      debugMode && !selected.ttDebug,
     ) ||
     // A selected vehicle/trip with no resolvable headsign (and no stop name) → "N/A", matching the search row.
     "N/A";
@@ -1456,6 +1458,7 @@ export const Information = React.memo(function Information({
     hasTimes,
     loading: gtfsLoading,
   } = useTimelineStops({
+    debugMode,
     gtfsTripId,
     variantShapeIds: isMergedVariant ? serviceShapeIds : undefined,
     pattern,

@@ -8,6 +8,7 @@ import {
   TripSkip,
 } from "../util";
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
+import { stopDisplayName } from "../lib/stop-name";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
 import { useNow } from "../hooks/useClock";
@@ -72,6 +73,8 @@ export function applyTramTrackerPattern(
   // True when the sweep watched this run BEGIN, so `ttStops` covers it from its first stop rather than
   // from wherever we happened to find the tram — see TramSighting.runStartKnown.
   knownFromStart = false,
+  // Names the stops it inserts the way the rest of the app does — see stopDisplayName.
+  debugMode = false,
 ): TimelineStop[] {
   if (ttStops.length === 0 || rows.length === 0) return rows;
   const ttIds = new Set(ttStops.map((stop) => stop.stopId));
@@ -109,7 +112,7 @@ export function applyTramTrackerPattern(
     out.push({
       key: `tt-${stopId}`,
       stopId,
-      name: stop.stop_name ?? stopId,
+      name: stopDisplayName(stop, debugMode) || stopId,
       scheduled: null,
       estimated,
       estimatedTt: estimated,
@@ -128,6 +131,7 @@ export function applyTramTrackerPattern(
 // GTFS-R TripUpdate delays, and TramTracker predictions. Handles fetching the GTFS stop_times
 // for `gtfsTripId` and falls back to PTV-only stops until they load.
 export function useTimelineStops({
+  debugMode = false,
   gtfsTripId,
   variantShapeIds,
   pattern,
@@ -139,6 +143,9 @@ export function useTimelineStops({
   stopMap,
   serviceDate,
 }: {
+  // Names every row the way the map labels the stop — the feed's name in debug mode, TramTracker's
+  // otherwise. See stopDisplayName.
+  debugMode?: boolean;
   gtfsTripId: string | undefined;
   pattern: RunPattern | null;
   // The pattern to lay out, when it isn't the trip's own: the shape matched from the tram's TramTracker
@@ -347,7 +354,7 @@ export function useTimelineStops({
         return {
           key: `${st.stop_id}-${st.stop_sequence}`,
           stopId: st.stop_id ?? null,
-          name: s?.stop_name ?? st.stop_id ?? "",
+          name: stopDisplayName(s, debugMode) || st.stop_id || "",
           scheduled: scheduledUtc,
           estimated,
           estimatedTt,
@@ -408,6 +415,7 @@ export function useTimelineStops({
         tramTrackerStops,
         stopMap,
         tramTrackerFromStart,
+        debugMode,
       );
     const skipsBySeq = new Map(
       skips.map((s) => [s.afterStopSequence, s.stops]),
@@ -421,7 +429,7 @@ export function useTimelineStops({
           merged.push({
             key: `skip-${s.stop_id}-${gtfsSorted[i].stop_sequence}`,
             stopId: s.stop_id,
-            name: s.stop_name,
+            name: stopDisplayName(s, debugMode),
             scheduled: null,
             estimated: null,
             estimatedTt: null,
@@ -440,8 +448,10 @@ export function useTimelineStops({
       tramTrackerStops,
       stopMap,
       tramTrackerFromStart,
+      debugMode,
     );
   }, [
+    debugMode,
     gtfsData,
     patternData,
     ptvSorted,

@@ -25,6 +25,31 @@ export const busStopNumber = (stop: {
   return stop.stop_url?.match(/\/stop\/(\d+)\//)?.[1] ?? null;
 };
 
+/** The name to SHOW for a stop.
+ *
+ *  TramTracker's where there is one — the cleaner "Melrose St & Flemington Rd" form, and what is printed
+ *  on the stop's own flag — falling back to the feed's, which off the tram network is all there is.
+ *
+ *  DEBUG mode flips it. That is when the TramTracker overlay is on screen drawing its stops at their own
+ *  coordinates with their own names beside these, and two labels reading identically either side of the
+ *  dashed link would say nothing about the bridge between them. See app/map/stops.tsx.
+ *
+ *  One rule in one place because the stop is named in four: the map label, the panel header, the stop
+ *  list and the search row. They disagreed — the map said "Melrose St & Flemington Rd" while the panel
+ *  and the search row both said "Melrose St/Flemington Rd". */
+export function stopDisplayName(
+  stop:
+    { stop_name?: string | null; tt_name?: string | null } | null | undefined,
+  debugMode = false,
+): string {
+  if (!stop) return "";
+  return formatStopName(
+    debugMode
+      ? (stop.stop_name ?? stop.tt_name)
+      : (stop.tt_name ?? stop.stop_name),
+  );
+}
+
 export function formatStopName(name: string | undefined | null): string {
   if (!name) return "";
   const cleaned = name

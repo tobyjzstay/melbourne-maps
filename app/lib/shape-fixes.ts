@@ -367,6 +367,44 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     replacement: [{ latitude: -37.79337664, longitude: 144.9471954 }],
   },
 
+  // Melrose St & Flemington Rd (outbound) - 57a
+  // The 57a short working terminates here, and the feed draws the DEAD RUN that follows: past the stop
+  // to the crossover 95 m up Flemington Rd, over it, and back on the opposite track — so the line ended
+  // at the inbound platform, across from the stop the trip's last stop_time names. Ends it at the
+  // outbound stop instead. The same spur in the 59's shapes is cut by the two entries above.
+  {
+    match: [
+      { latitude: -37.79340863, longitude: 144.94717941 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+      { latitude: -37.78980997, longitude: 144.94266145 },
+      { latitude: -37.78994636, longitude: 144.94288569 },
+      { latitude: -37.79039372, longitude: 144.94345379 },
+    ],
+    replacement: [
+      { latitude: -37.79340863, longitude: 144.94717941 },
+      { latitude: -37.79042794, longitude: 144.94344228 },
+    ],
+  },
+
+  // Melrose St & Flemington Rd (inbound) - 57a
+  // The same dead run, at the other end of the same manoeuvre: the return trip's shape starts on the
+  // OUTBOUND track, runs up to the crossover and back before heading for the city, so the line began
+  // across the road from the stop passengers board at. Starts it where the tram is once it is on the
+  // inbound track — which is also the point the 59 carries, so the corridor still shares its edges.
+  {
+    match: [
+      { latitude: -37.79049206, longitude: 144.94352249 },
+      { latitude: -37.78980997, longitude: 144.94266145 },
+      { latitude: -37.78994636, longitude: 144.94288569 },
+      { latitude: -37.79040671, longitude: 144.94347023 },
+      { latitude: -37.79233231, longitude: 144.94588486 },
+    ],
+    replacement: [
+      { latitude: -37.79040671, longitude: 144.94347023 },
+      { latitude: -37.79233231, longitude: 144.94588486 },
+    ],
+  },
+
   // Essendon Station (inbound) - 59
   {
     match: [
@@ -824,17 +862,21 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     ],
   },
 
-  // Casino/MCEC (outbound) - merge 96, 109 to 12
+  // Casino/MCEC (outbound) - merge 12 to 96, 109
+  // Both vertices at once: 12 crosses this stretch in a single edge where 96/109 have two points in it,
+  // and giving it one of them would leave the other run unmatched. Absorbs the entry that used to sit at
+  // "Clarendon St Junction & Normanby Rd (outbound)", which inserted the first of these two and named a
+  // junction 300 m away.
   {
     match: [
       { latitude: -37.8251104, longitude: 144.95689295 },
-      { latitude: -37.82506574, longitude: 144.9568743 },
-      { latitude: -37.82481208, longitude: 144.95675655 },
+      { latitude: -37.82460374, longitude: 144.95666334 },
     ],
     replacement: [
       { latitude: -37.8251104, longitude: 144.95689295 },
       { latitude: -37.82506574, longitude: 144.9568743 },
       { latitude: -37.82481208, longitude: 144.95675655 },
+      { latitude: -37.82460374, longitude: 144.95666334 },
     ],
   },
 
@@ -848,6 +890,26 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.8245139, longitude: 144.956674 },
       { latitude: -37.82454177, longitude: 144.95668607 },
       { latitude: -37.82469743, longitude: 144.95674449 },
+    ],
+  },
+
+  // Clarendon St bridge (inbound) - merge 12 to 96, 109
+  // The 190 m the three share over the Yarra, where the feed digitised the 12 as its own line 3-5 m off
+  // the other two. Ends at the last point they agree on: south of it the 96/109 are already curving into
+  // Whiteman St and the 12 carries straight on, so there is nothing left to share.
+  {
+    match: [
+      { latitude: -37.82430368, longitude: 144.95658721 },
+      { latitude: -37.82454177, longitude: 144.95668607 },
+      { latitude: -37.82471738, longitude: 144.95679359 },
+      { latitude: -37.82515537, longitude: 144.95699691 },
+    ],
+    replacement: [
+      { latitude: -37.82430368, longitude: 144.95658721 },
+      { latitude: -37.8245139, longitude: 144.956674 },
+      { latitude: -37.82454177, longitude: 144.95668607 },
+      { latitude: -37.82469743, longitude: 144.95674449 },
+      { latitude: -37.82516998, longitude: 144.95696129 },
     ],
   },
 
@@ -1264,19 +1326,6 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
       { latitude: -37.8130163, longitude: 145.02360125 },
       { latitude: -37.8129487, longitude: 145.02366497 },
       { latitude: -37.81098408, longitude: 145.02551606 },
-    ],
-  },
-
-  // Clarendon St Junction & Normanby Rd (outbound) - merge 12 to 96, 109
-  {
-    match: [
-      { latitude: -37.8251104, longitude: 144.95689295 },
-      { latitude: -37.82460374, longitude: 144.95666334 },
-    ],
-    replacement: [
-      { latitude: -37.8251104, longitude: 144.95689295 },
-      { latitude: -37.82506574, longitude: 144.9568743 },
-      { latitude: -37.82460374, longitude: 144.95666334 },
     ],
   },
 

@@ -24,17 +24,6 @@ export type HistoryValue = {
   setAt: (at: number | null) => void;
 };
 
-/**
- * Where a picker starts when debug mode is switched on — the map's, and each debug page's.
- *
- * Temporary, and a testing convenience rather than a feature: it is the instant the current round of
- * bugs is being reproduced at, so opening any of them lands straight on it instead of needing the date
- * typed in each reload. Set it to null to have them all start live again.
- */
-export const DEBUG_DEFAULT_AT: number | null = Date.parse(
-  "2026-09-11T20:01:00+10:00",
-);
-
 const LIVE: HistoryValue = { at: null, setAt: () => {}, coverage: null };
 
 export const HistoryContext = React.createContext<HistoryValue>(LIVE);
@@ -79,18 +68,18 @@ export function useArchiveCoverage(enabled = true): ArchiveCoverage {
 }
 
 export function useHistory(enabled: boolean): HistoryValue {
-  const [at, setAt] = React.useState<number | null>(
-    enabled ? DEBUG_DEFAULT_AT : null,
-  );
+  // Debug mode starts LIVE. The picker used to open on a fixed instant — a convenience while one round
+  // of bugs was being reproduced — which meant switching debug on silently moved the map into the past.
+  const [at, setAt] = React.useState<number | null>(null);
   const coverage = useArchiveCoverage(enabled);
 
-  // Jump to the default on enable, and back to live on disable — both during render rather than in an
-  // effect, so the map never paints a frame showing a past instant with the control that clears it
-  // already gone. Same pattern as Maps' `prevSelected`.
+  // Back to live on disable, during render rather than in an effect, so the map never paints a frame
+  // showing a past instant with the control that clears it already gone. Same pattern as Maps'
+  // `prevSelected`.
   const [wasEnabled, setWasEnabled] = React.useState(enabled);
   if (enabled !== wasEnabled) {
     setWasEnabled(enabled);
-    setAt(enabled ? DEBUG_DEFAULT_AT : null);
+    if (!enabled) setAt(null);
   }
 
   // Two module-level singletons can't read this context, so they are told instead: the tram store (its

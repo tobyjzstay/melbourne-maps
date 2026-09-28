@@ -8,7 +8,7 @@ import { MODES } from "../lib/modes";
 import { NIGHT_ROUTE_IDS } from "../lib/night-routes";
 import { buildRailStations, RAIL_MODES } from "../lib/rail-stations";
 import { getRouteColors } from "../lib/routes";
-import { formatStopName, isRailReplacementStop } from "../lib/stop-name";
+import { isRailReplacementStop, stopDisplayName } from "../lib/stop-name";
 import {
   fansOutToVariant,
   mergeGroupShapeIds,
@@ -245,8 +245,9 @@ function buildStopFeatures(
         properties: {
           stop_id: id,
           // Both names travel with the feature; the label layer picks (see the debugMode effect below).
-          name: formatStopName(stop.tt_name ?? stop.stop_name),
-          gtfsName: formatStopName(stop.stop_name),
+          // Same rule the panel, the stop list and the search row apply — see stopDisplayName.
+          name: stopDisplayName(stop),
+          gtfsName: stopDisplayName(stop, true),
           mode,
           rr,
           // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.

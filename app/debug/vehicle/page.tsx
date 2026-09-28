@@ -1,7 +1,7 @@
 "use client";
 
 import { DateTimePicker } from "@/app/components/DateTimePicker";
-import { DEBUG_DEFAULT_AT, useArchiveCoverage } from "@/app/hooks/useHistory";
+import { useArchiveCoverage } from "@/app/hooks/useHistory";
 import React from "react";
 
 // One tram's day. Enter a fleet number and see every TRIP the archive recorded it running, in order, with
@@ -725,7 +725,7 @@ export default function VehiclePage() {
   // The instant the LIVE section is asked about. The recorded runs below are historical either way;
   // this decides whether "what the sweep believes" means now or a moment out of the archive. Starts on
   // the shared debug default so this page and the map open on the same moment.
-  const [at, setAt] = React.useState<number | null>(DEBUG_DEFAULT_AT);
+  const [at, setAt] = React.useState<number | null>(null);
   const coverage = useArchiveCoverage();
 
   // The instant is a PARAMETER rather than read from state, so the picker's handler can load the new

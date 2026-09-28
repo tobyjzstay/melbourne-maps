@@ -59,6 +59,7 @@ import { Readable } from "node:stream";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
+import { fixStopCoords } from "./fix-stop-coords";
 import { fixStopPlatforms } from "./fix-stop-platforms";
 import { fixRailStopModes } from "./fix-rail-stops";
 
@@ -690,6 +691,13 @@ async function ingest(archivePath: string) {
   log("Patching missing stop platform codes…");
   const pp = fixStopPlatforms(db);
   log(`  platform codes patched=${pp.patched}`);
+
+  // Put the handful of stops the feed publishes on the wrong side of the road back on their own track —
+  // see scripts/fix-stop-coords.ts. Applied only while the feed still carries the coordinate each entry
+  // was measured against.
+  log("Fixing wrong-sided stop coordinates…");
+  const sc = fixStopCoords(db);
+  log(`  stop coordinates moved=${sc.moved}`);
 
   // ─── shape tables (geometries + per-shape classification) ───────────────────
   // The client's {g,s} and {g,s,m} shape payloads are assembled from these at

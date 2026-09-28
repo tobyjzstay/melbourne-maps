@@ -234,6 +234,12 @@ export function buildSearchIndex({
       const terms: Term[] = [T(lower(clean), "name")];
       const raw = lower(s.stop_name ?? "");
       if (raw && raw !== lower(clean)) terms.push(T(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
+      // TramTracker's name for a tram stop is the one the row SHOWS (see stopDisplayName), and it is a
+      // different string — "Melrose St & Flemington Rd" against the feed's "Melrose St/Flemington Rd" —
+      // so it has to be searchable too, or typing what is on screen finds nothing.
+      const ttClean = formatStopName(s.tt_name ?? "");
+      if (ttClean && lower(ttClean) !== lower(clean))
+        terms.push(T(lower(ttClean), "name"));
       // stop_code is a copy of stop_id in this feed (never a real passenger number), but indexing it keeps
       // a stop findable by typing its internal id.
       if (s.stop_code) terms.push(T(lower(String(s.stop_code)), "stopId"));

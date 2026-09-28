@@ -5,6 +5,7 @@ export const SOURCES = {
   routes: "routes",
   routeLabels: "route-labels",
   selectedRoute: "selected-route",
+  shapeFixes: "shape-fixes",
   stops: "stops",
   stopTicks: "stop-ticks",
   tramTrack: "tram-track",
@@ -51,6 +52,14 @@ export const LAYERS = {
     line: "selected-route-line",
     hatch: "selected-route-hatch",
     double: "selected-route-double",
+  },
+  // Debug only: the hand-written geometry corrections in app/lib/shape-fixes.ts, as a DIFF of what each
+  // one takes out and puts back. See app/map/shape-fixes.tsx.
+  shapeFixes: {
+    // Track the correction adds, which is what the map draws today.
+    added: "shape-fixes-added",
+    // Track the correction removes — nothing on the map runs here any more.
+    deleted: "shape-fixes-deleted",
   },
   stops: {
     circle: "stops-circle",
