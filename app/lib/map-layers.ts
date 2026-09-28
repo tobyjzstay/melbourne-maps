@@ -1,5 +1,4 @@
 export const SOURCES = {
-  debug: "debug",
   railStations: "rail-stations",
   railTrack: "rail-track",
   routes: "routes",
@@ -17,10 +16,6 @@ export const SOURCES = {
 } as const;
 
 export const LAYERS = {
-  debug: {
-    circle: "debug-circle",
-    label: "debug-label",
-  },
   railStations: {
     fill: "rail-stations-fill",
     outline: "rail-stations-outline",

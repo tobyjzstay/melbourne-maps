@@ -354,40 +354,4 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.STOP),
   );
-
-  // Debug overlay: a numbered dot at every vertex of the selected shape. Empty
-  // unless the debug toggle is on and a shape is selected. Added last so it sits
-  // on top. Labels declutter (text-allow-overlap false) — zoom in to see more.
-  m.addSource(SOURCES.debug, {
-    type: "geojson",
-    data: EMPTY_GEOJSON,
-  });
-  m.addLayer({
-    id: LAYERS.debug.circle,
-    type: "circle",
-    source: SOURCES.debug,
-    paint: {
-      "circle-radius": 3,
-      "circle-color": "#ff2d55",
-      "circle-stroke-width": 1,
-      "circle-stroke-color": "#ffffff",
-    },
-  });
-  m.addLayer({
-    id: LAYERS.debug.label,
-    type: "symbol",
-    source: SOURCES.debug,
-    layout: {
-      "text-field": ["to-string", ["get", "index"]],
-      "text-font": [MAP.font],
-      "text-size": 10,
-      "text-offset": [0, -0.9],
-      "text-allow-overlap": false,
-    },
-    paint: {
-      "text-color": "#ff2d55",
-      "text-halo-color": "#ffffff",
-      "text-halo-width": 1.5,
-    },
-  });
 }

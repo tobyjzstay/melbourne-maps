@@ -16,6 +16,7 @@ import {
 } from "../lib/variants";
 import { ZIndexLayer } from "../lib/z-index";
 import { MapContext, SelectedContext } from "./maps";
+import { setRenderedStops } from "../lib/rendered-stops";
 import { useTramPattern } from "../lib/tram-pattern";
 import {
   focusZoom,
@@ -749,6 +750,10 @@ export function Stops() {
   // ─── Sync filters/appearance with current selection ──────────────────────────
   React.useEffect(() => {
     if (!map || !map.getLayer(CIRCLE)) return;
+
+    // Publish what this layer is about to draw, for the debug overlays that annotate stops (see
+    // app/lib/rendered-stops.ts).
+    setRenderedStops(renderIds ?? (showStops ? null : new Set()));
 
     if (renderIds) {
       const ids = [...renderIds];

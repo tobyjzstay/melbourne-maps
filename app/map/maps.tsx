@@ -372,14 +372,29 @@ function Maps() {
     () => mergeArchive(liveShapesMap, shapeArchive?.shapesMap),
     [liveShapesMap, shapeArchive],
   );
-  const shapeMetaMap = React.useMemo(
-    () =>
-      adoptMergeTargets(
-        mergeArchive(liveShapeMetaMap, shapeArchive?.metaMap),
-        liveShapeMetaMap,
-      ),
-    [liveShapeMetaMap, shapeArchive],
-  );
+  const shapeMetaMap = React.useMemo(() => {
+    const merged = adoptMergeTargets(
+      mergeArchive(liveShapeMetaMap, shapeArchive?.metaMap),
+      liveShapeMetaMap,
+    );
+    // DEBUG: hand every pattern out as its own variant.
+    //
+    // Two groupings normally collapse them — the parent-station group (a train's platform-only variants)
+    // and the merge group (an express onto the all-stops run it shares a path with) — and both are read
+    // from these metas by variantKeys, so clearing them here unmerges the filter list, the selection's
+    // fan-out, the vehicle filter and the services list in one move, with no caller the wiser.
+    //
+    // It is for untangling geometry: a merged selection draws every shape in its group, so a shape with
+    // a fault in it is hidden under the three good ones it was grouped with, and there is no way to
+    // select it on its own to see the fault or pick a range across it.
+    if (!debugMode || !merged) return merged;
+    return new Map(
+      [...merged].map(([shapeId, meta]) => [
+        shapeId,
+        { ...meta, mergeGroup: null, parentGroup: null },
+      ]),
+    );
+  }, [debugMode, liveShapeMetaMap, shapeArchive]);
   // Stops the live feed has dropped, so an archived timeline can name the places it calls at rather than
   // printing their ids. Live wins, as everywhere else — a stop the feed still carries describes itself.
   const stopMap = React.useMemo(
@@ -527,7 +542,6 @@ function Maps() {
     tripShapeMap,
     setTripShapeMap,
     liveShapeIds,
-    debugMode,
     disruptions,
   });
 

@@ -42,10 +42,8 @@ export function useSelection({
   tripShapeMap,
   setTripShapeMap,
   liveShapeIds,
-  debugMode,
   disruptions,
 }: {
-  debugMode: boolean;
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
   disruptions: DisruptionIndex;
@@ -292,11 +290,8 @@ export function useSelection({
     const source = map?.getSource(SOURCES.selectedRoute) as
       maplibregl.GeoJSONSource | undefined;
     if (!source) return;
-    const debugSource = map?.getSource(SOURCES.debug) as
-      maplibregl.GeoJSONSource | undefined;
     const clear = () => {
       source.setData(EMPTY_GEOJSON);
-      debugSource?.setData(EMPTY_GEOJSON);
     };
 
     const shapeId = selectedShapeId;
@@ -349,22 +344,6 @@ export function useSelection({
       type: "FeatureCollection",
       features,
     } as Parameters<typeof source.setData>[0]);
-
-    // Debug: one numbered dot per vertex of the primary selected shape. Opt-in — otherwise empty.
-    const primary = vehicleShapesMap?.get(shapeId);
-    const primaryCoords = primary ? lineCoords(primary) : [];
-    debugSource?.setData(
-      debugMode
-        ? {
-            type: "FeatureCollection",
-            features: primaryCoords.map((coord, index) => ({
-              type: "Feature",
-              properties: { index },
-              geometry: { type: "Point", coordinates: coord },
-            })),
-          }
-        : EMPTY_GEOJSON,
-    );
   }, [
     map,
     selected,
@@ -373,7 +352,6 @@ export function useSelection({
     vehicleShapesMap,
     shapeMetaMap,
     routeMap,
-    debugMode,
     hasDisruption,
   ]);
 

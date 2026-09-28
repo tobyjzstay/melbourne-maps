@@ -1,3 +1,4 @@
+import maplibregl from "maplibre-gl";
 import React from "react";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import type { Point } from "../lib/geo";
@@ -5,7 +6,8 @@ import { insertMapLayerBefore } from "../lib/layer-order";
 import { LAYERS, SOURCES } from "../lib/map-layers";
 import { REPLACE_SEGMENTS } from "../lib/shape-fixes";
 import { ZIndexLayer } from "../lib/z-index";
-import { MapContext } from "./maps";
+import { lineCoords } from "../lib/route-geojson";
+import { MapContext, SelectedContext } from "./maps";
 
 const SOURCE = SOURCES.shapeFixes;
 
@@ -59,40 +61,122 @@ function differingRuns(points: Point[], other: Point[]) {
  *  anywhere. What is left after the shared edges cancel is the correction itself.
  *
  *  Static: the corrections are a hand-written list, not data, so it is built once at import. */
-const FIXES = {
-  type: "FeatureCollection" as const,
-  features: REPLACE_SEGMENTS.flatMap(({ match, replacement }) =>
-    [
-      { kind: "deleted" as const, runs: differingRuns(match, replacement) },
-      { kind: "added" as const, runs: differingRuns(replacement, match) },
-    ].flatMap(({ kind, runs }) =>
-      runs.map((run) => ({
+const FIXES = REPLACE_SEGMENTS.flatMap(({ match, replacement }, index) => {
+  // The anchor is the first point of the match: the padding vertex, which by construction survives the
+  // correction and therefore lies on the line the map draws. The removed run does NOT — that is the
+  // whole point of it — so it is the anchor, not the geometry, that answers "is this fix's shape on
+  // screen".
+  const anchor = match[0];
+  return [
+    { kind: "deleted" as const, runs: differingRuns(match, replacement) },
+    { kind: "added" as const, runs: differingRuns(replacement, match) },
+  ].flatMap(({ kind, runs }) =>
+    runs.map((run) => ({
+      anchor,
+      feature: {
         type: "Feature" as const,
-        properties: { kind },
+        properties: { fix: index, kind },
         geometry: {
           type: "LineString" as const,
           coordinates: run.map((point) => [point.longitude, point.latitude]),
         },
-      })),
-    ),
-  ),
-};
+      },
+    })),
+  );
+});
 
-/** The shape corrections in app/lib/shape-fixes.ts, drawn as a diff. Debug only.
+// How close a drawn line has to pass an anchor for the fix to be about a line that is on screen. Wide
+// enough for the anchor of a corridor merge, where the two alignments are a few metres apart and the
+// drawn one may be either.
+const ANCHOR_M = 60;
+// ~500 m cells: the anchor test asks its own cell and the eight around it.
+const CELL = 0.005;
+const cellKey = (latitude: number, longitude: number) =>
+  `${Math.round(latitude / CELL)},${Math.round(longitude / CELL)}`;
+
+const METRES_PER_LAT = 110540;
+const metresPerLon = (latitude: number) =>
+  111320 * Math.cos((latitude * Math.PI) / 180);
+
+function distanceToSegment(point: Point, a: Point, b: Point) {
+  const k = metresPerLon(a.latitude);
+  const bx = (b.longitude - a.longitude) * k;
+  const by = (b.latitude - a.latitude) * METRES_PER_LAT;
+  const px = (point.longitude - a.longitude) * k;
+  const py = (point.latitude - a.latitude) * METRES_PER_LAT;
+  const l2 = bx * bx + by * by;
+  const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, (px * bx + py * by) / l2));
+  return Math.hypot(px - t * bx, py - t * by);
+}
+
+/** The shape corrections in app/lib/shape-fixes.ts, drawn as a diff — for the lines on screen. Debug only.
  *
  *  The corrections are applied at INGEST, so by the time a shape reaches the map the broken run is gone
  *  and there is nothing on screen to say a correction happened there at all. Red dotted is track the
  *  correction removed — it is on no line the map draws, which is the point of it. Green is track it
  *  added, and should sit exactly under the line that is drawn there now.
  *
- *  A fix that changes nothing draws nothing, which is a finding in itself: see `pnpm check:shape-fixes`.
+ *  A fix whose own line is not being drawn — its mode unticked, or another route selected — draws
+ *  nothing either: a correction floating away from the line it corrects says nothing about anything.
  *
  *  Over the route lines but under the stops, since the lines are what it is about. */
 export function ShapeFixes() {
-  const { map } = React.useContext(MapContext);
+  const { hiddenIds, map, shapeMetaMap, shapesMap } =
+    React.useContext(MapContext);
+  const { selected } = React.useContext(SelectedContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const enabled = process.env.NODE_ENV === "development" && debugMode;
   const builtRef = React.useRef(false);
+
+  // The lines the map is drawing, as a grid of segments. `main_line` and "route not hidden" is the same
+  // pair of conditions the routes-line filter applies (see useLayerVisibility); a selection replaces
+  // both, since it hides the base lines and draws its own shape instead.
+  const drawn = React.useMemo(() => {
+    const grid = new Map<string, [Point, Point][]>();
+    if (!enabled || !shapesMap || !shapeMetaMap) return grid;
+    const selectedShapeId = selected.trip?.shape_id;
+    const isolated = !!(selected.trip ?? selected.vehicle ?? selected.departure); // prettier-ignore
+    for (const [shapeId, shape] of shapesMap) {
+      if (isolated) {
+        if (shapeId !== selectedShapeId) continue;
+      } else {
+        const meta = shapeMetaMap.get(shapeId);
+        if (!meta?.mainLine || hiddenIds.has(meta.route_id)) continue;
+      }
+      const points = lineCoords(shape).map(([longitude, latitude]) => ({
+        latitude,
+        longitude,
+      }));
+      for (let i = 1; i < points.length; i++) {
+        const segment: [Point, Point] = [points[i - 1], points[i]];
+        for (const point of segment) {
+          const key = cellKey(point.latitude, point.longitude);
+          (grid.get(key) ?? grid.set(key, []).get(key)!).push(segment);
+        }
+      }
+    }
+    return grid;
+  }, [enabled, hiddenIds, selected, shapeMetaMap, shapesMap]);
+
+  // Only the fixes whose own line is one of those.
+  const data = React.useMemo(() => {
+    const onScreen = ({ anchor }: (typeof FIXES)[number]) => {
+      const [latCell, lonCell] = cellKey(anchor.latitude, anchor.longitude)
+        .split(",")
+        .map(Number);
+      for (let dLat = -1; dLat <= 1; dLat++)
+        for (let dLon = -1; dLon <= 1; dLon++)
+          for (const [a, b] of drawn.get(
+            `${latCell + dLat},${lonCell + dLon}`,
+          ) ?? [])
+            if (distanceToSegment(anchor, a, b) <= ANCHOR_M) return true;
+      return false;
+    };
+    return {
+      type: "FeatureCollection" as const,
+      features: FIXES.filter(onScreen).map((entry) => entry.feature),
+    };
+  }, [drawn]);
 
   React.useEffect(() => {
     if (!map) return;
@@ -105,11 +189,14 @@ export function ShapeFixes() {
           "visibility",
           enabled ? "visible" : "none",
         );
+      (map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined)?.setData(
+        data,
+      );
       return;
     }
     if (!enabled) return;
 
-    map.addSource(SOURCE, { type: "geojson", data: FIXES });
+    map.addSource(SOURCE, { type: "geojson", data });
     // Added first, removed on top: where a fix swaps one alignment for a parallel one the two run within
     // metres of each other, and the removed side is the one with nothing else on the map to show it.
     map.addLayer(
@@ -144,7 +231,7 @@ export function ShapeFixes() {
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
     builtRef.current = true;
-  }, [map, enabled]);
+  }, [map, enabled, data]);
 
   return null;
 }
