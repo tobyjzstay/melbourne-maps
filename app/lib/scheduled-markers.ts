@@ -2,7 +2,7 @@ import React from "react";
 import { useFrozenAt } from "@/app/hooks/useClock";
 import type { ScheduledPosition } from "@/app/api/scheduled-positions";
 
-/** WHERE EVERY NON-TRAM VEHICLE SHOULD BE, polled for the map.
+/** WHERE EVERY VEHICLE SHOULD BE, polled for the map.
  *
  *  The server recomputes these every 15s (see app/api/scheduled-positions.ts) from each trip's timetable
  *  and whatever lateness GTFS-R publishes for it, so asking faster returns the same answer. One store for
@@ -13,7 +13,8 @@ import type { ScheduledPosition } from "@/app/api/scheduled-positions";
  *  fix) only once that fix has gone stale. Measured against fresh fixes they sit a median ~300m out for a
  *  bus and ~500m for a metro train, against ~125m for the TramTracker estimates: a minute-resolution
  *  timetable and a handful of published delays cannot match a per-stop prediction. Which is why they are
- *  the fallback rather than the default — see the merge in app/map/maps.tsx. */
+ *  the fallback rather than the default — see the merge in app/map/maps.tsx. Trams are included, and for
+ *  the same reason they rank BELOW TramTracker there and above the raw feed fix. */
 
 export type ScheduledMarkers = {
   /** When the server computed them, ISO. Null before the first response. */

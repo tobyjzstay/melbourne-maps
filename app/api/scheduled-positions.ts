@@ -25,17 +25,24 @@ import { VEHICLES } from "@/app/constants";
 import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 
-/** WHERE EVERY NON-TRAM VEHICLE SHOULD BE, recomputed on the same beat as the tram estimates.
+/** WHERE EVERY VEHICLE SHOULD BE, recomputed on the same beat as the tram estimates.
  *
- *  The tram sweep answers this from TramTracker. Nothing else has a TramTracker, so the timetable is the
- *  plan and GTFS-R's published delay is how far the run has slipped from it — see app/lib/
+ *  The timetable is the plan and GTFS-R's published delay is how far the run has slipped from it — see
+ *  app/lib/
  *  scheduled-position.ts for that arithmetic, which is where the testable part lives. This module is the
  *  plumbing: read the feed, load each trip's schedule once, place the result on the trip's shape.
  *
  *  It exists because the feed's own positions are old. Measured live: the median fix age is 31s for a
  *  metro train, 99s for V/Line and 459s for a bus, and anything past VEHICLES.hideSeconds is not drawn at
  *  all — 377 buses and 30 trains were in that state when this was written, present in the data and
- *  absent from the map. */
+ *  absent from the map.
+ *
+ *  TRAMS ARE HERE TOO, as the SECOND of three sources rather than the first. TramTracker is better than
+ *  any timetable — a median 125m against the reported fix's 318m — so where the sweep has placed a tram
+ *  the merge keeps its estimate and drops ours (app/map/maps.tsx). This answers for the rest, and when
+ *  TramTracker is unavailable that is the whole fleet: it went down on 29 Sep 2026 and the map held 81
+ *  trams, the count the GTFS-R tram feed reports positions for, against the 472 tram trips the SAME
+ *  feed was publishing stop predictions for. Those 391 are what this recovers. */
 
 export type ScheduledPosition = {
   /** True when this was placed by carrying the vehicle's OWN last reported position forward, rather than
@@ -142,15 +149,20 @@ export function tripPlan(tripId: string, serviceDate: string): TripPlan {
 const DWELL_MS = {
   bus: Number(process.env.SCHEDULE_DWELL_BUS_MS ?? 40_000),
   metro: Number(process.env.SCHEDULE_DWELL_METRO_MS ?? 60_000),
+  // The one figure in this table that has not been swept against placement error. 25s is what the table
+  // began as — the tram sweep's habit, which is where it came from in the first place — and the bus row
+  // above says a street mode barely cares (322m at 0s to 292m at 90s, the flattest of the three). Worth
+  // sweeping the same way once the tram feed can be scored against something better than itself.
+  tram: Number(process.env.SCHEDULE_DWELL_TRAM_MS ?? 25_000),
   vline: Number(process.env.SCHEDULE_DWELL_VLINE_MS ?? 60_000),
 } as const;
 
-/** Which mode a trip belongs to. Melbourne route ids carry it up front — 01 V/Line, 02 metro, 03 tram
- *  (never seen here: the sweep places trams) — and everything else is a bus. The same read as the tram
- *  skips in the passes below, kept in one place. */
+/** Which mode a trip belongs to. Melbourne route ids carry it up front — 01 V/Line, 02 metro, 03 tram —
+ *  and everything else is a bus. */
 function modeOf(routeId: string | null | undefined): keyof typeof DWELL_MS {
   if (routeId?.startsWith("aus:vic:vic-01")) return "vline";
   if (routeId?.startsWith("aus:vic:vic-02")) return "metro";
+  if (routeId?.startsWith("aus:vic:vic-03")) return "tram";
   return "bus";
 }
 
@@ -200,6 +212,12 @@ function modeOf(routeId: string | null | undefined): keyof typeof DWELL_MS {
 const ANCHOR = {
   bus: { g0: 0.95, tau: 255 },
   metro: { g0: 0.55, tau: 300 },
+  // From the archived tram residuals cited below — 0.84 at 30s, 0.54 at 300s. Fitted at either end alone
+  // an exponential wants tau 185s or 487s, so 300 splits them, and g0 sits near 1 because a tram's
+  // shortest lag is genuinely that correlated (unlike metro's, which is half rounding noise). This is the
+  // mode the exponential family fits worst — see the power-curve paragraph above — and the one where it
+  // matters most, a tram's fix being old to begin with (median 98s, p90 480s, measured 29 Sep 2026).
+  tram: { g0: 0.95, tau: 300 },
   vline: { g0: 1.0, tau: 900 },
 } as const;
 
@@ -213,6 +231,7 @@ const ANCHOR_LIMIT_SECONDS = 600;
 const ANCHOR_HALF_LIFE = {
   bus: ANCHOR.bus.tau * Math.LN2,
   metro: ANCHOR.metro.tau * Math.LN2,
+  tram: ANCHOR.tram.tau * Math.LN2,
   vline: ANCHOR.vline.tau * Math.LN2,
 } as const;
 
@@ -220,7 +239,12 @@ const ANCHOR_HALF_LIFE = {
  *  lap, or another vehicle, and carrying it forward would move the marker somewhere it has never been.
  *  Per mode because the scale of a legitimate disagreement is: V/Line stops are tens of kilometres apart
  *  where a bus's are hundreds of metres. */
-const ANCHOR_MAX_METRES = { bus: 2_000, metro: 2_000, vline: 8_000 } as const;
+const ANCHOR_MAX_METRES = {
+  bus: 2_000,
+  metro: 2_000,
+  tram: 2_000,
+  vline: 8_000,
+} as const;
 
 /** How far off its own shape a fix may be and still be taken as being about this run. */
 const ANCHOR_MAX_OFFSET_METRES = 200;
@@ -449,7 +473,8 @@ function place(
   if (shape && leg) {
     // Identical arithmetic to placeAlongPath, reading the memoised leg instead of re-projecting both
     // stops onto the geometry for every vehicle.
-    const along = leg.from + leg.metres * Math.max(0, Math.min(1, where.progress));
+    const along =
+      leg.from + leg.metres * Math.max(0, Math.min(1, where.progress));
     const point = pointAtDistance(shape.path, shape.cum, along);
     const heading = bearingAtDistance(shape.path, shape.cum, along);
     if (point && heading != null)
@@ -529,22 +554,15 @@ async function compute(now: number): Promise<ScheduledPositions> {
   /** ...and how many of those their own reports said were standing still, so were not advanced. */
   let standings = 0;
   /** Trips a vehicle entry already speaks for — including ones we skipped, so the trip-sourced pass
-   *  below doesn't second-guess a tram (TramTracker's) or a trip whose span has ended. */
+   *  below doesn't second-guess a trip whose span has ended. */
   const claimed = new Set<string>();
   for (const entity of feed?.entity ?? []) {
     const vehicle = entity.vehicle;
     const trip = vehicle?.trip;
     const vehicleId = vehicle?.vehicle?.id;
     const tripId = trip?.tripId;
-    // Trams are TramTracker's: the sweep already places them from stop boards, which is a better source
-    // than any timetable. This is for everything else.
     if (!vehicleId || !tripId || !trip?.startDate) {
       skip("noTrip");
-      continue;
-    }
-    if (trip.routeId?.startsWith("aus:vic:vic-03")) {
-      claimed.add(tripId);
-      skip("tram");
       continue;
     }
     claimed.add(tripId);
@@ -634,7 +652,11 @@ async function compute(now: number): Promise<ScheduledPositions> {
     vehicles.push({
       ...at,
       ...(anchored
-        ? { ...anchored, anchored: true, ...(observed ? { observed: true } : {}) }
+        ? {
+            ...anchored,
+            anchored: true,
+            ...(observed ? { observed: true } : {}),
+          }
         : {}),
       vehicleId: String(vehicleId),
       source: "vehicle",
@@ -654,13 +676,6 @@ async function compute(now: number): Promise<ScheduledPositions> {
   const serviceDate = serviceDayOf(now);
   for (const [tripId, delays] of await getAllTripDelays()) {
     if (claimed.has(tripId)) continue;
-    // Trams are TramTracker's, and the sweep places them from boards. Melbourne trip ids carry the
-    // mode's code up front (01 V/Line, 02 metro, 03 tram; buses use other numbers), which is the only
-    // thing to go on here — a trip-updates entry carries no route type.
-    if (tripId.startsWith("03-")) {
-      skip("tram");
-      continue;
-    }
     // The current service day, since the index keeps delays rather than the descriptor they arrived
     // with. serviceDayOf puts the boundary at 03:00, so a trip still running after midnight is dated
     // to the day it started.
@@ -702,7 +717,13 @@ async function compute(now: number): Promise<ScheduledPositions> {
         .map(([reason, count]) => `${reason} ${count}`)
         .join(", ")}] in ${Date.now() - started}ms`,
   );
-  return { at: new Date(now).toISOString(), ended, unschedulable, vehicles, skipped };
+  return {
+    at: new Date(now).toISOString(),
+    ended,
+    unschedulable,
+    vehicles,
+    skipped,
+  };
 }
 
 let pending: Promise<ScheduledPositions> | null = null;

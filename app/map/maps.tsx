@@ -626,9 +626,12 @@ function Maps() {
       // gone quiet. Only the estimate-positioned entries need it; everything else carries its own fix's
       // timestamp already.
       const reported_at = new Map<string, number>();
-      // The schedule-derived estimates, folded in after the trams. Applied to whatever the tram pass
-      // produced, so the two are independent: trams never reach here (the sweep places them), and this
-      // never touches a tram's entry.
+      // The schedule-derived estimates, folded in after the trams — which is what makes TramTracker the
+      // FIRST of three sources for a tram and this the second. The sweep has already put its trams in
+      // `swept` (and their trips in `held`), and both passes below decline anything already there, so a
+      // tram TramTracker placed keeps its estimate; a tram it didn't gets this one; and a tram neither
+      // can speak for keeps the raw fix the feed reported, which is the third. When TramTracker is down
+      // the first tier is simply empty and the other two carry the fleet.
       //
       // A vehicle-sourced estimate REPLACES a reported position only once that fix has gone stale, which
       // is the whole of its remit: measured against fresh fixes these sit a median ~300m out for a bus and
@@ -643,6 +646,10 @@ function Maps() {
       const foldEstimates = (
         map: Map<string, transit_realtime.IVehiclePosition>,
         swept: Set<string>,
+        /** Trips a tram the sweep placed is already running, so the trip pass below doesn't draw a
+         *  second, driverless marker for a service that is on the map with a tram on it. The vehicle
+         *  pass needs no equivalent — it keys off `swept` directly. */
+        held: Set<string>,
       ) => {
         // `at` is what the estimates are current TO, and there are none without it — so this guard also
         // keeps the clock out of the render below.
@@ -698,6 +705,7 @@ function Maps() {
             merged.set(`${vehicleId}~feed`, reported);
         }
         for (const [tripId, estimate] of scheduled.byTripId) {
+          if (held.has(tripId)) continue;
           const key = `sched:${tripId}`;
           merged.set(key, {
             // NO `vehicle` — nothing is reporting this trip, so there is no vehicle to name. It used to
@@ -735,9 +743,11 @@ function Maps() {
         };
       };
       if (sweptTrams.byFleet.size === 0)
-        return foldEstimates(vehicleMap, new Set<string>());
+        return foldEstimates(vehicleMap, new Set<string>(), new Set<string>());
       const merged = new Map(vehicleMap);
       const swept = new Set<string>();
+      /** The trips the sweep's trams are running — see `held` in foldEstimates. */
+      const heldTrips = new Set<string>();
       // When these POSITIONS were computed, not when the boards behind them were read. The two differ: the
       // sweep reads boards every 30s, while the positions are re-interpolated every 15s, so a marker
       // stamped with `sweptAt` sat there visibly moving while its own last-updated badge aged past half a
@@ -754,6 +764,7 @@ function Maps() {
       const selectedFleetNumber = selected.vehicle?.vehicle?.id ?? null;
       for (const [fleetNumber, tram] of sweptTrams.byFleet) {
         if (!tram.routeId || tram.lat == null || tram.lon == null) continue;
+        if (tram.tripId) heldTrips.add(tram.tripId);
         // THE ESTIMATE IS THE DEFAULT MARKER for a tram the sweep has placed, even when the feed reports
         // that same tram. It used to be the other way round — "a real position beats an interpolated one" —
         // and that was measured wrong: over 1365 (tram, instant) pairs, scored against a GTFS-R fix
@@ -854,7 +865,7 @@ function Maps() {
         swept.add(fleetNumber);
         merged.set(fleetNumber, estimate);
       }
-      return foldEstimates(merged, swept);
+      return foldEstimates(merged, swept, heldTrips);
     }, [vehicleMap, sweptTrams, selected.vehicle, scheduled]);
 
   // The running variant per swept tram, from its headboard ("3a" → "a", "57" → ""). Without this the
