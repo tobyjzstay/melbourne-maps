@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   driftGain,
+  fixCorroborates,
   nextDispute,
   DRIFT_MAX_METRES,
   DWELL_MS,
@@ -736,5 +737,64 @@ describe("positionDrift", () => {
       seen.every((value) => value >= 0),
       "never overshoots past zero",
     );
+  });
+});
+
+describe("fixCorroborates — is anything trustworthy seeing this vehicle", () => {
+  // Bourke St outside Parliament, heading west along the street.
+  const past = { lat: -37.8118, lon: 144.9735, bearing: 270 };
+  /** Metres west of `past`, i.e. along its heading. */
+  const west = (metres: number) => ({
+    lat: past.lat,
+    lon: past.lon - metres / 88_000,
+  });
+  /** Metres south of `past`, i.e. across it. */
+  const south = (metres: number) => ({
+    lat: past.lat - metres / 111_320,
+    lon: past.lon,
+  });
+
+  test("fixCorroborates accepts a fresh fix a little way along the run", () => {
+    assert.equal(
+      fixCorroborates(past, { ...west(50), bearing: 268 }, 30),
+      true,
+    );
+  });
+
+  test("fixCorroborates rejects a fix pointing the other way", () => {
+    // Route 30's trams are tagged with the reverse leg: the fix is recent and near, and worthless.
+    assert.equal(
+      fixCorroborates(past, { ...west(50), bearing: 90 }, 30),
+      false,
+    );
+  });
+
+  test("fixCorroborates rejects a fix off on another street", () => {
+    assert.equal(
+      fixCorroborates(past, { ...south(200), bearing: 270 }, 30),
+      false,
+    );
+  });
+
+  test("fixCorroborates rejects a disagreement too big to be drift", () => {
+    assert.equal(
+      fixCorroborates(
+        past,
+        { ...west(DRIFT_MAX_METRES + 100), bearing: 270 },
+        30,
+      ),
+      false,
+    );
+  });
+
+  test("fixCorroborates rejects a stale fix", () => {
+    assert.equal(
+      fixCorroborates(past, { ...west(50), bearing: 270 }, 600),
+      false,
+    );
+  });
+
+  test("fixCorroborates skips the heading test when the fix states none", () => {
+    assert.equal(fixCorroborates(past, { ...west(50) }, 30), true);
   });
 });

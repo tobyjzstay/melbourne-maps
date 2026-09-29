@@ -15,6 +15,7 @@ import {
   dequantisePlan,
   DRIFT_MAX_METRES,
   driftGain,
+  MAX_FIX_OFFSET_METRES,
   legProgress,
   nextDispute,
   positionDrift,
@@ -682,8 +683,10 @@ function trailAt(
   return Math.abs(best.at - at) <= TRAIL_TOLERANCE_MS ? best : null;
 }
 
-/** How far to the SIDE a fix may sit and still be a measurement of this run. Beyond it, another street. */
-export const MAX_FIX_OFFSET_METRES = 80;
+/** Re-exported for the callers that had it from here. The tests it belongs to are written out in
+ *  fixCorroborates, which this module's own staged version (measureResidual) mirrors so it can count
+ *  which test each fix failed. */
+export { MAX_FIX_OFFSET_METRES } from "@/app/lib/tram-progress";
 
 /** The motion clock of a plan stop, shifted by the run's drift (mirrors legProgress's own reading). */
 const motionMs = (stop: PlanStop, offsetMs: number) =>

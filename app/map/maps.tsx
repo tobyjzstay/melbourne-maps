@@ -610,13 +610,15 @@ function Maps() {
       // so the status dots and the last-updated badge treat them identically — the only thing this changes
       // is the opacity.
       //
-      // Two sources, two tests, because the fix plays a different part in each. A schedule estimate is
-      // BUILT from the fix (see anchor()), so it qualifies while most of the fix is still in it — the
-      // server's `observed` flag, one gain half-life. A tram estimate comes from TramTracker instead, so
-      // it qualifies while the feed still corroborates the tram at all, which is staleSeconds. Either way
-      // the marker measures closer to the truth than the raw fix it stands next to (p50 194m against 360m
-      // for metro, 169m against 232m for a bus, 335m against 1375m for V/Line; 125m against 318m for a
-      // tram), so drawing it as a guess would undersell it.
+      // Two sources, and the test differs with what the fix contributes. A schedule estimate for metro,
+      // bus or V/Line is BUILT from the fix (see anchor()), so it qualifies while most of the fix is
+      // still in it — the server's `observed` flag, one gain half-life. A TRAM's never is: neither the
+      // TramTracker estimate here nor the schedule one the server sends (which is not anchored) uses the
+      // reported position, so for a tram the question is only whether anything is still seeing it, which
+      // is staleSeconds either way — `fixTrusted` below for a swept tram, the server's `observed` for a
+      // scheduled one. Either way the marker measures closer to the truth than the raw fix it stands
+      // next to (p50 194m against 360m for metro, 169m against 232m for a bus, 335m against 1375m for
+      // V/Line; 125m against 318m for a tram), so drawing it as a guess would undersell it.
       //
       // What stays translucent: an anchor that has decayed, a tram the feed cannot see, a trip nothing
       // reports at all, and either marker of a SELECTED vehicle — there the whole point is to show the gap

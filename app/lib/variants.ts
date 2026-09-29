@@ -44,17 +44,29 @@ export type VariantKind = "main" | "depot" | "other";
 export const MAIN_SHAPE_IDS = new Set<string>();
 
 /** The single source of truth for "is this shape the main route", used by every route icon (filter,
- *  vehicles, info panel, departures). A shape is main if EITHER its stop-pattern is the busiest for
- *  its (route_id, direction) — the trip-count rule the filter's list sorts by — OR the ingest tagged
- *  it as is_main (the single winner, not its tails); plus any MAIN_SHAPE_IDS override. Both are kept
- *  because PTV sometimes tags a less-served shape as is_main while a different pattern runs more
- *  trips (e.g. route 59). Memoise on shapeMetaMap; a shape not in the set gets the "a" suffix. */
+ *  vehicles, info panel, departures). A shape is main if ANY of:
+ *
+ *   · its stop-pattern is the busiest for its (route_id, direction) — the trip-count rule the filter's
+ *     list sorts by;
+ *   · the ingest tagged it as is_main (the single winner, not its tails). Both are kept because PTV
+ *     sometimes tags a less-served shape as is_main while a different pattern runs more trips (route 59);
+ *   · it is in the same VARIANT as one of those — the reissues and merged twins the filter list shows as
+ *     a single row. Without this the set disagreed with the row that stands for it: route 6 outbound
+ *     merges 3-6-vpt-6.2.H (is_main, 659 trips) with 3-6-vpt-3.2.H and 5.2.H (465), buildVariants picks
+ *     the merge group's base pattern — 3.2.H — as the row's representative, and every consumer that
+ *     asked about THAT shape called the route's own main variant "6a", while RouteVariants (which asks
+ *     of the whole set) called it "6". Trams running a reissue were badged "6a" for the same reason.
+ *
+ *  Plus any MAIN_SHAPE_IDS override. Memoise on shapeMetaMap; a shape not in the set gets the "a"
+ *  suffix, and its line the "alternative service" hatch (see useLayerVisibility). */
 export function computeMainShapeIds(
   shapeMetaMap: Map<
     string,
     {
       direction: number;
       isMain: boolean;
+      mergeGroup?: number | null;
+      parentGroup?: number | null;
       pattern: number;
       route_id: string;
       trips: number;
@@ -73,6 +85,18 @@ export function computeMainShapeIds(
     const b = best.get(`${m.route_id}|${m.direction}`);
     if (m.isMain || (b && m.pattern === b.pattern) || MAIN_SHAPE_IDS.has(sid))
       main.add(sid);
+  }
+  // ...and everything grouped with one of them. A variant is the statement that these shapes are one
+  // service, so the answer has to be the same for every member of it — see the route 6 case above.
+  const keys = variantKeys(shapeMetaMap);
+  const mainKeys = new Set<string>();
+  for (const sid of main) {
+    const key = keys.get(sid);
+    if (key != null) mainKeys.add(key);
+  }
+  for (const sid of shapeMetaMap.keys()) {
+    const key = keys.get(sid);
+    if (key != null && mainKeys.has(key)) main.add(sid);
   }
   return main;
 }

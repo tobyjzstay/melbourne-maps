@@ -84,11 +84,16 @@ export function RouteIcon({
 
   const routeCode = code ?? (route ? getRouteCode(route) : FALLBACK_NAME);
   let name = routeCode + suffix;
-  if (vehicle) {
+  // Asked of the TOGGLE, not of the vehicle. A marker with nothing behind it to name — a trip GTFS-R
+  // predicts the stops of while no vehicle reports running it, which is most of the tram fleet whenever
+  // TramTracker is down — has no id and no class, and gating on `vehicle` left it showing its ROUTE
+  // instead: flip "IDs" on and 95 of 166 markers went on reading 78, 11, 86 as though those were fleet
+  // numbers. The badge answers the question it was asked, and N/A is the answer for these.
+  if (showVehicleId || showVehicleLabel) {
     const { ids: units, label } = getFleet(route_type, vehicleId ?? "") ?? {};
-    if (showVehicleId)
-      name = units?.map((u) => u.unit).join("\n") || vehicleId || FALLBACK_NAME;
-    else if (showVehicleLabel) name = label || vehicle?.label || FALLBACK_NAME;
+    name = showVehicleId
+      ? units?.map((u) => u.unit).join("\n") || vehicleId || FALLBACK_NAME
+      : label || vehicle?.label || FALLBACK_NAME;
   }
 
   const nightRoute = showNightRoute && route && isNightRoute(route);

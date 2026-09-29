@@ -2,10 +2,8 @@ import { frameAt } from "@/app/api/archive-store";
 import { footOnShape, placeOnShape, snapToShape } from "./shape-place";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { VEHICLES } from "@/app/constants";
-import { alongAcross } from "@/app/lib/geo";
 import {
   getTramDirectory,
-  MAX_FIX_OFFSET_METRES,
   MIN_LEG_TRAMS,
   sweepGeometry,
   sweepRouteNo,
@@ -14,7 +12,7 @@ import {
   awaitingRunStart,
   currentLeg,
   currentRunEstimates,
-  DRIFT_MAX_METRES,
+  fixCorroborates,
   interpolate,
   type PlanStop,
 } from "@/app/lib/tram-progress";
@@ -347,7 +345,13 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
    *  a board naming a tram for a run it has not started is the only evidence those runs exist. */
   const allSightings = new Map<
     number,
-    { at: number; dest: string; head: string; routeNo: string; stopNo: number }[]
+    {
+      at: number;
+      dest: string;
+      head: string;
+      routeNo: string;
+      stopNo: number;
+    }[]
   >();
   for (const [key, rows] of Object.entries(boards.boards)) {
     const stopNo = Number(key);
@@ -914,11 +918,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     const past = placed
       ? { lat: placed.latitude, lon: placed.longitude, bearing }
       : { ...interpolate(from, to, progress), bearing };
-    const { along, across } = alongAcross(past, fix);
-    // OFF THE RUN, then TOO BIG TO BE DRIFT — a fix describing another street is not a measurement of
-    // this one, and a fix that condemns our estimate is not corroboration of it.
-    if (across > MAX_FIX_OFFSET_METRES) continue;
-    tram.fixTrusted = Math.abs(along) <= DRIFT_MAX_METRES;
+    tram.fixTrusted = fixCorroborates(past, fix, age);
   }
 
   // ── The stop timeline ──────────────────────────────────────────────────────

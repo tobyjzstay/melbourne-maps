@@ -1,3 +1,6 @@
+import { VEHICLES } from "@/app/constants";
+import { alongAcross, bearingDiff } from "@/app/lib/geo";
+
 // Where a tram is BETWEEN two stops, from a physical timeline rather than a smooth creep.
 //
 // The sweep only ever learns "tram V reaches stop S at time T". Drawing it at S is a stop-accurate lie —
@@ -115,6 +118,41 @@ export function driftGain(ageSeconds: number, staleSeconds: number): number {
 /** Beyond this, a residual is not drift. Two stops' spacing: a disagreement that big means the fix is on
  *  another run, another lap of a loop, or another tram — not this tram running early or late. */
 export const DRIFT_MAX_METRES = 600;
+
+/** How far to the SIDE a fix may sit and still be a measurement of this run. Beyond it, another street. */
+export const MAX_FIX_OFFSET_METRES = 80;
+
+/** IS ANYTHING TRUSTWORTHY SEEING THIS VEHICLE? — the verdict behind `TramSighting.fixTrusted`, which is
+ *  what draws a tram solid rather than hollow (see observedIds in app/map/maps.tsx).
+ *
+ *  Not "the feed has a recent timestamp for it" but "the feed's position passed every test we have",
+ *  asked of where WE said the vehicle was at the fix's own instant:
+ *
+ *   · STALE — older than VEHICLES.staleSeconds, and we no longer know anything current about it.
+ *   · WRONG LEG — a heading that opposes ours condemns the entry outright. This is the route 30 case:
+ *     its trams are tagged with the reverse leg, and a fix pointing the other way is not corroboration
+ *     of anything. Skipped when either side states no heading.
+ *   · OFF THE RUN — a fix that far to the SIDE is describing another street.
+ *   · TOO BIG TO BE DRIFT — past DRIFT_MAX_METRES the fix condemns our estimate rather than supporting
+ *     it, and a fix that condemns the estimate is not evidence for it.
+ *
+ *  Written out once because three callers have to reach the SAME verdict about the same fix or the map
+ *  disagrees with itself: the live sweep (measureResidual, which keeps its own copy of the first three
+ *  so it can count why each one failed), the archive replay, and the schedule-derived tram estimates. */
+export function fixCorroborates(
+  past: { bearing: number; lat: number; lon: number },
+  fix: { bearing?: number | null; lat: number; lon: number },
+  ageSeconds: number,
+): boolean {
+  if (ageSeconds < 0 || ageSeconds > VEHICLES.staleSeconds) return false;
+  if (
+    fix.bearing != null &&
+    bearingDiff(fix.bearing, past.bearing) > VEHICLES.reversedBearingDegrees
+  )
+    return false;
+  const { along, across } = alongAcross(past, fix);
+  return across <= MAX_FIX_OFFSET_METRES && Math.abs(along) <= DRIFT_MAX_METRES;
+}
 
 /** How many consecutive comparisons must condemn the estimate before the map stops preferring it. Two,
  *  at the 15s recompute cadence, is ~30s of sustained disagreement. */

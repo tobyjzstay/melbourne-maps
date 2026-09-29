@@ -1,5 +1,6 @@
 import { pollForever } from "@/app/lib/poll";
 import { getBlockTripIds, getTripSchedule, shapePath } from "@/app/api/util";
+import { fixCorroborates } from "@/app/lib/tram-progress";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import {
@@ -55,11 +56,17 @@ export type ScheduledPosition = {
   delayMs: number;
   latitude: number;
   longitude: number;
-  /** True when the placement still rests MAINLY on that reported position: the fix's weight has not yet
-   *  halved (see ANCHOR_HALF_LIFE). This is the one the map presents on — such a marker is drawn solid,
-   *  because it is an observation of this vehicle carried forward, and measures better than the raw fix
-   *  it came from. Everything else stays a ghost: a decayed anchor is mostly timetable, and a trip with
-   *  no vehicle is nothing but. */
+  /** True when a live observation stands behind this placement, which is what the map draws SOLID.
+   *
+   *  What that means depends on the mode, because the placements differ. For an anchored one the fix is
+   *  part of the position, so this says most of it is still there — the fix's weight has not yet halved
+   *  (see ANCHOR_HALF_LIFE) — and the marker measures better than the raw fix it came from. A tram is
+   *  not anchored (see the anchor call), so its position holds nothing of the fix and this says only
+   *  that the tram is still being reported, inside VEHICLES.staleSeconds: we know it is running, we
+   *  just decline to place it where the report says.
+   *
+   *  Everything else is a ghost: a decayed anchor is mostly timetable, a tram the feed has lost is
+   *  unobserved, and a trip with no vehicle is nothing but timetable. */
   observed?: boolean;
   /** True when the position sits on the trip's own geometry rather than on the straight line between its
    *  two stops. A chord is the honest fallback where the shape can't be matched (a station coordinate
@@ -442,6 +449,41 @@ export function anchor(
   };
 }
 
+/** Does the vehicle's own reported position CORROBORATE the estimate we drew from its timetable?
+ *
+ *  The sweep asks this of every tram each cycle to decide whether to draw it solid, and this asks it of
+ *  the same fix by the same rules (fixCorroborates) — the only difference is where "what we said" comes
+ *  from. The sweep keeps a trail of the positions it published; here the estimate is a function of the
+ *  plan, so re-running it at the fix's own instant gives the same thing. That comparison is the one that
+ *  matters: judging a fix against where the marker is NOW would mostly measure the feed's lag.
+ *
+ *  Nothing about the POSITION rests on this — a tram is placed from its timetable either way. */
+function fixSupports(
+  planned: NonNullable<TripPlan>,
+  delayMs: number,
+  dwellMs: number,
+  fix: {
+    at: number;
+    bearing?: number | null;
+    latitude: number;
+    longitude: number;
+  },
+  now: number,
+): boolean {
+  const shape = planned.shapeId ? shapePath(planned.shapeId) : null;
+  if (!shape) return false;
+  const scheduledThen = alongAt(planned, shape, delayMs, fix.at, dwellMs);
+  if (scheduledThen == null) return false;
+  const point = pointAtDistance(shape.path, shape.cum, scheduledThen);
+  const bearing = bearingAtDistance(shape.path, shape.cum, scheduledThen);
+  if (!point || bearing == null) return false;
+  return fixCorroborates(
+    { lat: point.latitude, lon: point.longitude, bearing },
+    { lat: fix.latitude, lon: fix.longitude, bearing: fix.bearing },
+    (now - fix.at) / 1000,
+  );
+}
+
 /** The fix's own instant, in seconds. */
 function timestampOf(
   vehicle: transit_realtime.IVehiclePosition | null | undefined,
@@ -631,6 +673,9 @@ async function compute(now: number): Promise<ScheduledPositions> {
       timestampOf(vehicle) != null
         ? {
             at: timestampOf(vehicle)! * 1000,
+            // Carried for the wrong-leg test in fixSupports. The tram feed states a heading; anchoring
+            // never looked at one, which is why this wasn't here before.
+            bearing: vehicle.position.bearing ?? null,
             latitude: vehicle.position.latitude,
             longitude: vehicle.position.longitude,
           }
@@ -638,26 +683,61 @@ async function compute(now: number): Promise<ScheduledPositions> {
     // Judged every cycle, and remembered for the next one. The verdict expires with the fix it rests on:
     // past staleSeconds we no longer know whether the vehicle is still standing, so normal anchoring
     // resumes rather than pinning the marker to an old position indefinitely.
+    // Only asked where it can be acted on: the verdict feeds anchoring alone, and a tram is no longer
+    // anchored (see below). Asking anyway would have counted trams in the log's standing-still tally
+    // while nothing about them stood still on the map, and kept a fix per tram that nothing reads.
     const standing =
       !!fix &&
+      mode !== "tram" &&
       standingStill(String(vehicleId), fix) &&
       (now - fix.at) / 1000 <= VEHICLES.staleSeconds;
-    const anchored = fix
-      ? anchor(planned, delayMs, now, DWELL_MS[mode], mode, fix, standing)
-      : null;
+    // NOT FOR TRAMS: their marker is the prediction, full stop.
+    //
+    // Anchoring pulls the estimate onto the reported fix the moment one lands and lets it decay back
+    // towards the timetable as that fix ages (ANCHOR, tau 300s here). For the three modes it was
+    // measured on that is a clear win. On a tram it is visible as a marker that alternates: watched
+    // live, tram 6053's estimate sat 2m from its fix the cycle one arrived and had walked 243m away by
+    // the time the next one did, then snapped back. To a reader that is the tram jumping between two
+    // places, and there is no way to tell which of them is the claim.
+    //
+    // A tram is the one mode where the fix does not earn that. Its fixes are old before they arrive
+    // (median 98s, p90 480s), so the residual is measured at an instant well behind the marker; and the
+    // feed's vehicle-to-trip binding is the one the sweep exists to overrule — of 46 disagreements it
+    // could judge, TramTracker's trip was supported 22 times and the feed's not once. A residual off a
+    // fix that may belong to another run is not a correction. Route 30 is where this is plainest: its
+    // trams are tagged with the reverse leg, so each new fix yanked the marker to the far end of the
+    // route and the schedule walked it back.
+    //
+    // So a tram is placed from its timetable and the delay GTFS-R publishes for it, which moves the way
+    // a tram moves. Where there is no delay to apply the vehicle isn't placed here at all (see the
+    // noDelay skip above) and the map falls back to the reported fix — "not enough information" being
+    // the one case the raw position is still the best thing to draw.
+    const anchored =
+      fix && mode !== "tram"
+        ? anchor(planned, delayMs, now, DWELL_MS[mode], mode, fix, standing)
+        : null;
     if (anchored) anchors++;
     if (standing) standings++;
+    // SOLID OR GHOST. For the anchored modes the fix is IN the position, so the question is how much of
+    // it is left: solid while its weight has not yet halved.
+    //
+    // A tram's position holds none of the fix, so the question is the one the sweep already asks of a
+    // TramTracker estimate — is anything trustworthy SEEING this tram? — and the answer is the same
+    // test, fixCorroborates: fresh, not pointing the other way, not off on another street, and not so
+    // far along as to condemn the estimate rather than support it. Freshness alone is not it, and route
+    // 30 is why: its trams are tagged with the reverse leg, so their fixes are perfectly recent and
+    // worth nothing, and a marker drawn solid on one claims corroboration it has not got.
     const observed =
-      !!anchored && !!fix && (now - fix.at) / 1000 <= ANCHOR_HALF_LIFE[mode];
+      mode === "tram"
+        ? !!fix && fixSupports(planned, delayMs, DWELL_MS[mode], fix, now)
+        : !!anchored &&
+          !!fix &&
+          (now - fix.at) / 1000 <= ANCHOR_HALF_LIFE[mode];
     vehicles.push({
       ...at,
-      ...(anchored
-        ? {
-            ...anchored,
-            anchored: true,
-            ...(observed ? { observed: true } : {}),
-          }
-        : {}),
+      ...(anchored ? { ...anchored, anchored: true } : {}),
+      // Outside the anchored spread: a tram earns this without being anchored at all.
+      ...(observed ? { observed: true } : {}),
       vehicleId: String(vehicleId),
       source: "vehicle",
       routeId: planned.routeId,

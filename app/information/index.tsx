@@ -1448,8 +1448,19 @@ export const Information = React.memo(function Information({
   //
   // `tripServiceDate` is the day the MATCHER resolved the trip in, so it is right on both counts, and
   // it is only read once sweepMatchedTrip has already vouched for the trip being shown.
+  //
+  // Failing the sweep, the FEED's own claim will do — but only when it is a claim about THIS tram: it
+  // names the trip we are timing (not a stand-in borrowed for the route) and dates it. That is weaker
+  // evidence, PTV's tram trip_ids being wrong often enough that the sweep overrides them where it can,
+  // but it is the same trip the MAP is already placing the tram from (scheduled-positions puts a tram on
+  // its schedule, and GTFS-R is publishing that trip's stop predictions) — so timing the marker from it
+  // while refusing to time the stop list was the inconsistency. It showed while TramTracker was down:
+  // every tram opened on a full stop list with no times in it at all, scheduled or estimated, and the
+  // only way to get them was to click the same run in the Services board, which comes dated.
+  const feedDatedTrip =
+    !!startDate && !!_vehicleTrip?.tripId && gtfsTripId === _vehicleTrip.tripId;
   const vehicleServiceDate =
-    isTram && !!vehicleId && !sweepMatchedTrip
+    isTram && !!vehicleId && !sweepMatchedTrip && !feedDatedTrip
       ? null
       : (startDate ?? sweptTram?.tripServiceDate ?? matchedServiceDate ?? null);
 
