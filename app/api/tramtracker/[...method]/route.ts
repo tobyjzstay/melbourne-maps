@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { TT_METHODS } from "@/app/api/tramtracker";
+import { TT_METHODS } from "@/app/api/tramtracker/ws3";
 import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 

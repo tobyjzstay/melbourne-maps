@@ -1,4 +1,4 @@
-import type { TramTrackerDirectoryStop } from "@/app/api/tramtracker";
+import type { TramTrackerDirectoryStop } from "@/app/api/tramtracker/ws3";
 import { Feed } from "@/types/feed";
 import maplibregl from "maplibre-gl";
 import React from "react";

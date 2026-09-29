@@ -9,7 +9,7 @@ import { TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
 import {
   getTramTrackerStopInformation,
   TramStopInfo,
-} from "@/app/api/tramtracker";
+} from "@/app/api/tramtracker/ws3";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";

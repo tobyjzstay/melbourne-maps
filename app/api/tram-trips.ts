@@ -6,7 +6,7 @@ import {
   stopTimesForTrip,
 } from "@/app/api/util";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
-import { getTramStopNames } from "@/app/api/tramtracker";
+import { getTramStopNames } from "@/app/api/tramtracker/ws3";
 import type { HistoryStop } from "@/app/api/tram-history";
 import {
   mainPatternPositions,

@@ -73,7 +73,7 @@ import {
   ttGetRouteStopsByRoute,
   ttGetRouteSummaries,
   tramTrackerReachable,
-} from "./tramtracker";
+} from "@/app/api/tramtracker/ws3";
 
 // A live picture of every tram running, built WITHOUT GTFS-R.
 //

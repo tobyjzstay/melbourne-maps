@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { getStopNames, stopTimesForTrip } from "@/app/api/util";
 import { stopTimesForTripInArchives } from "@/app/api/gtfs-archive";
-import { getTramStopNames } from "@/app/api/tramtracker";
+import { getTramStopNames } from "@/app/api/tramtracker/ws3";
 import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { mainPatternPositions, orderRunStops } from "@/app/api/tram-runs";
 import { tramDb } from "@/app/lib/tram-db";

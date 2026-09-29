@@ -15,7 +15,7 @@ import {
   getTramTrackerStopBoard,
   getTramTrackerStopBoardByNo,
   type TtStopPrediction,
-} from "@/app/api/tramtracker";
+} from "@/app/api/tramtracker/ws3";
 import { archivedStopBoardAt } from "@/app/api/history-sweep";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";

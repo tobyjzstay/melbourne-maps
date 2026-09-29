@@ -19,7 +19,7 @@ import {
   parseDotNetDate,
   sameDayAs,
   ttGetNextPredictedArrivalTimeAtStopsForTramNo,
-} from "@/app/api/tramtracker";
+} from "@/app/api/tramtracker/ws3";
 import { getFleetRoster } from "@/app/lib/fleet";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { RouteType } from "@/types/gtfs";

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import {
   getTramTrackerStopInfo,
   getTramTrackerStopInfoByNo,
-} from "@/app/api/tramtracker";
+} from "@/app/api/tramtracker/ws3";
 
 // Full TramTracker detail for a GTFS stop (accessibility, fare zone, shelter, connecting
 // services, …), merged across its StopNo(s), from the offline stop-info blob. null when

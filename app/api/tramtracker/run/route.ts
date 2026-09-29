@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { getTramTrackerRun } from "@/app/api/tramtracker";
+import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
 import { sweptTram, sweptTramHeadboard } from "@/app/api/tram-sweep";
 import cache from "memory-cache";
 

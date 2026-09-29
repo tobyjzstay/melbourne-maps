@@ -22,9 +22,9 @@ import {
 } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
-import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "./gtfs-data";
-import { getRouteIdByNumber, matchVariantByTramRun } from "./util";
-import { assignedTramTrip } from "./tram-sweep";
+import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
+import { getRouteIdByNumber, matchVariantByTramRun } from "@/app/api/util";
+import { assignedTramTrip } from "@/app/api/tram-sweep";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram

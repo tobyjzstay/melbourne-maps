@@ -19,7 +19,7 @@
 // (CBD/Docklands loops, junctions) — are reported as warnings only; their direction can't be
 // verified this way.
 import { DB_PATH } from "@/app/api/gtfs-data";
-import { getTramTrackerRouteStops } from "@/app/api/tramtracker";
+import { getTramTrackerRouteStops } from "@/app/api/tramtracker/ws3";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { DatabaseSync } from "node:sqlite";
 

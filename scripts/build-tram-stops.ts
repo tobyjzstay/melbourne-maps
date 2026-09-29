@@ -12,7 +12,7 @@
 //
 //   pnpm run generate:tram-stops
 import { DB_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
-import { ttGetRouteStopsByRoute } from "@/app/api/tramtracker";
+import { ttGetRouteStopsByRoute } from "@/app/api/tramtracker/ws3";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";

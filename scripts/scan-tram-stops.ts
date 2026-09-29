@@ -14,7 +14,7 @@
 import {
   ttGetNextPredictedRoutesCollection,
   parseDotNetDate,
-} from "@/app/api/tramtracker";
+} from "@/app/api/tramtracker/ws3";
 import { getTramDirectory } from "@/app/api/tram-sweep";
 import { getTimestamp } from "@/app/lib/timestamp";
 import fs from "node:fs";

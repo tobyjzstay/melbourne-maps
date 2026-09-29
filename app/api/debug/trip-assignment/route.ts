@@ -10,7 +10,7 @@ import {
 import { sweepLiveTrams } from "@/app/api/tram-sweep";
 import { emptySweep, sweepFromArchive } from "@/app/api/history-sweep";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
-import { gtfsStopIdsForStopNos } from "@/app/api/tramtracker";
+import { gtfsStopIdsForStopNos } from "@/app/api/tramtracker/ws3";
 import { hasTramHistory, type TramHistory } from "@/app/api/tram-history";
 import { readTramHistoryAsAt } from "@/app/api/tram-index";
 import {

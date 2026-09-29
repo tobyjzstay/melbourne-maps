@@ -28,7 +28,7 @@ import {
   gtfsStopIdsForStopNos,
   mergePredictions,
   type TtStopPrediction,
-} from "./tramtracker";
+} from "@/app/api/tramtracker/ws3";
 import {
   coherentShapeForTrip,
   getRouteIdByNumber,

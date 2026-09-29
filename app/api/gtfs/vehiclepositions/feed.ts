@@ -1,4 +1,4 @@
-import { getTramTrackerRun } from "@/app/api/tramtracker";
+import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
 import { noteTripReplaced } from "@/app/api/tram-boards";
 import { putTramFixes, type TramFix } from "@/app/api/tram-fixes";
 import { assignedTramTrip, sweptTramHeadboard } from "@/app/api/tram-sweep";
