@@ -71,6 +71,7 @@ import {
   ttGetNextPredictedRoutesCollection,
   ttGetRouteStopsByRoute,
   ttGetRouteSummaries,
+  tramTrackerReachable,
 } from "./tramtracker";
 
 // A live picture of every tram running, built WITHOUT GTFS-R.
@@ -1125,6 +1126,54 @@ export async function sweepLiveTrams(): Promise<TramSweep> {
   return startSweep();
 }
 
+/** A multi-hour outage would otherwise write one "TramTracker is refusing us" line per sweep, so the
+ *  message repeats at this interval. Entering and leaving the outage is always logged. */
+const UNAVAILABLE_LOG_EVERY_MS = 10 * 60_000;
+let unavailableSince: number | null = null;
+let unavailableLoggedAt = 0;
+
+/** The cycle TramTracker wouldn't let us run: no trams seen, `remembered` still carrying what the boards
+ *  last said. Shaped like a sweep whose every board failed — which is what it is, only detected before
+ *  the calls instead of by making them. Cached and kept like any other sweep so the endpoint serves it
+ *  rather than erroring, and so the next cycle starts on the usual beat. */
+function unavailableSweep(reason: string, started: number): TramSweep {
+  const now = Date.now();
+  unavailableSince ??= now;
+  if (now - unavailableLoggedAt >= UNAVAILABLE_LOG_EVERY_MS) {
+    unavailableLoggedAt = now;
+    const minutes = Math.round((now - unavailableSince) / 60_000);
+    console.warn(
+      getTimestamp(),
+      `tram sweep: skipped, TramTracker is not answering us — ${reason}` +
+        (minutes > 0 ? ` (${minutes}m so far)` : ""),
+    );
+  }
+  const sweep: TramSweep = {
+    trams: [],
+    unplaced: [],
+    stopsPolled: 0,
+    stopsFailed: 0,
+    sweptAt: new Date().toISOString(),
+    positionsAt: new Date().toISOString(),
+    remembered: [...sightedHeadboards].map(([vehicleNo, entry]) => ({
+      vehicleNo: Number(vehicleNo),
+      routeNo: entry.routeNo,
+      headBoardRouteNo: entry.headboard,
+      destination: entry.destination,
+      routeId: entry.routeId,
+      sightedAt: new Date(entry.at).toISOString(),
+    })),
+    durationMs: Date.now() - started,
+  };
+  cache.put(
+    SWEEP_KEY,
+    sweep,
+    Math.max(SWEEP_TTL_MS - (Date.now() - started), MIN_SWEEP_GAP_MS),
+  );
+  lastSweep = sweep;
+  return sweep;
+}
+
 function startSweep(): Promise<TramSweep> {
   // Already sweeping? JOIN it rather than starting another. This is what stops cycles piling up now the
   // TTL runs from the start: every caller that arrives mid-cycle — a request finding the entry expired,
@@ -1147,6 +1196,23 @@ function startSweep(): Promise<TramSweep> {
       phases[name] = now - phaseAt;
       phaseAt = now;
     };
+    // Health check BEFORE the fan-out. A cycle is ~380 board calls plus one per tram needing a plan,
+    // and when TramTracker refuses us every one of them still went to the wire to be refused on its own
+    // — while getTramDirectory threw, which 500ed /api/tramtracker/live. One token check answers it up
+    // front, and costs nothing at all while the token we hold is still valid.
+    const health = await tramTrackerReachable();
+    if (!health.ok) return unavailableSweep(health.reason, started);
+    if (unavailableSince !== null) {
+      console.info(
+        getTimestamp(),
+        `tram sweep: TramTracker is answering again after ${Math.round(
+          (Date.now() - unavailableSince) / 60_000,
+        )}m.`,
+      );
+      unavailableSince = null;
+      unavailableLoggedAt = 0;
+    }
+
     driftApplied = [];
     driftDisputed = 0;
     driftSkipped = {
@@ -1527,7 +1593,7 @@ function startSweep(): Promise<TramSweep> {
       score: number | null;
       scoreAhead: number | null;
       scoreBehind: number | null;
-        serviceDate: string | null;
+      serviceDate: string | null;
       shapeId: string | null;
       // Carried through so an assignment can report the evidence behind it (see TramSighting.tripMatch).
       tier: "today" | "catalogue";

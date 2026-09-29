@@ -45,6 +45,12 @@ const CID = process.env.TRAMTRACKER_CID ?? "2";
 // re-mints on rejection — so this just caps how long we reuse a good token (and keeps
 // token minting rare, which avoids upstream rate-limiting).
 const TOKEN_TTL_MS = 30 * 60 * 1000;
+// How long a FAILED mint stands for the ones that would follow it. Without this every caller in a
+// fan-out went to the wire for its own refusal — during the 29 Sep 2026 "Invalid auth id" outage that
+// was a token call per stop board, thousands an hour, each one certain to fail. One failure now answers
+// the rest until the window passes, so an outage costs a call a minute and recovery is noticed within
+// one (the sweep runs twice as often as that, so it loses nothing).
+const TOKEN_RETRY_AFTER_MS = 60 * 1000;
 // Proxy cache lifetimes (see TT_METHODS): the directory only changes with the timetable, predictions
 // change constantly. LIVE_TTL_MS matches the run endpoint's existing 20s cache so a proxied board and
 // the app's own calls don't disagree within a poll.
@@ -58,8 +64,23 @@ type TtEnvelope<T> = {
   responseObject: T;
 };
 
-let tokenCache: { at: number; token: string } | null = null;
-let tokenPending: Promise<string> | null = null;
+/** Pinned to globalThis, not module scope. The background poller and the route handlers get SEPARATE
+ *  copies of this module under Turbopack (the hazard is written up in app/api/tram-fixes.ts), and a
+ *  per-copy token store means each copy mints its own token — and, when TramTracker is refusing us,
+ *  earns its own refusal, which is the fan-out the cool-off below exists to prevent. Measured before
+ *  pinning: a token call every ~20-40s against a 60s cool-off, and the sweep's skip logged twice. */
+const tokenStore = globalThis as typeof globalThis & {
+  __ttToken?: {
+    cache: { at: number; token: string } | null;
+    failure: { at: number; error: Error } | null;
+    pending: Promise<string> | null;
+  };
+};
+const tokenState = (tokenStore.__ttToken ??= {
+  cache: null,
+  failure: null,
+  pending: null,
+});
 
 async function fetchToken(): Promise<string> {
   const res = await fetch(
@@ -73,16 +94,63 @@ async function fetchToken(): Promise<string> {
     throw new Error(`TramTracker GetDeviceToken: ${data.errorMessage}`);
   const token = data.responseObject?.[0]?.DeviceToken;
   if (!token) throw new Error("TramTracker: no device token returned");
-  tokenCache = { token, at: Date.now() };
+  tokenState.cache = { token, at: Date.now() };
   return token;
 }
 
 async function getToken(force = false): Promise<string> {
-  if (!force && tokenCache && Date.now() - tokenCache.at < TOKEN_TTL_MS)
-    return tokenCache.token;
+  if (
+    !force &&
+    tokenState.cache &&
+    Date.now() - tokenState.cache.at < TOKEN_TTL_MS
+  )
+    return tokenState.cache.token;
+  // Replay a recent refusal rather than earning a fresh one. Applies to forced re-mints too: a token
+  // rejected mid-call during an outage must not put every caller back on the wire.
+  if (
+    tokenState.failure &&
+    Date.now() - tokenState.failure.at < TOKEN_RETRY_AFTER_MS
+  )
+    throw tokenState.failure.error;
   // Coalesce concurrent refreshes so a burst of calls mints one token, not many.
-  tokenPending ??= fetchToken().finally(() => (tokenPending = null));
-  return tokenPending;
+  tokenState.pending ??= fetchToken()
+    .then((token) => {
+      tokenState.failure = null;
+      return token;
+    })
+    .catch((error: unknown) => {
+      tokenState.failure = {
+        at: Date.now(),
+        error: error instanceof Error ? error : new Error(String(error)),
+      };
+      throw error;
+    })
+    .finally(() => (tokenState.pending = null));
+  return tokenState.pending;
+}
+
+/** Cheap "will TramTracker take our calls at all?" check, for callers about to fan out.
+ *
+ *  Auth is settled before the service even dispatches the method — when ws3 stopped accepting our
+ *  application id (29 Sep 2026) EVERY method, and an unknown path too, answered "Invalid auth id" —
+ *  so holding a device token is the whole health check. It costs nothing while a token is valid
+ *  (TOKEN_TTL_MS) and at most one call a minute when it isn't (TOKEN_RETRY_AFTER_MS), against the ~380
+ *  the tram sweep would otherwise send to the wire to be refused one at a time.
+ *
+ *  Returns the reason rather than throwing: "TramTracker isn't answering" is a state a caller decides
+ *  what to do about, not an error in the caller. */
+export async function tramTrackerReachable(): Promise<
+  { ok: true } | { ok: false; reason: string }
+> {
+  try {
+    await getToken();
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 // GET a RestService path (without the leading /), returning responseObject. The
