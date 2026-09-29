@@ -185,6 +185,34 @@ export function nextDispute(
   return { disputed: next >= DISPUTE_STRIKES, strikes: next };
 }
 
+/** Is the vehicle travelling AGAINST the run the feed says it is on — the wrong leg?
+ *
+ *  The sibling of nextDispute, asked of a heading instead of a distance, and demoting on the same
+ *  evidence: `DISPUTE_STRIKES` consecutive disagreements. It exists because the feed's tram-to-trip
+ *  binding is the weakest thing either source states — measured against TramTracker's own stop patterns,
+ *  of 46 disagreements it could judge, TramTracker's trip was supported 22 times and the feed's none, and
+ *  every one of those 22 was a DIRECTION INVERSION (route 30 reliably, but also 58, 59, 70, 82, 12, 1, 48
+ *  and 109). The sweep used to overrule those; with TramTracker unavailable nothing does, and a tram drawn
+ *  on the return leg is a tram drawn at the wrong end of its route.
+ *
+ *  A heading opposed by more than VEHICLES.reversedBearingDegrees is not lateness or a bend in the
+ *  street: it is the other direction. One reading still buys only a strike — a tram reversing at a
+ *  terminus, or a shape that doubles back on itself, can produce a single honest disagreement — and only
+ *  two running demote.
+ *
+ *  `null` means no comparison was possible (the vehicle hasn't moved far enough for its travel to have a
+ *  direction, or its position doesn't sit near the run's own line) and CLEARS the count, for the reason
+ *  nextDispute clears: acting on evidence nothing has renewed is the failure this is here to avoid. */
+export function nextWrongLeg(
+  bearingDiffDegrees: number | null,
+  strikes: number,
+): { strikes: number; wrongLeg: boolean } {
+  if (bearingDiffDegrees == null) return { wrongLeg: false, strikes: 0 };
+  const next =
+    bearingDiffDegrees > VEHICLES.reversedBearingDegrees ? strikes + 1 : 0;
+  return { wrongLeg: next >= DISPUTE_STRIKES, strikes: next };
+}
+
 /** Turn "the reported position says we are N metres out" into a correction to the plan's clock.
  *
  *  The sweep already re-times a plan from a BOARD sighting (planOffset): the board says a stop is due at

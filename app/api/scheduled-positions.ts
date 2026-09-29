@@ -131,6 +131,91 @@ export function tripPlan(tripId: string, serviceDate: string): TripPlan {
   return value;
 }
 
+/** How close to an end of its own run a vehicle must be for standing still to read as PARKED rather
+ *  than held. A tram terminus is a stub or a loop of a couple of hundred metres; this keeps it to the
+ *  stop itself, so a tram held at a signal one stop out is not mistaken for one waiting out a layover. */
+const TERMINUS_METRES = 150;
+
+/** How long a tram must have sat in one place before that reads as a LAYOVER rather than a long red
+ *  light. Two minutes, which no signal holds a tram for and no scheduled stand approaches. */
+const PARKED_MIN_MS = 2 * 60_000;
+
+/** How far a tram may drift and still count as not having moved. The same 50m standingStill uses, but
+ *  measured against where it has BEEN PARKED rather than its previous fix — GPS wanders. */
+const PARKED_SLACK_METRES = 50;
+
+/** Where each tram has been sitting, and since when. */
+const parkedAt = new Map<
+  string,
+  { latitude: number; longitude: number; since: number; tripId: string }
+>();
+const PARKED_LIMIT = 2_000;
+
+/** How long this tram has been in one place, in ms — 0 the moment it moves, changes run, or is first
+ *  seen somewhere.
+ *
+ *  Deliberately NOT standingStill, which compares a fix against the PREVIOUS fix. A tram's fixes arrive
+ *  about every 90s while this recomputes every 15s, so on five cycles in six there is no new fix to
+ *  compare and that test answers "not standing" — which for a hide rule means the marker blinks off and
+ *  on as the cycles go by. Measured, exactly that: a layover list reading 0, 2, 0 on consecutive cycles
+ *  for trams that had not moved an inch. Anchored to a POSITION instead, the answer holds still between
+ *  fixes, because the position does. */
+function parkedFor(
+  vehicleId: string,
+  tripId: string,
+  fix: { latitude: number; longitude: number },
+  now: number,
+): number {
+  const held = parkedAt.get(vehicleId);
+  if (
+    held &&
+    held.tripId === tripId &&
+    haversine(held, fix) <= PARKED_SLACK_METRES
+  )
+    return now - held.since;
+  if (parkedAt.size > PARKED_LIMIT) parkedAt.clear();
+  parkedAt.set(vehicleId, {
+    latitude: fix.latitude,
+    longitude: fix.longitude,
+    since: now,
+    tripId,
+  });
+  return 0;
+}
+
+/** The layover verdict for one vehicle, exactly as the pass below makes it.
+ *
+ *  Exported so the archive harness can score it against TramTracker's own AtLayover for the same tram at
+ *  the same instant. Carries the same module state as the live pass (parkedAt), so a replay must walk
+ *  its instants in order, as the live pass walks its cycles. */
+export function parkedAtTerminus(
+  vehicleId: string,
+  tripId: string,
+  startDate: string,
+  fix: { latitude: number; longitude: number },
+  now: number,
+): boolean {
+  const planned = tripPlan(tripId, startDate);
+  if (!planned) return false;
+  return (
+    atTerminus(planned, fix) &&
+    parkedFor(vehicleId, tripId, fix, now) >= PARKED_MIN_MS
+  );
+}
+
+/** Is the vehicle sitting on one end of this run — its first stop or its last? */
+function atTerminus(
+  planned: NonNullable<TripPlan>,
+  fix: { latitude: number; longitude: number },
+): boolean {
+  const ends = [planned.plan[0], planned.plan[planned.plan.length - 1]];
+  for (const end of ends) {
+    const point = end && planned.points.get(end.stopId);
+    if (point && haversine(point, fix) <= TERMINUS_METRES) return true;
+  }
+  return false;
+}
+
 /** The stand a schedule doesn't state, in ms, PER MODE — see planPosition, which explains why it is
  *  needed and which end of the leg it belongs at.
  *
@@ -554,6 +639,9 @@ export type ScheduledPositions = {
    *  this list and no longer reporting, which is the only way it can tell a finished run from a quiet
    *  one when the trip carries no shape to derive an end from. */
   ended: string[];
+  /** Trams the map should treat as parked: standing on one end of the run they claim, which is what
+   *  TramTracker's AtLayover said outright. Hidden unless selected, like the sweep's own layovers. */
+  layover: string[];
   /** Why a vehicle got no position, for the log line — the same shape as the tram sweep's tally. */
   skipped: Record<string, number>;
   /** Vehicles whose trip has no timetable in the static feed, so nothing here can date their run: no
@@ -576,6 +664,7 @@ async function compute(now: number): Promise<ScheduledPositions> {
     return {
       at: new Date(now).toISOString(),
       ended: [],
+      layover: [],
       skipped: { noFeed: 1 },
       unschedulable: [],
       vehicles: [],
@@ -585,6 +674,8 @@ async function compute(now: number): Promise<ScheduledPositions> {
   const ended: string[] = [];
   /** Vehicle ids whose trip we have NO timetable for at all — see the noSchedule skip below. */
   const unschedulable: string[] = [];
+  /** Trams standing at one end of the run they claim — see the layover skip below. */
+  const layover: string[] = [];
   const skipped: Record<string, number> = {};
   const skip = (reason: string) => {
     skipped[reason] = (skipped[reason] ?? 0) + 1;
@@ -634,6 +725,69 @@ async function compute(now: number): Promise<ScheduledPositions> {
       skip("noSchedule");
       continue;
     }
+    const mode = modeOf(planned.routeId);
+    // The vehicle's OWN last position, carried forward, in preference to the timetable's absolute claim
+    // — see anchor(). Only where it reports one and the two can be compared along the same geometry;
+    // otherwise the timetable position stands, which is what this drew before.
+    const fix =
+      vehicle?.position?.latitude != null &&
+      vehicle.position.longitude != null &&
+      timestampOf(vehicle) != null
+        ? {
+            at: timestampOf(vehicle)! * 1000,
+            // Carried for the wrong-leg test in fixSupports. The tram feed states a heading; anchoring
+            // never looked at one, which is why this wasn't here before.
+            bearing: vehicle.position.bearing ?? null,
+            latitude: vehicle.position.latitude,
+            longitude: vehicle.position.longitude,
+          }
+        : null;
+    // Judged every cycle, and remembered for the next one. The verdict expires with the fix it rests on:
+    // past staleSeconds we no longer know whether the vehicle is still standing, so normal anchoring
+    // resumes rather than pinning the marker to an old position indefinitely.
+    // Only asked where it can be acted on: this verdict feeds anchoring, and a tram is not anchored (see
+    // below). A parked tram is a different question, asked differently — see parkedFor.
+    const standing =
+      !!fix &&
+      mode !== "tram" &&
+      standingStill(String(vehicleId), fix) &&
+      (now - fix.at) / 1000 <= VEHICLES.staleSeconds;
+    // PARKED AT A TERMINUS — not running anything yet, or not any more.
+    //
+    // TramTracker said this outright (AtLayover, ~8% of the fleet at any moment, every one of them on a
+    // terminus) and the map hides those unless they are the selection: a marker for a tram that is not
+    // going anywhere is clutter stacked on the ends of routes. Nothing in GTFS-R says it, so it is
+    // inferred from the two things that are observable — the tram has not moved for PARKED_MIN_MS, and
+    // it is sitting on one end of the run it claims.
+    //
+    // Reported rather than placed, and checked before the delay and span gates below, because the state
+    // it describes is exactly the one those gates decline to place: a tram waiting out the minutes
+    // before its next run leaves `planPosition` with nothing to say, and the map then draws its raw fix
+    // — the clutter this exists to remove.
+    //
+    // Trams only. The other modes have TramTracker's flag neither way, and a stationary train at a
+    // platform is a train on a run, not one parked between them.
+    //
+    // SCORED AGAINST THE ARCHIVE (11 Sep PM peak and 12 Sep AM peak; truth = whether the tram was still
+    // within 100m five minutes later): precision 84% and 82%, recall 39% and 30%. So four hides in five
+    // are of a tram that really is going nowhere, and it misses most of them — which is the right way
+    // round, a missed layover being a marker that stays on the map rather than one that vanishes from it.
+    //
+    // It is NOT TramTracker's flag, and the archive says so plainly: TramTracker called 278 tram-instants
+    // AtLayover in one window and this agreed on 32. Its flag means the narrower thing it says — parked
+    // at the ORIGIN of the run it is about to start — while this covers either end, so a tram sitting out
+    // its break at the far terminus counts here and not there. Both answer the question the map asks,
+    // which is whether to draw a marker for a tram that is not going anywhere.
+    if (
+      mode === "tram" &&
+      fix &&
+      atTerminus(planned, fix) &&
+      parkedFor(String(vehicleId), tripId, fix, now) >= PARKED_MIN_MS
+    ) {
+      layover.push(String(vehicleId));
+      skip("layover");
+      continue;
+    }
     // How late the run is. Null means GTFS-R has published nothing about this trip, and a pure-timetable
     // position is a claim about the schedule rather than about the vehicle — so we decline rather than
     // assume it is on time.
@@ -657,40 +811,12 @@ async function compute(now: number): Promise<ScheduledPositions> {
       skip("noDelay");
       continue;
     }
-    const mode = modeOf(planned.routeId);
     const at = place(planned, delayMs, now, DWELL_MS[mode]);
     if (!at) {
       skip("outsideTrip");
       continue;
     }
     if (!at.onShape) chords++;
-    // The vehicle's OWN last position, carried forward, in preference to the timetable's absolute claim
-    // — see anchor(). Only where it reports one and the two can be compared along the same geometry;
-    // otherwise `at` stands, which is what this drew before.
-    const fix =
-      vehicle?.position?.latitude != null &&
-      vehicle.position.longitude != null &&
-      timestampOf(vehicle) != null
-        ? {
-            at: timestampOf(vehicle)! * 1000,
-            // Carried for the wrong-leg test in fixSupports. The tram feed states a heading; anchoring
-            // never looked at one, which is why this wasn't here before.
-            bearing: vehicle.position.bearing ?? null,
-            latitude: vehicle.position.latitude,
-            longitude: vehicle.position.longitude,
-          }
-        : null;
-    // Judged every cycle, and remembered for the next one. The verdict expires with the fix it rests on:
-    // past staleSeconds we no longer know whether the vehicle is still standing, so normal anchoring
-    // resumes rather than pinning the marker to an old position indefinitely.
-    // Only asked where it can be acted on: the verdict feeds anchoring alone, and a tram is no longer
-    // anchored (see below). Asking anyway would have counted trams in the log's standing-still tally
-    // while nothing about them stood still on the map, and kept a fix per tram that nothing reads.
-    const standing =
-      !!fix &&
-      mode !== "tram" &&
-      standingStill(String(vehicleId), fix) &&
-      (now - fix.at) / 1000 <= VEHICLES.staleSeconds;
     // NOT FOR TRAMS: their marker is the prediction, full stop.
     //
     // Anchoring pulls the estimate onto the reported fix the moment one lands and lets it decay back
@@ -800,6 +926,7 @@ async function compute(now: number): Promise<ScheduledPositions> {
   return {
     at: new Date(now).toISOString(),
     ended,
+    layover,
     unschedulable,
     vehicles,
     skipped,

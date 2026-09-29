@@ -2,12 +2,24 @@ import { getTramTrackerRun } from "@/app/api/tramtracker";
 import { noteTripReplaced } from "@/app/api/tram-boards";
 import { putTramFixes, type TramFix } from "@/app/api/tram-fixes";
 import { assignedTramTrip, sweptTramHeadboard } from "@/app/api/tram-sweep";
-import { isTramRoute, resolveTripId, tripExists } from "@/app/api/util";
+import {
+  getTripSchedule,
+  isTramRoute,
+  resolveTripId,
+  shapePath,
+  tripExists,
+  tripShapeId,
+} from "@/app/api/util";
+import { serviceDayOf } from "@/app/api/tram-index";
+import { planPosition, schedulePlan } from "@/app/lib/scheduled-position";
+import { bearingAtDistance, projectOnPath } from "@/app/lib/along-shape";
 import {
   bearing as computeBearing,
+  bearingDiff,
   haversine,
   roundCoord,
 } from "@/app/lib/geo";
+import { MAX_FIX_OFFSET_METRES, nextWrongLeg } from "@/app/lib/tram-progress";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { createHash } from "node:crypto";
@@ -330,6 +342,129 @@ function deriveBearings(
   }
 }
 
+/** How far a tram must have travelled between two reported positions before that travel states a
+ *  DIRECTION. Below it the displacement is GPS jitter and a bearing taken from it means nothing; 100 m is
+ *  about a minute and a half of a Melbourne tram, and the feed's fixes are ~90 s apart anyway. Well above
+ *  deriveBearings' own MIN_MOVE_METERS, which only has to beat jitter to be worth drawing. */
+const WRONG_LEG_MIN_MOVE_METRES = 100;
+
+/** Consecutive wrong-leg readings per tram — see nextWrongLeg. Module-level like the rest of this file's
+ *  poll-to-poll state (lastMerged, tramMatchCache); the strike only has to survive between polls. */
+const wrongLegStrikes = new Map<string, number>();
+
+/** Trip → its shape's path, memoised. shapePath already caches by shape_id; this saves the trips lookup
+ *  that finds it, which would otherwise run per tram per poll. */
+const tripShapeCache = new Map<string, string | null>();
+
+function shapeForTrip(tripId: string): ReturnType<typeof shapePath> {
+  let shapeId = tripShapeCache.get(tripId);
+  if (shapeId === undefined) {
+    shapeId = tripShapeId(tripId);
+    if (tripShapeCache.size > 5_000) tripShapeCache.clear();
+    tripShapeCache.set(tripId, shapeId);
+  }
+  return shapeId ? shapePath(shapeId) : null;
+}
+
+/** A TRAM TRAVELLING THE OTHER WAY DOESN'T ASSERT THIS RUN.
+ *
+ *  The feed's tram-to-trip binding is the weakest claim either source makes, and when it is wrong it is
+ *  usually inverted — the tram tagged with the return leg, so its marker, its stop list and its Services
+ *  board all describe a journey it is not making. The sweep used to overrule those outright, having
+ *  matched the tram's whole TramTracker stop pattern; with TramTracker unavailable nothing does.
+ *
+ *  So the tram is asked to corroborate the claim itself, the only way it can: by where it is going. Its
+ *  travel between two reported positions is compared with the direction of the claimed trip's own shape
+ *  at the point it has reached, and a heading opposed by more than VEHICLES.reversedBearingDegrees means
+ *  the run being claimed is the other one. Twice running (nextWrongLeg) and the trip claim goes.
+ *
+ *  The trip, not the entry. Its ROUTE is untouched — that part was never in doubt, and the tram keeps
+ *  drawing on the right line — exactly as the duplicate-trip case below leaves the loser. What it stops
+ *  doing is naming a service, so nothing downstream builds a stop list, a timeline or a Services board
+ *  from a run the tram is driving away from. The trip itself keeps its own predictions and draws as a
+ *  vehicle-less ghost, which is the honest picture: the service is running, we just cannot say this tram
+ *  is on it.
+ *
+ *  Skipped for a trip the SWEEP assigned — that claim is better evidenced than this test, and it is the
+ *  one this exists to stand in for.
+ *
+ *  SCORED AGAINST THE ARCHIVE (11 Sep PM peak, 2h, and 12 Sep AM peak, 1.5h; truth = whether the tram
+ *  went on to travel FORWARD along the claimed run over the next ten minutes): 9 true drops against 2
+ *  false ones, so it is right about 4 times in 5 when it fires — and it fires rarely, on two trams per
+ *  two-hour window. Recall is 6%: most inverted claims are never judged at all, because the rule wants
+ *  100m of travel between consecutive polls twice running and a tram in traffic rarely gives it. That
+ *  trade is the right way round for a rule that REMOVES information, and it was chosen rather than
+ *  assumed — a sweep of the alternatives (3 to 6 strikes, and baselines of 3 and 5 minutes instead of
+ *  the previous poll) lost precision or recall or both at every setting.
+ *
+ *  The false positives are one tram, and one shape of mistake: 2070 on 12 Sep was four minutes late
+ *  finishing its previous run, so it approached its next run's terminus BACKWARDS along that run's own
+ *  shape for three minutes before turning and leaving forwards. Its trip claim was right; it just had
+ *  not started it yet. isPhantom does not catch this (the nominal start time had passed), and no cheap
+ *  test separates it from a tram genuinely running the other leg — 6059 on 11 Sep did the same thing for
+ *  ten minutes and never turned. Two strikes is the line between them, imperfectly. */
+function dropReversedTramTrips(
+  entities: transit_realtime.IFeedEntity[],
+  prevById: Map<string, transit_realtime.IFeedEntity>,
+): void {
+  for (const { vehicle } of entities) {
+    const trip = vehicle?.trip;
+    const tripId = trip?.tripId;
+    const position = vehicle?.position;
+    const tramNo = vehicle?.vehicle?.id;
+    if (!trip || !tripId || !position || !tramNo) continue;
+    if (!trip.routeId || !isTramRoute(trip.routeId)) continue;
+    if (assignedTramTrip(String(tramNo))?.tripId === tripId) continue;
+
+    const diff = wrongLegDiff(String(tramNo), position, tripId, prevById);
+    const { wrongLeg, strikes } = nextWrongLeg(
+      diff,
+      wrongLegStrikes.get(String(tramNo)) ?? 0,
+    );
+    wrongLegStrikes.set(String(tramNo), strikes);
+    if (!wrongLeg) continue;
+    // `null`, like the duplicate-trip loser below — `delete` would leave protobuf's own default ("")
+    // showing through the message's prototype, which reads as a trip id that happens to be empty.
+    trip.tripId = null;
+    // The same signal the sweep's own override raises, and for the same reason: an entry we have just
+    // caught describing the wrong run is not one to trust about position either (see tripWasReplaced).
+    noteTripReplaced(String(tramNo));
+  }
+}
+
+/** Degrees between where this tram is GOING and where the claimed run goes at the point it has reached.
+ *  Null where there is nothing to compare: no previous position, too little travel to have a direction,
+ *  no shape for the trip, or a position too far off that shape to be about it.
+ *
+ *  Exported so the archive harness can score the rule against TramTracker's own answer for the same
+ *  tram at the same instant, without re-implementing the comparison it is scoring. */
+export function wrongLegDiff(
+  tramNo: string,
+  position: transit_realtime.IPosition,
+  tripId: string,
+  prevById: Map<string, transit_realtime.IFeedEntity>,
+): number | null {
+  const previous = prevById.get(tramNo)?.vehicle?.position;
+  if (
+    position.latitude == null ||
+    position.longitude == null ||
+    previous?.latitude == null ||
+    previous.longitude == null
+  )
+    return null;
+  const from = { latitude: previous.latitude, longitude: previous.longitude };
+  const to = { latitude: position.latitude, longitude: position.longitude };
+  if (haversine(from, to) < WRONG_LEG_MIN_MOVE_METRES) return null;
+  const shape = shapeForTrip(tripId);
+  if (!shape) return null;
+  const foot = projectOnPath(to, shape.path, shape.cum);
+  // Off the run entirely: that is a different complaint, and this one has nothing to say about it.
+  if (!foot || foot.offset > MAX_FIX_OFFSET_METRES) return null;
+  const runBearing = bearingAtDistance(shape.path, shape.cum, foot.along);
+  if (runBearing == null) return null;
+  return bearingDiff((computeBearing(from, to) + 360) % 360, runBearing);
+}
+
 function merge(
   feedMessage: transit_realtime.IFeedMessage,
 ): transit_realtime.IFeedMessage {
@@ -374,6 +509,9 @@ function merge(
   // overwrites them from a previous poll's result (so a newly-seen absent tram lights up a poll later).
   void refreshTramMatches(entity);
   applyTramMatches(entity);
+  // After the rewrites, so it judges the claim that will actually be published — and so a trip the sweep
+  // assigned is already in place to be recognised and left alone.
+  dropReversedTramTrips(entity, prevById);
   // Hand the sweep this poll's reported tram positions — after applyTramMatches, so a tram whose entry was
   // rewritten (or flagged via noteTripReplaced) is already marked by the time the sweep reads it. Published
   // rather than pulled because this module imports the sweep, so the sweep cannot import it back; the
@@ -494,10 +632,25 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
   // 03-72--88-T5-142612299 on tram 123 while tram 220 still carried it from the feed, and 03-3-…837 was
   // held by both 2022 and 219.
   //
-  // A trip is run by one vehicle, so one of the pair is certainly wrong, and the sweep's claim is the
-  // better evidenced — a whole stop pattern matched and settled fleet-wide, against an unvalidated
-  // binding. So the other vehicle loses the trip rather than sharing it. It keeps its route (trip.routeId
-  // is untouched), so it still draws on the right line; it just no longer asserts a specific service.
+  // A trip is run by one vehicle, so one of the pair is certainly wrong. So the other loses the trip
+  // rather than sharing it. It keeps its route (trip.routeId is untouched), so it still draws on the
+  // right line; it just no longer asserts a specific service.
+  //
+  // WHICH one loses has two answers, in order.
+  //
+  // The sweep's claim wins outright where it has one — a whole stop pattern matched and settled
+  // fleet-wide, against an unvalidated binding.
+  //
+  // Failing that (and with TramTracker unavailable that is every collision, which is why this half
+  // exists at all: the loop below found an empty owner map and quietly left both trams claiming the
+  // trip) the trip's own timetable decides, by asking which tram is nearer to where the run should be
+  // now. It is a RANKING, not a placement: the reference is the schedule alone, with no lateness applied
+  // — a sync pass cannot await the delay feed — so a late run puts both candidates equally far from it
+  // and the comparison survives an error that placing on it would not. Which is just as well, because
+  // that error is large: scored against the live feed, a tram sits a median 614m from its own run's
+  // undelayed schedule point (p90 1650m). Ranking through it still picked the right tram in 33 of 37
+  // synthetic collisions — each one a real tram against another on the same route, with the WRONG one
+  // given the fresher fix so that falling back to freshness would have scored zero.
   const owner = new Map<string, string>();
   for (const { vehicle } of entities) {
     const tramNo = vehicle?.vehicle?.id;
@@ -505,13 +658,104 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
     const assigned = assignedTramTrip(tramNo);
     if (assigned?.tripId) owner.set(assigned.tripId, tramNo);
   }
+  const claimants = new Map<string, transit_realtime.IVehiclePosition[]>();
   for (const { vehicle } of entities) {
     const trip = vehicle?.trip;
     const tramNo = vehicle?.vehicle?.id;
     if (!trip?.tripId || !tramNo) continue;
     const holder = owner.get(trip.tripId);
-    if (holder && holder !== tramNo) trip.tripId = null;
+    if (holder && holder !== tramNo) {
+      trip.tripId = null;
+      continue;
+    }
+    // Trams only, like the rest of this function: the collision it resolves is a tram one, the tiebreak
+    // was scored on trams, and the other modes have their own answer to a mislabelled trip
+    // (resolveTripId, which re-matches on start_time rather than dropping the claim).
+    if (trip.routeId && isTramRoute(trip.routeId))
+      claimants.set(trip.tripId, [
+        ...(claimants.get(trip.tripId) ?? []),
+        vehicle,
+      ]);
   }
+  for (const [tripId, holders] of claimants) {
+    if (holders.length < 2 || owner.has(tripId)) continue;
+    const keep = nearestToSchedule(tripId, holders);
+    for (const vehicle of holders)
+      if (vehicle !== keep && vehicle.trip) vehicle.trip.tripId = null;
+  }
+}
+
+/** Of the vehicles claiming one trip, the one closest to where its timetable says the run is now.
+ *
+ *  Straight-line to the point interpolated between the run's two current stops — the same arithmetic the
+ *  schedule ghosts place on (schedulePlan + planPosition), minus the shape, which a comparison between
+ *  two candidates hundreds of metres apart does not need. */
+function nearestToSchedule(
+  tripId: string,
+  holders: transit_realtime.IVehiclePosition[],
+): transit_realtime.IVehiclePosition {
+  return nearestTo(scheduledPoint(tripId, Date.now()), holders);
+}
+
+/** Where a trip's timetable puts it at `now`, or null when the schedule has nothing to say — outside the
+ *  run's own span, or a trip we hold no timetable for.
+ *
+ *  Exported so a harness can score the tiebreak against the live feed without re-implementing it. */
+export function scheduledPoint(
+  tripId: string,
+  now: number,
+): { latitude: number; longitude: number } | null {
+  const schedule = getTripSchedule(tripId);
+  if (!schedule?.stops.length) return null;
+  const at = planPosition(
+    schedulePlan(schedule.stops, serviceDayOf(now)),
+    0,
+    now,
+  );
+  if (!at) return null;
+  const points = new Map(
+    schedule.stops.map((stop) => [
+      stop.stop_id,
+      { latitude: stop.latitude, longitude: stop.longitude },
+    ]),
+  );
+  const from = points.get(at.from.stopId);
+  const to = points.get(at.to.stopId);
+  if (!from || !to) return null;
+  return {
+    latitude: from.latitude + (to.latitude - from.latitude) * at.progress,
+    longitude: from.longitude + (to.longitude - from.longitude) * at.progress,
+  };
+}
+
+/** The claimant nearest `target`, or — when the schedule can't place the run, or none of them states a
+ *  position — the one seen most recently, which is the better guess at which tram is actually running it.
+ *
+ *  Exported for the tests: the ranking is the whole decision, and it should be checkable without a
+ *  timetable behind it. */
+export function nearestTo(
+  target: { latitude: number; longitude: number } | null,
+  holders: transit_realtime.IVehiclePosition[],
+): transit_realtime.IVehiclePosition {
+  const freshest = holders.reduce((best, vehicle) =>
+    num(vehicle.timestamp) > num(best.timestamp) ? vehicle : best,
+  );
+  if (!target) return freshest;
+  let best = freshest;
+  let bestMetres = Infinity;
+  for (const vehicle of holders) {
+    const position = vehicle.position;
+    if (position?.latitude == null || position.longitude == null) continue;
+    const metres = haversine(
+      { latitude: position.latitude, longitude: position.longitude },
+      target,
+    );
+    if (metres < bestMetres) {
+      bestMetres = metres;
+      best = vehicle;
+    }
+  }
+  return best;
 }
 
 // Fill tramMatchCache for absent-trip trams whose entry is missing/stale. Runs the TramTracker calls

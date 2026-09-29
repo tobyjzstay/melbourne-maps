@@ -27,6 +27,9 @@ export type ScheduledMarkers = {
    *  in app/map/vehicles.tsx and planEnded for why the schedule answers this better than the shape
    *  metadata the map used to derive an end from. */
   ended: Set<string>;
+  /** Trams the schedule pass found standing at one end of their run — TramTracker's AtLayover, inferred.
+   *  Unioned with the sweep's own layovers in app/map/maps.tsx, which is where the map hides them. */
+  layover: Set<string>;
   /** Vehicles whose trip is absent from the static feed, so no plan and no shape can date their run —
    *  see the unschedulable gate in app/map/vehicles.tsx. */
   unschedulable: Set<string>;
@@ -37,6 +40,7 @@ const EMPTY: ScheduledMarkers = {
   byVehicleId: new Map(),
   byTripId: new Map(),
   ended: new Set(),
+  layover: new Set(),
   unschedulable: new Set(),
 };
 
@@ -55,6 +59,7 @@ async function load(): Promise<void> {
     const body = (await response.json()) as {
       at: string;
       ended?: string[];
+      layover?: string[];
       unschedulable?: string[];
       vehicles: ScheduledPosition[];
     };
@@ -70,6 +75,7 @@ async function load(): Promise<void> {
       byVehicleId,
       byTripId,
       ended: new Set(body.ended ?? []),
+      layover: new Set(body.layover ?? []),
       unschedulable: new Set(body.unschedulable ?? []),
     };
     for (const listener of listeners) listener();

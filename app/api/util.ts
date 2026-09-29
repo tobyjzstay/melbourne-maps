@@ -1498,6 +1498,17 @@ export async function getStopTimeData(request: Request): Promise<Response> {
   });
 }
 
+/** The shape a trip runs on, and nothing else. One indexed lookup, for callers that want the GEOMETRY
+ *  and not the timetable — getTripSchedule reads every stop_time of the trip to answer the same
+ *  question, which is not what a per-vehicle per-poll check can afford. Null for a trip we don't hold,
+ *  or one filed without a shape. */
+export function tripShapeId(tripId: string): string | null {
+  const row = getDb()
+    .prepare("SELECT shape_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as { shape_id: string | null } | undefined;
+  return row?.shape_id ?? null;
+}
+
 /** A trip's timetable and the shape it runs on — everything needed to work out where a vehicle SHOULD
  *  be, for the modes with no TramTracker (see app/lib/scheduled-position.ts).
  *

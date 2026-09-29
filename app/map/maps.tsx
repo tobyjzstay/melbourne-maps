@@ -951,12 +951,17 @@ function Maps() {
   //
   // Keyed by FLEET NUMBER, not by map key, because the tram is parked whichever source drew it: the same
   // number hides the sweep's estimate and the feed's own entry for a tram idling at a terminus.
+  //
+  // THREE reasons now, not two: the schedule pass infers the same state for a tram TramTracker cannot
+  // speak for — standing still on one end of the run it claims (see the layover skip in
+  // scheduled-positions). Same meaning, same set, so a tram parked at Melbourne University is hidden
+  // whichever source noticed.
   const layoverIds = React.useMemo(() => {
-    const out = new Set<string>();
+    const out = new Set<string>(scheduled.layover);
     for (const [fleetNumber, tram] of sweptTrams.byFleet)
       if (tram.atLayover || tram.awaitingRun) out.add(fleetNumber);
     return out;
-  }, [sweptTrams]);
+  }, [sweptTrams, scheduled.layover]);
 
   // Trams TramTracker can place RIGHT NOW: a live board sighting with coordinates, which is exactly what
   // the merge above turns into an estimate. Its absence is the thing the layer needs — a tram in neither

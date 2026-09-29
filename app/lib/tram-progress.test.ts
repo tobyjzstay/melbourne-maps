@@ -4,6 +4,7 @@ import {
   driftGain,
   fixCorroborates,
   nextDispute,
+  nextWrongLeg,
   DRIFT_MAX_METRES,
   DWELL_MS,
   ETA_QUANTUM_MS,
@@ -796,5 +797,40 @@ describe("fixCorroborates — is anything trustworthy seeing this vehicle", () =
 
   test("fixCorroborates skips the heading test when the fix states none", () => {
     assert.equal(fixCorroborates(past, { ...west(50) }, 30), true);
+  });
+});
+
+describe("nextWrongLeg — is the tram driving away from the run it claims", () => {
+  test("nextWrongLeg needs two consecutive readings before it demotes", () => {
+    let strikes = 0;
+    const seen: boolean[] = [];
+    for (const diff of [170, 170, 170]) {
+      const next = nextWrongLeg(diff, strikes);
+      strikes = next.strikes;
+      seen.push(next.wrongLeg);
+    }
+    assert.deepEqual(seen, [false, true, true]);
+  });
+
+  test("nextWrongLeg clears on a heading that agrees", () => {
+    const first = nextWrongLeg(170, 0);
+    assert.equal(first.strikes, 1);
+    const second = nextWrongLeg(10, first.strikes);
+    assert.deepEqual(second, { wrongLeg: false, strikes: 0 });
+  });
+
+  test("nextWrongLeg clears when no comparison was possible", () => {
+    // A tram that hasn't moved far enough to state a direction says nothing, and silence must not
+    // demote — the same rule nextDispute follows.
+    const first = nextWrongLeg(170, 0);
+    assert.deepEqual(nextWrongLeg(null, first.strikes), {
+      wrongLeg: false,
+      strikes: 0,
+    });
+  });
+
+  test("nextWrongLeg accepts a bend in the street", () => {
+    // 119° is the far side of a corner, not the other direction: under the threshold, no strike.
+    assert.deepEqual(nextWrongLeg(119, 1), { wrongLeg: false, strikes: 0 });
   });
 });
