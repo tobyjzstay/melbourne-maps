@@ -355,6 +355,10 @@ type TramRun = {
   // The tram's scheduled variant matched from its live stops (for a trip absent from the static feed):
   // a representative trip + shape, so the panel/map can recover the route shape, timeline and variant.
   matchedTripId: string | null;
+  /** Whether `stops` is TramTracker's WHOLE run or a sparse sample of it — see the timeline's trim, which
+   *  may only reduce the pattern to these stops when they are the whole of it. False while the per-tram
+   *  run endpoint is unavailable and the stops are board sightings. */
+  planKnown: boolean;
   raw: { board: unknown; run: unknown } | null;
   routeNo: string;
   specialEventMessage: string | null;
@@ -376,6 +380,7 @@ const EMPTY_RUN: TramRun = {
   up: null,
   matchedTripId: null,
   matchedShapeId: null,
+  planKnown: false,
   lowFloor: null,
   airConditioned: null,
   destination: null,
@@ -412,6 +417,7 @@ export function useTramTrackerRun(
           up,
           matchedTripId,
           matchedShapeId,
+          planKnown,
           lowFloor,
           airConditioned,
           destination,
@@ -426,6 +432,7 @@ export function useTramTrackerRun(
             run: {
               byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
               stops: stops.length ? stops : EMPTY_TT_STOPS,
+              planKnown: planKnown ?? false,
               suffix,
               routeNo,
               up,

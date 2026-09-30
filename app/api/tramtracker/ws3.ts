@@ -1,3 +1,11 @@
+import {
+  ashxAllRoutes,
+  ashxNextPredictionsForStop,
+  asWs3Board,
+  asWs3RouteStops,
+  asWs3RouteSummaries,
+  asWs3StopRoutes,
+} from "@/app/api/tramtracker/ashx";
 import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { stationKey } from "@/app/lib/stop-name";
@@ -146,10 +154,21 @@ export async function tramTrackerReachable(): Promise<
     await getToken();
     return { ok: true };
   } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : String(error),
-    };
+    // ws3 will not have us — but the boards can still come from the web controllers (see orAshx), and
+    // a caller about to fan out wants to know whether it will get DATA, not which service will give it.
+    // One cheap call answers that; it costs a request a sweep while ws3 is down and nothing when it is
+    // up, since the token check above passes first.
+    try {
+      await ashxAllRoutes();
+      return { ok: true };
+    } catch (ashxError) {
+      return {
+        ok: false,
+        reason: `${error instanceof Error ? error.message : String(error)}; web controllers too: ${
+          ashxError instanceof Error ? ashxError.message : String(ashxError)
+        }`,
+      };
+    }
   }
 }
 
@@ -376,9 +395,9 @@ async function fetchStopPredictions(
     swept ??
     (getPlanCalls(stopNo).length > 0
       ? []
-      : await ttGet<Record<string, unknown>[]>(
-          `GetNextPredictedRoutesCollection/${stopNo}/0/false`,
-        ));
+      : ((await ttGetNextPredictedRoutesCollection(
+          stopNo,
+        )) as unknown as Record<string, unknown>[]));
   const fromBoard = (rows ?? []).map((x) => ({
     // HeadBoardRouteNo is the displayed number and carries the variant suffix
     // ("67a" for a short-working); RouteNo is the bare base ("67"). Prefer the former.
@@ -988,9 +1007,37 @@ export async function getUnmappedTramStops(): Promise<UnmappedTramStop[]> {
 // Four documented methods are NOT here because the REST service 500s on them, though its SOAP sibling
 // advertises them: GetMainRoutes, GetSchedulesCollection, GetSchedulesForTrip, GetNewClientGuid.
 
+/* THE ASHX FALLBACKS BELOW.
+ *
+ * Four of this module's methods have an equivalent among the web client's own `.ashx` controllers (see
+ * ./ashx), and those need no device token — which is why they still answer while this service refuses
+ * our application id. Each one tries ws3 first and falls through on ANY failure, so nothing changes
+ * when ws3 comes back and nothing had to be rewired while it is away: the fallback hands back the same
+ * ws3 types every caller already reads.
+ *
+ * Trying ws3 first is nearly free during an outage — getToken replays its cached refusal without going
+ * to the wire (TOKEN_RETRY_AFTER_MS), so the cost of the attempt is a thrown error, not a round trip.
+ *
+ * The method with no equivalent is the one that hurts: GetNextPredictedArrivalTimeAtStopsForTramNo, a
+ * tram's whole remaining run. Nothing in the web client asks for it, so while ws3 is down the sweep has
+ * boards and no plans. That gap is left visible rather than papered over. */
+async function orAshx<T>(
+  ws3: () => Promise<T>,
+  ashx: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await ws3();
+  } catch {
+    return ashx();
+  }
+}
+
 /** Every route, with both terminus names and TramTracker's colour NAME (not a hex). 23 rows, 1 call. */
 export const ttGetRouteSummaries = () =>
-  ttGet<TtRouteSummary[]>("GetRouteSummaries");
+  orAshx(
+    () => ttGet<TtRouteSummary[]>("GetRouteSummaries"),
+    async () => asWs3RouteSummaries(await ashxAllRoutes()),
+  );
 
 /** One row per route AND direction (49) — the cheapest enumeration of the network's route-directions. */
 export const ttGetDestinationsForAllRoutes = () =>
@@ -1003,13 +1050,23 @@ export const ttGetDestinationsForRoute = (routeNo: string) =>
 
 /** Which routes serve a stop. */
 export const ttGetMainRoutesForStop = (stopNo: number | string) =>
-  ttGet<TtStopRoute[]>(`GetMainRoutesForStop/${encodeURIComponent(stopNo)}`);
+  orAshx(
+    () =>
+      ttGet<TtStopRoute[]>(
+        `GetMainRoutesForStop/${encodeURIComponent(stopNo)}`,
+      ),
+    () => asWs3StopRoutes(Number(stopNo)),
+  );
 
 /** BOTH directions of a route in one call (~120 rows), with coordinates, sequence and the connection
  *  flags that otherwise cost a GetStopInformation call each — 23 of these cover the whole network. */
 export const ttGetRouteStopsByRoute = (routeNo: string) =>
-  ttGet<TtRouteStopDetail[]>(
-    `GetRouteStopsByRoute/${encodeURIComponent(routeNo)}`,
+  orAshx(
+    () =>
+      ttGet<TtRouteStopDetail[]>(
+        `GetRouteStopsByRoute/${encodeURIComponent(routeNo)}`,
+      ),
+    () => asWs3RouteStops(routeNo),
   );
 
 /** One direction of one route. Carries neither StopSequence nor connection flags — prefer
@@ -1044,8 +1101,18 @@ export const ttGetNextPredictedRoutesCollection = (
   routeNo: number | string = 0,
   lowFloor = false,
 ) =>
-  ttGet<TtNextPredictedRoute[]>(
-    `GetNextPredictedRoutesCollection/${encodeURIComponent(stopNo)}/${encodeURIComponent(routeNo)}/${lowFloor}`,
+  orAshx(
+    () =>
+      ttGet<TtNextPredictedRoute[]>(
+        `GetNextPredictedRoutesCollection/${encodeURIComponent(stopNo)}/${encodeURIComponent(routeNo)}/${lowFloor}`,
+      ),
+    async () =>
+      asWs3Board(
+        await ashxNextPredictionsForStop(Number(stopNo), {
+          routeNo: Number(routeNo),
+          lowFloorOnly: lowFloor,
+        }),
+      ),
   );
 
 /** One tram's whole remaining run. Takes NO trailing boolean — adding one 500s the call. */

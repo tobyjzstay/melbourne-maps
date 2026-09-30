@@ -533,6 +533,15 @@ export type TramTrack = {
   progress: number;
   /** The run the plan belongs to. A change means the tram started something else and the plan is void. */
   routeNo: string;
+  /** The plan was SYNTHESISED from a board sighting, not captured from TramTracker.
+   *
+   *  Its stops are the route-direction chain and its times are arithmetic — the leg's length at the
+   *  fleet's measured pace — which is enough to place the tram along a leg and nothing like enough to
+   *  publish. A captured plan's times ARE TramTracker's predictions, and the sweep accumulates them into
+   *  the per-stop estimates it presents as TramTracker's; a synthesised one must never reach that list,
+   *  or the timeline shows invented times in the column a rider trusts. See the estimate accumulation
+   *  in the sweep, which skips these. */
+  synthetic?: boolean;
   up: boolean;
 };
 

@@ -137,6 +137,7 @@ export function useTimelineStops({
   pattern,
   tripStopDelays,
   tramTrackerByStop,
+  tramTrackerDriving = false,
   tramTrackerStops = EMPTY_TT_STOPS,
   tramTrackerFromStart = false,
   patternShapeId,
@@ -159,6 +160,21 @@ export function useTimelineStops({
   serviceDate: string | null;
   stopMap: Map<string, Stop> | null | undefined;
   tramTrackerByStop: Map<string, string>;
+  /** TRAMTRACKER IS SPEAKING FOR THIS VEHICLE, so GTFS-R must not speak for it — though it may still be
+   *  SHOWN. The row keeps its `estimatedPtv` and StopTimes renders it where TramTracker has nothing, in
+   *  the lighter weight that separates the two sources; what this stops is GTFS-R driving the run —
+   *  `estimated`, and through it the anchor, the current-stop highlight and the departed test.
+   *
+   *  Not "TramTracker has a time for this stop" — that is tramTrackerByStop, asked per row. This is
+   *  about the SOURCE: the tram is one the sweep is tracking, so TramTracker's silence at a stop is an
+   *  answer rather than a gap, and filling it from the schedule overwrites that answer with a guess.
+   *
+   *  Trackworks are where it stops being academic. With a section closed, TramTracker predicts nothing
+   *  through it because nothing runs there, while GTFS-R keeps publishing the timetable plus a delay —
+   *  measured live: route 58 at 139 Glenferrie Rd and route 6 at 53 Malvern Rd, TramTracker silent,
+   *  GTFS-R predicting 13 and 15 trips respectively. Blending the two prints times for trams that are
+   *  not coming, in TramTracker's own column, which is worse than printing nothing. */
+  tramTrackerDriving?: boolean;
   // Whether that list covers the run from its first stop, which is what lets the timeline drop the
   // scheduled pattern's earlier rows as well as its later ones. See applyTramTrackerPattern.
   tramTrackerFromStart?: boolean;
@@ -349,8 +365,16 @@ export function useTimelineStops({
                 new Date(scheduledUtc).getTime() + delay * 1000,
               ).toISOString()
             : null);
-        // Primary (progress tracking): TramTracker preferred, else PTV.
-        const estimated = estimatedTt ?? estimatedPtv;
+        // Primary (progress tracking): TramTracker preferred, else PTV — EXCEPT where TramTracker is the
+        // source for this vehicle, when it is TramTracker or nothing. See tramTrackerDriving: a stop
+        // TramTracker says nothing about is not a stop for the schedule to answer for, and this value
+        // drives the run's own reading of itself (utcAnchor, which stop is current, whether it has
+        // departed). `estimatedPtv` still travels on the row, and StopTimes still shows it where
+        // TramTracker has nothing — displayed in its own weight, so what a rider sees is "the schedule
+        // says about now", not "TramTracker says". It just cannot drive the run.
+        const estimated = tramTrackerDriving
+          ? estimatedTt
+          : (estimatedTt ?? estimatedPtv);
         return {
           key: `${st.stop_id}-${st.stop_sequence}`,
           stopId: st.stop_id ?? null,
@@ -459,6 +483,7 @@ export function useTimelineStops({
     serviceDate,
     tripStopDelays,
     tramTrackerByStop,
+    tramTrackerDriving,
     tramTrackerStops,
     tramTrackerFromStart,
     skips,

@@ -1,5 +1,11 @@
 import { getTimestamp } from "@/app/lib/timestamp";
 import type {
+  TtNextPredictedRoute,
+  TtRouteStopDetail,
+  TtRouteSummary,
+  TtStopRoute,
+} from "@/types/tramtracker";
+import type {
   TtAshxEnvelope,
   TtAshxPassingRoute,
   TtAshxPrediction,
@@ -27,6 +33,46 @@ import type {
 const BASE =
   process.env.TRAMTRACKER_ASHX_URL ?? "https://tramtracker.com.au/Controllers";
 
+/** ONE retry, and a slow one, because of what a failure here usually is.
+ *
+ *  A 500 from this service is rarely the service: its body is an HTML block page from the firewall in
+ *  front of it — "Web Page Blocked!", an Attack ID, our address — returned in tens of milliseconds
+ *  because the application never ran. It is rate protection, and it is shallow: across 80,251 logged
+ *  requests it let a median of 77 through before cutting in, within a second or two, and waiting longer
+ *  bought little more (68 allowed after a 3-5s pause, 116 after 30-120s).
+ *
+ *  So retrying hard is the wrong instinct — it feeds the thing refusing us. The answer is not to trip it
+ *  in the first place, which is what the paced board pass does (see BOARD_SPREAD_MS in tram-sweep;
+ *  since it landed, 0 of 1,245 requests were blocked). This retry is for the ordinary blip that any
+ *  service has, so it is one attempt, a second later, and no more.
+ *
+ *  An earlier version of this comment called the 500s transient server errors and retried three times
+ *  on that basis. They were blocks, and the "recovery" it measured was the limiter refilling. */
+const ATTEMPTS = 2;
+const RETRY_PAUSE_MS = 1_000;
+
+async function fetchAshx(url: string, path: string): Promise<unknown> {
+  let last: unknown;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      // Logged per attempt, not per call: a run of 500s in the log is the firewall shutting us out,
+      // and hiding the retries would make a blocked sweep look like a clean one.
+      console.info(getTimestamp(), "GET", response.status, `${BASE}/${path}`);
+      if (!response.ok)
+        throw new Error(`TramTracker ${path} ${response.status}`);
+      return await response.json();
+    } catch (error) {
+      last = error;
+      if (attempt < ATTEMPTS)
+        await new Promise((resolve) =>
+          setTimeout(resolve, RETRY_PAUSE_MS * attempt),
+        );
+    }
+  }
+  throw last;
+}
+
 /** GET a controller and return its ResponseObject.
  *
  *  Two envelopes are in play (see TtAshxEnvelope): everything here answers in the PascalCase one except
@@ -40,10 +86,7 @@ async function ashxGet<T>(
     Object.entries(params).map(([key, value]) => [key, String(value)]),
   );
   const url = `${BASE}/${path}${query.size ? `?${query}` : ""}`;
-  const response = await fetch(url, { cache: "no-store" });
-  console.info(getTimestamp(), "GET", response.status, `${BASE}/${path}`);
-  if (!response.ok) throw new Error(`TramTracker ${path} ${response.status}`);
-  const data = (await response.json()) as TtAshxEnvelope<T>;
+  const data = (await fetchAshx(url, path)) as TtAshxEnvelope<T>;
   if (data.HasError)
     throw new Error(`TramTracker ${path}: ${data.ResponseString ?? "error"}`);
   return data.ResponseObject;
@@ -89,21 +132,129 @@ export async function ashxNextPredictionsForStop(
   { routeNo = 0, lowFloorOnly = false } = {},
 ): Promise<TtAshxPrediction[]> {
   const url = `${BASE}/GetNextPredictionsForStop.ashx?stopNo=${stopNo}&routeNo=${routeNo}&isLowFloor=${lowFloorOnly}&ts=${Date.now()}`;
-  const response = await fetch(url, { cache: "no-store" });
-  console.info(
-    getTimestamp(),
-    "GET",
-    response.status,
-    `${BASE}/GetNextPredictionsForStop.ashx`,
-  );
-  if (!response.ok)
-    throw new Error(`TramTracker GetNextPredictionsForStop ${response.status}`);
-  const data = (await response.json()) as TtAshxPredictionsEnvelope<
-    TtAshxPrediction[]
-  >;
+  const data = (await fetchAshx(
+    url,
+    "GetNextPredictionsForStop.ashx",
+  )) as TtAshxPredictionsEnvelope<TtAshxPrediction[]>;
   if (data.hasError)
     throw new Error(
       `TramTracker GetNextPredictionsForStop: ${data.errorMessage}`,
     );
   return data.responseObject ?? [];
+}
+
+// ─── The same data in ws3's shapes ───────────────────────────────────────────
+// Restoring what the app already had, rather than giving it something new to learn: every consumer
+// downstream — the sweep, the boards, the departures, the offline builders — speaks the ws3 types, so
+// the ashx rows are mapped into those and nothing else changes. Where ws3 stated something this service
+// does not, the field is filled with the emptiest honest value and noted below; where it states
+// something ws3 never did (a tram's position, its class, its occupancy), that is dropped here, because
+// restoring is not the moment to start carrying it.
+
+/** A stop board, as GetNextPredictedRoutesCollection would have returned it.
+ *
+ *  Field for field the same, bar two: `__type` is cosmetic (the ws3 service's own discriminator, which
+ *  nothing here reads), and SpecialEventMessage is "" rather than null when empty, which every consumer
+ *  already treats alike. */
+export function asWs3Board(rows: TtAshxPrediction[]): TtNextPredictedRoute[] {
+  return rows.map((row) => ({
+    __type: "",
+    AirConditioned: row.AirConditioned,
+    Destination: row.Destination,
+    DisplayAC: row.DisplayAC,
+    DisruptionMessage: row.DisruptionMessage,
+    HasDisruption: row.HasDisruption,
+    HasSpecialEvent: row.HasSpecialEvent,
+    HeadBoardRouteNo: row.HeadBoardRouteNo,
+    InternalRouteNo: row.InternalRouteNo,
+    IsLowFloorTram: row.IsLowFloorTram,
+    IsTTAvailable: row.IsTTAvailable,
+    PredictedArrivalDateTime: row.PredictedArrivalDateTime,
+    RouteNo: row.RouteNo,
+    SpecialEventMessage: row.SpecialEventMessage,
+    TripID: row.TripID,
+    VehicleNo: row.VehicleNo,
+  }));
+}
+
+/** The route directory, as GetRouteSummaries would have returned it — one row per ROUTE, where this
+ *  service lists one per route-direction.
+ *
+ *  Only RouteNo survives intact, and that is the only field the sweep reads (see getTramDirectory). The
+ *  destinations are carried across because they cost nothing; everything ws3 stated and this does not —
+ *  the route's description, its colour NAME, IsMainRoute, LastModified — is left empty rather than
+ *  guessed, so a caller that needs one fails visibly instead of believing a fabrication. */
+export function asWs3RouteSummaries(rows: TtAshxRoute[]): TtRouteSummary[] {
+  const byRoute = new Map<string, TtRouteSummary>();
+  for (const row of rows) {
+    const routeNo = row.AlphaNumericRouteNo ?? String(row.RouteNo);
+    let summary = byRoute.get(routeNo);
+    if (!summary)
+      byRoute.set(
+        routeNo,
+        (summary = {
+          __type: "",
+          AlphaNumericRouteNo: row.AlphaNumericRouteNo,
+          Description: "",
+          DownDestination: "",
+          HeadBoardRouteNo: row.RouteNo,
+          InternalRouteNo: row.InternalRouteNo,
+          IsMainRoute: true,
+          LastModified: "",
+          MainRouteNo: routeNo,
+          RouteColour: "",
+          RouteNo: routeNo,
+          UpDestination: "",
+          VariantDestination: null,
+        }),
+      );
+    if (row.IsUpDestination) summary.UpDestination = row.Destination;
+    else summary.DownDestination = row.Destination;
+  }
+  return [...byRoute.values()];
+}
+
+/** Both directions of a route's stops, as GetRouteStopsByRoute would have returned them — two calls
+ *  here where ws3 took one.
+ *
+ *  NO COORDINATES, which sounds worse than it is: the sweep bridges every StopNo to its GTFS coordinate
+ *  and only falls back to TramTracker's for the ~20 StopNos with no bridge entry (see getTramDirectory,
+ *  which explains why GTFS is preferred anyway). Those 20 now go unplaced. Also absent: the connection
+ *  and platform flags, which no runtime path reads — the Connections grid is built offline into
+ *  data/tram-stop-info.json.gz — and StopLength, suburb and turn messages, which nothing reads at all.
+ *  StopSequence is the order the service lists them in, which is the order they are run in. */
+export async function asWs3RouteStops(
+  routeNo: string,
+): Promise<TtRouteStopDetail[]> {
+  const [up, down] = await Promise.all([
+    ashxStopsByRouteAndDirection(routeNo, true),
+    ashxStopsByRouteAndDirection(routeNo, false),
+  ]);
+  const detail = (rows: TtAshxStop[], isUp: boolean) =>
+    rows.map((row, index) => ({
+      __type: "",
+      Description: row.Description ?? "",
+      HasConnectingBuses: false,
+      HasConnectingTrains: false,
+      HasConnectingTrams: false,
+      IsCityStop: false,
+      IsPlatformStop: false,
+      Latitude: row.Latitude,
+      Longitude: row.Longitude,
+      StopLength: 0,
+      StopName: row.StopName,
+      StopNo: row.StopNo,
+      StopSequence: index + 1,
+      SuburbName: row.Suburb ?? "",
+      TurnMessage: null,
+      TurnType: null,
+      UpStop: isUp,
+    }));
+  return [...detail(up, true), ...detail(down, false)];
+}
+
+/** Which routes serve a stop, as GetMainRoutesForStop would have returned it. */
+export async function asWs3StopRoutes(stopNo: number): Promise<TtStopRoute[]> {
+  const rows = await ashxPassingRoutes(stopNo);
+  return rows.map((row) => ({ __type: "", RouteNo: row.RouteNo }));
 }

@@ -613,6 +613,10 @@ export async function getTramTrackerRun(
   lowFloor: boolean | null;
   matchedShapeId: string | null;
   matchedTripId: string | null;
+  /** Whether `stops` is the WHOLE run TramTracker described, or a sparse sample of it assembled from
+   *  stop boards — see the timeline's trim, which may only reduce a pattern to these stops when they are
+   *  the whole of it. */
+  planKnown: boolean;
   // Raw upstream TramTracker JSON for the debug panel.
   raw: { board: unknown; run: unknown } | null;
   routeNo: string;
@@ -624,6 +628,7 @@ export async function getTramTrackerRun(
 }> {
   const empty = {
     stops: [],
+    planKnown: false,
     suffix: "",
     routeNo: "",
     up: null,
@@ -654,6 +659,7 @@ export async function getTramTrackerRun(
     lowFloor?: boolean | null;
     matchedShapeId?: string | null;
     matchedTripId?: string | null;
+    planKnown?: boolean;
     raw?: { board: unknown; run: unknown } | null;
     routeNo?: string;
     specialEventMessage?: string | null;
@@ -663,6 +669,9 @@ export async function getTramTrackerRun(
   };
   return {
     stops: data.stops ?? [],
+    // Absent (an older server, or the archive replay) reads as "not a whole run", which is the safe way
+    // round: the timeline then keeps the scheduled pattern instead of cutting it to these stops.
+    planKnown: data.planKnown ?? false,
     suffix: data.suffix ?? "",
     routeNo: data.routeNo ?? "",
     up: Boolean(data.up),

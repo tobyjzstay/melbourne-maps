@@ -767,8 +767,11 @@ export const Information = React.memo(function Information({
   // starting a lap drawn as a three-stop stub of a twenty-seven-stop loop. But it isn't only them, which
   // is why this asks about the PLAN rather than the class: route 30's tram 247 is an A1 with no plan and
   // four board sightings, and the strict rule cut its timeline to those four rows.
-  const tramTrackerPlanKnown =
-    tramTrackerRunStops.length > 0 || !!sweptTram?.planKnown;
+  // ...and "has stops" is NOT "has a run". The run endpoint answers from the sweep, whose accumulated
+  // estimates are the whole run only while TramTracker's per-tram endpoint can be called: without it
+  // they are the stops whose boards happened to catch the tram, and cutting a 69-stop journey down to
+  // those 17 is what this guard exists to prevent. So it asks the run itself, which now says.
+  const tramTrackerPlanKnown = ttRun.planKnown || !!sweptTram?.planKnown;
   const tramTrackerStops = React.useMemo(() => {
     if (!tramTrackerPlanKnown) return EMPTY_TT_STOPS;
     if (sweptByStop.size === 0 || !onSelectedTrip || isMergedVariant)
@@ -1475,6 +1478,10 @@ export const Information = React.memo(function Information({
     pattern,
     tripStopDelays,
     tramTrackerByStop,
+    // TramTracker is the SOURCE for trams whenever it is answering, so GTFS-R must not fill its
+    // silences — see tramTrackerDriving. Asked of the sweep as a whole, not of this tram: a tram it has
+    // not placed, on a section it reports nothing from, is TramTracker saying nothing runs there.
+    tramTrackerDriving: isTram && sweptShapes.byFleet.size > 0,
     tramTrackerStops,
     tramTrackerFromStart,
     // With no estimates behind the tram, the leg it has already run is drawn from the pattern the

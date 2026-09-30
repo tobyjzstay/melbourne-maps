@@ -494,10 +494,26 @@ function mergeTramBoard(
   );
 
   // Every PTV row that didn't merge into a prediction, departures and arrivals alike, rendered as its
-  // own row.
+  // own row — as SCHEDULE, with its estimate stripped.
+  //
+  // TramTracker answered for this stop, so it is the source here, and a service it did not mention is a
+  // service it is saying nothing is coming for. PTV's estimate for that same service is derived from the
+  // timetable, and it keeps being published when the service is not running: with a section closed for
+  // works, TramTracker predicts nothing through it while GTFS-R goes on predicting the timetable plus a
+  // delay. Measured live on 30 Sep: route 58 at 139 Glenferrie Rd and route 6 at 53 Malvern Rd, both
+  // silent on TramTracker, both with GTFS-R predicting (13 and 15 trips). Listing those as live times
+  // beside TramTracker's own rows tells a rider a tram is two minutes away when none is coming.
+  //
+  // The row itself stays: the service IS timetabled, and a board that hides it has lost information. It
+  // just shows its scheduled time and no estimate, which is the honest state — "booked, nothing sighted".
   for (const p of [...ptvDep, ...ptvArr]) {
     if (!usedPtv.has(p))
-      rows.push({ ...p, estimatedPtv: p.estimated ?? null, estimatedTt: null });
+      rows.push({
+        ...p,
+        estimated: null,
+        estimatedPtv: null,
+        estimatedTt: null,
+      });
   }
   return rows;
 }

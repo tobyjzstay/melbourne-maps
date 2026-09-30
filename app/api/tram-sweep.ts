@@ -15,6 +15,7 @@ import {
   dequantisePlan,
   DRIFT_MAX_METRES,
   driftGain,
+  DWELL_MS,
   MAX_FIX_OFFSET_METRES,
   legProgress,
   nextDispute,
@@ -162,10 +163,22 @@ const tramFleetNumbers = once((): number[] =>
 );
 const DIRECTORY_TTL_MS = 24 * 60 * 60 * 1000;
 /** One poll's worth. Long enough that a page's parallel requests share a sweep, short enough to stay live.
- *  A cycle is 388 board calls then 626 run calls, ~17s of the 30s window on a good day and longer when the
+ *  A cycle is 388 board calls then 626 run calls, ~17s of the window on a good day and longer when the
  *  upstream is slow — which the stale-while-revalidate path below is what makes survivable. */
-// One window shared with the departures board — see BOARD_TTL_MS.
+// One window shared with the departures board — see BOARD_TTL_MS, which is also where the minute comes
+// from and why.
 const SWEEP_TTL_MS = BOARD_TTL_MS;
+/** How long the board pass is SPREAD over, rather than fired as fast as the pool will take them.
+ *
+ *  The calls go out on a schedule — one every BOARD_SPREAD_MS/stops — so ~380 boards leave at about 8 a
+ *  second instead of arriving as a 6-second wall of 64/s. That wall is what the web controllers'
+ *  firewall blocks: it allowed a median of 77 requests before cutting in, and a third of every sweep
+ *  came back as its block page rather than a board.
+ *
+ *  Four fifths of the cycle, leaving the last fifth for the run calls and the matching that follow. A
+ *  pass that overruns is not a problem in itself — the sweep is stale-while-revalidate and MIN_SWEEP_GAP_MS
+ *  keeps the next one off its heels — it just means the oldest board in a cycle is most of a minute old. */
+const BOARD_SPREAD_MS = SWEEP_TTL_MS * 0.8;
 /** Shortest gap between the END of one cycle and the start of the next.
  *
  *  The TTL below is measured from a cycle's START, so a cycle that overruns it would otherwise expire its
@@ -177,6 +190,15 @@ const MIN_SWEEP_GAP_MS = 5_000;
 /** How many ranked trips each tram offers when the fleet-wide assignment is resolved. Two is enough to
  *  break the observed collisions without letting a tram drift onto a trip that barely fits. */
 const MAX_TRIP_CANDIDATES = 3;
+/** How fast a tram covers a leg, door to door — used only to turn a board sighting into a leg position
+ *  (see the two-stop plans below), never to place a tram a plan already describes.
+ *
+ *  15 km/h is the middle of what the archive measured over ~45s displacement samples: 13.9 km/h in the
+ *  AM peak and 17.4 interpeak, with about half of in-service time spent stationary. It only has to be
+ *  right enough to divide one leg: a tram due in 30s on a 300m leg is most of the way along it whether
+ *  the pace is 13 or 17. */
+const LEG_SPEED_MS = 15_000 / 3_600;
+
 /** Longest believable gap between two adjacent tram stops. Beyond this the pair isn't really a leg. */
 
 /** How many trams a route+direction needs out on it before their silence about a stop counts as evidence
@@ -216,6 +238,26 @@ type TramDirectory = {
   directions: TramRouteDirection[];
   points: Map<number, TramStopPoint>;
 };
+
+/** Like pool, but paced: call `i` starts at `i × windowMs / items.length` rather than the moment a
+ *  worker frees up, so the requests leave evenly across the window instead of in a burst. Nothing waits
+ *  on the schedule other than the start — a slow response just means more than one is in flight. */
+async function spread<T, R>(
+  items: T[],
+  windowMs: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const gap = windowMs / items.length;
+  const started = Date.now();
+  return Promise.all(
+    items.map(async (item, index) => {
+      const due = started + index * gap - Date.now();
+      if (due > 0) await new Promise((resolve) => setTimeout(resolve, due));
+      return fn(item);
+    }),
+  );
+}
 
 async function pool<T, R>(
   items: T[],
@@ -863,6 +905,21 @@ const UNPLACED_MAX_AGE_MS = 30 * 60_000;
  *  The sweep asks TramTracker about every roster number every cycle, so for any tram that is running it
  *  already holds — at most SWEEP_TTL_MS old — the same answer a fresh per-tram call would return. This
  *  is what lets a click be served without one (see app/api/tramtracker/run). */
+/** Is TramTracker answering at all — did the last sweep place any trams?
+ *
+ *  The question every GTFS-R tram estimate has to ask first. TramTracker is the source for trams when it
+ *  is up, and that has to mean ALL of them, not just the ones it happens to have placed: on a section
+ *  closed for works it reports no trams precisely because none are running, while GTFS-R goes on
+ *  publishing the timetable and its vehicles. Placing those is not filling a gap in TramTracker's
+ *  coverage, it is contradicting TramTracker's answer — route 58's northern end, drawn full of trams
+ *  that were not there.
+ *
+ *  So the schedule pass declines trams outright while this is true, and falls back to them when it is
+ *  not (TramTracker down, or before the first sweep). */
+export function tramTrackerLive(): boolean {
+  return (lastSweep?.trams.length ?? 0) > 0;
+}
+
 export function sweptTram(vehicleNo: string): TramSighting | null {
   return (
     lastSweep?.trams.find(
@@ -1239,7 +1296,9 @@ function startSweep(): Promise<TramSweep> {
       ? [...points.keys()].sort((a, b) => a - b)
       : [...new Set(TRAM_SWEEP_STOPS)];
     let stopsFailed = 0;
-    const boards = await pool(stops, CONCURRENCY, async (stopNo) => {
+    // Spread, not pooled — see BOARD_SPREAD_MS. The pool is still right for the run calls below, which
+    // go to ws3 and have no such limiter in front of them.
+    const boards = await spread(stops, BOARD_SPREAD_MS, async (stopNo) => {
       try {
         return await ttGetNextPredictedRoutesCollection(stopNo);
       } catch {
@@ -1556,6 +1615,101 @@ function startSweep(): Promise<TramSweep> {
       });
     });
 
+    // ── A BOARD SIGHTING IS A LEG, NOT A STOP ─────────────────────────────────
+    //
+    // Only TramTracker's per-tram run endpoint returns a plan, and the web controllers have no
+    // equivalent (see app/api/tramtracker/ashx), so while ws3 refuses us every tram arrives here with a
+    // board sighting and nothing else. A sighting alone places the tram ON the stop it is due at, at
+    // progress 0, and there it stays until the next sweep moves it to the next stop — a fleet of markers
+    // parked on stop icons, hopping between them once a minute.
+    //
+    // But a sighting says more than that. It names the stop the tram is due at AND when, the
+    // route-direction chain names the stop before it, so the leg is known; the only unknown is how far
+    // along, and that is arithmetic. The leg's own length at the fleet's measured pace says how long it
+    // takes to run; the time still to go says how much of it is left.
+    //
+    // Expressed as a two-stop PLAN rather than a position, so everything downstream is unchanged: the
+    // same currentLeg/legProgress that interpolate a ws3 plan interpolate this one, the same
+    // applyPositionDrift nudges it from a GTFS-R fix, and refreshTramPositions keeps advancing it
+    // between sweeps instead of freezing it until the next board.
+    const chain = new Map<string, number[]>();
+    for (const direction of directions)
+      chain.set(
+        `${direction.routeNo}|${direction.up ? 1 : 0}`,
+        direction.stopNos,
+      );
+    for (const tram of trams.values()) {
+      if (tracks.has(tram.vehicleNo) || !tram.predicted) continue;
+      const eta = Date.parse(tram.predicted);
+      if (!Number.isFinite(eta)) continue;
+      const stopNos = chain.get(`${tram.routeNo}|${tram.up ? 1 : 0}`);
+      const index = stopNos?.indexOf(tram.nextStopNo) ?? -1;
+      if (!stopNos || index <= 0) continue; // nothing in front of it on this chain to run from
+      // BACKWARDS FROM THE SIGHTING, not just one leg. The board's stop is the next SWEPT one, which the
+      // curated list leaves up to seven stops beyond the tram's real next stop — so a two-stop plan puts
+      // the tram on the last leg of a run it has not reached, and the clock finds it nowhere on that leg.
+      // Measured: 68 of 359 trams interpolated that way, the other 291 still pinned to a stop. Walking
+      // back until the accrued time covers the wait gives the clock a leg it can actually land in.
+      const plan: { eta: number; stopNo: number }[] = [
+        { stopNo: tram.nextStopNo, eta },
+      ];
+      let accrued = 0;
+      for (let step = index - 1; step >= 0; step--) {
+        const to = points.get(stopNos[step + 1]);
+        const from = points.get(stopNos[step]);
+        if (!from || !to) break;
+        const metres = haversine(from, to);
+        if (metres > MAX_LEG_METRES) break; // not really adjacent — see MAX_LEG_METRES
+        accrued += (metres / LEG_SPEED_MS) * 1000 + DWELL_MS;
+        plan.unshift({ stopNo: stopNos[step], eta: eta - accrued });
+        // Far enough back to be behind the tram: once the walk reaches a time already past, the leg the
+        // clock wants is inside the plan. One more stop for slack, then stop — a longer tail is a
+        // fabrication about where it has BEEN, which nothing asks us for.
+        if (eta - accrued < now) break;
+      }
+      // ...and FORWARD past the sighting, so the clock has a leg ahead between sweeps.
+      //
+      // Motion is decoupled from the sweep on purpose (see refreshTramPositions): positions are
+      // re-interpolated every POSITION_REFRESH_MS from the plan alone. A plan that ends at the sighted
+      // stop gives that machinery nothing to advance along the moment the tram reaches it, so the marker
+      // freezes until the next sweep — a minute of stillness, where a captured ws3 plan would have run
+      // on for the rest of the journey. Far enough ahead to outlast a cycle, and no further: every stop
+      // here is arithmetic, and the next sighting replaces the lot.
+      let ahead = 0;
+      for (let step = index + 1; step < stopNos.length; step++) {
+        const from = points.get(stopNos[step - 1]);
+        const to = points.get(stopNos[step]);
+        if (!from || !to) break;
+        const metres = haversine(from, to);
+        if (metres > MAX_LEG_METRES) break;
+        ahead += (metres / LEG_SPEED_MS) * 1000 + DWELL_MS;
+        plan.push({ stopNo: stopNos[step], eta: eta + ahead });
+        if (ahead > SWEEP_TTL_MS * 2) break;
+      }
+      if (plan.length < 2) continue;
+      const sightingIndex = plan.findIndex(
+        (stop) => stop.stopNo === tram.nextStopNo,
+      );
+      const prevStopNo = plan[Math.max(0, sightingIndex - 1)].stopNo;
+      tracks.set(tram.vehicleNo, {
+        plan,
+        synthetic: true,
+        planCapturedAt: new Date(now).toISOString(),
+        routeNo: tram.routeNo,
+        up: tram.up ?? false,
+        offsetMs: 0,
+        prevStopNo,
+        nextStopNo: tram.nextStopNo,
+        progress: 0,
+        lastAt: now,
+        lastEta: eta,
+        legsSeen: 0,
+        disputeStrikes: 0,
+        disputed: false,
+        atLayover: false,
+      });
+    }
+
     for (const tram of trams.values()) {
       const track = tracks.get(tram.vehicleNo);
       if (!track) continue;
@@ -1616,7 +1770,8 @@ function startSweep(): Promise<TramSweep> {
       const track = tracks.get(tram.vehicleNo);
       // Every tram, before the plan gate below drops the ones without one: whether TramTracker describes
       // this tram's run at all is what tells the client if its estimates are a pattern or just times.
-      tram.planKnown = (track?.plan.length ?? 0) > 0;
+      // "TramTracker described this tram's run" — which a synthesised plan did not.
+      tram.planKnown = !track?.synthetic && (track?.plan.length ?? 0) > 0;
       if (!track || track.plan.length < 3) continue;
       // The plan doubles as the match input: it's this tram's own stops with predicted times, which is
       // exactly what the matcher wants. Its StopNos have to cross the bridge first though — everything
@@ -2013,7 +2168,12 @@ function startSweep(): Promise<TramSweep> {
         : null;
       const onThisRun = (stopId: string) =>
         !served || served.size === 0 || served.has(stopId);
-      if (track) {
+      // A SYNTHESISED plan is not TramTracker speaking — see TramTrack.synthetic. Its times place the
+      // tram along a leg; they are not predictions and must not be published as any. Everything below
+      // would otherwise write them into this run's per-stop estimates, where the timeline presents them
+      // as TramTracker's own, and a tram would appear to have been predicted at every stop of a chain
+      // it was merely walked back along.
+      if (track && !track.synthetic) {
         const planStops = await gtfsStopIdsForStopNos(
           track.plan.map((stop) => stop.stopNo),
         );

@@ -8,6 +8,7 @@ import {
   getTripStopDelays,
 } from "@/app/api/gtfs/tripupdates/feed";
 import { serviceDayOf } from "@/app/api/tram-index";
+import { tramTrackerLive } from "@/app/api/tram-sweep";
 import {
   bearingAtDistance,
   legAlongPath,
@@ -669,6 +670,8 @@ async function compute(now: number): Promise<ScheduledPositions> {
       unschedulable: [],
       vehicles: [],
     };
+  // Asked once for the cycle: it is a statement about the SOURCE, not about any one vehicle.
+  const tramTrackerUp = tramTrackerLive();
   const vehicles: ScheduledPosition[] = [];
   /** Vehicle ids whose run the timetable says is finished — see the planEnded check below. */
   const ended: string[] = [];
@@ -699,6 +702,10 @@ async function compute(now: number): Promise<ScheduledPositions> {
       continue;
     }
     claimed.add(tripId);
+    // TRAMS ARE TRAMTRACKER'S WHENEVER TRAMTRACKER IS UP — see tramTrackerLive, which is also where the
+    // reason is written down. Not "this tram is one the sweep placed": a tram the sweep has NOT placed,
+    // on a route it is otherwise covering, is TramTracker saying nothing is running there, and a
+    // schedule estimate drawn over that is a contradiction rather than a gap-fill.
     // ...and the REST OF THIS VEHICLE'S CHAIN. A GTFS block is one train's consecutive services, so a
     // trip further along it cannot have anything running it yet: this train has to finish the one it is
     // on first, and no other train is booked for it. GTFS-R predicts those stops regardless — it is
@@ -726,6 +733,10 @@ async function compute(now: number): Promise<ScheduledPositions> {
       continue;
     }
     const mode = modeOf(planned.routeId);
+    if (mode === "tram" && tramTrackerUp) {
+      skip("tramTracker");
+      continue;
+    }
     // The vehicle's OWN last position, carried forward, in preference to the timetable's absolute claim
     // — see anchor(). Only where it reports one and the two can be compared along the same geometry;
     // otherwise the timetable position stands, which is what this drew before.
@@ -882,6 +893,13 @@ async function compute(now: number): Promise<ScheduledPositions> {
   const serviceDate = serviceDayOf(now);
   for (const [tripId, delays] of await getAllTripDelays()) {
     if (claimed.has(tripId)) continue;
+    // The trip-sourced half of the same rule: while TramTracker is up, a tram service it does not name
+    // is one it is saying nothing about, and a driverless ghost for it is the works section repopulated.
+    // Melbourne trip ids carry the mode up front (03 = tram).
+    if (tripId.startsWith("03-") && tramTrackerUp) {
+      skip("tramTracker");
+      continue;
+    }
     // The current service day, since the index keeps delays rather than the descriptor they arrived
     // with. serviceDayOf puts the boundary at 03:00, so a trip still running after midnight is dated
     // to the day it started.

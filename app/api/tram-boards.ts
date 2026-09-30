@@ -10,7 +10,17 @@ import type { TtNextPredictedRoute } from "@/types/tramtracker/next-predicted-ro
  *
  *  30s is the sweep's cost floor — ~380 upstream calls per cycle — and a departure board is quoted to the
  *  minute, so a reading up to half a minute old still rounds to the same displayed time. */
-export const BOARD_TTL_MS = 30 * 1000;
+/** The beat everything tram-live runs on: the sweep's cadence, how long a board reading counts as
+ *  current, and the departures cache's window — one number so the three cannot disagree.
+ *
+ *  A MINUTE, not the half it used to be. The boards now come from the web controllers (see
+ *  app/api/tramtracker/ashx), and those sit behind a firewall that blocks a client for bursting: across
+ *  80,251 logged requests it let a median of 77 through before the first block, within a second or two,
+ *  and refilled only a little for waiting longer. Halving the number of cycles halves the volume, and
+ *  the board pass inside each one is now spread rather than fired at once (see BOARD_SPREAD_MS). A
+ *  minute-old board costs little: TramTracker re-predicts about every 20-30s, and the positions drawn
+ *  from it are re-interpolated every 15s regardless. */
+export const BOARD_TTL_MS = 60 * 1000;
 
 /** Boards the sweep read this cycle, keyed by TramTracker StopNo. Raw rows, NOT the sweep's per-tram
  *  sightings: the sweep keeps only the soonest sighting per tram and throws away the scheduled rows with

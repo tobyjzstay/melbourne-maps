@@ -40,6 +40,15 @@ export async function GET(request: Request) {
   const body = swept
     ? {
         stops: swept.estimates,
+        // ARE THESE STOPS THE WHOLE RUN, or the handful the boards caught?
+        //
+        // The timeline reduces its stop list to the stops TramTracker names, which is only safe when
+        // TramTracker named them ALL — as the per-tram run endpoint did, listing every stop ahead. The
+        // sweep's accumulated estimates are that list while it can capture plans, and a sparse sample of
+        // it when it cannot: with ws3 refusing us there is no run endpoint, and a tram's 69-stop journey
+        // arrives here as the 17 stops whose boards happened to catch it. The panel cannot tell those
+        // apart by looking, so it is told. See the trim in app/information/useTimelineStops.
+        planKnown: swept.planKnown,
         // The headboard's variant letter ("58a" → "a"), the same derivation the fleet panel uses.
         suffix: swept.headBoardRouteNo.replace(/^\d+/, ""),
         routeNo: swept.routeNo,
@@ -64,6 +73,8 @@ export async function GET(request: Request) {
         );
         return {
           stops: run?.stops ?? [],
+          // Straight from the run endpoint, which lists the whole run ahead — so its stops ARE the run.
+          planKnown: (run?.stops.length ?? 0) > 0,
           suffix: run?.suffix ?? "",
           routeNo: run?.routeNo ?? "",
           up: run?.up ?? null,
