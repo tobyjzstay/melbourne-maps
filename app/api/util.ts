@@ -246,23 +246,29 @@ const SEGMENT_TO_TABLE: Record<string, string> = {
   transfers: "transfers",
 };
 
-// Per-table id column for filtering. When the request carries this query param, the
-// endpoint returns only the matching rows (and [] for unknown ids) instead of the
-// whole table. transfers is omitted — it has no single id (composite from/to stop).
-// Values are a fixed whitelist, so they're safe to interpolate into SQL.
-const TABLE_ID_COLUMN: Record<string, string> = {
-  routes: "route_id",
-  stops: "stop_id",
-  calendar: "service_id",
-  calendar_dates: "service_id",
-  agency: "agency_id",
-  levels: "level_id",
-  pathways: "pathway_id",
+// Per-table filterable columns. When the request carries one of these query params, the endpoint returns
+// only the matching rows (and [] for unknown values) instead of the whole table; several at once are
+// ANDed. transfers is omitted — it has no single id (composite from/to stop). Column names are a fixed
+// whitelist, so they're safe to interpolate into SQL; the VALUES are always bound.
+//
+// trips carries block_id as well as its own id. A GTFS block is one vehicle's consecutive run, and the
+// block is only reachable the other way round — a trip row states its block_id, but nothing answered
+// "which trips are in block 105" without reading all 416k of them. It is a column of this table like any
+// other, and it is indexed (idx_trips_block).
+const TABLE_FILTER_COLUMNS: Record<string, readonly string[]> = {
+  routes: ["route_id"],
+  stops: ["stop_id"],
+  trips: ["trip_id", "block_id"],
+  calendar: ["service_id"],
+  calendar_dates: ["service_id"],
+  agency: ["agency_id"],
+  levels: ["level_id"],
+  pathways: ["pathway_id"],
 };
 
 // Whole-table endpoints. Plain tables are assembled from SQLite — each table's
-// `json` column already holds the exact row shape the client expects. An id query
-// param (named after the table's id column) filters to those rows. (The shapes
+// `json` column already holds the exact row shape the client expects. A query param named after one of
+// the table's filterable columns (see TABLE_FILTER_COLUMNS) narrows it to those rows. (The shapes
 // endpoints are derived structures and handled by their own functions below.)
 export async function getData(request: Request): Promise<Response> {
   const { pathname, searchParams } = new URL(request.url);
@@ -279,29 +285,45 @@ export async function getData(request: Request): Promise<Response> {
     return gzipResponse(await gzip("[]"));
   }
 
-  // Filter by id when the param is present — never fall through to the whole table.
-  const idCol = TABLE_ID_COLUMN[table];
-  const idParam = idCol ? searchParams.get(idCol) : null;
-  if (idParam != null) {
-    const ids = idParam
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (ids.length === 0) return gzipResponse(await gzip("[]"));
-    const rows = getDb()
-      .prepare(
-        `SELECT json FROM ${table} WHERE ${idCol} IN (${ids.map(() => "?").join(",")})`,
+  // Filter when any of the table's columns is named in the query — never fall through to the whole
+  // table. Each param takes a comma-separated list (OR within a column, AND across columns).
+  const filters = (TABLE_FILTER_COLUMNS[table] ?? [])
+    .map((column) => ({ column, raw: searchParams.get(column) }))
+    .filter((filter): filter is { column: string; raw: string } =>
+      Boolean(filter.raw != null),
+    )
+    .map((filter) => ({
+      column: filter.column,
+      values: filter.raw
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean),
+    }));
+  if (filters.length > 0) {
+    // A param present but empty ("?trip_id=") asks for nothing, which is not the same as asking for
+    // everything — the whole-table fallback below would be a 83 MB answer to a request for no rows.
+    if (filters.some((filter) => filter.values.length === 0))
+      return gzipResponse(await gzip("[]"));
+    const where = filters
+      .map(
+        (filter) =>
+          `${filter.column} IN (${filter.values.map(() => "?").join(",")})`,
       )
-      .all(...ids) as Array<{ json: string }>;
+      .join(" AND ");
+    const rows = getDb()
+      .prepare(`SELECT json FROM ${table} WHERE ${where}`)
+      .all(...filters.flatMap((filter) => filter.values)) as Array<{
+      json: string;
+    }>;
     console.info(
       getTimestamp(),
       request.method,
       200,
       request.url,
-      `(${rows.length} by ${idCol})`,
+      `(${rows.length} by ${filters.map((filter) => filter.column).join("+")})`,
     );
     return gzipResponse(
-      await gzip("[" + rows.map((r) => r.json).join(",") + "]"),
+      await gzip("[" + rows.map((row) => row.json).join(",") + "]"),
     );
   }
 
@@ -2111,9 +2133,45 @@ export type ShapeTrip = {
   shapeId?: string | null;
   tripId: string;
   // A vehicle's current trip that isn't scheduled today (off-schedule / added) — Services shows it
-  // UNSCHEDULED, not LIVE. Only set by getBlockTrips' current-trip fallback.
+  // UNSCHEDULED, not LIVE. Set by getTripOrigins.
   unscheduled?: boolean;
 };
+
+/** Which service-day frame a run belongs to: the one whose window contains `nowSec`, else the one whose
+ *  start is nearest it. A frame's `offsetSec` is how far back its service day began, so subtracting it
+ *  from the clock puts "now" on that day's own timeline. Undefined only when given no candidates.
+ *
+ *  Taking the FIRST active frame instead is wrong for the after-midnight tail, and silently so: a trip
+ *  departing 24:03 whose service runs both days matches today's frame too, so today wins and 24:03 is
+ *  stamped onto today's date — a full day ahead of the run actually happening. Measured at 00:02 on
+ *  1 Oct 2026, block 2721's Cranbourne leg came back as 2 Oct 00:03 while the train was running it.
+ *  Only the ≥24:00 tail can match two frames at all (6,760 of 416k trips), so nothing else moves.
+ *
+ *  Exported for the tests: the choice between two eligible frames is the whole bug, and it should be
+ *  checkable without a database behind it. */
+export function frameForRun<T extends { dateStr: string; offsetSec: number }>(
+  candidates: readonly T[],
+  sec: number,
+  endSec: number | null,
+  nowSec: number,
+): T | undefined {
+  return (
+    candidates.find((frame) => {
+      const start = sec - frame.offsetSec;
+      const end = (endSec ?? sec) - frame.offsetSec;
+      return nowSec >= start && nowSec <= end;
+    }) ??
+    candidates.reduce<T | undefined>(
+      (best, frame) =>
+        best === undefined ||
+        Math.abs(nowSec - (sec - frame.offsetSec)) <
+          Math.abs(nowSec - (sec - best.offsetSec))
+          ? frame
+          : best,
+      undefined,
+    )
+  );
+}
 
 // Today's scheduled trips that run a given shape (variant), from the static timetable — the "trip
 // list" for a selected variant. Same service-day handling as getStopDepartures: today's active
@@ -2221,12 +2279,19 @@ export function getShapeTrips(
     const sec = gtfsTimeToSec(row.dep);
     if (sec == null) continue;
     const endSec = gtfsTimeToSec(row.arr);
-    for (const frame of frames) {
-      if (!frame.services.has(key)) continue;
-      // Keep the whole service day (past + upcoming): localSec ≥ 0 means it belongs to today (for the
-      // yesterday frame this admits only its ≥24:00 after-midnight tail). The client greys past rows
-      // and scrolls to the next one.
-      if (sec - frame.offsetSec < 0) continue;
+    // Keep the whole service day (past + upcoming): localSec ≥ 0 means it belongs to today (for the
+    // yesterday frame this admits only its ≥24:00 after-midnight tail). The client greys past rows
+    // and scrolls to the next one.
+    const frame = frameForRun(
+      frames.filter(
+        (candidate) =>
+          candidate.services.has(key) && sec - candidate.offsetSec >= 0,
+      ),
+      sec,
+      endSec,
+      today.sec,
+    );
+    if (frame) {
       out.push({
         tripId: row.trip_id,
         destination: (row.th ?? "").trim(),
@@ -2242,7 +2307,6 @@ export function getShapeTrips(
         // instead of the selected variant's icon for every row.
         shapeId: row.shape_id,
       });
-      break;
     }
   }
   out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
@@ -2250,9 +2314,9 @@ export function getShapeTrips(
 }
 
 // Just the TRIP IDS in the same block as `tripId` — one train's chain of consecutive services, with no
-// service-day filtering and none of the per-trip subqueries getBlockTrips below needs for the panel. The
-// caller is asking a membership question: which trips can no OTHER vehicle be running, because this one
-// is booked to run them. Empty when the trip carries no block (trams, buses, live-only trip ids).
+// service-day filtering and none of the per-trip origin lookups the Services board needs. The caller is
+// asking a membership question: which trips can no OTHER vehicle be running, because this one is booked
+// to run them. Empty when the trip carries no block (trams, buses, live-only trip ids).
 export function getBlockTripIds(tripId: string): string[] {
   const rows = getDb()
     .prepare(
@@ -2264,195 +2328,13 @@ export function getBlockTripIds(tripId: string): string[] {
   return rows.map((row) => row.trip_id);
 }
 
-// The trips one vehicle runs across the day: the GTFS block (block_id) that `tripId` belongs to. block_id
-// chains a single train's consecutive services, so this is that vehicle's own run chain — NOT the whole
-// line. Only metro trains carry a block_id (it's null everywhere else), so a non-train trip returns [].
-// Same service-day handling and ShapeTrip shape as getShapeTrips: today's active services plus
-// yesterday's after-midnight tail, whole day (client greys past rows and scrolls to the next).
-export function getBlockTrips(
-  tripId: string,
-  opts: { limit?: number; now?: Date } = {},
-): ShapeTrip[] {
-  const now = opts.now ?? new Date();
-  const limit = opts.limit ?? 200;
-
-  const trip = getDb()
-    .prepare("SELECT block_id AS block_id FROM trips WHERE trip_id = ?")
-    .get(tripId) as { block_id: string | null } | undefined;
-  const blockId = trip?.block_id;
-
-  const today = melbParts(now);
-  const yesterday = melbParts(new Date(now.getTime() - DAY_SECS * 1000));
-
-  // Every trip in the block, with its first-stop departure + last-stop arrival + service context. Empty
-  // when the trip has no block (trams/buses, or a live/added trip absent from the static feed) — the
-  // current-trip fallback below then supplies the one service the vehicle is actually running.
-  const rows = (
-    blockId
-      ? getDb()
-          .prepare(
-            `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
-              t.service_id AS service_id, t.feed AS feed, t.shape_id AS shape_id,
-              t.route_id AS route_id,
-              (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
-                 WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
-              (SELECT s3.stop_id FROM stop_times s3
-                 WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
-              (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
-                 WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
-       FROM trips t WHERE t.block_id = ?`,
-          )
-          .all(blockId)
-      : []
-  ) as Array<{
-    arr: string | null;
-    dep: string | null;
-    direction_id: number | null;
-    feed: string;
-    origin: string | null;
-    route_id: string | null;
-    service_id: string | null;
-    shape_id: string | null;
-    th: string | null;
-    trip_id: string;
-  }>;
-
-  const frames: Array<{
-    dateStr: string;
-    offsetSec: number;
-    services: Set<string>;
-  }> = [
-    {
-      dateStr: today.dateStr,
-      services: activeServices(today.dateStr, today.weekday),
-      offsetSec: 0,
-    },
-    {
-      dateStr: yesterday.dateStr,
-      services: activeServices(yesterday.dateStr, yesterday.weekday),
-      offsetSec: DAY_SECS,
-    },
-  ];
-
-  const out: ShapeTrip[] = [];
-  for (const row of rows) {
-    if (row.service_id == null) continue;
-    const key = `${row.feed}|${row.service_id}`;
-    const sec = gtfsTimeToSec(row.dep);
-    if (sec == null) continue;
-    const endSec = gtfsTimeToSec(row.arr);
-    for (const frame of frames) {
-      if (!frame.services.has(key)) continue;
-      if (sec - frame.offsetSec < 0) continue;
-      out.push({
-        tripId: row.trip_id,
-        destination: (row.th ?? "").trim(),
-        directionId: row.direction_id ?? null,
-        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
-        originStopId: row.origin,
-        end:
-          endSec != null
-            ? melbServiceTimeToUtc(frame.dateStr, endSec)
-            : undefined,
-        serviceDate: frame.dateStr,
-        shapeId: row.shape_id,
-        routeId: row.route_id,
-      });
-      break;
-    }
-  }
-
-  // The vehicle's CURRENT trip, surfaced even when the block chain doesn't cover it: an unscheduled /
-  // added run (its service isn't active today, so the frame filter above dropped it), or a mode with no
-  // block at all (trams/buses). Skipped when the block already produced it (a normal scheduled train) to
-  // avoid a dupe.
-  //
-  // Anchored to whichever SERVICE DAY actually contains the run, not to "today". The vehicle is running
-  // it now, but after midnight "now" is already the next date while the run began on the previous
-  // service day — so stamping it with today's date threw it a full day forward. At 00:09 tram 6016's
-  // current 23:43 run came back as 2026-09-03T13:43Z, 23½ hours in the FUTURE, which sorted it below its
-  // own 00:35 next run in the Services list. The block path above already picks its frame this way.
-  if (!out.some((t) => t.tripId === tripId)) {
-    const cur = getDb()
-      .prepare(
-        `SELECT t.trip_id AS trip_id, t.headsign AS th, t.direction_id AS direction_id,
-                t.shape_id AS shape_id, t.route_id AS route_id,
-                t.service_id AS service_id, t.feed AS feed,
-                (SELECT COALESCE(s.departure_time, s.arrival_time) FROM stop_times s
-                   WHERE s.trip_id = t.trip_id ORDER BY s.stop_sequence LIMIT 1) AS dep,
-                (SELECT s3.stop_id FROM stop_times s3
-                   WHERE s3.trip_id = t.trip_id ORDER BY s3.stop_sequence LIMIT 1) AS origin,
-                (SELECT COALESCE(s2.arrival_time, s2.departure_time) FROM stop_times s2
-                   WHERE s2.trip_id = t.trip_id ORDER BY s2.stop_sequence DESC LIMIT 1) AS arr
-         FROM trips t WHERE t.trip_id = ?`,
-      )
-      .get(tripId) as
-      | {
-          arr: string | null;
-          dep: string | null;
-          direction_id: number | null;
-          feed: string;
-          origin: string | null;
-          route_id: string | null;
-          service_id: string | null;
-          shape_id: string | null;
-          th: string | null;
-          trip_id: string;
-        }
-      | undefined;
-    const sec = cur ? gtfsTimeToSec(cur.dep) : null;
-    if (cur && sec != null) {
-      const endSec = gtfsTimeToSec(cur.arr);
-      // Off-schedule iff the trip's service isn't active in either frame (today / yesterday's tail). A
-      // scheduled run with no metro block (V/Line, trams) is still LIVE — only a genuinely unscheduled
-      // trip reads UNSCHEDULED, matching the filter's variant dot.
-      const scheduled =
-        cur.service_id != null &&
-        frames.some((f) => f.services.has(`${cur.feed}|${cur.service_id}`));
-      // Which frame to time it against: the one whose window contains now, else the nearest start. A
-      // frame's `offsetSec` is how far back its service day began, so subtracting it from the clock puts
-      // "now" on that day's own timeline.
-      const nowSec = today.sec;
-      const frame =
-        frames.find((f) => {
-          const start = sec - f.offsetSec;
-          const end = (endSec ?? sec) - f.offsetSec;
-          return nowSec >= start && nowSec <= end;
-        }) ??
-        frames.reduce((best, f) =>
-          Math.abs(nowSec - (sec - f.offsetSec)) <
-          Math.abs(nowSec - (sec - best.offsetSec))
-            ? f
-            : best,
-        );
-      out.push({
-        tripId: cur.trip_id,
-        destination: (cur.th ?? "").trim(),
-        directionId: cur.direction_id ?? null,
-        scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
-        originStopId: cur.origin,
-        end:
-          endSec != null
-            ? melbServiceTimeToUtc(frame.dateStr, endSec)
-            : undefined,
-        serviceDate: frame.dateStr,
-        shapeId: cur.shape_id,
-        routeId: cur.route_id,
-        unscheduled: !scheduled,
-      });
-    }
-  }
-
-  out.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
-  return out.slice(0, limit);
-}
-
-// The real GTFS origin (first-stop time on today's service day) for a batch of trip_ids, plus route/shape
-// context and whether the trip is actually scheduled today. Used to place a live vehicle running an
-// off-schedule trip into the Services list at its true origin — the realtime feed's start_time is
-// unreliable (PTV mangles it for trams), whereas the static first-stop time is authoritative. Timed to
-// today regardless of the calendar (the vehicle is running it now); unscheduled iff its service isn't
-// active in either frame — matching getBlockTrips' current-trip fallback.
+// The real GTFS origin (first-stop time, on the service day the run belongs to) for a batch of trip_ids,
+// plus route/shape context and whether the trip is actually scheduled. Used to place a live vehicle
+// running an off-schedule trip into the Services list at its true origin — the realtime feed's
+// start_time is unreliable (PTV mangles it for trams), whereas the static first-stop time is
+// authoritative. The day is chosen by frameForRun, the same way getBlockTrips picks one, so a 24:03 run
+// reads as last night's service rather than tomorrow's; unscheduled iff its service isn't active in
+// either frame.
 /** A trip's first scheduled departure, as seconds into its own service day — so a late-night trip reads
  *  25:44:00 rather than 01:44:00, which is what it is. Cached: the sweep asks about the same trips every
  *  cycle, and stop_times does not change under it. */
@@ -2514,8 +2396,13 @@ export function getTripOrigins(
   // 24:00). Gating the yesterday frame by time is what stops a Saturday daytime service being counted as
   // "scheduled today" just because Saturday is the previous service day (see matchVariantByTramRun).
   const frames = [
-    { services: activeServices(today.dateStr, today.weekday), offsetSec: 0 },
     {
+      dateStr: today.dateStr,
+      services: activeServices(today.dateStr, today.weekday),
+      offsetSec: 0,
+    },
+    {
+      dateStr: yesterday.dateStr,
       services: activeServices(yesterday.dateStr, yesterday.weekday),
       offsetSec: DAY_SECS,
     },
@@ -2555,20 +2442,29 @@ export function getTripOrigins(
     const scheduled =
       row.service_id != null &&
       frames.some(
-        (f) =>
-          f.services.has(`${row.feed}|${row.service_id}`) &&
-          sec - f.offsetSec >= 0,
+        (candidate) =>
+          candidate.services.has(`${row.feed}|${row.service_id}`) &&
+          sec - candidate.offsetSec >= 0,
       );
+    // The service day the run is ON, not today — see frameForRun. Every frame is a candidate, active or
+    // not: an off-schedule run still has to be stated on some day, and which one it is doesn't depend on
+    // the calendar agreeing that it exists. Anchoring to today regardless put the after-midnight tail a
+    // full day out, the same defect the Services list carried.
+    const frame = frameForRun(frames, sec, endSec, today.sec);
+    if (!frame) continue;
     out.push({
       tripId: row.trip_id,
       destination: (row.th ?? "").trim(),
       directionId: row.direction_id ?? null,
-      scheduled: melbServiceTimeToUtc(today.dateStr, sec),
+      scheduled: melbServiceTimeToUtc(frame.dateStr, sec),
+      // Queried since this function was written and then dropped on the floor. A Services row pairs its
+      // origin time with a live estimate for the SAME stop, so without it the pairing silently fails.
+      originStopId: row.origin,
       end:
         endSec != null
-          ? melbServiceTimeToUtc(today.dateStr, endSec)
+          ? melbServiceTimeToUtc(frame.dateStr, endSec)
           : undefined,
-      serviceDate: today.dateStr,
+      serviceDate: frame.dateStr,
       shapeId: row.shape_id,
       routeId: row.route_id,
       unscheduled: !scheduled,

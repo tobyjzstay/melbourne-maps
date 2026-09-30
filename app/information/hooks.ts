@@ -7,7 +7,7 @@ import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { useFrozenAt } from "../hooks/useClock";
 import {
-  getBlockTrips,
+  getVehicleServices,
   getPlatformDirections,
   getShapeTrips,
   getStationDepartures,
@@ -60,10 +60,11 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
   return { data, loading };
 }
 
-// The selected vehicle's own run chain — the trips in the GTFS block its current trip belongs to (see
-// getBlockTrips). Only metro trains have a block, so everything else returns empty. Refreshed like
-// useShapeTrips so departed trips fall off. `tripId` undefined → no fetch (empty).
-export function useBlockTrips(tripId: string | null | undefined) {
+// The selected vehicle's own services — the trips in the GTFS block its current trip belongs to, else
+// that trip alone (see getVehicleServices). Only metro trains carry a block, so for everything else this
+// is the run it is on. Refreshed like useShapeTrips so departed trips fall off. `tripId` undefined → no
+// fetch (empty).
+export function useVehicleServices(tripId: string | null | undefined) {
   const [data, setData] = React.useState<ShapeTrip[]>([]);
   const [loading, setLoading] = React.useState(false);
   const key = tripId ?? "";
@@ -80,7 +81,7 @@ export function useBlockTrips(tripId: string | null | undefined) {
       }
       if (initial) setLoading(true);
       try {
-        const d = await getBlockTrips(key, at);
+        const d = await getVehicleServices(key, at);
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);
@@ -101,7 +102,7 @@ export function useBlockTrips(tripId: string | null | undefined) {
 
 /** One trip's real GTFS origin — its first-stop departure, and the terminus arrival that bounds it.
  *
- *  For the Services board's own rows this comes free: useShapeTrips / useBlockTrips already return a
+ *  For the Services board's own rows this comes free: useShapeTrips / useVehicleServices already return a
  *  ShapeTrip per trip, and a row reads `scheduled` straight off it. The tram's CURRENT run is the one
  *  case that can fall outside both lists — those key off the SELECTED trip, so selecting a later run
  *  drops the running one — and the row synthesised to replace it had no origin to state, so it stated

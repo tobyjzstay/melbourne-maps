@@ -96,7 +96,7 @@ import {
   servicePeriodStatus,
 } from "./format";
 import {
-  useBlockTrips,
+  useVehicleServices,
   usePlatformDirections,
   useRunPattern,
   useShapeTrips,
@@ -878,19 +878,18 @@ export const Information = React.memo(function Information({
     _vehicleTrip?.tripId && tripShapeMap?.has(_vehicleTrip.tripId)
       ? _vehicleTrip.tripId
       : tripId;
-  const { data: blockTrips, loading: blockTripsLoading } = useBlockTrips(
-    vehicle ? vehicleBlockTripId : undefined,
-  );
+  const { data: vehicleServices, loading: vehicleServicesLoading } =
+    useVehicleServices(vehicle ? vehicleBlockTripId : undefined);
   // The running trip's own origin, for the current-run Services row below. Resolved unconditionally
   // rather than only when that row is needed: whether it is needed depends on `serviceTrips`, which is
   // computed further down, and a hook can't wait for that.
   const currentRunOrigin = useTripOrigin(
     isTram ? (sweptTram?.tripId ?? null) : null,
   );
-  // Which trip list feeds the Services board: a vehicle's block chain, else the route/variant's trips.
-  const serviceTrips = vehicle ? blockTrips : shapeTrips;
+  // Which trip list feeds the Services board: a vehicle's own services, else the route/variant's trips.
+  const serviceTrips = vehicle ? vehicleServices : shapeTrips;
   // Whichever source is feeding this selection's Services is still fetching — drives the section spinner.
-  const servicesLoading = vehicle ? blockTripsLoading : shapeTripsLoading;
+  const servicesLoading = vehicle ? vehicleServicesLoading : shapeTripsLoading;
   // Present each upcoming trip as a StopDeparture so the departures-board row + click machinery
   // (icon + destination + time, and onSelectDeparture) is reused verbatim. A block chain's trips carry
   // their own route/shape (per-trip line + variant); a route/variant list shares the selected one.
@@ -1501,9 +1500,9 @@ export const Information = React.memo(function Information({
     // start date and time but no trip at all — and anchoring the stand-in trip to it printed that trip's
     // whole timetable as if it were this tram's run. For a tram the vehicle's own sources are gated on
     // the sweep having matched the trip (see vehicleServiceDate).
-    // An UNSCHEDULED departure gets none either. Its serviceDate is today, stamped on by getTripOrigins
-    // whether or not the trip's service actually runs today — so anchoring to it prints the whole
-    // timetable of a service that isn't running. That is the same judgement matchedServiceDate already
+    // An UNSCHEDULED departure gets none either. Its serviceDate is whichever service day
+    // getTripOrigins anchored the run to, whether or not the trip's service actually runs then — so
+    // anchoring to it prints the whole timetable of a service that isn't running. That is the same judgement matchedServiceDate already
     // makes just above, gated on the same flag; a row clicked out of the Services board was reaching the
     // timeline without it.
     //
@@ -1644,7 +1643,7 @@ export const Information = React.memo(function Information({
   const hasStops =
     (!!tripId || tramTrackerStops.length > 0 || (!!vehicle && !!gtfsTripId)) &&
     (timelineStops.length > 0 || stopsBadgeLoading);
-  // serviceRows is populated for a route/variant (shapeTrips) or a live vehicle (blockTrips: its block
+  // serviceRows is populated for a route/variant (shapeTrips) or a live vehicle (vehicleServices: its block
   // chain, or at least its current trip — incl. trams/buses and unscheduled runs); empty for a
   // stop/departure and a vehicle with no resolvable trip. hasLiveOnVariant covers a fully-unscheduled
   // variant whose only service is a live run ServicesBoard injects (serviceRows still empty). Show it

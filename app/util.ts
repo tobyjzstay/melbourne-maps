@@ -514,7 +514,7 @@ export type ShapeTrip = {
   shapeId?: string | null;
   tripId: string;
   // True when this is a vehicle's CURRENT trip that isn't scheduled today (an off-schedule / added run) —
-  // the Services row then reads UNSCHEDULED (amber), not LIVE. Only ever set by getBlockTrips' fallback.
+  // the Services row then reads UNSCHEDULED (amber), not LIVE. Set by getTripOrigins.
   unscheduled?: boolean;
 };
 
@@ -558,20 +558,44 @@ export async function getTripOrigins(
   }
 }
 
-// The trips a single vehicle runs across the day — the GTFS block (block_id) the given trip belongs to,
-// plus the vehicle's current trip when the block doesn't cover it (an unscheduled/added run, or a
-// blockless mode like trams/buses — then it's the lone service). Same ShapeTrip shape as getShapeTrips,
-// so the Services board renders it identically. Used to show a selected vehicle's own run chain.
-export async function getBlockTrips(
+// Every trip filed under one GTFS block — one vehicle's consecutive run. Empty for a block that isn't
+// in the feed, and there is nothing to ask for when a trip carries no block at all (see
+// getVehicleServices). block_id is a column of trips like any other; see TABLE_FILTER_COLUMNS.
+export async function getTripsByBlock(blockId: string): Promise<Trip[]> {
+  const res = await tryFetch(
+    `/api/gtfs/trips?block_id=${encodeURIComponent(blockId)}`,
+  );
+  if (!res?.ok) return [];
+  try {
+    return (await res.json()) as Trip[];
+  } catch {
+    return [];
+  }
+}
+
+// The services one selected vehicle is running: the trips in the GTFS block its current trip belongs to,
+// and always that trip itself — a block the feed doesn't cover, or an added run outside its own block,
+// still has to show the service the vehicle is on. Same ShapeTrip shape as getShapeTrips, so the
+// Services board renders these rows identically.
+//
+// Composed from three existing endpoints rather than a bespoke one (/api/gtfs/block-trips did all of
+// this server-side and duplicated getTripOrigins' query to do it). The block hop is skipped for most
+// vehicles: block_id is metro-only and null even for 23% of metro trips, so trams, buses, V/Line and
+// anything on a works timetable go straight to the single-trip case in one request.
+export async function getVehicleServices(
   tripId: string,
   at?: number | null,
 ): Promise<ShapeTrip[]> {
-  const res = await tryFetch(
-    `/api/gtfs/block-trips?trip_id=${encodeURIComponent(tripId)}` +
-      (at == null ? "" : `&at=${at}`),
-  );
-  if (!res?.ok) return [];
-  return res.json();
+  const [trip] = await getTripsByIds([tripId]);
+  const blockId = trip?.block_id;
+  const ids = new Set<string>([tripId]);
+  if (blockId)
+    for (const sibling of await getTripsByBlock(blockId))
+      ids.add(sibling.trip_id);
+  const services = await getTripOrigins([...ids], at);
+  // Ordered like the variant list the board also renders — trip-origins answers per trip and says
+  // nothing about sequence.
+  return services.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
 }
 
 // Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.

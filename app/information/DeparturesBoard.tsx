@@ -228,8 +228,9 @@ export function DepartureRow({
       })()}
       <StopTimes
         // An UNSCHEDULED run has no timetable slot today, so it has no scheduled time to print. The one
-        // on the row is the trip's static origin anchored to TODAY by getTripOrigins, which for a service
-        // that isn't running today is a confident, entirely fictional departure — the stop timeline
+        // on the row is the trip's static origin, anchored by getTripOrigins to the service day the run
+        // falls on — which for a service that isn't running at all is a confident, entirely fictional
+        // departure — the stop timeline
         // already refuses to print those (see matchedServiceDate, gated on the same flag) and this is the
         // same claim in the same panel. The row still shows: there IS a vehicle out there, and its live
         // estimate, when it has one, is a real observation and prints as normal.

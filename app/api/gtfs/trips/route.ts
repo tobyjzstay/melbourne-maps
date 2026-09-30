@@ -2,16 +2,9 @@ export const dynamic = "force-dynamic";
 
 import { getData, getFilteredTripData } from "../../util";
 
+// ?trip_id= and ?block_id= are both handled by the shared table filter (TABLE_FILTER_COLUMNS) — this
+// used to hand trip_id to getFilteredTripData, which was that same filter written out a second time.
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const tripId = searchParams.get("trip_id");
-  if (tripId != null)
-    return getFilteredTripData(
-      tripId
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
-    );
   return getData(request);
 }
 
