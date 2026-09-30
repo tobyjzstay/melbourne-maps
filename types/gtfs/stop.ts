@@ -6,11 +6,18 @@ import type {
   Url,
 } from "@/types/gtfs/common";
 import type { Level } from "@/types/gtfs/level";
+import type { Direction } from "@/types/gtfs/trip";
 
 export type Stop = {
   // Tram route stop number, parsed client-side from the "#45"/"#D2" suffix of the GTFS name (the suffix is
   // stripped for display, and the TramTracker name overlay drops it too). Searched only as "#45"/"Stop 45".
   designation?: string;
+  // NOT GTFS. The one travel direction the trips calling here indicate (0 Outbound / 1 Inbound), absent
+  // where they disagree — a terminus, a loop, or a junction two routes run through opposite ways. GTFS
+  // puts direction on a trip and never on a stop, so this is derived and stored by
+  // scripts/build-stop-directions.ts and read straight off the stop the client already holds. Drives the
+  // Inbound/Outbound chip on a bare stop selection.
+  direction_id?: Direction;
   feed?: string;
   level_id?: Level["level_id"];
   location_type?: LocationType;

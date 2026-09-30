@@ -97,7 +97,6 @@ import {
 } from "./format";
 import {
   useVehicleServices,
-  usePlatformDirections,
   useRunPattern,
   useShapeTrips,
   useStopInfo,
@@ -1146,17 +1145,14 @@ export const Information = React.memo(function Information({
   const airConditioned = ttRun.airConditioned ?? _airConditioned;
   const tripDirection =
     direction_id != null ? directionLabels[direction_id] : null;
-  // A bare stop selection has no trip, so show the STOP's own travel direction instead — derived from the
-  // trips that call there (GTFS carries no direction on a stop, so getPlatformDirections takes the
-  // dominant direction_id, null when ambiguous). Works for any mode — rail platforms, trams, buses,
-  // coaches — with a single dominant direction; station-level rail (no platform granularity), termini
-  // and loops resolve to null and simply show no chip. Rail-replacement bus stops are excluded.
+  // A bare stop selection has no trip, so show the STOP's own travel direction instead — read straight
+  // off the stop, which carries the direction its trips indicate (see scripts/build-stop-directions.ts;
+  // GTFS puts none on a stop, so it is derived at ingest). Works for any mode — rail platforms, trams,
+  // buses, coaches — with a single dominant direction; station-level rail (no platform granularity),
+  // termini and loops have none and simply show no chip. Rail-replacement bus stops are excluded.
   const wantsStopDirection =
     isStopOnly && !!stop && !isRailReplacementStop(stop);
-  const platformDirs = usePlatformDirections(
-    wantsStopDirection && stop ? [stop.stop_id] : [],
-  );
-  const platformDir = stop?.stop_id != null ? platformDirs[stop.stop_id] : null;
+  const platformDir = wantsStopDirection ? (stop?.direction_id ?? null) : null;
   // Direction is read off the GTFS platform, so a TramTracker debug selection has none to show.
   const direction = selected.ttDebug
     ? null

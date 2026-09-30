@@ -62,6 +62,7 @@ import { gunzipSync } from "node:zlib";
 import { fixStopCoords } from "./fix-stop-coords";
 import { fixStopPlatforms } from "./fix-stop-platforms";
 import { fixRailStopModes } from "./fix-rail-stops";
+import { buildStopDirections } from "./build-stop-directions";
 
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
@@ -748,6 +749,13 @@ async function ingest(archivePath: string) {
   }
 
   correctShapes(db);
+
+  // Each stop's travel direction — derived from the trips calling there, so it needs shapes classified
+  // (a tram diversion doesn't vote) and every feed's stop_times in place. Static until the next ingest.
+  const directions = buildStopDirections(db);
+  log(
+    `  stop directions resolved=${directions.resolved} ambiguous=${directions.ambiguous}`,
+  );
 
   const tables = [
     "agency",
