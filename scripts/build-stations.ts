@@ -9,6 +9,7 @@
 //
 //   pnpm run generate:stations
 import { DB_PATH, TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
+import { Feed } from "@/types/feed";
 import { RouteId } from "@/generated/route-ids";
 import { StationId } from "@/generated/station-ids";
 import { stationKey } from "@/app/lib/stop-name";
@@ -52,7 +53,12 @@ async function main() {
   // ordinary route_type 400 feed, so it would otherwise badge as an interchange at every station it is
   // planned to serve — Box Hill offering SRL East and SRL North beside Belgrave and Lilydale. Those are
   // connections you cannot make, from feeds the map doesn't even draw by default (see
-  // DEFAULT_SHOWN_FEEDS). The agency is what says so: the mock feeds are all agency_id "future".
+  // DEFAULT_SHOWN_FEEDS).
+  //
+  // The FEED is what says so. It used to be the agency — the mock feeds declared one of their own — but
+  // that put a fact about our pipeline into a field describing who runs the line, and these lines are
+  // Transport Victoria's like every other. Feed.SRL / Feed.MAR is how the rest of the app identifies
+  // them (the filter groups, the mode list, the route labels), so it is what this asks too.
   const rows = (
     db
       .prepare(
@@ -64,10 +70,10 @@ async function main() {
        WHERE r.route_type IN (2, 400) AND t.route_id NOT LIKE '%-R:'`,
       )
       .all() as { j: string; rj: string; route_id: string }[]
-  ).filter(
-    (row) =>
-      (JSON.parse(row.rj) as { agency_id?: string }).agency_id !== "future",
-  );
+  ).filter((row) => {
+    const feed = (JSON.parse(row.rj) as { feed?: string }).feed;
+    return feed !== Feed.SRL && feed !== Feed.MAR;
+  });
   for (const row of rows) {
     const stop = JSON.parse(row.j) as {
       parent_station?: string;

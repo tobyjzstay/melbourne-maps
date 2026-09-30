@@ -33,7 +33,21 @@ import { DATA_DIR } from "../app/api/gtfs-data";
 import { getMarData } from "../app/api/mar";
 import { getSrlData } from "../app/api/srl";
 
-const AGENCY_ID = "future";
+// The real operator's own agency record, copied verbatim from the PTV feed rather than invented.
+//
+// These lines are Transport Victoria's; a mock feed is how WE carry them until they open, which is a
+// fact about our pipeline and not about who runs them. Declaring a separate "Future Rail (mock)" agency
+// put that implementation detail in the data — visible wherever an agency is shown, and pointing at
+// example.invalid — and made the agency the thing other code reached for when it wanted to ask "is this
+// future rail". The FEED answers that question (Feed.SRL / Feed.MAR), which is what the rest of the app
+// already keys off; see the station builder, which used to ask about the agency and now asks the feed.
+const AGENCY_ID = "1";
+const AGENCY_NAME = "Transport Victoria";
+const AGENCY_URL =
+  "https://transport.vic.gov.au/?utm_source=open_data_click_agency&utm_medium=open_data_agency_click&utm_campaign=open_data_click";
+const AGENCY_FARE_URL =
+  "https://transport.vic.gov.au/tickets-and-myki?utm_source=open_data_click_fare&utm_medium=open_data_fare_click&utm_campaign=open_data_click";
+const AGENCY_LANG = "EN";
 const SERVICE_ID = "T0"; // no calendar row ⇒ pat_days = 0 ("not yet operational")
 const TIMEZONE = "Australia/Melbourne";
 
@@ -59,13 +73,22 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
   const meta = payload.m;
   const files: Record<string, string> = {
     "agency.txt": table<Agency>(
-      ["agency_id", "agency_name", "agency_url", "agency_timezone"],
+      [
+        "agency_id",
+        "agency_name",
+        "agency_url",
+        "agency_timezone",
+        "agency_lang",
+        "agency_fare_url",
+      ],
       [
         {
           agency_id: AGENCY_ID,
-          agency_name: "Future Rail (mock)",
-          agency_url: "https://example.invalid",
+          agency_name: AGENCY_NAME,
+          agency_url: AGENCY_URL,
           agency_timezone: TIMEZONE,
+          agency_lang: AGENCY_LANG,
+          agency_fare_url: AGENCY_FARE_URL,
         },
       ],
     ),
@@ -79,8 +102,8 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
         "route_color",
         "route_text_color",
       ],
-      // payload.routes are already Route[]; just attach the synthetic agency.
-      payload.routes.map((r) => ({ ...r, agency_id: AGENCY_ID })),
+      // payload.routes are already Route[]; just attach the operator.
+      payload.routes.map((route) => ({ ...route, agency_id: AGENCY_ID })),
     ),
     // One trip per emitted shape (each variant × direction).
     "trips.txt": table<Trip>(
