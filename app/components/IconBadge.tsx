@@ -1,4 +1,5 @@
-import { Route, RouteType } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import { RouteType } from "@/types/gtfs";
 import React from "react";
 import { FilterNavContext } from "../FilterNavContext";
 import { getName } from "../filters/format";
@@ -139,8 +140,8 @@ function RouteBadge({ route, size }: { route: Route; size?: IconSize }) {
     <BadgeButton
       onClick={() => revealRoute(route)}
       title={getName(
-        route.route_type,
-        route.route_long_name ?? route.route_short_name,
+        route.type,
+        route.longName ?? route.shortName,
       )}
     >
       {badge}

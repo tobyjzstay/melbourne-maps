@@ -1,4 +1,5 @@
-import { Direction, Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import { Direction } from "@/types/gtfs";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
@@ -6,7 +7,7 @@ import { Tabs } from "../components/Tabs";
 import { getRouteCode } from "../lib/routes";
 import { variantSuffix } from "../lib/variants";
 import { SelectedContext } from "../map/maps";
-import { ShapeMeta } from "../util";
+import { ShapeDetail } from "@/types/shape";
 import { compareIconText } from "./format";
 import { variantStatus } from "./status";
 import { Variant } from "./types";
@@ -25,7 +26,7 @@ export function RouteVariants({
   liveShapeIds,
   trackerShapeIds,
   now,
-  shapeMetaMap,
+  shapeDetails,
   mainShapeIds,
   onSelectVariant,
   drill = false,
@@ -36,7 +37,7 @@ export function RouteVariants({
   now: number;
   onSelectVariant: (variant: Variant) => void;
   route: Route;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapeDetails: Map<string, ShapeDetail> | null;
   trackerShapeIds: Set<string>;
   variants: Variant[];
 }) {
@@ -52,9 +53,9 @@ export function RouteVariants({
   const suffixOf = (variant: Variant) =>
     variantSuffix(
       variant.trip.shape_id
-        ? shapeMetaMap?.get(variant.trip.shape_id)?.kind
+        ? shapeDetails?.get(variant.trip.shape_id)?.kind
         : undefined,
-      route.route_type,
+      route.type,
       variant.shapeIds.some((id) => mainShapeIds.has(id)),
     );
 

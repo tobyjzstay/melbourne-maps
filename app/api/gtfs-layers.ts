@@ -105,7 +105,7 @@ export type DroppedShapeMeta = {
    *
    * Stable, not a payload index, because the index request covers every mode while geometry is fetched
    * per mode: the two have to agree on what makes one variant, and a per-response index cannot.
-   * The geometry to DRAW is `s[shape_id]`, which IS a payload index and is never rewritten.
+   * The geometry to DRAW is `shapeIndex[shape_id]`, which IS a payload index and is never rewritten.
    */
   geom: number;
   headsign: string;
@@ -124,10 +124,10 @@ export type DroppedShapeMeta = {
 };
 
 export type DroppedPayload = {
-  g: number[][];
-  m: Record<string, DroppedShapeMeta>;
+  geometries: number[][];
+  metadata: Record<string, DroppedShapeMeta>;
   routes: unknown[];
-  s: Record<string, number>;
+  shapeIndex: Record<string, number>;
   /** Stops the current feed no longer carries — without these an archived timeline prints raw ids. */
   stops: unknown[];
 };
@@ -419,7 +419,7 @@ export function classifyDropped(
 }
 
 // Which route types get a canonical-line set, and which of those are road modes — the same two sets the
-// live feed's main-line rule uses (app/api/util.ts → getMainShapesData). Kept here rather than imported
+// live feed's main-line rule uses (app/api/util.ts → buildMainShapes). Kept here rather than imported
 // because that module opens gtfs.sqlite at load and this one must not depend on it.
 const CANONICAL_LINE_TYPES = new Set<number>([
   RouteType.UrbanRail,
@@ -502,7 +502,7 @@ function stationOfStop(): Map<string, string> {
 
 /**
  * The archived shapes that are drawn on the DEFAULT map, by the rule the live feed uses for its own
- * (app/api/util.ts → getMainShapesData). An archived variant is a variant: it earns a line on the browse
+ * (app/api/util.ts → buildMainShapes). An archived variant is a variant: it earns a line on the browse
  * map the same way a current one does, or it does not get one.
  *
  * Per route group and direction, over the current feed's shapes AND the archived ones together — they
@@ -662,7 +662,8 @@ export function droppedShapes(
 ): DroppedPayload | null {
   const { feeds, busiestOnly = true } = options;
   const scope = `${feeds ? [...feeds].sort().join(".") : "all"}:${busiestOnly ? "busiest" : "all"}`;
-  const key = `gtfs-layers:dropped:v21:${scope}`;
+  // v22: the payload keys are words (geometries / shapeIndex / metadata).
+  const key = `gtfs-layers:dropped:v22:${scope}`;
   const hit = cache.get(key) as DroppedPayload | null;
   if (hit) return hit;
   const store = getStore();
@@ -1117,13 +1118,13 @@ export function droppedShapes(
 
   const arcs = arcsById();
   const arcIdsOf = store.prepare("SELECT arc_ids FROM geometries WHERE id = ?");
-  const g: number[][] = [];
-  const s: Record<string, number> = {};
-  const m: Record<string, DroppedShapeMeta> = {};
+  const geometries: number[][] = [];
+  const shapeIndex: Record<string, number> = {};
+  const metadata: Record<string, DroppedShapeMeta> = {};
   const indexByGeom = new Map<number, number>();
   const used = new Set<string>();
 
-  /** A geometry's index in `g`, materialising it on first ask. Null when it cannot be drawn. */
+  /** A geometry's index in `geometries`, materialising it on first ask. Null when it cannot be drawn. */
   const indexOfGeometry = (geometryId: number): number | null => {
     const held = indexByGeom.get(geometryId);
     if (held !== undefined) return held;
@@ -1131,8 +1132,8 @@ export function droppedShapes(
     if (!row) return null;
     const coords = joinArcs(arcs, JSON.parse(row.arc_ids) as number[]);
     if (coords.length < 4) return null;
-    const index = g.length;
-    g.push(coords);
+    const index = geometries.length;
+    geometries.push(coords);
     indexByGeom.set(geometryId, index);
     return index;
   };
@@ -1208,8 +1209,8 @@ export function droppedShapes(
     const routeType = routes.get(row.routeId)?.routeType ?? -1;
     // The line's CURRENT name where the feed still has one, so the variant lands in the live route's row.
     const routeId = currentIdOf.get(row.routeId) ?? row.routeId;
-    s[row.shapeId] = index;
-    m[row.shapeId] = {
+    shapeIndex[row.shapeId] = index;
+    metadata[row.shapeId] = {
       route_id: routeId,
       feed: routes.get(routeId)?.feed ?? row.feed ?? "",
       geom: anchor,
@@ -1252,7 +1253,33 @@ export function droppedShapes(
     .all() as { json: string; route_id: string }[]) {
     if (!used.has(row.route_id)) continue;
     try {
-      routeRows.push(JSON.parse(row.json));
+      const raw = JSON.parse(row.json) as {
+        agency_id?: string;
+        feed?: string;
+        route_color: string;
+        route_id: string;
+        route_long_name?: string;
+        route_short_name?: string;
+        route_text_color: string;
+        route_type: number;
+      };
+      // The app's own Route shape, as /api/routes serves it — an archived route is a route, and the
+      // client holds one kind of them.
+      routeRows.push({
+        id: raw.route_id,
+        type: raw.route_type,
+        color: raw.route_color,
+        textColor: raw.route_text_color,
+        hasShape: true,
+        ...(raw.route_short_name != null
+          ? { shortName: raw.route_short_name }
+          : {}),
+        ...(raw.route_long_name != null
+          ? { longName: raw.route_long_name }
+          : {}),
+        ...(raw.feed != null ? { feed: raw.feed } : {}),
+        ...(raw.agency_id != null ? { agencyId: raw.agency_id } : {}),
+      });
     } catch {
       /* a route we cannot parse is one we cannot draw */
     }
@@ -1293,7 +1320,13 @@ export function droppedShapes(
     }
   }
 
-  const payload: DroppedPayload = { g, s, m, routes: routeRows, stops };
+  const payload: DroppedPayload = {
+    geometries,
+    shapeIndex,
+    metadata,
+    routes: routeRows,
+    stops,
+  };
   cache.put(key, payload, ONE_DAY);
   return payload;
 }

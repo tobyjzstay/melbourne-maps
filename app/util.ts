@@ -1,5 +1,8 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
-import { Route, Shape, Trip } from "@/types/gtfs";
+import { Trip } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
+export type { ShapeRender };
 import { Stop, StopDetail } from "@/types/stop";
 import { TramSweep } from "@/types/tram-sweep";
 import { StopInfo } from "@/types/tramtracker";
@@ -9,7 +12,7 @@ import { VariantKind } from "./lib/variants";
  * fetch that RESOLVES on a network failure instead of rejecting, retrying a transient one first.
  *
  * Every loader below is called from a bare `.then()` in a hook, so a rejecting fetch became an unhandled
- * rejection AND left the app with nothing: `Promise.all([getRouteMap(), getMainShapes()])` in useMapData
+ * rejection AND left the app with nothing: `Promise.all([getRouteMap(), getShapes()])` in useMapData
  * skips both setState calls if either side throws, so routeMap stays null, the filter shows every mode
  * with 0 routes and its checkboxes disabled, and the map draws only the base style. One dropped request
  * emptied the whole UI, with no retry and no way back short of a reload — which is exactly what a phone
@@ -111,13 +114,14 @@ export async function getServiceAlerts(): Promise<Disruption[]> {
   }
 }
 
+/** Every route, in the app's own shape (see types/route.ts) — not the feed's. */
 export async function getRouteMap() {
-  const response = await tryFetch("/api/gtfs/routes");
+  const response = await tryFetch("/api/routes");
   if (!response?.ok) return null;
   try {
     const routes: Route[] = await response.json();
-    const routeMap = new Map<Route["route_id"], Route>();
-    for (const route of routes) routeMap.set(route.route_id, route);
+    const routeMap = new Map<Route["id"], Route>();
+    for (const route of routes) routeMap.set(route.id, route);
     return routeMap;
   } catch (error) {
     console.error("Unable to parse routes.", error);
@@ -125,143 +129,119 @@ export async function getRouteMap() {
   }
 }
 
-// Turn a flat [lat, lon, ...] array (sequence-ordered) into Shape points.
-function coordsToShapes(coords: number[]): Shape[] {
-  const shapes: Shape[] = [];
-  for (let i = 0; i < coords.length; i += 2) {
-    shapes.push({
-      shape_id: "",
-      shape_pt_lat: coords[i],
-      shape_pt_lon: coords[i + 1],
-      shape_pt_sequence: i >> 1,
-    });
-  }
-  return shapes;
-}
-
-// Accepts either the deduped form { g: [geometries], s: { shape_id: index } }
-// or the legacy { [shape_id]: [lat, lon, ...] }. In the deduped form every
-// duplicate shape_id shares one geometry array (smaller payload + less memory).
-function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
-  const shapeMap = new Map<string, Shape[]>();
-  const p = payload as { g?: number[][]; s?: Record<string, number> } & Record<
-    string,
-    number[]
-  >;
-  if (Array.isArray(p.g) && p.s) {
-    const geometries = p.g.map(coordsToShapes);
-    for (const [shape_id, index] of Object.entries(p.s)) {
-      const geom = geometries[index];
-      if (geom) shapeMap.set(shape_id, geom);
+// Accepts either the deduped form { geometries: [...], shapeIndex: { shape_id: index } } or the legacy
+// { [shape_id]: [lat, lon, ...] }. In the deduped form every duplicate shape_id shares one geometry
+// array — a smaller payload, and less memory because they share the instance here too.
+//
+// The arrays are kept AS THEY ARRIVE (see ShapePath). This used to expand each pair into a point
+// object; nothing read the two fields that cost, and every consumer unwrapped the rest straight back
+// into coordinates.
+function decodeCompactShapes(payload: unknown): Map<string, ShapePath> {
+  const shapeMap = new Map<string, ShapePath>();
+  const body = payload as {
+    geometries?: number[][];
+    shapeIndex?: Record<string, number>;
+  } & Record<string, number[]>;
+  if (Array.isArray(body.geometries) && body.shapeIndex) {
+    for (const [shapeId, index] of Object.entries(body.shapeIndex)) {
+      const geometry = body.geometries[index];
+      // Same array instance for every shape_id pointing at it — the dedup downstream depends on that.
+      if (geometry) shapeMap.set(shapeId, geometry);
     }
     return shapeMap;
   }
-  for (const [shape_id, coords] of Object.entries(
-    p as Record<string, number[]>,
-  )) {
-    shapeMap.set(shape_id, coordsToShapes(coords));
-  }
+  for (const [shapeId, coords] of Object.entries(
+    body as Record<string, number[]>,
+  ))
+    shapeMap.set(shapeId, coords);
   return shapeMap;
 }
 
-// Decode {g, s, m} from the main shapes endpoint: geometry for main shapes
+// Decode {geometries, shapeIndex, metadata} from the main shapes endpoint: geometry for main shapes
 // plus metadata for all shapes. Returns null on failure.
 // pattern id → its weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-
 // since-midnight. Drives the filter's time-aware status dot (see app/filters/status.ts).
 export type PatternSchedule = Map<number, number[][]>;
 
-/** The query for a narrowed main-shapes request — see getMainShapesData for what `feeds` filters. */
-const mainShapesQuery = (feeds?: Iterable<string>, geometryOnly = false) => {
-  const list = feeds ? [...feeds] : null;
-  return (
-    "/api/gtfs/shapes?main_only=true" +
-    (list ? `&feeds=${encodeURIComponent(list.sort().join(","))}` : "") +
-    (geometryOnly ? "&geometry=1" : "")
-  );
-};
+/** pattern id → [earliest start_date, latest end_date] across the calendar rows of every service the
+ *  pattern's trips use, as YYYYMMDD. Drives the variant period chip. Keyed by pattern because that is
+ *  what it describes: every reissued shape of a pattern has the same window, and copying it onto each
+ *  of them cost 0.66 MB to repeat the same two strings. */
+export type PatternValidity = Map<number, [string, string]>;
 
-/**
- * Geometry for feeds loaded after the first paint, when a mode is switched on.
+/** Detail for the named shapes — and for every shape merged into the same variant as one of them, so a
+ *  selection can draw its whole variant without a second round trip.
  *
- * Only `g`/`s` come back — the metadata and schedule arrived with the initial load and cover every feed
- * already, so asking again would re-send and re-parse 5.5 MB for nothing.
- */
-export async function getFeedGeometry(
-  feeds: Iterable<string>,
-): Promise<Map<string, Shape[]> | null> {
-  const response = await tryFetch(mainShapesQuery(feeds, true));
-  if (!response?.ok) return null;
+ *  This is the shapes answer to /api/stops?stop_id=. It replaced three whole-network payloads that were
+ *  downloaded on every load (the metadata for all 11,936 shapes, a route-representative index, and a
+ *  variants endpoint); asked per shape it is a few hundred bytes. */
+export async function getShapeDetails(
+  shapeIds: Iterable<string>,
+): Promise<ShapeDetail[]> {
+  const ids = [...shapeIds];
+  if (ids.length === 0) return [];
+  const response = await tryFetch(
+    `/api/shapes?shape_id=${encodeURIComponent(ids.join(","))}`,
+  );
+  if (!response?.ok) return [];
   try {
-    return decodeCompactShapes(await response.json());
+    return (await response.json()) as ShapeDetail[];
   } catch (error) {
-    console.error("Unable to parse feed geometry.", error);
-    return null;
+    console.error("Unable to parse shape detail.", error);
+    return [];
   }
 }
 
-export async function getMainShapes(feeds?: Iterable<string>): Promise<{
-  metaMap: Map<string, ShapeMeta>;
-  patternSchedule: PatternSchedule;
-  shapesMap: Map<string, Shape[]>;
+/** Every shape of these routes — what the filter asks when a row is expanded, and what the stop layer
+ *  and the tram resolver ask when they need a route's representative. */
+export async function getRouteShapes(
+  routeIds: Iterable<string>,
+): Promise<ShapeDetail[]> {
+  const ids = [...routeIds];
+  if (ids.length === 0) return [];
+  const response = await tryFetch(
+    `/api/shapes?route_id=${encodeURIComponent(ids.join(","))}`,
+  );
+  if (!response?.ok) return [];
+  try {
+    return (await response.json()) as ShapeDetail[];
+  } catch (error) {
+    console.error("Unable to parse route shapes.", error);
+    return [];
+  }
+}
+
+/** The render half of /api/shapes: geometry for the given feeds, plus the few fields drawing needs for
+ *  the shapes that have it. This is what the first paint waits on — 1.84 MB against the 6.48 MB that
+ *  used to arrive before a line could be drawn. */
+export async function getShapes(feeds?: Iterable<string>): Promise<{
+  renderMeta: Map<string, ShapeRender>;
+  shapesMap: Map<string, ShapePath>;
 } | null> {
-  const response = await tryFetch(mainShapesQuery(feeds));
+  const list = feeds ? [...feeds] : null;
+  const response = await tryFetch(
+    "/api/shapes" +
+      (list?.length
+        ? `?feeds=${encodeURIComponent(list.sort().join(","))}`
+        : ""),
+  );
   if (!response?.ok) return null;
   try {
     const payload = (await response.json()) as {
-      g?: number[][];
-      m?: Record<string, ShapeMeta>;
-      p?: Record<string, number[][]>;
-      s?: Record<string, number>;
+      geometries?: number[][];
+      metadata?: Record<string, ShapeRender>;
+      shapeIndex?: Record<string, number>;
     };
-    const shapesMap = decodeCompactShapes(payload);
-    const metaMap = new Map<string, ShapeMeta>();
-    if (payload.m) {
-      for (const [shapeId, meta] of Object.entries(payload.m))
-        metaMap.set(shapeId, meta);
-    }
-    const patternSchedule: PatternSchedule = new Map();
-    if (payload.p) {
-      for (const [pattern, byDay] of Object.entries(payload.p))
-        patternSchedule.set(Number(pattern), byDay);
-    }
-    return { shapesMap, metaMap, patternSchedule };
+    const renderMeta = new Map<string, ShapeRender>();
+    for (const [shapeId, meta] of Object.entries(payload.metadata ?? {}))
+      renderMeta.set(shapeId, meta);
+    return { shapesMap: decodeCompactShapes(payload), renderMeta };
   } catch (error) {
-    console.error("Unable to parse main shapes.", error);
+    console.error("Unable to parse shapes.", error);
     return null;
   }
 }
 
-export async function getShapeById(shapeId: string): Promise<Shape[] | null> {
-  const response = await tryFetch(
-    `/api/gtfs/shapes?shape_id=${encodeURIComponent(shapeId)}`,
-  );
-  if (!response?.ok) return null;
-  try {
-    const shapeMap = decodeCompactShapes(await response.json());
-    return shapeMap.get(shapeId) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-// Batch geometry for many shape_ids → Map<shape_id, Shape[]>. POSTed because the
-// id list can hold hundreds of live-vehicle shapes (URL-length / HTTP 431).
-export async function getShapesByIds(
-  shapeIds: string[],
-): Promise<Map<string, Shape[]>> {
-  if (shapeIds.length === 0) return new Map();
-  const response = await tryFetch("/api/gtfs/shapes", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ shape_ids: shapeIds }),
-  });
-  if (!response?.ok) return new Map();
-  try {
-    return decodeCompactShapes(await response.json());
-  } catch {
-    return new Map();
-  }
-}
 
 // Fetch one or more trips by trip_id (comma-separated list accepted).
 // Returns Trip[] in the same format as the full trips endpoint, just filtered.
@@ -417,8 +397,6 @@ export type ShapeMeta = {
   trips: number;
   // Service validity window (YYYYMMDD): earliest start … latest end across the pattern's service_ids.
   // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
-  validFrom?: string | null;
-  validTo?: string | null;
 };
 
 // Fetch stop-time rows for a single trip on demand.

@@ -25,7 +25,7 @@ const normDest = (s: string | null | undefined): string =>
 //  • onSelectDeparture — click a row: jump to the live vehicle running it, else select its trip's
 //    stopping pattern, else (an untracked TramTracker row) open a card built from the prediction.
 export function useSelectDeparture() {
-  const { tripShapeMap, shapeMetaMap } = React.useContext(MapContext);
+  const { tripShapeMap, shapeDetails } = React.useContext(MapContext);
   // Live vehicles from their own context (churns every poll) — this hook is called by the departures
   // boards, which are meant to re-render each poll; keeping it off MapContext is what lets the info
   // panel that hosts those boards stay memoised. See VehicleContext in app/map/maps.tsx.
@@ -52,18 +52,18 @@ export function useSelectDeparture() {
       string,
       { direction: number; score: number; shape_id: string; trip_id: string }
     >();
-    shapeMetaMap?.forEach((meta, shapeId) => {
-      if (!meta.route_id || !meta.trip_id) return;
+    shapeDetails?.forEach((meta, shapeId) => {
+      if (!meta.routeId || !meta.tripId) return;
       const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
       for (const key of [
-        `${meta.route_id}:${meta.direction}`,
-        `${meta.route_id}|hs:${normDest(meta.headsign)}`,
-        meta.route_id,
+        `${meta.routeId}:${meta.direction}`,
+        `${meta.routeId}|hs:${normDest(meta.headsign)}`,
+        meta.routeId,
       ]) {
         const cur = best.get(key);
         if (!cur || score > cur.score)
           best.set(key, {
-            trip_id: meta.trip_id,
+            trip_id: meta.tripId,
             shape_id: shapeId,
             direction: meta.direction,
             score,
@@ -71,7 +71,7 @@ export function useSelectDeparture() {
       }
     });
     return best;
-  }, [shapeMetaMap]);
+  }, [shapeDetails]);
 
   const tripVehicleId = React.useMemo(() => {
     const m = new Map<string, string>();
@@ -143,7 +143,9 @@ export function useSelectDeparture() {
           // TramTracker row gets: the right route, the right direction, and no claim about times (see
           // the rep-pattern fallback the panel already draws untimed).
           const differentRoute =
-            !!d.routeId && !!byNo.trip?.routeId && byNo.trip.routeId !== d.routeId;
+            !!d.routeId &&
+            !!byNo.trip?.routeId &&
+            byNo.trip.routeId !== d.routeId;
           setSelected(
             d.tripId || (differentRoute && clickedTrip)
               ? { vehicle: byNo, trip: clickedTrip, departure: d }

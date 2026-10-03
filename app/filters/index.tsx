@@ -1,6 +1,6 @@
 import { Disruption } from "@/types/disruptions";
 import { Feed } from "@/types/feed";
-import { Direction, RouteType, Trip } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
 import { ChevronLeft } from "lucide-react";
 import React from "react";
 import { Icon } from "../components/Icon";
@@ -31,6 +31,7 @@ import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
 import { buildVariants } from "./variants";
+import type { ShapeDetail } from "@/types/shape";
 import { useNow } from "../hooks/useClock";
 
 // `bare` strips the floating card + positioning so the responsive shell can place the content in a side
@@ -69,9 +70,9 @@ export function Filters({
   const {
     map,
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
+    ensureRouteShapes,
     shapesMap,
-    patternSchedule,
     hiddenIds,
     setHiddenIds,
     mainShapeIds,
@@ -103,19 +104,27 @@ export function Filters({
   // dead rows with no variants and draw nothing, so drop them from the panel.
   // Replacement buses are exempt — most have no shape_id, but they're real services
   // we want listed (in their own section).
+  // Which routes have a shape at all — a fact about the ROUTE, and stated by it (`hasShape`, see
+  // types/route.ts). A route with none draws nothing and has no variants to expand, so it is dropped
+  // from the list and from its mode's all/some/none checkbox. Working this out used to mean holding the
+  // metadata for every shape in the network; it is a flag on the routes payload now.
+  //
+  // Null until the routes land, which the filter reads as "don't filter yet" rather than "nothing has a
+  // shape" — the difference between a complete list a moment early and an empty panel.
   const routeIdsWithShapes = React.useMemo(() => {
-    if (!shapeMetaMap) return null; // shapes not loaded yet — don't filter prematurely
+    if (!routeMap) return null;
     const ids = new Set<string>();
-    for (const meta of shapeMetaMap.values()) ids.add(meta.route_id);
+    for (const route of routeMap.values())
+      if (route.hasShape) ids.add(route.id);
     return ids;
-  }, [shapeMetaMap]);
+  }, [routeMap]);
 
   const routes = React.useMemo(() => {
     if (!routeMap) return [];
     const list = Array.from(routeMap.values()).filter(
       (r) =>
         !routeIdsWithShapes ||
-        routeIdsWithShapes.has(r.route_id) ||
+        routeIdsWithShapes.has(r.id) ||
         isReplacementBus(r),
     );
     return list.sort((a, b) =>
@@ -130,7 +139,7 @@ export function Filters({
     const m = new Map<string, RouteGroup[]>();
     const byKey = new Map<string, RouteGroup>();
     for (const route of routes) {
-      const feed = route.feed ?? String(route.route_type);
+      const feed = route.feed ?? String(route.type);
       const key = groupKey(route, routeMap);
       let group = byKey.get(key);
       if (!group) {
@@ -139,11 +148,11 @@ export function Filters({
         if (!list) m.set(feed, (list = []));
         list.push(group);
       }
-      group.memberIds.push(route.route_id);
+      group.memberIds.push(route.id);
       // The group's name comes from the member most partitions agree with, not whichever sorted first.
       group.route = pickRepresentative(
         group.memberIds.map((id) => routeMap?.get(id) ?? route),
-        (member) => member.route_long_name ?? "",
+        (member) => member.longName ?? "",
       );
     }
     return m;
@@ -188,41 +197,51 @@ export function Filters({
       return next;
     });
 
+  // Rows for whichever ROUTES have had their shapes fetched. A route's variants are built from its own
+  // shapes — a handful — rather than from a whole-network metadata payload, which is what this used to
+  // scan on the main thread for eleven modes nobody had opened.
   const variantsByGroup = React.useMemo(() => {
-    const m = new Map<string, Variant[]>();
-    if (!shapeMetaMap || !shapesMap) return m;
-    // One synthetic trip per shape_id (the representative trip stored in shape-meta),
-    // bucketed by group so duplicate route_ids' variants merge. buildVariants then
-    // re-collapses identical stop patterns/geometries shared across the duplicates.
-    const tripsByGroup = new Map<string, Trip[]>();
-    for (const [shapeId, meta] of shapeMetaMap) {
-      const key = routeToGroup.get(meta.route_id);
+    const byGroup = new Map<string, Variant[]>();
+    if (!shapesMap || shapeDetails.size === 0) return byGroup;
+    const detailsByGroup = new Map<string, Map<string, ShapeDetail>>();
+    for (const [shapeId, detail] of shapeDetails) {
+      const key = routeToGroup.get(detail.routeId);
       if (!key) continue;
-      const trip: Trip = {
-        trip_id: meta.trip_id,
-        route_id: meta.route_id as Trip["route_id"],
-        shape_id: shapeId,
-        trip_headsign: meta.headsign,
-        direction_id: meta.direction as Direction,
-        service_id: "",
-      };
-      let list = tripsByGroup.get(key);
-      if (!list) tripsByGroup.set(key, (list = []));
-      list.push(trip);
+      let group = detailsByGroup.get(key);
+      if (!group) detailsByGroup.set(key, (group = new Map()));
+      group.set(shapeId, detail);
     }
-    for (const groups of groupsByFeed.values())
-      for (const group of groups)
-        m.set(
-          group.key,
-          buildVariants(
-            tripsByGroup.get(group.key) ?? [],
-            shapesMap,
-            shapeMetaMap,
-            patternSchedule,
-          ),
-        );
-    return m;
-  }, [groupsByFeed, routeToGroup, shapeMetaMap, shapesMap, patternSchedule]);
+    for (const [key, details] of detailsByGroup)
+      byGroup.set(
+        key,
+        buildVariants([...details.values()], shapesMap, details),
+      );
+    return byGroup;
+  }, [shapeDetails, shapesMap, routeToGroup]);
+
+  // Which groups have had their shapes fetched — so a row can tell "no variants" from "not asked yet".
+  const loadedGroups = React.useMemo(() => {
+    const keys = new Set<string>();
+    for (const detail of shapeDetails.values()) {
+      const key = routeToGroup.get(detail.routeId);
+      if (key) keys.add(key);
+    }
+    return keys;
+  }, [shapeDetails, routeToGroup]);
+
+  // Fetch a route's shapes when its row is opened — the whole of what the list needs about it.
+  React.useEffect(() => {
+    if (!openRoute) return;
+    const group = routeToGroup.get(openRoute);
+    const members = group
+      ? (groupsByFeed
+          .get(routeMap?.get(openRoute)?.feed ?? "")
+          ?.find((candidate) => candidate.key === group)?.memberIds ?? [
+          openRoute,
+        ])
+      : [openRoute];
+    void ensureRouteShapes(members);
+  }, [openRoute, routeToGroup, groupsByFeed, routeMap, ensureRouteShapes]);
 
   // Every group's variants, unfiltered. (This was the "Active today" filter's hook — it pruned variants
   // to those running today; the toggle is gone, so the list is always the full set.)
@@ -259,6 +278,16 @@ export function Filters({
   //
   // FilterHeader can render straight away: it reads the settings, zoom and selection contexts and none of
   // the route data. onCollapseAll is a no-op here — there are no expanded rows to collapse yet.
+  //
+  // Held until the SHAPED ROUTE IDS are in as well, not just the routes. Every mode row's checkbox is
+  // all/some/none over the routes that can be toggled, and a route that can be toggled is one with a
+  // shape — so without that list each row renders with nothing to toggle and therefore an unticked box,
+  // over a map that is already drawing those very modes. A header with nothing under it says "still
+  // loading"; an unticked Tram says something false.
+  //
+  // This used to wait on the whole network's shape METADATA, 4.66 MB, because the rows were built from
+  // it here. They are built server-side now and the list is 3 KB, so the panel comes up with the first
+  // payload instead of after the deferred one.
   if (!map || routes.length === 0)
     return shell(<FilterHeader drillIn={drillIn} onCollapseAll={() => {}} />);
 
@@ -279,7 +308,7 @@ export function Filters({
   // rather than the id this row displays, and re-tapping the open row has to close it either way.
   const toggleExpanded = (group: RouteGroup) =>
     onOpenRoute(
-      drillIn || openGroupKey !== group.key ? group.route.route_id : null,
+      drillIn || openGroupKey !== group.key ? group.route.id : null,
     );
 
   const selectVariant = (variant: Variant) => {
@@ -334,13 +363,14 @@ export function Filters({
       expanded={drillIn ? false : openGroupKey === group.key}
       key={group.key}
       liveShapeIds={liveShapeIds}
+      loaded={loadedGroups.has(group.key)}
       mainShapeIds={mainShapeIds}
       now={now}
       onSelectVariant={selectVariant}
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group)}
       route={group.route}
-      shapeMetaMap={shapeMetaMap}
+      shapeDetails={shapeDetails}
       trackerShapeIds={trackerShapeIds}
       variants={displayVariantsByGroup.get(group.key) ?? []}
     />
@@ -381,9 +411,9 @@ export function Filters({
           className="min-w-0 flex-1 text-lg compact:text-base font-semibold"
         >
           {getName(
-            drilledGroup.route.route_type,
-            drilledGroup.route.route_long_name ??
-              drilledGroup.route.route_short_name,
+            drilledGroup.route.type,
+            drilledGroup.route.longName ??
+              drilledGroup.route.shortName,
           )}
         </Marquee>
         <IconButton label="Back" onClick={() => onOpenRoute(null)}>
@@ -404,7 +434,7 @@ export function Filters({
           now={now}
           onSelectVariant={selectVariant}
           route={drilledGroup.route}
-          shapeMetaMap={shapeMetaMap}
+          shapeDetails={shapeDetails}
           trackerShapeIds={trackerShapeIds}
           variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
         />
@@ -484,10 +514,16 @@ export function Filters({
             // counting them would peg the parent at indeterminate forever. Derive all/some
             // from each group's own checked state (every member shown) — the exact value
             // its child checkbox displays — so parent and children can never disagree.
-            // Uses the UNFILTERED variants so the checkbox's checked state (and toggle-all target) reflect
-            // real map visibility — it must not flip just because "Active today" hid a mode's rows.
-            const toggleableGroups = modeGroups.filter(
-              (g) => (variantsByGroup.get(g.key)?.length ?? 0) > 0,
+            //
+            // Asked of the SHAPED ROUTE IDS rather than of the loaded variants: a group has variants
+            // exactly when one of its routes has a shape, and that answer covers the whole network for
+            // 3 KB. Reading it off the variants instead would mean every mode whose rows have not been
+            // fetched showed an unticked box over a map that is drawing it — the modes are loaded one
+            // at a time now, so that window is most of them, most of the time.
+            const toggleableGroups = modeGroups.filter((g) =>
+              routeIdsWithShapes
+                ? g.memberIds.some((id) => routeIdsWithShapes.has(id))
+                : true,
             );
             const shownCount = toggleableGroups.filter((g) =>
               g.memberIds.every((id) => !hiddenIds.has(id)),
@@ -498,10 +534,10 @@ export function Filters({
             const someShown = shownCount > 0;
             const modeRouteIds = toggleableGroups.flatMap((g) => g.memberIds);
             // Disable when the current filter leaves no routes rendered to act on — but keep the checkbox's
-            // state (above) unchanged so disabling doesn't visually uncheck it.
-            const noneShownNow = modeGroups.every(
-              (g) => (displayVariantsByGroup.get(g.key)?.length ?? 0) === 0,
-            );
+            // state (above) unchanged so disabling doesn't visually uncheck it. Derived from the same
+            // shaped-route answer as above, so a mode whose rows are not loaded yet is not mistaken for
+            // a mode with nothing in it.
+            const noneShownNow = toggleableGroups.length === 0;
             return (
               <Mode
                 checked={allShown}

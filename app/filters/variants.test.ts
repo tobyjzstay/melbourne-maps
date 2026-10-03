@@ -1,13 +1,15 @@
+import type { ShapePath } from "@/types/shape";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { Direction, Shape, Trip } from "@/types/gtfs";
-import { ShapeMeta } from "../util";
+import type { ShapeDetail } from "@/types/shape";
 import { buildVariants } from "./variants";
 
-const meta = (over: Partial<ShapeMeta>): ShapeMeta =>
+const meta = (over: Partial<ShapeDetail>): ShapeDetail =>
   ({
-    route_id: "R",
-    trip_id: "",
+    id: "",
+    routeId: "R",
+    tripId: "",
+    path: [],
     headsign: "Airport West",
     direction: 0,
     kind: "other",
@@ -20,26 +22,20 @@ const meta = (over: Partial<ShapeMeta>): ShapeMeta =>
     mergeGroup: null,
     parentGroup: null,
     ...over,
-  }) as ShapeMeta;
+  }) as ShapeDetail;
 
-const trip = (shapeId: string): Trip =>
-  ({
-    trip_id: `t-${shapeId}`,
-    route_id: "R",
-    shape_id: shapeId,
-    trip_headsign: "Airport West",
-    direction_id: Direction.Outbound,
-    service_id: "",
-    // route_id is a generated union of every real route, so a stand-in has to go via unknown.
-  }) as unknown as Trip;
-
-const build = (shapes: Record<string, ShapeMeta>) =>
-  buildVariants(
-    Object.keys(shapes).map(trip),
-    new Map<string, Shape[]>(),
-    new Map(Object.entries(shapes)),
-    null,
+// A ShapeDetail names its own shape_id, so the fixture's keys are stamped onto the records here —
+// buildVariants reads `id` off the shape rather than being handed a parallel list of trips.
+const build = (shapes: Record<string, ShapeDetail>) => {
+  const withIds = new Map(
+    Object.entries(shapes).map(([id, shape]) => [id, { ...shape, id }]),
   );
+  return buildVariants(
+    [...withIds.values()],
+    new Map<string, ShapePath>(),
+    withIds,
+  );
+};
 
 describe("buildVariants", () => {
   // Route 59 to Airport West: the express (1828) and the all-stops variant (1837) share a merge group,

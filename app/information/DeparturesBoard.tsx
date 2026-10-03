@@ -1,5 +1,5 @@
+import type { Route } from "@/types/route";
 import { StopDeparture } from "@/types/departures";
-import { Route } from "@/types/gtfs";
 import { Accessibility, Loader2 } from "lucide-react";
 import React from "react";
 import { Badge } from "../components/Badge";
@@ -24,7 +24,7 @@ import {
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { useNow } from "../hooks/useClock";
 import { useLayoutMode } from "../hooks/useLayoutMode";
-import { ShapeMeta } from "../util";
+import type { ShapeDetail } from "@/types/shape";
 import { useStationDepartures, useStopDepartures } from "./hooks";
 import { StopTimes } from "./StopTimes";
 import { useResizableSecondary } from "./useResizableSecondary";
@@ -33,7 +33,7 @@ import { useSelectDeparture } from "./useSelectDeparture";
 export function DepartureRow({
   d,
   routeMap,
-  shapeMetaMap,
+  shapeDetails,
   mainShapeIds,
   tripVehicleId,
   onSelect,
@@ -60,7 +60,7 @@ export function DepartureRow({
   platformMode?: "station" | "single";
   routeMap: Map<string, Route> | null | undefined;
   rowRef?: React.Ref<HTMLLIElement>;
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
+  shapeDetails: Map<string, ShapeDetail> | null | undefined;
   // Show the status dot before the time (Services / Departures / Arrivals — same rules everywhere):
   //   LIVE      — a real-time vehicle POSITION matches this trip: exactly the vehicle a click pins
   //               (the assigned vehicle if it's on the live map, even mid a different trip it hasn't
@@ -81,12 +81,12 @@ export function DepartureRow({
   const route = routeMap?.get(d.routeId);
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
-  const meta = d.shapeId ? shapeMetaMap?.get(d.shapeId) : undefined;
+  const meta = d.shapeId ? shapeDetails?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
   const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
   const suffix = route
-    ? (d.suffix ?? variantSuffix(meta?.kind, route.route_type, isMain))
+    ? (d.suffix ?? variantSuffix(meta?.kind, route.type, isMain))
     : "";
   // The vehicle key a click resolves: the row's own assigned vehicle (vehicleRef/number).
   const vehicleKey =
@@ -267,7 +267,7 @@ type ViewProps = {
   routeMap: Map<string, Route> | null | undefined;
   // Shape metadata (shape_id → meta) — supplies each departure's variant role (meta.kind) so its icon
   // shows the route variant (e.g. tram "a"/"d").
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
+  shapeDetails: Map<string, ShapeDetail> | null | undefined;
 };
 
 function DeparturesView({
@@ -276,7 +276,7 @@ function DeparturesView({
   pending,
   resetKey,
   routeMap,
-  shapeMetaMap,
+  shapeDetails,
   mainShapeIds,
   connections,
   platforms,
@@ -389,7 +389,7 @@ function DeparturesView({
       onSelect={onSelectDeparture}
       platformMode={stationBoard ? "station" : "single"}
       routeMap={routeMap}
-      shapeMetaMap={shapeMetaMap}
+      shapeDetails={shapeDetails}
       statusDot
       tripVehicleId={tripVehicleId}
     />

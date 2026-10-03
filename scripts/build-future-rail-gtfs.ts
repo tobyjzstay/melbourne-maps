@@ -70,7 +70,7 @@ const table = <T>(
 
 // FutureRailPayload → the six GTFS text files (filename → contents).
 function toGtfs(payload: FutureRailPayload): Record<string, string> {
-  const meta = payload.m;
+  const meta = payload.metadata;
   const files: Record<string, string> = {
     "agency.txt": table<Agency>(
       [
@@ -126,11 +126,11 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
     ),
     "stops.txt": table<GtfsStop>(
       ["stop_id", "stop_name", "stop_lat", "stop_lon"],
-      payload.stops.map((s) => ({
-        stop_id: s.stop_id,
-        stop_name: s.stop_name,
-        stop_lat: s.lat,
-        stop_lon: s.lon,
+      payload.stops.map((stop) => ({
+        stop_id: stop.stop_id,
+        stop_name: stop.stop_name,
+        stop_lat: stop.lat,
+        stop_lon: stop.lon,
       })),
     ),
   };
@@ -158,8 +158,8 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
 
   // shapes: decode each shape's flat [lat, lon, …] geometry into GTFS points.
   const shapeRows: Shape[] = [];
-  for (const [shapeId, idx] of Object.entries(payload.s)) {
-    const flat = payload.g[idx] ?? [];
+  for (const [shapeId, idx] of Object.entries(payload.shapeIndex)) {
+    const flat = payload.geometries[idx] ?? [];
     for (let i = 0; i + 1 < flat.length; i += 2)
       shapeRows.push({
         shape_id: shapeId,
@@ -191,7 +191,7 @@ async function main() {
   for (const [feed, payload] of feeds) {
     outer.file(`${feed}/google_transit.zip`, await innerZip(toGtfs(payload)));
     console.log(
-      `${feed}: ${payload.routes.length} routes, ${Object.keys(payload.m).length} trips/shapes, ${payload.stops.length} stops`,
+      `${feed}: ${payload.routes.length} routes, ${Object.keys(payload.metadata).length} trips/shapes, ${payload.stops.length} stops`,
     );
   }
   const out = join(DATA_DIR, "source", "future.zip");

@@ -1,11 +1,12 @@
+import type { Route } from "@/types/route";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { Feed } from "@/types/feed";
-import { Route, RouteType } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
 import { labelFamily } from "./route-labels";
 
-const route = (route_type: RouteType, feed?: string) =>
-  ({ route_id: "R", route_type, feed }) as unknown as Route;
+const route = (type: RouteType, feed?: string) =>
+  ({ id: "R", type, feed }) as unknown as Route;
 
 describe("labelFamily", () => {
   // Everything on rails shares one family, so a corridor carrying metro and V/Line gets ONE label

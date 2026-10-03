@@ -1,4 +1,5 @@
-import { Direction, Route, Shape, Trip } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import { Direction, Shape, Trip } from "@/types/gtfs";
 
 // One merged stop-pattern's share of a variant's timetable. A variant can merge several patterns (an
 // express onto the all-stops variant it shares a path with, a short working onto the full run), and they
@@ -41,6 +42,6 @@ export type Variant = {
 // so keying on the number alone would wrongly merge unrelated services.
 export type RouteGroup = {
   key: string;
-  memberIds: Route["route_id"][]; // every route_id collapsed into this row
+  memberIds: Route["id"][]; // every route_id collapsed into this row
   route: Route; // representative — every member shares name/colour/type
 };

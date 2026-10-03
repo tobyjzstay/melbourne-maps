@@ -1,16 +1,25 @@
 // @refresh reset
 "use client";
 
+import type { Route } from "@/types/route";
+
+import type { ShapeDetail, ShapePath } from "@/types/shape";
+import type { VehicleMeta } from "@/types/vehicle";
 import { StopDeparture } from "@/types/departures";
 import { Feed } from "@/types/feed";
-import { Route, RouteType, Shape, Trip } from "@/types/gtfs";
+import { RouteType, Trip } from "@/types/gtfs";
 import { Stop } from "@/types/stop";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { MAP, VEHICLES } from "../constants";
-import { defaultHiddenRouteIds } from "../filters/groups";
-import { loadHiddenRoutes, saveHiddenRoutes } from "../lib/filterPersist";
+import { DEFAULT_SHOWN_FEEDS, defaultHiddenRouteIds } from "../filters/groups";
+import {
+  loadActiveFeeds,
+  loadHiddenRoutes,
+  saveActiveFeeds,
+  saveHiddenRoutes,
+} from "../lib/filterPersist";
 import { shapeEvidence } from "../lib/live-evidence";
 import { useLiveTrams } from "../lib/live-trams";
 import { LAYERS, SOURCES } from "../lib/map-layers";
@@ -41,7 +50,6 @@ import { useScheduledMarkers } from "../lib/scheduled-markers";
 import { useVehicleFollow } from "../hooks/useVehicleFollow";
 import { HistoryContext, useHistory } from "../hooks/useHistory";
 import { useVehiclePolling } from "../hooks/useVehiclePolling";
-import { PatternSchedule, ShapeMeta } from "../util";
 import { Vehicles } from "./vehicles";
 const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
@@ -91,6 +99,10 @@ export const MapContext = React.createContext<{
   // liveStopMap, so switching the archive on and off adds and removes 43 features rather than rebuilding
   // all 29,072. Null when the archive is off. See stopMap for the one a lookup should use.
   archivedStopMap: Map<string, Stop> | null;
+  /** Load every shape of these routes — what a filter row needs when it is expanded. */
+  ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
+  /** Load detail for these shapes, and for the rest of their merged variant. */
+  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<void>;
   getVisibility: (id: string) => boolean;
   hiddenIds: Set<string>;
   // The current feed's stops alone — the base the stops source is built from, so a live stop renders
@@ -100,20 +112,23 @@ export const MapContext = React.createContext<{
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
   map: maplibregl.Map | null;
-  // pattern id → weekly first-stop departure minutes; drives the filter's time-aware status dot.
-  patternSchedule: PatternSchedule | null;
   routeMap: Map<string, Route> | null;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
+  /** Shape detail for whatever has been asked for so far — a selection, or an expanded filter row.
+   *  Lazily filled: a shape that is not in here has simply not been looked at yet. */
+  shapeDetails: Map<string, ShapeDetail>;
   // trip_ids we asked the static feed about and that have NO shape — the other half of the icon
   // suffix's tri-state (see useVehiclePolling). A trip in neither this set nor tripShapeMap hasn't
   // resolved yet, and its variant is unknown rather than "not main".
   shapelessTripIds: Set<string>;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  shapesMap: Map<string, Shape[]> | null;
+  shapesMap: Map<string, ShapePath> | null;
   // Live and archived merged, live winning — what a lookup BY ID should answer, so an archived timeline
   // can name the places it calls at. The halves above are for drawing; this is for asking.
   stopMap: Map<string, Stop> | null;
   tripShapeMap: Map<string, string> | null;
+  /** What the server resolved about each live vehicle — route, variant, run length, heading. Keyed as
+   *  the vehicle map is. See types/vehicle.ts. */
+  vehicleMetaMap: Map<string, VehicleMeta>;
   // The stops TramTracker serves that have no GTFS stop — not in stopMap, because there is no stop_id to
   // key them by. Searchable and selectable all the same (see app/filters/search.ts, app/map/tt-stops.tsx).
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
@@ -269,24 +284,22 @@ function Maps() {
   const {
     routeMap: liveRouteMap,
     shapesMap: liveShapesMap,
-    shapeMetaMap: liveShapeMetaMap,
+    renderMeta,
     tripShapeMap,
     setTripShapeMap,
     stopMap: liveStopMap,
-    patternSchedule,
     ensureFeeds,
+    shapeDetails: liveShapeDetails,
+    ensureShapeDetails,
+    ensureRouteShapes,
   } = useMapData();
-  // Synthetic future-rail stations (SRL, Melbourne Airport Rail) merged into
-  // stopMap below, plus the stop_ids each future-line phase serves in order (for
-  // highlighting when one of its variants is selected).
-  const [liveShapeIds, setLiveShapeIds] = React.useState<Set<string>>(
-    new Set(),
-  );
-
   // Persisted alongside the display settings (see filterPersist). Lazy-init from storage (client-only, so
   // no hydration concern). A stored id for a route that no longer exists is harmless — it simply matches
   // nothing — so no validation against the current routeMap is needed on load.
   const [storedHidden] = React.useState(loadHiddenRoutes);
+  // The modes that were on last time. Read before anything has loaded, so the FIRST geometry request can
+  // ask for what this user actually has selected rather than for the defaults — see loadActiveFeeds.
+  const [storedFeeds] = React.useState(loadActiveFeeds);
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(
     () => new Set(storedHidden ?? undefined),
   );
@@ -324,25 +337,22 @@ function Maps() {
   // routes can't be unchecked, so they must not keep a feed permanently "active" —
   // otherwise unchecking every zone never empties activeFeeds and the fast paths
   // (idle vehicle poll, no stops) never trigger.
-  const shapedRouteIds = React.useMemo(() => {
-    const s = new Set<string>();
-    if (liveShapeMetaMap)
-      for (const m of liveShapeMetaMap.values())
-        if (m.route_id) s.add(m.route_id);
-    return s;
-  }, [liveShapeMetaMap]);
 
   const activeFeeds = React.useMemo(() => {
     const feeds = new Set<string>();
     if (liveRouteMap) {
       for (const route of liveRouteMap.values()) {
-        if (!shapedRouteIds.has(route.route_id)) continue; // only toggleable routes gate visibility
-        if (!hiddenIds.has(route.route_id))
-          feeds.add(route.feed ?? String(route.route_type));
+        // ONLY TOGGLEABLE ROUTES GATE VISIBILITY. A route with no shape draws nothing and has no
+        // checkbox, so it can never be put in hiddenIds — and counting it here kept its whole feed
+        // permanently "active", fetched even with every box unticked. Replacement Bus is where it
+        // showed: 18 routes, 7 with a shape, so its 11 shapeless ones held feed 714 on forever.
+        if (!route.hasShape) continue;
+        if (!hiddenIds.has(route.id))
+          feeds.add(route.feed ?? String(route.type));
       }
     }
     return feeds;
-  }, [liveRouteMap, hiddenIds, shapedRouteIds]);
+  }, [liveRouteMap, hiddenIds]);
 
   // Shapes the current feed has dropped, from the weekly archive (see useShapeArchive). Asked for the
   // feeds that are ON, so it narrows exactly as the live payload does — and held until the filters have
@@ -366,29 +376,25 @@ function Maps() {
     () => mergeArchive(liveShapesMap, shapeArchive?.shapesMap),
     [liveShapesMap, shapeArchive],
   );
-  const shapeMetaMap = React.useMemo(() => {
-    const merged = adoptMergeTargets(
-      mergeArchive(liveShapeMetaMap, shapeArchive?.metaMap),
-      liveShapeMetaMap,
-    );
-    // DEBUG: hand every pattern out as its own variant.
+  // Shape detail: whatever has been looked up, plus the archive's own records when it is on.
+  //
+  // Live wins every key it has. The archive supplies only what the current feed no longer carries — a
+  // withdrawn variant's headsign, pattern and stop list — which is the one thing nothing else can answer.
+  const shapeDetails = React.useMemo(() => {
+    const archived = shapeArchive?.detailMap;
+    if (!archived?.size) return liveShapeDetails;
+    const merged = new Map(archived);
+    for (const [shapeId, detail] of liveShapeDetails)
+      merged.set(shapeId, detail);
+    // An archived shape that names a live `mergeWith` takes that shape's pattern, so the two group as
+    // ONE row rather than two — the feed reissued the id, it did not withdraw the path.
     //
-    // Two groupings normally collapse them — the parent-station group (a train's platform-only variants)
-    // and the merge group (an express onto the all-stops run it shares a path with) — and both are read
-    // from these metas by variantKeys, so clearing them here unmerges the filter list, the selection's
-    // fan-out, the vehicle filter and the services list in one move, with no caller the wiser.
-    //
-    // It is for untangling geometry: a merged selection draws every shape in its group, so a shape with
-    // a fault in it is hidden under the three good ones it was grouped with, and there is no way to
-    // select it on its own to see the fault or pick a range across it.
-    if (!debugMode || !merged) return merged;
-    return new Map(
-      [...merged].map(([shapeId, meta]) => [
-        shapeId,
-        { ...meta, mergeGroup: null, parentGroup: null },
-      ]),
-    );
-  }, [debugMode, liveShapeMetaMap, shapeArchive]);
+    // This works per route under the lazy model because the merge target is always a live shape of the
+    // SAME route, and detail is fetched a route at a time: whenever an archived shape is in here with a
+    // target to adopt, that target came back in the same request.
+    return adoptMergeTargets(merged, liveShapeDetails) ?? merged;
+  }, [liveShapeDetails, shapeArchive]);
+
   // Stops the live feed has dropped, so an archived timeline can name the places it calls at rather than
   // printing their ids. Live wins, as everywhere else — a stop the feed still carries describes itself.
   const stopMap = React.useMemo(
@@ -402,13 +408,30 @@ function Maps() {
   React.useEffect(() => {
     if (!filtersSettled) return; // see filtersSettled: the placeholder shows every feed as visible
     void ensureFeeds(activeFeeds);
+    // Remembered for the NEXT load's first request. Written from the settled selection only, so a
+    // first-time visitor's transient "everything is visible" placeholder is never what gets stored.
+    saveActiveFeeds([...activeFeeds]);
   }, [activeFeeds, ensureFeeds, filtersSettled]);
+
+  // ...and asked for straight away, without waiting for the routes to arrive and the filters to settle.
+  // A route id alone does not say which mode it belongs to, so `activeFeeds` cannot be computed until
+  // routeMap lands; the stored set is the same answer, one load earlier. DEFAULT_SHOWN_FEEDS is the
+  // first-visit fallback, which is the only time it should decide what gets downloaded.
+  React.useEffect(() => {
+    void ensureFeeds(storedFeeds ?? DEFAULT_SHOWN_FEEDS);
+  }, [storedFeeds, ensureFeeds]);
 
   // The route icon's "main" set — busiest pattern per (route, direction) + overrides. Shared by the
   // filter and every single-shape icon so their suffixes always agree.
+  //
+  // Computed over whatever detail has been LOADED, which is a route at a time now rather than the whole
+  // network. The rule is per (route, direction), so a route whose shapes are all here gets exactly the
+  // answer it always did; one whose aren't is simply not being asked about yet. A vehicle marker does
+  // not consult this at all — its `isMain` rides on the vehicle (see types/vehicle.ts) — so the fleet
+  // is never briefly mislabelled while a route loads.
   const mainShapeIds = React.useMemo(
-    () => computeMainShapeIds(shapeMetaMap ?? new Map()),
-    [shapeMetaMap],
+    () => computeMainShapeIds(shapeDetails),
+    [shapeDetails],
   );
 
   // A route/vehicle/trip selection isolates the map to just that route's shape (the selected-route highlight
@@ -427,7 +450,7 @@ function Maps() {
     map,
     routeMap: liveRouteMap,
     shapesMap: liveShapesMap,
-    shapeMetaMap: liveShapeMetaMap,
+    shapeDetails: renderMeta,
     hiddenIds,
     nightMode,
     networkModes,
@@ -442,10 +465,10 @@ function Maps() {
   // changes — ticking a mode on, the first load — and NOT when the archive arrives or leaves.
   const liveRouteFeatures = React.useMemo(
     () =>
-      liveRouteMap && liveShapesMap && liveShapeMetaMap
-        ? buildRoutesGeoJSON(liveRouteMap, liveShapesMap, liveShapeMetaMap)
+      liveRouteMap && liveShapesMap && renderMeta
+        ? buildRoutesGeoJSON(liveRouteMap, liveShapesMap, renderMeta)
         : null,
-    [liveRouteMap, liveShapesMap, liveShapeMetaMap],
+    [liveRouteMap, liveShapesMap, renderMeta],
   );
   // The archived half, built against the MERGED route map: a route can be archived in one variant and
   // running in another (RCE), and the live Route is the one that decides its colour and its name. The
@@ -458,7 +481,7 @@ function Maps() {
         ? buildRoutesGeoJSON(
             routeMap,
             shapeArchive.shapesMap,
-            shapeArchive.metaMap,
+            shapeArchive.detailMap,
           )
         : null,
     [routeMap, shapeArchive],
@@ -511,7 +534,6 @@ function Maps() {
     hiddenIds,
     networkModes,
     nightMode,
-    mainShapeIds,
     showArrows,
     selectedRoute,
   });
@@ -526,29 +548,29 @@ function Maps() {
   }, [map]);
 
   // Selection: highlighted route, on-demand shape loading, fit-to-selection, and click handlers.
-  const { vehicleShapesMap } = useSelection({
+  useSelection({
     map,
     selected,
     setSelected,
     routeMap,
     shapesMap,
-    shapeMetaMap,
+    shapeDetails,
+    ensureShapeDetails,
+    ensureRouteShapes,
     tripShapeMap,
     setTripShapeMap,
-    liveShapeIds,
     disruptions,
   });
 
   // Live vehicle positions (id → position) + their markers, polled on an interval.
-  const { vehicleMap, markersMapRef, shapelessTripIds } = useVehiclePolling({
-    routeMap,
-    shapesMap,
-    activeFeeds,
-    tripShapeMap,
-    setTripShapeMap,
-    setLiveShapeIds,
-    historyAt: history.at,
-  });
+  const { vehicleMap, vehicleMetaMap, markersMapRef, shapelessTripIds } =
+    useVehiclePolling({
+      routeMap,
+      activeFeeds,
+      tripShapeMap,
+      setTripShapeMap,
+      historyAt: history.at,
+    });
 
   // The Vic GTFS-R tram feed reports only a FRACTION of the fleet — measured at 28 trams against the
   // TramTracker sweep's 164, with GTFS-R a strict subset — and it drops out entirely for long stretches.
@@ -1090,12 +1112,13 @@ function Maps() {
       map,
       routeMap,
       shapesMap,
-      shapeMetaMap,
+      shapeDetails,
+      ensureShapeDetails,
+      ensureRouteShapes,
       tripShapeMap,
       stopMap,
       liveStopMap,
       archivedStopMap: shapeArchive?.stopMap ?? null,
-      patternSchedule,
       hiddenIds,
       getVisibility,
       setHiddenIds,
@@ -1103,24 +1126,27 @@ function Maps() {
       mainShapeIds,
       shapelessTripIds,
       activeFeeds,
+      vehicleMetaMap,
     }),
     // setHiddenIds is a stable dispatcher — omitted from deps.
     [
       map,
       routeMap,
       shapesMap,
-      shapeMetaMap,
+      shapeDetails,
+      ensureShapeDetails,
+      ensureRouteShapes,
       tripShapeMap,
       stopMap,
       liveStopMap,
       shapeArchive,
-      patternSchedule,
       hiddenIds,
       getVisibility,
       zoom,
       mainShapeIds,
       shapelessTripIds,
       activeFeeds,
+      vehicleMetaMap,
     ],
   );
 
@@ -1213,11 +1239,11 @@ function Maps() {
                   selectedShapeId={selectedShapeId}
                   selectedVehicleId={selectedVehicleId}
                   setSelected={setSelected}
-                  shapeMetaMap={shapeMetaMap}
-                  shapesMap={vehicleShapesMap}
+                  shapeDetails={shapeDetails}
                   tripShapeMap={tripShapeMap}
                   unschedulableIds={scheduled.unschedulable}
                   vehicleMap={vehicleMapWithTrams}
+                  vehicleMetaMap={vehicleMetaMap}
                   vehicleSuffixes={sweptSuffixes}
                 />
               </MarkersMapContext.Provider>

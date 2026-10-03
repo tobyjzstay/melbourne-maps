@@ -103,7 +103,7 @@ describe("tryFetch — sharing a request in flight", () => {
     const { calls, release } = deferred();
     const first = tryFetch("/api/gtfs/shapes?main_only=true", undefined, []);
     const second = tryFetch("/api/gtfs/shapes?main_only=true", undefined, []);
-    release(new Response('{"g":[]}', { status: 200 }));
+    release(new Response('{"geometries":[]}', { status: 200 }));
     const [a, b] = await Promise.all([first, second]);
     assert.equal(calls.length, 1, "one request for two callers");
     assert.equal(a?.status, 200);

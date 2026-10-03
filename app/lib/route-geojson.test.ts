@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import type { Route, Shape } from "@/types/gtfs";
-import type { ShapeMeta } from "../util";
+import type { Route } from "@/types/route";
+import type { ShapePath } from "@/types/shape";
+import type { ShapeRender } from "../util";
 import { collectCorridorInput } from "./route-geojson";
 
-const route = { route_id: "R", route_type: 2 } as unknown as Route;
+const route = { routeId: "R", route_type: 2 } as unknown as Route;
 const routeMap = new Map([["R", route]]);
-const line = [
-  { shape_pt_lon: 144.9, shape_pt_lat: -37.8 },
-  { shape_pt_lon: 145.0, shape_pt_lat: -37.9 },
-] as unknown as Shape[];
+// Lat first, then lon — see ShapePath. Two points.
+const line: ShapePath = [-37.8, 144.9, -37.9, 145.0];
 
-// Only the two flags matter here; the rest of ShapeMeta is irrelevant to the filter under test.
+// Only the two flags matter here; the rest of ShapeRender is irrelevant to the filter under test.
 const meta = (kind: string, mainLine: boolean) =>
-  ({ route_id: "R", kind, mainLine }) as unknown as ShapeMeta;
+  ({ routeId: "R", kind, mainLine }) as unknown as ShapeRender;
 
 describe("collectCorridorInput", () => {
   // The map draws a shape when meta.mainLine is true. Labels are built from corridors, and corridors are
@@ -40,11 +39,13 @@ describe("collectCorridorInput", () => {
   });
 
   test("the filter is mainLine, so it agrees with the routes-line layer exactly", () => {
+    // Distinct array INSTANCES, not just equal contents: the dedup downstream is by reference, so
+    // reusing `line` for all four would collapse them into one.
     const shapes = new Map([
       ["drawn-variant", line],
-      ["drawn-main", line.map((p) => ({ ...p }))],
-      ["undrawn-main", line.map((p) => ({ ...p }))],
-      ["undrawn-variant", line.map((p) => ({ ...p }))],
+      ["drawn-main", [...line]],
+      ["undrawn-main", [...line]],
+      ["undrawn-variant", [...line]],
     ]);
     const metas = new Map([
       ["drawn-variant", meta("variant", true)],

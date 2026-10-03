@@ -1,6 +1,7 @@
 import { RouteId } from "@/generated/route-ids";
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import type { Feed } from "@/types/feed";
+import type { ShapeDetail } from "@/types/shape";
 import type { Route } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
@@ -21,6 +22,11 @@ import {
 } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { routeGroupKeys } from "../lib/route-group";
+import {
+  computeMainShapeIds,
+  variantKeys,
+  type VariantKind,
+} from "../lib/variants";
 import { getTimestamp } from "../lib/timestamp";
 import { DB_PATH } from "./gtfs-data";
 
@@ -452,7 +458,8 @@ export async function getRoutesData(request: Request): Promise<Response> {
   if (idParam != null && ids.length === 0)
     return gzipResponse(await gzip("[]"));
 
-  const key = `routes:app:v1:${ids.join(",")}`;
+  // v2: each route states whether it has a shape.
+  const key = `routes:app:v2:${ids.join(",")}`;
   const hit = cache.get(key) as Buffer | null;
   if (hit) {
     console.info(getTimestamp(), request.method, 200, request.url, "(cached)");
@@ -467,10 +474,19 @@ export async function getRoutesData(request: Request): Promise<Response> {
           .all(...ids)
       : getDb().prepare("SELECT json FROM routes").all()
   ) as Array<{ json: string }>;
+  // Which routes have a shape at all. A route with none draws nothing and cannot be toggled, so the
+  // filter drops it from the list and from its mode's checkbox — and working that out used to mean
+  // downloading every shape in the network. It is one indexed scan of the shapes table here.
+  const shaped = new Set<string>();
+  for (const row of getDb()
+    .prepare("SELECT DISTINCT route_id FROM shapes WHERE route_id IS NOT NULL")
+    .iterate())
+    shaped.add((row as { route_id: string }).route_id);
   const routes: Route[] = rows.map((row) => {
     const raw = JSON.parse(row.json) as GtfsRoute & { feed?: Feed };
     return {
       id: raw.route_id,
+      hasShape: shaped.has(raw.route_id),
       type: raw.route_type,
       color: raw.route_color,
       textColor: raw.route_text_color,
@@ -721,37 +737,38 @@ function pathCoveredBy(
   return ownTrackMetres(inner, outer, outerGrid) <= OWN_TRACK_M;
 }
 
-// Full deduped shapes payload { g: geometries, s: shape_id→index }, assembled
+// Full deduped shapes payload { geometries, shapeIndex: shape_id→index }, assembled
 // from the geometries + shapes tables. Cached after first build.
 export async function getAllShapesData(): Promise<Response> {
   // v2: geometry is serialised at COORD_DP (see wireGeometry), so a cached v1 buffer is stale.
-  const key = "shapes:all:v2";
+  // v3: the payload keys are words (geometries / shapeIndex) rather than letters.
+  const key = "shapes:all:v3";
   const hit = cache.get(key) as Buffer | null;
   if (hit) return gzipResponse(hit);
   const db = getDb();
-  const g: number[][] = [];
+  const geometries: number[][] = [];
   for (const row of db
     .prepare("SELECT idx, coords FROM geometries ORDER BY idx")
     .iterate()) {
-    const r = row as { coords: string; idx: number };
-    g[r.idx] = wireGeometry(r.coords);
+    const geometry = row as { coords: string; idx: number };
+    geometries[geometry.idx] = wireGeometry(geometry.coords);
   }
-  const s: Record<string, number> = {};
+  const shapeIndex: Record<string, number> = {};
   for (const row of db
     .prepare("SELECT shape_id, geom_idx FROM shapes")
     .iterate()) {
-    const r = row as { geom_idx: number; shape_id: string };
-    s[r.shape_id] = r.geom_idx;
+    const shape = row as { geom_idx: number; shape_id: string };
+    shapeIndex[shape.shape_id] = shape.geom_idx;
   }
-  const buf = await gzip(JSON.stringify({ g, s }));
+  const buf = await gzip(JSON.stringify({ geometries, shapeIndex }));
   cache.put(key, buf, ONE_DAY);
   return gzipResponse(buf);
 }
 
-// The shape_ids the default map actually draws — getMainShapesData's "main line" set (is_main + canonical
+// The shape_ids the default map actually draws — buildMainShapes's "main line" set (is_main + canonical
 // line shapes). Cached as a side effect of that build so the route-ticks layer can emit ticks for EXACTLY
 // the drawn shapes (every canonical variant), not just is_main. Date-independent (canonical doesn't depend
-// on the date), so a static key; refreshed whenever getMainShapesData rebuilds.
+// on the date), so a static key; refreshed whenever buildMainShapes rebuilds.
 const MAIN_LINE_SHAPE_IDS_KEY = "main-line-shape-ids:v1";
 async function getMainLineShapeIds(): Promise<Set<string>> {
   let ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
@@ -766,7 +783,7 @@ async function getMainLineShapeIds(): Promise<Set<string>> {
 // classified shapes, not just browse-drawn ones. Clicking any route/variant/vehicle draws that variant's
 // geometry (mergeGroupShapeIds fan-out), so the route-ticks layer emits ticks for all of these; the
 // selection also fetches + draws the same geometries (see useSelection), keeping ticks and polylines in
-// lockstep for EVERY variant (incl. "hidden until selected" ones). Cached by getMainShapesData.
+// lockstep for EVERY variant (incl. "hidden until selected" ones). Cached by mainShapes.
 const DRAWABLE_SHAPE_IDS_KEY = "drawable-shape-ids:v2";
 async function getDrawableShapeIds(): Promise<Set<string>> {
   let ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
@@ -777,46 +794,250 @@ async function getDrawableShapeIds(): Promise<Set<string>> {
   return ids ?? new Set();
 }
 
+/** A shape's geometry straight from the store, for the ones the browse map does not draw. */
+function geometryOf(shapeId: string): number[] {
+  const row = getDb()
+    .prepare(
+      "SELECT g.coords AS coords FROM shapes sh JOIN geometries g ON g.idx = sh.geom_idx WHERE sh.shape_id = ?",
+    )
+    .get(shapeId) as { coords: string } | undefined;
+  return row ? wireGeometry(row.coords) : [];
+}
+
+/** One shape's full record, assembled from the day's metadata plus the per-pattern timetable and
+ *  service window that used to ship as whole-network maps of their own. */
+function shapeDetailOf(full: MainShapes, shapeId: string): ShapeDetail | null {
+  const meta = full.metadata[shapeId];
+  if (!meta) return null;
+  const index = full.shapeIndex[shapeId];
+  return {
+    id: shapeId,
+    routeId: meta.route_id,
+    kind: meta.kind as VariantKind,
+    mainLine: meta.mainLine,
+    skips: meta.skips,
+    // The path comes with the record. `full.shapeIndex` only covers the shapes the browse map DRAWS,
+    // and a selection is usually on one it does not — an express, a short working — so the rest are
+    // read from the store here. That is the round trip the selection used to make separately (a POST
+    // of shape_ids for geometry): asking about a shape now answers with the shape.
+    path: index === undefined ? geometryOf(shapeId) : full.geometries[index],
+    days: meta.days,
+    direction: meta.direction,
+    duration: meta.duration,
+    geom: meta.geom,
+    headsign: meta.headsign,
+    isMain: meta.isMain,
+    mergeGroup: meta.mergeGroup,
+    parentGroup: meta.parentGroup,
+    pattern: meta.pattern,
+    trips: meta.trips,
+    tripId: meta.trip_id,
+    schedule: full.schedules[meta.pattern],
+    validity: full.validity[meta.pattern],
+  };
+}
+
 /**
- * Main-shapes payload, optionally narrowed to a set of feeds.
+ * The detail half of /api/shapes, by id or by route — the per-shape answer that replaced three
+ * whole-network payloads.
  *
- * GEOMETRY is what the feed filter applies to, and it is the only thing worth filtering: of the payload's
- * 5.53 MB on the wire, `g` is 5.16 MB, `m` is 0.22 MB and `p` is 0.14 MB. Measured against the modes a
- * first visit actually shows (tram, metro train, regional train), 145 of the 1730 geometries are drawn
- * and the other 1585 — 19.98 MB decoded, mostly buses and coaches — are for modes behind an unticked box.
+ *    GET /api/shapes?shape_id=a,b,c  → those shapes, plus every shape merged into the same variant
+ *    GET /api/shapes?route_id=X      → every shape of that route
  *
- * METADATA AND SCHEDULE ARE NEVER FILTERED, and that is deliberate rather than an oversight. The filter
- * panel builds its route list from `m` (see routeIdsWithShapes) and its status dots from `p`, so a feed
- * missing from either shows as a mode with 0 routes and disabled checkboxes — the exact broken screen
- * this whole line of work started from. They are cheap enough to always send.
+ * MERGE GROUPS COME BACK WITH THE SHAPE. A selection fans out to its whole variant, and the client used
+ * to work out which shapes those were by scanning the metadata for all 11,936 (mergeGroupShapeIds). The
+ * group is a property of the shape asked for, so the server answers it: median 1 shape, p90 9.
  *
- * `geometryOnly` is for the follow-up requests, when a mode is ticked and the client already holds the
- * metadata: it then wants the 5 MB half and none of the 0.36 MB it has.
+ * `route_id` is what the filter asks when a row is expanded, and it is the same question the old
+ * route-representative index answered for the whole network at once — the representative is simply the
+ * best-scoring shape among the ones that come back.
  */
-export async function getMainShapesData(
-  options: { feeds?: readonly string[]; geometryOnly?: boolean } = {},
-): Promise<Response> {
-  const { feeds, geometryOnly = false } = options;
-  const scope = feeds ? [...feeds].sort().join(",") : "all";
-  const key = `shapes:main:v18:${melbParts(new Date()).dateStr}:${scope}:${
-    geometryOnly ? "geom" : "full"
-  }`;
-  const hit = cache.get(key) as Buffer | null;
-  if (hit) return gzipResponse(hit);
+export async function getShapeDetailData(request: Request): Promise<Response> {
+  const { searchParams } = new URL(request.url);
+  const idParam = searchParams.get("shape_id");
+  const routeId = searchParams.get("route_id");
   const full = await mainShapes();
-  const payload = feeds
-    ? projectFeeds(full, new Set(feeds), geometryOnly)
-    : full;
+
+  let ids: string[];
+  if (routeId != null) {
+    const wanted = new Set(
+      routeId
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    );
+    ids = Object.keys(full.metadata).filter((shapeId) =>
+      wanted.has(full.metadata[shapeId].route_id),
+    );
+  } else {
+    const asked = (idParam ?? "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
+    // Fan out to the whole variant, so a selection draws every shape of it without a second round trip.
+    const keys = variantKeys(variantInputs(full));
+    const groups = new Set(
+      asked.map((shapeId) => keys.get(shapeId)).filter(Boolean) as string[],
+    );
+    const out = new Set(asked.filter((shapeId) => full.metadata[shapeId]));
+    if (groups.size)
+      for (const [shapeId, key] of keys) if (groups.has(key)) out.add(shapeId);
+    ids = [...out];
+  }
+
+  const details = ids
+    .map((shapeId) => shapeDetailOf(full, shapeId))
+    .filter((detail): detail is ShapeDetail => detail != null);
+  console.info(getTimestamp(), request.method, 200, request.url);
+  return gzipResponse(await gzip(JSON.stringify(details)));
+}
+
+/** The fields a shape needs for the map to DRAW it: which route it belongs to (its colour), whether it
+ *  is drawn by default, and the two flags the corridor/label builders branch on. Everything else about a
+ *  shape — headsign, pattern, trip counts, service days — is for the filter list and the info panel, and
+ *  rides in the detail half. */
+const RENDER_FIELDS = ["routeId", "mainLine", "kind", "skips"] as const;
+
+/** The store spells it route_id; everything the client sees spells it routeId (see types/shape.ts). */
+const renderFieldsOf = (meta: MainShapes["metadata"][string]) => ({
+  routeId: meta.route_id,
+  mainLine: meta.mainLine,
+  kind: meta.kind,
+  skips: meta.skips,
+});
+
+/** The app's own shapes endpoint, split the way the client actually uses it.
+ *
+ *    GET /api/shapes?feeds=0,2,400   → what it takes to draw the map: geometry, the shape_id → geometry
+ *                                      index, and RENDER_FIELDS for the shapes that have geometry.
+ *    GET /api/shapes?meta=1          → everything else: metadata for all ~12k shapes, the per-pattern
+ *                                      timetable and validity windows.
+ *
+ *  The two were one payload, and the proportions are why they are not any more: geometry arrives for 141
+ *  shapes while metadata arrives for 11,936, because the filter list names every variant of every route
+ *  whether or not it is drawn. That made 72% of the first paint's shape payload data the map cannot use
+ *  — 6.48 MB where 1.84 MB would do.
+ *
+ *  The detail half is NOT narrowed by feed: the filter list shows every mode's variants, including modes
+ *  that have never been switched on (which is also why the archive has its own geometry-stripped index). */
+export async function getShapesData(request: Request): Promise<Response> {
+  const { searchParams } = new URL(request.url);
+  const feedsParam = searchParams.get("feeds");
+  const feeds = feedsParam
+    ? feedsParam
+        .split(",")
+        .map((feed) => feed.trim())
+        .filter(Boolean)
+    : undefined;
+  const scope = feeds ? [...feeds].sort().join(",") : "all";
+  const key = `shapes:split:v3:${melbParts(new Date()).dateStr}:${scope}`;
+  const hit = cache.get(key) as Buffer | null;
+  if (hit) {
+    console.info(getTimestamp(), request.method, 200, request.url, "(cached)");
+    return gzipResponse(hit);
+  }
+  const full = await mainShapes();
+  const { geometries, shapeIndex } = feeds
+    ? projectFeeds(full, new Set(feeds))
+    : { geometries: full.geometries, shapeIndex: full.shapeIndex };
+  // Only the shapes that have geometry here, and only the fields drawing them needs — everything else
+  // about a shape is answered by id (see getShapeDetailData).
+  const metadata: Record<string, Record<string, unknown>> = {};
+  for (const shapeId of Object.keys(shapeIndex)) {
+    const meta = full.metadata[shapeId];
+    if (!meta) continue;
+    const full_ = renderFieldsOf(meta) as Record<string, unknown>;
+    const slim: Record<string, unknown> = {};
+    for (const field of RENDER_FIELDS)
+      if (full_[field] !== undefined) slim[field] = full_[field];
+    metadata[shapeId] = slim;
+  }
+  const payload = { geometries, shapeIndex, metadata };
   const buf = await gzip(JSON.stringify(payload));
   cache.put(key, buf, ONE_DAY);
+  console.info(getTimestamp(), request.method, 200, request.url);
   return gzipResponse(buf);
+}
+
+/** shape_id → the handful of facts a LIVE VEHICLE on that shape needs, resolved once a day and shared
+ *  by every poll.
+ *
+ *  Each one used to be looked up client-side in the full shape metadata, which is why a vehicle marker
+ *  could not be drawn until all ~12k shapes' metadata had arrived. They are a pure function of the
+ *  static feed, so the server can answer them for everybody — see types/vehicle.ts. */
+export async function shapeVehicleAttributes(): Promise<
+  Map<string, ShapeVehicleAttributes>
+> {
+  const key = `shape-vehicle-attrs:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<string, ShapeVehicleAttributes> | null;
+  if (hit) return hit;
+  const full = await mainShapes();
+  const inputs = variantInputs(full);
+  // The SAME merge rule the filter list and the selection fan-out use, so a vehicle's variantKey and
+  // its variant's key are the same string — computed here instead of on every client.
+  const keys = variantKeys(inputs);
+  // ...and the same "is this the route's main shape" rule the filter rows use for their icon suffix.
+  const mainShapeIds = computeMainShapeIds(inputs);
+  const attributes = new Map<string, ShapeVehicleAttributes>();
+  for (const [shapeId, meta] of Object.entries(full.metadata))
+    attributes.set(shapeId, {
+      isMain: mainShapeIds.has(shapeId),
+      durationSec: meta.duration,
+      // The store holds `kind` as a free string; the ingest only ever writes the three VariantKind
+      // values (verified against the table: main 4,863 / other 6,995 / depot 78), and a row with no
+      // kind at all is defaulted to "other" where the metadata is built.
+      kind: meta.kind as VariantKind,
+      routeId: meta.route_id,
+      variantKey: keys.get(shapeId),
+    });
+  cache.put(key, attributes, ONE_DAY);
+  return attributes;
+}
+
+export type ShapeVehicleAttributes = {
+  durationSec?: number;
+  isMain?: boolean;
+  kind?: VariantKind;
+  routeId?: string;
+  variantKey?: string;
+};
+
+/** The store's per-shape metadata in the APP's field names, which is what the shared variant rules
+ *  (variantKeys, computeMainShapeIds) take. The store spells it route_id; everything the client sees
+ *  spells it routeId, and these rules are shared with the client. */
+function variantInputs(full: MainShapes) {
+  const inputs = new Map<
+    string,
+    {
+      direction: number;
+      isMain: boolean;
+      mergeGroup?: number | null;
+      parentGroup?: number | null;
+      pattern: number;
+      routeId: string;
+      trips: number;
+    }
+  >();
+  for (const [shapeId, meta] of Object.entries(full.metadata))
+    inputs.set(shapeId, {
+      direction: meta.direction,
+      isMain: meta.isMain,
+      mergeGroup: meta.mergeGroup,
+      parentGroup: meta.parentGroup,
+      pattern: meta.pattern,
+      routeId: meta.route_id,
+      trips: meta.trips,
+    });
+  return inputs;
 }
 
 type MainShapes = Awaited<ReturnType<typeof buildMainShapes>>;
 
 /** The whole payload, built once a day and shared by every narrowed variant served from it. */
+// v19: the five payload fields are named (geometries, shapeIndex, metadata, schedules, validity) —
+// the object's own shape changed, so a cached v18 is unreadable rather than merely stale.
 async function mainShapes(): Promise<MainShapes> {
-  const key = `shapes:main-object:v18:${melbParts(new Date()).dateStr}`;
+  const key = `shapes:main-object:v19:${melbParts(new Date()).dateStr}`;
   const hit = cache.get(key) as MainShapes | null;
   if (hit) return hit;
   const built = await buildMainShapes();
@@ -846,34 +1067,40 @@ function routeFeeds(): Map<string, string> {
   return feeds;
 }
 
-/** Keep only the geometry belonging to these feeds, renumbering the index so `g` stays dense. */
-function projectFeeds(
-  full: MainShapes,
-  feeds: Set<string>,
-  geometryOnly: boolean,
-) {
+/** Keep only the geometry belonging to these feeds, renumbering the index so `geometries` stays dense.
+ *
+ *  Geometry alone: the metadata is served by the other half and is not narrowed by feed, so there is
+ *  nothing else here to project. */
+function projectFeeds(full: MainShapes, feeds: Set<string>) {
   const feedOf = routeFeeds();
-  const g: number[][] = [];
-  const s: Record<string, number> = {};
+  const geometries: number[][] = [];
+  const shapeIndex: Record<string, number> = {};
   const remap = new Map<number, number>();
-  for (const [shapeId, index] of Object.entries(full.s)) {
-    const routeId = full.m[shapeId]?.route_id;
+  for (const [shapeId, index] of Object.entries(full.shapeIndex)) {
+    const routeId = full.metadata[shapeId]?.route_id;
     if (!routeId || !feeds.has(feedOf.get(routeId) ?? "")) continue;
     let mapped = remap.get(index);
     if (mapped === undefined) {
-      mapped = g.length;
+      mapped = geometries.length;
       remap.set(index, mapped);
-      g.push(full.g[index]);
+      geometries.push(full.geometries[index]);
     }
-    s[shapeId] = mapped;
+    shapeIndex[shapeId] = mapped;
   }
-  return geometryOnly ? { g, s } : { g, s, m: full.m, p: full.p };
+  return { geometries, shapeIndex };
 }
 
 async function buildMainShapes() {
+  // v20: the five fields are named rather than single letters — `g`/`s`/`m`/`p`/`v` became
+  // geometries/shapeIndex/metadata/schedules/validity. They are top-level keys, one occurrence each, so
+  // the payload grew by tens of bytes; what they cost before was readability in a 4 MB JSON blob with
+  // no declaration anywhere near it.
+  // v19: the per-pattern service-validity window moved out of every shape's metadata into its own
+  // `validity` map — same answer, said once per pattern instead of once per reissued shape (0.66 MB
+  // smaller).
   // v18: the "shorter version" drop now needs geometry coverage as well as a station subset, so a
   // routing with track of its own (Werribee direct, the direct CBD approaches) draws again.
-  // v15: `m` gained `geom` (geom_idx) for tick matching.
+  // v15: the metadata gained `geom` (geom_idx) for tick matching.
   // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
   // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
   // route_ids collapse to one variant everywhere (filter list + map canonical). v12: buses additionally
@@ -881,13 +1108,13 @@ async function buildMainShapes() {
   // the canonical-line set (maximal non-skipping stopping patterns, subset ones
   // dropped) covers buses too, not just metro. v10 introduced it for metro (full branch + City Loop) and
   // the per-shape `mainLine` flag. v8: each shape's metadata gains a `skips` flag. v7: the
-  // per-pattern timetable `p` is date-accurate (current week's active services) and expressed in
+  // per-pattern timetable `schedules` is date-accurate (current week's active services) and expressed in
   // service-day minutes (24:00+ kept whole), so the key carries the Melbourne date — a new day rebuilds
   // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
   // v16: geometry serialised at COORD_DP (see wireGeometry).
   const db = getDb();
 
-  // Rounded on the way in rather than at the g.push that consumes this: that push is the map's only
+  // Rounded on the way in rather than at the geometries.push that consumes this: that push is the map's only
   // reader, so there is no second consumer needing full precision.
   const geomByIdx = new Map<number, number[]>();
   for (const row of db
@@ -1074,8 +1301,8 @@ async function buildMainShapes() {
           (entry = { routeType: r.route_type, gids: new Map() }),
         );
       const trips = r.pat_trips ?? 0;
-      const g = entry.gids.get(gid);
-      if (!g)
+      const group = entry.gids.get(gid);
+      if (!group)
         entry.gids.set(gid, {
           gid,
           set,
@@ -1084,11 +1311,11 @@ async function buildMainShapes() {
           bestTrips: trips,
           headsign: r.headsign ?? "",
         });
-      else if (trips > g.bestTrips) {
-        g.bestShape = r.shape_id;
-        g.bestGeom = r.geom_idx;
-        g.bestTrips = trips;
-        g.headsign = r.headsign ?? "";
+      else if (trips > group.bestTrips) {
+        group.bestShape = r.shape_id;
+        group.bestGeom = r.geom_idx;
+        group.bestTrips = trips;
+        group.headsign = r.headsign ?? "";
       }
     }
     for (const { routeType, gids } of byRouteDir.values()) {
@@ -1104,12 +1331,12 @@ async function buildMainShapes() {
       // dropping the same-rails cases (the Craigieburn run that omits Southern Cross, the Belgrave run
       // that omits East Richmond), which would otherwise lay a second polyline over the first.
       const gridCache = new Map<number, SegmentGrid>();
-      const gridFor = (g: Group) => {
-        let grid = gridCache.get(g.bestGeom);
+      const gridFor = (group: Group) => {
+        let grid = gridCache.get(group.bestGeom);
         if (!grid)
           gridCache.set(
-            g.bestGeom,
-            (grid = segmentGrid(geomByIdx.get(g.bestGeom) ?? [])),
+            group.bestGeom,
+            (grid = segmentGrid(geomByIdx.get(group.bestGeom) ?? [])),
           );
         return grid;
       };
@@ -1167,13 +1394,14 @@ async function buildMainShapes() {
     (a, b) => a - b,
   );
   const remap = new Map<number, number>();
-  const g: number[][] = [];
+  const geometries: number[][] = [];
   for (const old of used) {
-    remap.set(old, g.length);
-    g.push(geomByIdx.get(old)!);
+    remap.set(old, geometries.length);
+    geometries.push(geomByIdx.get(old)!);
   }
-  const s: Record<string, number> = {};
-  for (const r of mainRows) s[r.shape_id] = remap.get(r.geom_idx)!;
+  const shapeIndex: Record<string, number> = {};
+  for (const shape of mainRows)
+    shapeIndex[shape.shape_id] = remap.get(shape.geom_idx)!;
 
   // Representative trip's scheduled span (first→last stop, seconds), so the client can estimate a
   // vehicle's journey end (start time + duration) — used to hide vehicles once their run is long over.
@@ -1189,7 +1417,7 @@ async function buildMainShapes() {
     return mn != null && mx != null && mx > mn ? mx - mn : 0;
   };
 
-  const m: Record<
+  const metadata: Record<
     string,
     {
       days: number;
@@ -1207,8 +1435,6 @@ async function buildMainShapes() {
       skips: boolean;
       trip_id: string;
       trips: number;
-      validFrom: string | null;
-      validTo: string | null;
     }
   > = {};
   for (const row of db
@@ -1230,7 +1456,7 @@ async function buildMainShapes() {
       shape_id: string;
       trip_id: string | null;
     };
-    m[r.shape_id] = {
+    metadata[r.shape_id] = {
       route_id: r.route_id ?? "",
       trip_id: r.trip_id ?? "",
       headsign: r.headsign ?? "",
@@ -1239,8 +1465,6 @@ async function buildMainShapes() {
       pattern: r.pattern ?? -1,
       trips: r.pat_trips ?? 0,
       days: r.pat_days ?? 0, // all-time weekday footprint (ingest)
-      validFrom: null, // service validity window (earliest start … latest end) — filled below
-      validTo: null,
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
       isMain: !!r.is_main,
       skips: false, // filled below (per pattern)
@@ -1252,7 +1476,7 @@ async function buildMainShapes() {
   }
 
   // Assign each shape's variant-merge group + skip flag from the per-pattern maps computed above.
-  for (const meta of Object.values(m)) {
+  for (const meta of Object.values(metadata)) {
     const key = `${meta.route_id}|${meta.direction}|${meta.pattern}`;
     meta.parentGroup = groupByPattern.get(key) ?? null;
     meta.skips = skipsByPattern.get(key) ?? false;
@@ -1270,10 +1494,10 @@ async function buildMainShapes() {
   for (const preferMainLine of [true, false])
     for (const r of shapeRows) {
       if (preferMainLine && !mainLineShapes.has(r.shape_id)) continue;
-      const group = m[r.shape_id]?.parentGroup ?? `s${r.shape_id}`;
-      const gg = `${group}|${r.geom_idx}`;
-      if (seenGroupGeom.has(gg)) continue;
-      seenGroupGeom.add(gg);
+      const group = metadata[r.shape_id]?.parentGroup ?? `s${r.shape_id}`;
+      const groupGeometry = `${group}|${r.geom_idx}`;
+      if (seenGroupGeom.has(groupGeometry)) continue;
+      seenGroupGeom.add(groupGeometry);
       drawableShapes.add(r.shape_id);
     }
   cache.put(DRAWABLE_SHAPE_IDS_KEY, drawableShapes, ONE_DAY);
@@ -1363,9 +1587,9 @@ async function buildMainShapes() {
     for (let sd = 0; sd < 7; sd++)
       if (activeByDay[sd].has(svcKey)) byDay[sd].add(minute);
   }
-  const p: Record<number, number[][]> = {};
+  const schedules: Record<number, number[][]> = {};
   for (const [pattern, byDay] of departSets)
-    p[pattern] = byDay.map((set) => [...set].sort((a, b) => a - b));
+    schedules[pattern] = byDay.map((set) => [...set].sort((a, b) => a - b));
 
   // Per-pattern service validity window: earliest start_date … latest end_date across the calendar rows
   // of every service_id the pattern's trips use. Shipped so the info panel can show the period the day
@@ -1386,13 +1610,15 @@ async function buildMainShapes() {
     const r = row as { mn: string | null; mx: string | null; pattern: number };
     if (r.mn && r.mx) patternValidity.set(r.pattern, { mn: r.mn, mx: r.mx });
   }
-  for (const meta of Object.values(m)) {
-    const v = patternValidity.get(meta.pattern);
-    meta.validFrom = v?.mn ?? null;
-    meta.validTo = v?.mx ?? null;
-  }
+  // Shipped ONCE PER PATTERN rather than copied onto each shape. The window is a property of the
+  // pattern — every reissued shape sharing one has the same answer — and there are 3,802 patterns
+  // against 11,936 shapes, so copying it cost 0.66 MB of payload to say the same thing three times
+  // over. The client already aggregates by pattern to show it (see the variant period chip).
+  const validity: Record<number, [string, string]> = {};
+  for (const [pattern, window] of patternValidity)
+    validity[pattern] = [window.mn, window.mx];
 
-  return { g, s, m, p };
+  return { geometries, shapeIndex, metadata, schedules, validity };
 }
 
 // Direction-tick points for every rendered (main) polyline: at the polyline point nearest each of
@@ -1640,17 +1866,20 @@ export async function getShapeByIdData(shapeId: string): Promise<Response> {
   if (!row) return notFound();
   const coords = wireGeometry(row.coords);
   return gzipResponse(
-    await gzip(JSON.stringify({ g: [coords], s: { [shapeId]: 0 } })),
+    await gzip(
+      JSON.stringify({ geometries: [coords], shapeIndex: { [shapeId]: 0 } }),
+    ),
   );
 }
 
-// Geometry for a batch of shape_ids as the deduped {g,s} structure. Used to
+// Geometry for a batch of shape_ids as the deduped {geometries, shapeIndex} structure. Used to
 // resolve headings/bounds for live vehicles running non-main shape variants,
 // whose geometry isn't in the main-shapes payload.
 export async function getShapesByIdsData(
   shapeIds: string[],
 ): Promise<Response> {
-  if (shapeIds.length === 0) return gzipResponse(await gzip('{"g":[],"s":{}}'));
+  if (shapeIds.length === 0)
+    return gzipResponse(await gzip('{"geometries":[],"shapeIndex":{}}'));
   const placeholders = shapeIds.map(() => "?").join(",");
   const rows = getDb()
     .prepare(
@@ -1663,19 +1892,19 @@ export async function getShapesByIdsData(
     geom_idx: number;
     shape_id: string;
   }>;
-  const g: number[][] = [];
+  const geometries: number[][] = [];
   const posByGeom = new Map<number, number>();
-  const s: Record<string, number> = {};
-  for (const r of rows) {
-    let pos = posByGeom.get(r.geom_idx);
+  const shapeIndex: Record<string, number> = {};
+  for (const row of rows) {
+    let pos = posByGeom.get(row.geom_idx);
     if (pos === undefined) {
-      pos = g.length;
-      g.push(wireGeometry(r.coords));
-      posByGeom.set(r.geom_idx, pos);
+      pos = geometries.length;
+      geometries.push(wireGeometry(row.coords));
+      posByGeom.set(row.geom_idx, pos);
     }
-    s[r.shape_id] = pos;
+    shapeIndex[row.shape_id] = pos;
   }
-  return gzipResponse(await gzip(JSON.stringify({ g, s })));
+  return gzipResponse(await gzip(JSON.stringify({ geometries, shapeIndex })));
 }
 
 // One or more trips by id — returns the same Trip[] shape as the full endpoint.

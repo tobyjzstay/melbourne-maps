@@ -1,11 +1,12 @@
-import { RouteType, Shape } from "@/types/gtfs";
+import { latAt, lonAt, pointCount, type ShapePath } from "@/types/shape";
+import { RouteType } from "@/types/gtfs";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
 // of re-issuing identical shapes under new shape_ids each service period
 // (vpt-32 → vpt-45 etc.) while staying robust to genuinely different shapes
 // that share a start/end.
-const fingerprintCache = new WeakMap<Shape[], string>();
-export function shapeFingerprint(coords: Shape[]): string {
+const fingerprintCache = new WeakMap<ShapePath, string>();
+export function shapeFingerprint(coords: ShapePath): string {
   const cached = fingerprintCache.get(coords);
   if (cached !== undefined) return cached;
   const fp = computeFingerprint(coords);
@@ -13,20 +14,21 @@ export function shapeFingerprint(coords: Shape[]): string {
   return fp;
 }
 
-function computeFingerprint(coords: Shape[]): string {
-  const n = coords.length;
+function computeFingerprint(coords: ShapePath): string {
+  // POINTS, not array length — the array holds two numbers per point, and `n` goes into the
+  // fingerprint, so counting coordinates here would change what it means.
+  const n = pointCount(coords);
   if (n === 0) return "";
-  const sorted = coords
-    .slice()
-    .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence);
-  const mid = sorted[Math.floor(n / 2)];
+  // No sort: a ShapePath is already in sequence order. It used to sort by shape_pt_sequence, which the
+  // decoder set to the array index — sorting an array into the order it was already in.
+  const mid = Math.floor(n / 2);
   return [
-    sorted[0].shape_pt_lat,
-    sorted[0].shape_pt_lon,
-    mid.shape_pt_lat,
-    mid.shape_pt_lon,
-    sorted[n - 1].shape_pt_lat,
-    sorted[n - 1].shape_pt_lon,
+    latAt(coords, 0),
+    lonAt(coords, 0),
+    latAt(coords, mid),
+    lonAt(coords, mid),
+    latAt(coords, n - 1),
+    lonAt(coords, n - 1),
     n,
   ].join("|");
 }
@@ -68,21 +70,21 @@ export function computeMainShapeIds(
       mergeGroup?: number | null;
       parentGroup?: number | null;
       pattern: number;
-      route_id: string;
+      routeId: string;
       trips: number;
     }
   >,
 ): Set<string> {
   const best = new Map<string, { pattern: number; trips: number }>(); // (route|dir) → busiest pattern
   for (const m of shapeMetaMap.values()) {
-    const key = `${m.route_id}|${m.direction}`;
+    const key = `${m.routeId}|${m.direction}`;
     const cur = best.get(key);
     if (!cur || m.trips > cur.trips)
       best.set(key, { trips: m.trips, pattern: m.pattern });
   }
   const main = new Set<string>();
   for (const [sid, m] of shapeMetaMap) {
-    const b = best.get(`${m.route_id}|${m.direction}`);
+    const b = best.get(`${m.routeId}|${m.direction}`);
     if (m.isMain || (b && m.pattern === b.pattern) || MAIN_SHAPE_IDS.has(sid))
       main.add(sid);
   }
@@ -134,7 +136,7 @@ type VariantMeta = {
   mergeGroup?: number | null;
   parentGroup?: number | null;
   pattern: number;
-  route_id: string;
+  routeId: string;
 };
 
 /** A shape's key BEFORE express/all-stops merging: its PARENT-station group when it has one (patterns

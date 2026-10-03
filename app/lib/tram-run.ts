@@ -1,10 +1,11 @@
-import { RouteType, Direction, Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import type { ShapeDetail } from "@/types/shape";
+import { RouteType, Direction } from "@/types/gtfs";
 import type {
   RememberedTram,
   TramSighting,
   UnplacedTram,
 } from "@/types/tram-sweep";
-import { ShapeMeta } from "../util";
 import { getName } from "../filters/format";
 import { getRouteCode } from "./routes";
 import { routeRepScore } from "./variants";
@@ -20,25 +21,38 @@ export function findTramRun(
   routeNo: string,
   up: boolean,
   routeMap: Map<string, Route> | null,
-  shapeMetaMap: Map<string, ShapeMeta> | null,
-): { meta: ShapeMeta; routeId: string; shapeId: string } | null {
-  if (!routeNo || !routeMap || !shapeMetaMap) return null;
-  const dir = up ? Direction.Inbound : Direction.Outbound;
-  let best: { meta: ShapeMeta; routeId: string; shapeId: string } | null = null;
-  let bestScore = -1;
-  for (const [shapeId, meta] of shapeMetaMap) {
-    if (meta.direction !== dir) continue;
-    const route = routeMap.get(meta.route_id);
-    if (!route || route.route_type !== RouteType.Tram) continue;
+  shapeDetails: Map<string, ShapeDetail> | null,
+): ShapeDetail | null {
+  if (!routeNo || !routeMap || !shapeDetails) return null;
+  const direction = up ? Direction.Inbound : Direction.Outbound;
+  // The tram route with this code, then its best-scoring shape in this direction among the ones
+  // LOADED. Callers ask for the route's shapes first (ensureRouteShapes); until they arrive this
+  // answers null, which reads as "no destination known yet" rather than naming the wrong terminus.
+  //
+  // One route_id per tram code — 24 tram routes under 24 distinct codes — so there is nothing to
+  // choose between across routes.
+  for (const route of routeMap.values()) {
+    if (route.type !== RouteType.Tram) continue;
     if ((getRouteCode(route) ?? "") !== routeNo) continue;
-    const score = routeRepScore(meta);
-    if (score > bestScore) {
-      bestScore = score;
-      best = { routeId: meta.route_id, shapeId, meta };
+    let best: ShapeDetail | null = null;
+    let bestScore = -1;
+    for (const detail of shapeDetails.values()) {
+      if (detail.routeId !== route.id) continue;
+      if (detail.direction !== direction) continue;
+      const score = routeRepScore(detail);
+      if (score > bestScore) {
+        bestScore = score;
+        best = detail;
+      }
     }
+    if (best) return best;
   }
-  return best;
+  return null;
 }
+
+/** The route a tram run belongs to — findTramRun's answer names its own route. */
+export const tramRunRouteId = (run: ShapeDetail | null): string | null =>
+  run?.routeId ?? null;
 
 /** What a physical tram is running, as every surface should read it.
  *
@@ -97,10 +111,10 @@ export function tramRunIdentity(
     /** True when another source already has this tram on the map, which is what licenses rule 4. */
     placed?: boolean;
     routeMap: Map<string, Route> | null;
-    shapeMetaMap: Map<string, ShapeMeta> | null;
+    shapeDetails: Map<string, ShapeDetail> | null;
   },
 ): TramRunIdentity | null {
-  const { placed = false, routeMap, shapeMetaMap } = context;
+  const { placed = false, routeMap, shapeDetails } = context;
   const headboardSuffix = (headboard: string) => headboard.replace(/^\d+/, "");
   const sighting = live.byFleet.get(vehicleId);
   if (sighting)
@@ -112,7 +126,7 @@ export function tramRunIdentity(
       up: sighting.up,
       destination:
         sighting.destination ||
-        runHeadsign(sighting.routeNo, sighting.up, routeMap, shapeMetaMap),
+        runHeadsign(sighting.routeNo, sighting.up, routeMap, shapeDetails),
     };
   const unplaced = live.unplaced.get(vehicleId);
   if (unplaced && unplaced.routeNo)
@@ -127,7 +141,7 @@ export function tramRunIdentity(
         unplaced.routeNo,
         unplaced.up,
         routeMap,
-        shapeMetaMap,
+        shapeDetails,
       ),
     };
   if (!placed) return null;
@@ -150,11 +164,10 @@ function runHeadsign(
   routeNo: string,
   up: boolean | null,
   routeMap: Map<string, Route> | null,
-  shapeMetaMap: Map<string, ShapeMeta> | null,
+  shapeDetails: Map<string, ShapeDetail> | null,
 ): string {
   if (up == null) return "";
-  const headsign = findTramRun(routeNo, up, routeMap, shapeMetaMap)?.meta
-    .headsign;
+  const headsign = findTramRun(routeNo, up, routeMap, shapeDetails)?.headsign;
   // getName strips the " - Stop D123" tail tram headsigns carry.
   return headsign ? getName(RouteType.Tram, headsign) : "";
 }

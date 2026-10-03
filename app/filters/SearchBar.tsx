@@ -1,5 +1,6 @@
+import type { Route } from "@/types/route";
 import { Feed } from "@/types/feed";
-import { Route as GtfsRoute, RouteType, Trip } from "@/types/gtfs";
+import { RouteType, Trip } from "@/types/gtfs";
 import { ChevronRight, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -114,10 +115,9 @@ export function SearchBar({
     map,
     stopMap,
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
     shapesMap,
     tripShapeMap,
-    patternSchedule,
     mainShapeIds,
     shapelessTripIds,
   } = React.useContext(MapContext);
@@ -192,12 +192,11 @@ export function SearchBar({
       buildSearchIndex({
         stopMap,
         routeMap,
-        shapeMetaMap,
+        shapeDetails,
         shapesMap,
-        patternSchedule,
         mainShapeIds,
       }),
-    [stopMap, routeMap, shapeMetaMap, shapesMap, patternSchedule, mainShapeIds],
+    [stopMap, routeMap, shapeDetails, shapesMap, mainShapeIds],
   );
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   // What the sweep knows about each running tram: its route icon, running variant and destination.
@@ -234,7 +233,7 @@ export function SearchBar({
       const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
         placed: true,
         routeMap,
-        shapeMetaMap,
+        shapeDetails,
       });
       if (!run) continue;
       out.set(fleetNumber, {
@@ -250,7 +249,7 @@ export function SearchBar({
       });
     }
     return out;
-  }, [liveTramsForIndex, routeMap, shapeMetaMap]);
+  }, [liveTramsForIndex, routeMap, shapeDetails]);
 
   // The same answer resolved to a GTFS route, for the FLEET-dummy row — a tram that reaches the list
   // without a live vehicle behind it (tram mode off, or GTFS-R simply not reporting it). No `placed`, so
@@ -261,7 +260,7 @@ export function SearchBar({
       string,
       {
         destination: string;
-        route: GtfsRoute | undefined;
+        route: Route | undefined;
         /** Set when the identity came from a run the tram has finished — the row shows the age instead
          *  of a destination, and nothing anywhere places the tram. */
         staleSince: string | null;
@@ -269,9 +268,9 @@ export function SearchBar({
       }
     >();
     if (!routeMap) return out;
-    const tramRoutesByCode = new Map<string, GtfsRoute>();
+    const tramRoutesByCode = new Map<string, Route>();
     for (const route of routeMap.values())
-      if (route.route_type === RouteType.Tram) {
+      if (route.type === RouteType.Tram) {
         const code = getRouteCode(route);
         if (code) tramRoutesByCode.set(code, route);
       }
@@ -284,7 +283,7 @@ export function SearchBar({
     for (const fleetNumber of ids) {
       const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
         routeMap,
-        shapeMetaMap,
+        shapeDetails,
       });
       if (!run) continue;
       out.set(fleetNumber, {
@@ -295,18 +294,17 @@ export function SearchBar({
       });
     }
     return out;
-  }, [liveTramsForIndex, routeMap, shapeMetaMap]);
+  }, [liveTramsForIndex, routeMap, shapeDetails]);
 
   const vehicleIndex = React.useMemo(
     () =>
       buildVehicleIndex({
         vehicleMap,
         routeMap,
-        shapeMetaMap,
+        shapeDetails,
         tripShapeMap,
         mainShapeIds,
         shapelessTripIds,
-        patternSchedule,
         tramRuns,
         approximateIds,
         layoverIds,
@@ -315,11 +313,10 @@ export function SearchBar({
     [
       vehicleMap,
       routeMap,
-      shapeMetaMap,
+      shapeDetails,
       tripShapeMap,
       mainShapeIds,
       shapelessTripIds,
-      patternSchedule,
       tramRuns,
       approximateIds,
       layoverIds,
@@ -333,10 +330,10 @@ export function SearchBar({
     const s = new Set<string>();
     for (const e of vehicleIndex) {
       if (e.result.kind !== "vehicle") continue;
-      const { route_type } = e.result.route;
+      const { type } = e.result.route;
       for (const { t, k } of e.terms)
         if (k === "vehicleId" || k === "vehicleIdNum")
-          s.add(liveFleetKey(route_type, t));
+          s.add(liveFleetKey(type, t));
     }
     return s;
   }, [vehicleIndex]);
@@ -855,7 +852,7 @@ function RowButton({
     string,
     {
       destination: string;
-      route: GtfsRoute | undefined;
+      route: Route | undefined;
       staleSince: string | null;
       suffix: string;
     }

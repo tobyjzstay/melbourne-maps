@@ -90,13 +90,13 @@ type FutureRailStop = {
   stop_name: string;
 };
 
-// Wire shape matching the main-shapes payload ({ g, s, m }) plus routes + stops,
-// so the client can decode it with the same helpers.
+// Wire shape matching the main-shapes payload ({ geometries, shapeIndex, metadata }) plus routes +
+// stops, so the client can decode it with the same helpers.
 export type FutureRailPayload = {
-  g: number[][]; // geometries as flat [lat, lon, lat, lon, …]
-  m: Record<string, FutureRailMeta>; // shape_id → metadata
+  geometries: number[][]; // flat [lat, lon, lat, lon, …]
+  metadata: Record<string, FutureRailMeta>; // shape_id → metadata
   routes: Route[];
-  s: Record<string, number>; // shape_id → geometry index
+  shapeIndex: Record<string, number>; // shape_id → geometry index
   stops: FutureRailStop[]; // curated stations (merged into the client stop map)
   stopsByRoute: Record<string, string[]>; // route_id → all its stop_ids, in order (map highlighting)
   stopsByShape: Record<string, string[]>; // shape_id → that variant's stop_ids, dir-0 order (timeline)
@@ -164,11 +164,11 @@ type Station = { lat: number; lon: number; name: string };
 function nearestStation(pt: [number, number], stations: Station[]): string {
   let best = Infinity;
   let name = "";
-  for (const s of stations) {
-    const d = haversineKm(pt, [s.lat, s.lon]);
-    if (d < best) {
-      best = d;
-      name = s.name;
+  for (const station of stations) {
+    const distance = haversineKm(pt, [station.lat, station.lon]);
+    if (distance < best) {
+      best = distance;
+      name = station.name;
     }
   }
   return name;
@@ -577,9 +577,9 @@ export async function buildFutureRail(
   ];
 
   const routes: Route[] = [];
-  const g: number[][] = [];
-  const s: Record<string, number> = {};
-  const m: Record<string, FutureRailMeta> = {};
+  const geometries: number[][] = [];
+  const shapeIndex: Record<string, number> = {};
+  const metadata: Record<string, FutureRailMeta> = {};
   const phaseLines: {
     coords: [number, number][]; // centreline (for stop ordering + distance)
     dir0: [number, number][]; // the two direction tracks — a station is centred
@@ -671,9 +671,9 @@ export async function buildFutureRail(
     dir: number,
     phaseName: string | null,
   ) => {
-    s[shapeId] = g.length;
-    g.push(coords.flatMap((c) => c));
-    m[shapeId] = {
+    shapeIndex[shapeId] = geometries.length;
+    geometries.push(coords.flatMap((coord) => coord));
+    metadata[shapeId] = {
       route_id: routeId,
       trip_id: tripId,
       headsign,
@@ -867,5 +867,13 @@ export async function buildFutureRail(
       ? (stopsByPhase[src.phaseName] ?? [])
       : (stopsByRoute[src.routeId] ?? []);
 
-  return { routes, g, s, m, stops, stopsByRoute, stopsByShape };
+  return {
+    routes,
+    geometries,
+    shapeIndex,
+    metadata,
+    stops,
+    stopsByRoute,
+    stopsByShape,
+  };
 }

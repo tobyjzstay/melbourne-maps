@@ -1,14 +1,14 @@
-import { Route, Shape } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import type { ShapeDetail, ShapePath } from "@/types/shape";
 import { Stop } from "@/types/stop";
 import React from "react";
-import { DEFAULT_SHOWN_FEEDS } from "../filters/groups";
 import {
-  getFeedGeometry,
-  getMainShapes,
   getRouteMap,
+  getRouteShapes,
+  getShapeDetails,
+  getShapes,
   getStopMap,
-  PatternSchedule,
-  ShapeMeta,
+  ShapeRender,
 } from "../util";
 
 // Loads the base GTFS data the map renders from: routes, main-shape geometry + metadata, the
@@ -19,20 +19,27 @@ export function useMapData() {
   const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(
     null,
   );
-  const [shapesMap, setShapesMap] = React.useState<Map<string, Shape[]> | null>(
-    null,
-  );
-  const [shapeMetaMap, setShapeMetaMap] = React.useState<Map<
+  const [shapesMap, setShapesMap] = React.useState<Map<
     string,
-    ShapeMeta
+    ShapePath
   > | null>(null);
+  // The four fields a line needs to be DRAWN, for the shapes whose geometry is loaded — it arrives with
+  // that geometry and grows with it. Held apart from shapeMetaMap because the two are now two fetches:
+  // this one is on the critical path and this one alone, so the map draws without waiting on the other.
+  const [renderMeta, setRenderMeta] = React.useState<Map<
+    string,
+    ShapeRender
+  > | null>(null);
+  // Shape detail, filled in as it is asked for — by selection, or by expanding a filter row. The
+  // lazy half of the Shape/ShapeDetail split: nothing is here at first paint and nothing needs to be.
+  // Accumulates, like the geometry does: a shape looked at once stays looked up.
+  const [shapeDetails, setShapeDetails] = React.useState<
+    Map<string, ShapeDetail>
+  >(new Map());
   const [tripShapeMap, setTripShapeMap] = React.useState<Map<
     string,
     string
   > | null>(null);
-  // pattern id → weekly first-stop departure minutes (see PatternSchedule) — drives the filter status dot.
-  const [patternSchedule, setPatternSchedule] =
-    React.useState<PatternSchedule | null>(null);
   // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
   // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
   // forward into this single map as each arrives.
@@ -54,30 +61,19 @@ export function useMapData() {
     let cancelled = false;
     let attempt = 0;
     const load = async () => {
-      const [routes, mainShapes] = await Promise.all([
-        getRouteMap(),
-        // Geometry for the modes a first visit shows, and nothing else: the other 1585 geometries are
-        // 19.98 MB decoded for routes behind an unticked box. ensureFeeds below fetches a mode's
-        // geometry when it is switched on. The metadata and schedule that come back cover EVERY feed,
-        // so the filter still lists every mode with its real route count.
-        getMainShapes(DEFAULT_SHOWN_FEEDS),
-      ]);
+      // Routes only. The GEOMETRY is asked for by ensureFeeds, with the modes this user actually has
+      // switched on — which the map knows from storage before the routes arrive (see loadActiveFeeds).
+      //
+      // It used to fetch DEFAULT_SHOWN_FEEDS here unconditionally and then let ensureFeeds ask again for
+      // the real selection: two requests, and for anyone whose filters are not the defaults the first
+      // one was 1.8 MB of geometry for modes they had switched off. The defaults are a default SETTING,
+      // not a set of modes to always download.
+      const routes = await getRouteMap();
       if (cancelled) return;
-      if (routes) setRouteMap(routes);
-      if (mainShapes) {
-        setShapesMap(mainShapes.shapesMap);
-        setShapeMetaMap(mainShapes.metaMap);
-        setPatternSchedule(mainShapes.patternSchedule);
-        // Build initial trip→shape index by inverting the metadata map.
-        // Representative trip_id per shape — covers most live vehicles.
-        const initial = new Map<string, string>();
-        for (const [shapeId, meta] of mainShapes.metaMap)
-          initial.set(meta.trip_id, shapeId);
-        setTripShapeMap(initial);
+      if (routes) {
+        setRouteMap(routes);
+        return;
       }
-      if (mainShapes)
-        for (const feed of DEFAULT_SHOWN_FEEDS) loaded.current.add(feed);
-      if (routes && mainShapes) return;
       // Backs off to a 30s ceiling and stays there rather than giving up: the usual reason to be here is
       // a phone that has lost the network, and it will come back.
       const wait = Math.min(30_000, 1000 * 2 ** attempt++);
@@ -88,31 +84,6 @@ export function useMapData() {
     void load();
     return () => {
       cancelled = true;
-    };
-  }, []);
-
-  // Load GTFS stops + TramTracker names together, apply the cleaner tram names in place (the map is
-  // freshly fetched and unshared, so no cloning needed) — then this becomes the single retained stop map.
-  //
-  // Deferred to idle. At 9.45 MB decoded this was the largest thing on the critical path that the map
-  // does not actually need to draw: routes and their shapes render without it, and stops matter once
-  // there is something to interact with. Over HTTP/1.1's six connections per host it was competing with
-  // the two payloads the map cannot start without.
-  React.useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      if (cancelled) return;
-    };
-    // typeof, not truthiness: the DOM types declare requestIdleCallback as always present, but Safari
-    // has not shipped it. The timeout bounds how long a busy main thread can hold stops back.
-    const hasIdle = typeof window.requestIdleCallback === "function";
-    const handle = hasIdle
-      ? window.requestIdleCallback(load, { timeout: 8_000 })
-      : window.setTimeout(load, 1_500);
-    return () => {
-      cancelled = true;
-      if (hasIdle) window.cancelIdleCallback(handle);
-      else window.clearTimeout(handle);
     };
   }, []);
 
@@ -158,7 +129,7 @@ export function useMapData() {
     const missing = wanted.filter((feed) => !loaded.current.has(feed));
     if (missing.length === 0) return;
     for (const feed of missing) loaded.current.add(feed);
-    const extra = await getFeedGeometry(missing);
+    const extra = await getShapes(missing);
     if (!extra) {
       // Let a later toggle retry rather than leaving those routes undrawable for the session.
       for (const feed of missing) loaded.current.delete(feed);
@@ -166,19 +137,74 @@ export function useMapData() {
     }
     setShapesMap((previous) => {
       const merged = new Map(previous);
-      for (const [shapeId, shape] of extra) merged.set(shapeId, shape);
+      for (const [shapeId, shape] of extra.shapesMap)
+        merged.set(shapeId, shape);
+      return merged;
+    });
+    // The render fields come with the geometry, so a mode ticked on before the metadata lands still
+    // draws — the same guarantee the first paint gets.
+    setRenderMeta((previous) => {
+      const merged = new Map(previous);
+      for (const [shapeId, meta] of extra.renderMeta) merged.set(shapeId, meta);
       return merged;
     });
   }, []);
 
+  const detailAsked = React.useRef(new Set<string>());
+  const routesAsked = React.useRef(new Set<string>());
+  const absorb = React.useCallback((details: ShapeDetail[]) => {
+    if (details.length === 0) return;
+    setShapeDetails((previous) => {
+      const merged = new Map(previous);
+      for (const detail of details) merged.set(detail.id, detail);
+      return merged;
+    });
+  }, []);
+
+  /** Detail for these shapes, if it isn't held already. The server answers with the whole merged
+   *  variant of each, so one selection resolves its own fan-out. */
+  const ensureShapeDetails = React.useCallback(
+    async (shapeIds: Iterable<string>) => {
+      const missing = [...shapeIds].filter(
+        (shapeId) => shapeId && !detailAsked.current.has(shapeId),
+      );
+      if (missing.length === 0) return;
+      for (const shapeId of missing) detailAsked.current.add(shapeId);
+      const details = await getShapeDetails(missing);
+      // Mark the group members asked too — they arrived unasked, and re-requesting one of them would
+      // fetch the same group again.
+      for (const detail of details) detailAsked.current.add(detail.id);
+      absorb(details);
+    },
+    [absorb],
+  );
+
+  /** Every shape of these routes — what a filter row needs when it is expanded, and what anything
+   *  asking for a route's representative needs. */
+  const ensureRouteShapes = React.useCallback(
+    async (routeIds: Iterable<string>) => {
+      const missing = [...routeIds].filter(
+        (routeId) => routeId && !routesAsked.current.has(routeId),
+      );
+      if (missing.length === 0) return;
+      for (const routeId of missing) routesAsked.current.add(routeId);
+      const details = await getRouteShapes(missing);
+      for (const detail of details) detailAsked.current.add(detail.id);
+      absorb(details);
+    },
+    [absorb],
+  );
+
   return {
     routeMap,
+    shapeDetails,
+    ensureShapeDetails,
+    ensureRouteShapes,
     shapesMap,
-    shapeMetaMap,
+    renderMeta,
     tripShapeMap,
     setTripShapeMap,
     stopMap,
-    patternSchedule,
     ensureFeeds,
   };
 }

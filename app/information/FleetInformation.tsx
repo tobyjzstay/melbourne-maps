@@ -44,7 +44,7 @@ export function FleetInformation({
   fill?: boolean;
   fleet: NonNullable<Selected["fleet"]>;
 }) {
-  const { map, routeMap, shapeMetaMap, shapesMap } =
+  const { map, routeMap, shapeDetails, shapesMap } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
 
@@ -77,7 +77,7 @@ export function FleetInformation({
   // the handoff below picks a stopping pattern by direction, and a guess picks the wrong way's.
   const identity = tramRunIdentity(vehicleId, liveTrams, {
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
   });
   const fromSweep =
     identity && identity.from !== "unplaced" && identity.up != null
@@ -123,21 +123,21 @@ export function FleetInformation({
   // its line. Replaces the selection (drops `fleet`), so Information takes over from here.
   React.useEffect(() => {
     if (!isTram || !resolved || !routeNo) return;
-    const hit = findTramRun(routeNo, up, routeMap, shapeMetaMap);
+    const hit = findTramRun(routeNo, up, routeMap, shapeDetails);
     if (!hit) return;
-    const { routeId, shapeId, meta } = hit;
+    const { routeId, id: shapeId, headsign, tripId } = hit;
     const directionId = up ? 1 : 0;
-    const destination = getName(RouteType.Tram, meta.headsign ?? "") || routeNo;
+    const destination = getName(RouteType.Tram, headsign) || routeNo;
     const trip: Trip = {
-      trip_id: meta.trip_id,
+      trip_id: tripId,
       route_id: routeId as Trip["route_id"],
       shape_id: shapeId,
-      trip_headsign: meta.headsign,
+      trip_headsign: headsign,
       direction_id: directionId as Direction,
       service_id: "",
     };
     const departure: StopDeparture = {
-      tripId: meta.trip_id,
+      tripId,
       routeId,
       routeType: RouteType.Tram,
       routeNumber: routeNo,
@@ -166,7 +166,7 @@ export function FleetInformation({
     up,
     routeNo,
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
     shapesMap,
     map,
     vehicleId,

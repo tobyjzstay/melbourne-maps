@@ -29,6 +29,12 @@ export type StoredSettings = {
 };
 
 type Stored = {
+  /** The modes that were ON last time — the feeds whose geometry and stops the map was drawing.
+   *
+   *  Stored so the FIRST request can ask for what this user actually has selected. It is derivable from
+   *  `hiddenRoutes`, but only once the routes have arrived (a route id says nothing about its mode on
+   *  its own), and waiting for that would either serialise the two or send a guess. */
+  activeFeeds?: string[];
   hiddenRoutes?: string[];
   settings?: Partial<StoredSettings>;
   version: number;
@@ -72,4 +78,14 @@ export function loadHiddenRoutes(): string[] | null {
 
 export function saveHiddenRoutes(hiddenRoutes: string[]) {
   write({ hiddenRoutes });
+}
+
+/** The modes that were on at the end of the last visit, or null for a first visit (the caller then
+ *  falls back to DEFAULT_SHOWN_FEEDS — which is a default SETTING, not a thing to always fetch). */
+export function loadActiveFeeds(): string[] | null {
+  return read()?.activeFeeds ?? null;
+}
+
+export function saveActiveFeeds(activeFeeds: string[]) {
+  write({ activeFeeds });
 }

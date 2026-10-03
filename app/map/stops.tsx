@@ -283,7 +283,7 @@ export function Stops() {
     liveStopMap,
     archivedStopMap,
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
     tripShapeMap,
     activeFeeds,
     hiddenIds,
@@ -297,34 +297,32 @@ export function Stops() {
   // Drives the stop circle's size, and the label's with it — see the effect below.
   const compact = useCompact();
 
-  // route_id → a representative trip_id (prefer the "main" shape), so a vehicle we
-  // can't resolve to a specific static trip can still fall back to its route's
-  // stopping pattern.
+  // route_id → a representative trip_id, so a vehicle we can't resolve to a specific static trip can
+  // still fall back to its route's stopping pattern. Resolved server-side (see
+  // types/representative.ts) — this used to score every shape in the network here, as did the selection
+  // and the tram resolver, three times over the same metadata for the same answer.
   const routeRepTrip = React.useMemo(() => {
-    const best = new Map<string, { score: number; trip: string }>();
-    if (shapeMetaMap)
-      for (const meta of shapeMetaMap.values()) {
-        if (!meta.route_id || !meta.trip_id) continue;
-        // Prefer a shape the feed still runs, then a "main" one, then the most-served pattern — avoids
-        // picking a sparse short-working, or a withdrawn pattern, as the route's representative.
-        const score = routeRepScore(meta);
-        const cur = best.get(meta.route_id);
-        if (!cur || score > cur.score)
-          best.set(meta.route_id, { trip: meta.trip_id, score });
-      }
+    const best = new Map<string, { score: number; tripId: string }>();
+    for (const detail of shapeDetails.values()) {
+      if (!detail.routeId || !detail.tripId) continue;
+      const score = routeRepScore(detail);
+      const current = best.get(detail.routeId);
+      if (!current || score > current.score)
+        best.set(detail.routeId, { score, tripId: detail.tripId });
+    }
     const m = new Map<string, string>();
-    for (const [rid, v] of best) m.set(rid, v.trip);
+    for (const [routeId, pick] of best) m.set(routeId, pick.tripId);
     return m;
-  }, [shapeMetaMap]);
+  }, [shapeDetails]);
 
   // When a vehicle is selected without an explicit trip, resolve the shape/route
-  // via tripShapeMap → shapeMetaMap so stops highlight correctly.
+  // via tripShapeMap → shapeDetails so stops highlight correctly.
   const vehicleTripId = !trip ? vehicle?.trip?.tripId : undefined;
   const vehicleShapeId = vehicleTripId
     ? tripShapeMap?.get(vehicleTripId)
     : undefined;
   const vehicleMeta = vehicleShapeId
-    ? shapeMetaMap?.get(vehicleShapeId)
+    ? shapeDetails?.get(vehicleShapeId)
     : undefined;
 
   // V/Line (regional) live trip_ids reference a service period absent from the static
@@ -335,10 +333,10 @@ export function Stops() {
     feedRouteId && routeMap?.has(feedRouteId) ? feedRouteId : undefined;
 
   const resolvedRouteId =
-    trip?.route_id ?? vehicleMeta?.route_id ?? knownFeedRoute;
+    trip?.route_id ?? vehicleMeta?.routeId ?? knownFeedRoute;
   const resolvedTripId =
     trip?.trip_id ??
-    vehicleMeta?.trip_id ??
+    vehicleMeta?.tripId ??
     // The live trip id itself — an added/realtime-only "vpt" or V/Line id absent from the static feed.
     // We resolve TO it (not the route's representative trip) so a trip with no static stop_times shows
     // NO route stops, rather than substituting an approximate representative stopping pattern.
@@ -358,16 +356,16 @@ export function Stops() {
   const selectedGeoms = React.useMemo(() => {
     if (!resolvedShapeId) return [];
     const ids =
-      shapeMetaMap && fansOutToVariant({ trip, vehicle, departure })
-        ? mergeGroupShapeIds(resolvedShapeId, shapeMetaMap)
+      shapeDetails && fansOutToVariant({ trip, vehicle, departure })
+        ? mergeGroupShapeIds(resolvedShapeId, shapeDetails)
         : [resolvedShapeId];
     const geoms = new Set<number>();
     for (const id of ids) {
-      const g = shapeMetaMap?.get(id)?.geom;
+      const g = shapeDetails?.get(id)?.geom;
       if (g != null) geoms.add(g);
     }
     return [...geoms];
-  }, [resolvedShapeId, trip, vehicle, departure, shapeMetaMap]);
+  }, [resolvedShapeId, trip, vehicle, departure, shapeDetails]);
 
   const token = resolvedTripId
     ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}`

@@ -1,6 +1,7 @@
+import type { Route } from "@/types/route";
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
 import { useCompact } from "../hooks/useLayoutMode";
-import { Route, RouteType } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import { getFleet } from "../lib/fleet";
 import { getRouteCode, getRouteColors } from "../lib/routes";
@@ -79,7 +80,7 @@ export function RouteIcon({
 
   const scale = SIZES[size];
 
-  const { route_type } = route ?? {};
+  const { type } = route ?? {};
   const { id: vehicleId } = vehicle ?? {};
 
   const routeCode = code ?? (route ? getRouteCode(route) : FALLBACK_NAME);
@@ -90,7 +91,7 @@ export function RouteIcon({
   // instead: flip "IDs" on and 95 of 166 markers went on reading 78, 11, 86 as though those were fleet
   // numbers. The badge answers the question it was asked, and N/A is the answer for these.
   if (showVehicleId || showVehicleLabel) {
-    const { ids: units, label } = getFleet(route_type, vehicleId ?? "") ?? {};
+    const { ids: units, label } = getFleet(type, vehicleId ?? "") ?? {};
     name = showVehicleId
       ? units?.map((u) => u.unit).join("\n") || vehicleId || FALLBACK_NAME
       : label || vehicle?.label || FALLBACK_NAME;
@@ -138,10 +139,10 @@ export function RouteIcon({
 }
 
 function isNightRoute(route: Route): boolean {
-  if (route.route_type !== RouteType.Tram && route.route_type !== RouteType.Bus)
+  if (route.type !== RouteType.Tram && route.type !== RouteType.Bus)
     return false;
 
-  return NIGHT_ROUTE_IDS.has(route.route_id);
+  return NIGHT_ROUTE_IDS.has(route.id);
 }
 
 const iconLines = (name: string): string[] => name.split("\n").slice(0, 2);

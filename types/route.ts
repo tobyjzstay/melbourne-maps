@@ -12,17 +12,23 @@ import type { Agency, Color, RouteType, Text } from "@/types/gtfs";
  *  Unlike stops there is no list/detail split: 1,110 routes come to 0.22 MB, and every field is read for
  *  every route (the filter list, the map's colours, every badge). Nothing here is worth holding back. */
 export type Route = {
+  /** Present on a handful of routes only — the feed states it per-route rather than per-agency. */
+  agencyId?: Agency["agency_id"];
+  /** Hex without the "#", as the feed states it. */
+  color: Color;
   /** Which source feed (folder) this route came from — the app's mode key, NOT a GTFS concept. Routes of
    *  the same folder group together even where route_type is shared with another mode, which is what
    *  keeps SkyBus apart from metropolitan buses. */
   feed?: Feed;
+  /** Whether any shape in the feed belongs to this route. A route with none draws nothing and cannot be
+   *  toggled, so the filter drops it from the list and from its mode's all/some/none checkbox.
+   *
+   *  Here rather than derived from a shapes payload because it is a fact about the ROUTE, and the
+   *  alternative was downloading every shape in the network to work it out. */
+  hasShape?: boolean;
   id: RouteId;
-  /** Hex without the "#", as the feed states it. */
-  color: Color;
   longName?: Text;
   shortName?: Text;
   textColor: Color;
   type: RouteType;
-  /** Present on a handful of routes only — the feed states it per-route rather than per-agency. */
-  agencyId?: Agency["agency_id"];
 };

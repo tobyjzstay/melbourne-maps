@@ -1,5 +1,5 @@
+import type { Route } from "@/types/route";
 import { Feed } from "@/types/feed";
-import { Route } from "@/types/gtfs";
 import React from "react";
 import { BottomSheet, Snap } from "./BottomSheet";
 import { Panel } from "../components/Panel";
@@ -66,8 +66,8 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
   // not onOpenMode: that one clears openRoute, which is right when the user collapses a mode by hand but
   // would undo the line below.
   const revealRoute = React.useCallback((route: Route) => {
-    setOpenMode(route.feed ?? (String(route.route_type) as Feed));
-    setOpenRoute(route.route_id);
+    setOpenMode(route.feed ?? (String(route.type) as Feed));
+    setOpenRoute(route.id);
   }, []);
   // Desktop only, at the user's direction: the smaller layouts would have to swap the panel the badge
   // was clicked in for the filters, losing the selection behind it.

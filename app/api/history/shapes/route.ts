@@ -24,8 +24,14 @@ export async function GET(request: Request) {
     const all = droppedShapes({});
     return gzipJson(
       all
-        ? { ...all, g: [], s: {} }
-        : { g: [], s: {}, m: {}, routes: [], stops: [] },
+        ? { ...all, geometries: [], shapeIndex: {} }
+        : {
+            geometries: [],
+            shapeIndex: {},
+            metadata: {},
+            routes: [],
+            stops: [],
+          },
     );
   }
   const feedsParam = params.get("feeds");
@@ -37,5 +43,13 @@ export async function GET(request: Request) {
           .filter(Boolean)
       : undefined,
   });
-  return gzipJson(payload ?? { g: [], s: {}, m: {}, routes: [], stops: [] });
+  return gzipJson(
+    payload ?? {
+      geometries: [],
+      shapeIndex: {},
+      metadata: {},
+      routes: [],
+      stops: [],
+    },
+  );
 }

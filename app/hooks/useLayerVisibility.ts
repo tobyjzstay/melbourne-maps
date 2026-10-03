@@ -3,7 +3,7 @@ import { RouteType } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS } from "../constants";
-import { arrowLayer, hatchEdgeLayer, LAYERS, SOURCES } from "../lib/map-layers";
+import { arrowLayer, LAYERS, SOURCES } from "../lib/map-layers";
 import { DOUBLE_LINE_ROUTE_IDS } from "../lib/map-setup";
 import { MODE_COLORS } from "../lib/modes";
 
@@ -17,12 +17,10 @@ export function useLayerVisibility({
   hiddenIds,
   networkModes,
   nightMode,
-  mainShapeIds,
   showArrows,
   selectedRoute,
 }: {
   hiddenIds: Set<string>;
-  mainShapeIds: Set<string>;
   map: maplibregl.Map | null;
   networkModes: Set<string>;
   nightMode: boolean;
@@ -46,9 +44,6 @@ export function useLayerVisibility({
       // because it was added later (for the mode stacking) and inheriting nothing, a selection left every
       // tram line on the map beside the one shape it was meant to isolate.
       LAYERS.routes.tram,
-      LAYERS.routes.hatch,
-      hatchEdgeLayer(LAYERS.routes.line, "a"),
-      hatchEdgeLayer(LAYERS.routes.line, "b"),
     ]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", base);
     }
@@ -84,25 +79,9 @@ export function useLayerVisibility({
     const nightOnly = nightMode
       ? [["in", ["get", "route_id"], ["literal", [...NIGHT_ROUTE_IDS]]]]
       : [];
-    const isTram = ["==", ["get", "route_type"], RouteType.Tram];
-    // "Not the main route" uses the same set as the a/d icon suffix (mainShapeIds, busiest pattern
-    // per direction) — NOT the ingest kind, which can tag a promoted tail "main" even when it shows
-    // an "a" suffix. A non-main tram is any tram shape not in that set — an "alternative service".
-    //
-    // Archived lines are excluded outright. The hatch says "this is the alternative service on a route
-    // you can catch today", and a withdrawn variant makes no such offer — it is history, and history is
-    // drawn the way the map draws everything else. They only started matching this filter when archived
-    // shapes stopped claiming to be their route's main; the greyed name in the filter list is where
-    // "archived" is said, not the stroke.
-    const nonMainTram = [
-      "all",
-      isTram,
-      ["!", ["in", ["get", "shape_id"], ["literal", [...mainShapeIds]]]],
-      ["!=", ["get", "archived"], true],
-    ];
     // routes-line draws the "main line" shapes (property main_line): each route's is_main geometry plus,
     // for metro trains, its canonical line shapes (full branch + City Loop, computed by the maximal-pattern
-    // rule in getMainShapesData). Only these are downloaded by default, so the source holds nothing else.
+    // rule in buildMainShapes). Only these are downloaded by default, so the source holds nothing else.
     const filter = [
       "all",
       ["==", ["get", "main_line"], true],
@@ -166,22 +145,6 @@ export function useLayerVisibility({
         ...nightOnly,
       ] as unknown as FilterExpr);
     }
-    // The hatch marks and the coloured edge lines that cap them: non-main tram variants, same
-    // visibility.
-    for (const id of [
-      LAYERS.routes.hatch,
-      hatchEdgeLayer(LAYERS.routes.line, "a"),
-      hatchEdgeLayer(LAYERS.routes.line, "b"),
-    ]) {
-      if (map.getLayer(id)) {
-        map.setFilter(id, [
-          "all",
-          nonMainTram,
-          notHidden,
-          ...nightOnly,
-        ] as unknown as FilterExpr);
-      }
-    }
     // The combined labels are filtered at build time (hidden/night routes dropped from each label's
     // code set in the layout pass), so the routes-code layer needs no MapLibre filter.
 
@@ -222,5 +185,5 @@ export function useLayerVisibility({
         "icon-color",
         colorExpr,
       );
-  }, [map, hiddenIds, networkModes, nightMode, mainShapeIds]);
+  }, [map, hiddenIds, networkModes, nightMode]);
 }

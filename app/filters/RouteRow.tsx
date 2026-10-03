@@ -1,5 +1,5 @@
+import type { Route } from "@/types/route";
 import { Disruption } from "@/types/disruptions";
-import { Route } from "@/types/gtfs";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import React from "react";
 import { Checkbox } from "../components/Checkbox";
@@ -9,7 +9,7 @@ import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
-import { ShapeMeta } from "../util";
+import { ShapeDetail } from "@/types/shape";
 import { getName } from "./format";
 import { RouteVariants } from "./RouteVariants";
 import { routeStatus } from "./status";
@@ -22,13 +22,15 @@ type RouteRowProps = {
   // the row drills into a route-variants page instead of expanding.
   expanded: boolean;
   liveShapeIds: Set<string>;
+  /** Whether this route's shapes have been fetched — see hasVariants. */
+  loaded: boolean;
   mainShapeIds: Set<string>;
   now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
   onSelectVariant: (variant: Variant) => void;
   onToggle: () => void;
   onToggleExpanded: () => void;
   route: Route;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
+  shapeDetails: Map<string, ShapeDetail> | null;
   trackerShapeIds: Set<string>;
   variants: Variant[];
 };
@@ -36,19 +38,20 @@ type RouteRowProps = {
 export function RouteRow({
   route,
   checked,
+  loaded,
   expanded,
   variants,
   liveShapeIds,
   trackerShapeIds,
   now,
   disruptions,
-  shapeMetaMap,
+  shapeDetails,
   mainShapeIds,
   onToggle,
   onToggleExpanded,
   onSelectVariant,
 }: RouteRowProps) {
-  const { route_short_name, route_long_name } = route;
+  const { shortName, longName } = route;
   // Expanding scrolls the row into view: the variants render BELOW it, so a row near the foot of the
   // list would otherwise open off-screen. It also fires on MOUNT with expanded already true, which is
   // what makes an information-panel route badge (app/components/IconBadge.tsx) land somewhere visible —
@@ -62,11 +65,16 @@ export function RouteRow({
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
 
-  const name = getName(route.route_type, route_long_name ?? route_short_name);
+  const name = getName(route.type, longName ?? shortName);
 
-  // No variants (a shapeless route, or the "Active today" filter pruned them all) → nothing to expand or
-  // select, so the row is inert: no checkbox, and the header button is disabled (no hover/pointer).
-  const hasVariants = variants.length > 0;
+  // No variants → nothing to expand or select, so the row is inert: no checkbox, and the header button
+  // is disabled (no hover/pointer).
+  //
+  // "NOT LOADED YET" IS NOT "NONE". A route's variants are fetched when its row is opened, so a row
+  // that has never been opened has none — and disabling it on that basis would make it unopenable, and
+  // so unloadable. `loaded` says whether the answer is in; until it is, the row stays live. A route the
+  // feed genuinely gives no shapes is inert as before, one fetch later.
+  const hasVariants = variants.length > 0 || !loaded;
   // The whole ROUTE is stale: every path it has comes from an archived feed, so the current one runs
   // none of them. That is a route the network has dropped — the City Circle disappearing from the metro
   // feed, rather than a variant being reissued under a new id. One current variant and the route is
@@ -146,7 +154,7 @@ export function RouteRow({
             now={now}
             onSelectVariant={onSelectVariant}
             route={route}
-            shapeMetaMap={shapeMetaMap}
+            shapeDetails={shapeDetails}
             trackerShapeIds={trackerShapeIds}
             variants={variants}
           />

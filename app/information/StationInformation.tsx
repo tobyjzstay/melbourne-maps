@@ -41,7 +41,7 @@ export function StationInformation({
   fill?: boolean;
   station: NonNullable<Selected["station"]>;
 }) {
-  const { map, routeMap, shapeMetaMap, mainShapeIds } =
+  const { map, routeMap, shapeDetails, mainShapeIds } =
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { debugMode } = React.useContext(MapSettingsContext);
@@ -245,7 +245,7 @@ export function StationInformation({
               ) : undefined
             }
             routeMap={routeMap}
-            shapeMetaMap={shapeMetaMap}
+            shapeDetails={shapeDetails}
             stopIds={station.stopIds}
           />
         </div>

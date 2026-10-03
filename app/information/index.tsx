@@ -1,12 +1,7 @@
+import type { Route } from "@/types/route";
 import { StopDeparture } from "@/types/departures";
 import { Feed } from "@/types/feed";
-import {
-  Direction,
-  Route,
-  RouteType,
-  Trip,
-  WheelchairBoarding,
-} from "@/types/gtfs";
+import { Direction, RouteType, Trip, WheelchairBoarding } from "@/types/gtfs";
 import {
   Accessibility,
   Bug,
@@ -202,9 +197,9 @@ export const Information = React.memo(function Information({
   const {
     map,
     routeMap,
+    shapeDetails,
     stopMap,
     shapesMap,
-    shapeMetaMap,
     tripShapeMap,
     mainShapeIds,
     shapelessTripIds,
@@ -264,11 +259,11 @@ export const Information = React.memo(function Information({
     _shapeId ||
     sweptShapeId ||
     (tripId ? tripShapeMap?.get(tripId) : undefined);
-  const vehicleMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
+  const vehicleMeta = shapeId ? shapeDetails?.get(shapeId) : undefined;
 
   const routeId =
     trip?.route_id ??
-    vehicleMeta?.route_id ??
+    vehicleMeta?.routeId ??
     _vehicleTrip?.routeId ??
     departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
@@ -297,10 +292,10 @@ export const Information = React.memo(function Information({
     setOpenAlerts(null);
   }
   const {
-    route_color: _route_color,
-    route_long_name,
-    route_text_color: _route_text_color,
-    route_type,
+    color: _route_color,
+    longName,
+    textColor: _route_text_color,
+    type,
   } = route ?? {};
   const routeColor = _route_color ? `#${_route_color}` : COLORS.unknown.color;
   const routeTextColor = _route_text_color
@@ -323,20 +318,20 @@ export const Information = React.memo(function Information({
       const cur = best.get(key);
       if (!cur || score > cur.score) best.set(key, { trip, score });
     };
-    if (shapeMetaMap)
-      for (const m of shapeMetaMap.values()) {
-        if (!m.route_id || !m.trip_id) continue;
+    if (shapeDetails)
+      for (const m of shapeDetails.values()) {
+        if (!m.routeId || !m.tripId) continue;
         const score = (m.kind === "main" ? 1e6 : 0) + (m.trips ?? 0);
-        consider(m.route_id, m.trip_id, score);
+        consider(m.routeId, m.tripId, score);
         if (m.direction != null)
-          consider(`${m.route_id}|${m.direction}`, m.trip_id, score);
+          consider(`${m.routeId}|${m.direction}`, m.tripId, score);
       }
     const out = new Map<string, string>();
     for (const [key, v] of best) out.set(key, v.trip);
     return out;
-  }, [shapeMetaMap]);
+  }, [shapeDetails]);
 
-  const selectedMeta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
+  const selectedMeta = shapeId ? shapeDetails?.get(shapeId) : undefined;
   // A bare variant selection (not a live vehicle or a specific departure — those have their own trip).
   const isBareVariant = !!trip && !vehicle && !departure && !stop;
   // The parent-station group of the selected shape (patterns sharing its route+direction+parent-station
@@ -349,21 +344,23 @@ export const Information = React.memo(function Information({
   // grouped (≥2 patterns) so the timeline can be driven by the stop union.
   let variantTripsTotal = selectedMeta?.trips ?? 0;
   let variantDaysMask = selectedMeta?.days ?? 0;
-  let validFrom = selectedMeta?.validFrom ?? null;
-  let validTo = selectedMeta?.validTo ?? null;
+  // The window belongs to the PATTERN, and every reissued shape sharing one has the same answer — it
+  // used to arrive as its own whole-network map and now rides on the shape (see ShapeDetail.validity).
+  let validFrom = selectedMeta?.validity?.[0] ?? null;
+  let validTo = selectedMeta?.validity?.[1] ?? null;
   let mergedPatternCount = 0;
-  if (isBareVariant && selGroup != null && shapeMetaMap) {
+  if (isBareVariant && selGroup != null && shapeDetails) {
     const byPattern = new Map<
       number,
       { days: number; from: string | null; to: string | null; trips: number }
     >();
-    for (const m of shapeMetaMap.values()) {
+    for (const m of shapeDetails.values()) {
       if (m.parentGroup !== selGroup) continue;
       byPattern.set(m.pattern, {
         trips: m.trips,
         days: m.days,
-        from: m.validFrom ?? null,
-        to: m.validTo ?? null,
+        from: m.validity?.[0] ?? null,
+        to: m.validity?.[1] ?? null,
       });
     }
     mergedPatternCount = byPattern.size;
@@ -395,7 +392,7 @@ export const Information = React.memo(function Information({
     label: _label,
     name,
     ids: _ids,
-  } = (vehicleId && getFleet(route_type, vehicleId)) || {};
+  } = (vehicleId && getFleet(type, vehicleId)) || {};
   const label = _label || vehicle?.vehicle?.label || "";
   const labelName = name && label ? `${name} (${label})` : label;
   const ids =
@@ -405,7 +402,7 @@ export const Information = React.memo(function Information({
     (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
   const units = _ids?.map((id) => id.unit).join(", ");
 
-  const isTram = route?.route_type === RouteType.Tram;
+  const isTram = route?.type === RouteType.Tram;
 
   // Live run pattern (needs trip_id + service date). Resolved before the header so a
   // V/Line run's destination can supply the headsign when the live trip isn't static.
@@ -522,8 +519,8 @@ export const Information = React.memo(function Information({
   const onSelectedTrip =
     onThisTramsRun &&
     (ttRun.routeNo === "" ||
-      ((route?.route_short_name == null ||
-        routeBase(ttRun.routeNo) === routeBase(route.route_short_name)) &&
+      ((route?.shortName == null ||
+        routeBase(ttRun.routeNo) === routeBase(route.shortName)) &&
         (direction_id == null ||
           ttRunDirection == null ||
           ttRunDirection === (Number(direction_id) === 1))));
@@ -582,31 +579,35 @@ export const Information = React.memo(function Information({
       ttRun.routeNo,
       ttRunDirection,
       routeMap,
-      shapeMetaMap,
+      shapeDetails,
     );
     if (!hit) return;
-    const { routeId: nextRouteId, shapeId: nextShapeId, meta } = hit;
+    const {
+      routeId: nextRouteId,
+      id: nextShapeId,
+      headsign: nextHeadsign,
+      tripId: nextTripId,
+    } = hit;
     // Already on it (the mismatch was something else) — don't loop.
-    if (trip?.trip_id === meta.trip_id) return;
+    if (trip?.trip_id === nextTripId) return;
     const directionId = (ttRunDirection ? 1 : 0) as Direction;
     setSelected((prev) => ({
       ...prev,
       trip: {
-        trip_id: meta.trip_id,
+        trip_id: nextTripId,
         route_id: nextRouteId as Trip["route_id"],
         shape_id: nextShapeId,
-        trip_headsign: meta.headsign,
+        trip_headsign: nextHeadsign,
         direction_id: directionId,
         service_id: "",
       },
       departure: prev.departure
         ? {
             ...prev.departure,
-            tripId: meta.trip_id,
+            tripId: nextTripId,
             routeId: nextRouteId,
             routeNumber: ttRun.routeNo,
-            destination:
-              getName(RouteType.Tram, meta.headsign ?? "") || ttRun.routeNo,
+            destination: getName(RouteType.Tram, nextHeadsign) || ttRun.routeNo,
             directionId,
             shapeId: nextShapeId,
           }
@@ -619,7 +620,7 @@ export const Information = React.memo(function Information({
     ttRun.routeNo,
     ttRunDirection,
     routeMap,
-    shapeMetaMap,
+    shapeDetails,
     trip?.trip_id,
     setSelected,
   ]);
@@ -659,7 +660,7 @@ export const Information = React.memo(function Information({
         trip_id: mt,
         route_id: routeId as Trip["route_id"],
         shape_id: ms,
-        trip_headsign: shapeMetaMap?.get(ms)?.headsign ?? "",
+        trip_headsign: shapeDetails?.get(ms)?.headsign ?? "",
         direction_id: (ttRunDirection ? 1 : 0) as Direction,
         service_id: "",
       },
@@ -836,7 +837,7 @@ export const Information = React.memo(function Information({
   // single shape it happens to be running.
   const groupShapeIds =
     shapeId && fansOutToVariant({ trip, vehicle, departure })
-      ? mergeGroupShapeIds(shapeId, shapeMetaMap ?? new Map())
+      ? mergeGroupShapeIds(shapeId, shapeDetails ?? new Map())
       : shapeId
         ? [shapeId]
         : [];
@@ -847,7 +848,7 @@ export const Information = React.memo(function Information({
   // still names both halves of a genuine merge (route 59's express beside its all-stops twin).
   const renderedShapeIds = drawnShapeIds(
     groupShapeIds,
-    shapeMetaMap ?? new Map(),
+    shapeDetails ?? new Map(),
     shapeId,
   );
   // A merged variant's services combine every shape in its group. Only for a bare route/variant selection
@@ -914,8 +915,8 @@ export const Information = React.memo(function Information({
           : {}),
         tripId: t.tripId,
         routeId: rid,
-        routeType: r?.route_type ?? -1,
-        routeNumber: r?.route_short_name ?? "",
+        routeType: r?.type ?? -1,
+        routeNumber: r?.shortName ?? "",
         destination: t.destination,
         directionId: t.directionId,
         shapeId: t.shapeId ?? shapeId ?? null,
@@ -950,7 +951,7 @@ export const Information = React.memo(function Information({
     const tramRouteByCode = new Map<string, Route>();
     if (routeMap)
       for (const candidate of routeMap.values())
-        if (candidate.route_type === RouteType.Tram) {
+        if (candidate.type === RouteType.Tram) {
           const code = getRouteCode(candidate);
           if (code) tramRouteByCode.set(code, candidate);
         }
@@ -1014,7 +1015,7 @@ export const Information = React.memo(function Information({
       // is still better than an empty row, so it stands in and reads as live.
       serviceRows.push({
         tripId: current.tripId ?? "",
-        routeId: currentRoute.route_id,
+        routeId: currentRoute.id,
         routeType: RouteType.Tram,
         routeNumber: current.routeNo,
         destination: getName(RouteType.Tram, current.destination),
@@ -1070,7 +1071,7 @@ export const Information = React.memo(function Information({
         // opens that trip's scheduled timeline. Empty when nothing scheduled fit — the row still shows,
         // it just isn't selectable, which is better than pointing it at a guess.
         tripId: next.tripId ?? "",
-        routeId: nextRoute.route_id,
+        routeId: nextRoute.id,
         routeType: RouteType.Tram,
         routeNumber: next.routeNo,
         destination: nextDestination,
@@ -1184,7 +1185,7 @@ export const Information = React.memo(function Information({
   // for a stop TramTracker alone serves, so it stands in for the bridged `tt_name`. A ttDebug selection
   // IS the TramTracker overlay, so it keeps TramTracker's name whatever the mode.
   const title =
-    (trip_headsign && getName(route_type ?? RouteType.Bus, trip_headsign)) ||
+    (trip_headsign && getName(type ?? RouteType.Bus, trip_headsign)) ||
     // One name: the stop already carries TramTracker's where it has one (resolved at ingest), so there
     // is nothing to choose between here. `_name` is the TramTracker overlay's own name, for a stop that
     // has no GTFS record to carry one.
@@ -1198,12 +1199,12 @@ export const Information = React.memo(function Information({
     stop?.platformCode && !isRailReplacementStop(stop)
       ? `Platform ${stop.platformCode}`
       : null;
-  const subtitle = [route_long_name ?? cityDirection, platformText]
+  const subtitle = [longName ?? cityDirection, platformText]
     .filter(Boolean)
     .join(" · ");
   // Route-variant suffix, in priority order: the running TramTracker variant (from
   // the tram's headboard route number), then the shape-derived variant check.
-  const selectedKind = shapeId ? shapeMetaMap?.get(shapeId)?.kind : undefined;
+  const selectedKind = shapeId ? shapeDetails?.get(shapeId)?.kind : undefined;
   // The headboard from the sweep's stop BOARDS, under the same gate the map marker applies: the boards
   // name this tram, and name it on the route being drawn (see sweptSuffixes in maps.tsx, and the Services
   // rows below, which already read it this way).
@@ -1262,7 +1263,7 @@ export const Information = React.memo(function Information({
       (shapeResolved
         ? variantSuffix(
             selectedKind,
-            route ? route.route_type : RouteType.Bus,
+            route ? route.type : RouteType.Bus,
             !!shapeId && mainShapeIds.has(shapeId),
           )
         : ""));
@@ -1276,11 +1277,11 @@ export const Information = React.memo(function Information({
   // unresolvable-tram default, not a statement about any pattern — while the header beside it showed a
   // plain "59". A debug row that invents a variant is worse than one that admits GTFS has nothing.
   const gtfsRouteLabel = route
-    ? `${route.route_short_name ?? route.route_id}${
+    ? `${route.shortName ?? route.id}${
         shapeResolved
           ? variantSuffix(
               selectedKind,
-              route.route_type,
+              route.type,
               !!shapeId && mainShapeIds.has(shapeId),
             )
           : ""
@@ -1847,7 +1848,7 @@ export const Information = React.memo(function Information({
                 const tripIds =
                   isRouteSelection && serviceShapeIds?.length
                     ? serviceShapeIds
-                        .map((sid) => shapeMetaMap?.get(sid)?.trip_id)
+                        .map((sid) => shapeDetails?.get(sid)?.tripId)
                         .filter((t): t is string => !!t)
                     : tripId
                       ? [tripId]
@@ -2084,7 +2085,7 @@ export const Information = React.memo(function Information({
                   recenterOnResize
                   routeMap={routeMap}
                   rows={serviceRows}
-                  shapeMetaMap={shapeMetaMap}
+                  shapeDetails={shapeDetails}
                   variantShapeIds={serviceShapeIds}
                 />
               ) : bareTab === "disruptions" ? (
@@ -2145,7 +2146,7 @@ export const Information = React.memo(function Information({
                       recenterOnResize={!servicesManual}
                       routeMap={routeMap}
                       rows={serviceRows}
-                      shapeMetaMap={shapeMetaMap}
+                      shapeDetails={shapeDetails}
                       variantShapeIds={serviceShapeIds}
                     />
                   </div>
@@ -2200,7 +2201,7 @@ export const Information = React.memo(function Information({
                 setOpenAlerts(t === "disruptions" ? "disruptions" : null)
               }
               routeMap={routeMap}
-              shapeMetaMap={shapeMetaMap}
+              shapeDetails={shapeDetails}
               stopId={stopId ?? ""}
               stopNo={ttStopNo}
             />

@@ -1,9 +1,9 @@
+import type { Route } from "@/types/route";
 import {
   Disruption,
   DisruptionCause,
   DisruptionEffect,
 } from "@/types/disruptions";
-import { Route } from "@/types/gtfs";
 import {
   Route as _Route,
   Accessibility,

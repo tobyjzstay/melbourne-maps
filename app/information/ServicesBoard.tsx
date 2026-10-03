@@ -1,11 +1,12 @@
+import type { Route } from "@/types/route";
 import { StopDeparture } from "@/types/departures";
-import { Route } from "@/types/gtfs";
 import { Loader2 } from "lucide-react";
 import React from "react";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { useLiveTrams } from "../lib/live-trams";
 import { MapContext, SelectedContext, VehicleContext } from "../map/maps";
-import { getTripOrigins, ShapeMeta, ShapeTrip } from "../util";
+import { getTripOrigins, type ShapeTrip } from "../util";
+import type { ShapeDetail } from "@/types/shape";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
 import { useSelectDeparture } from "./useSelectDeparture";
@@ -26,7 +27,7 @@ export function ServicesBoard({
   rows,
   loading = false,
   routeMap,
-  shapeMetaMap,
+  shapeDetails,
   mainShapeIds,
   focusKey,
   recenterOnResize = true,
@@ -46,7 +47,7 @@ export function ServicesBoard({
   recenterOnResize?: boolean;
   routeMap: Map<string, Route> | null | undefined;
   rows: StopDeparture[];
-  shapeMetaMap: Map<string, ShapeMeta> | null | undefined;
+  shapeDetails: Map<string, ShapeDetail> | null | undefined;
   // The selected variant's shape_ids (a route/variant selection only) — enables surfacing live vehicles
   // running an UNSCHEDULED trip on this variant (one absent from the static `rows`), so an off-schedule
   // service still appears. Undefined for a vehicle's own block chain or a stop board (no augmenting).
@@ -185,20 +186,20 @@ export function ServicesBoard({
     // Empty for a vehicle's own services — there is no variant to inject onto — which is why the
     // estimate pass below must not sit behind an early return for it.
     for (const c of injectCandidates) {
-      const meta = shapeMetaMap?.get(c.sid);
-      const rid = c.routeId ?? meta?.route_id;
+      const meta = shapeDetails?.get(c.sid);
+      const rid = c.routeId ?? meta?.routeId;
       if (!rid) continue;
       const r = routeMap?.get(rid);
       const origin = c.tripId ? originMap.get(c.tripId) : undefined;
       extras.push({
         tripId: c.tripId ?? "",
         routeId: rid,
-        routeType: r?.route_type ?? -1,
-        routeNumber: r?.route_short_name ?? "",
+        routeType: r?.type ?? -1,
+        routeNumber: r?.shortName ?? "",
         destination: (
           origin?.destination ||
           meta?.headsign ||
-          r?.route_long_name ||
+          r?.longName ||
           ""
         ).trim(),
         directionId:
@@ -247,7 +248,7 @@ export function ServicesBoard({
       const estimated = estimateFor.get(row.tripId)?.get(row.originStopId);
       return estimated ? { ...row, estimatedTt: estimated } : row;
     });
-  }, [rows, injectCandidates, originMap, shapeMetaMap, routeMap, sweptTrams]);
+  }, [rows, injectCandidates, originMap, shapeDetails, routeMap, sweptTrams]);
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
 
@@ -359,7 +360,7 @@ export function ServicesBoard({
           passed={nextIndex < 0 || i < nextIndex}
           routeMap={routeMap}
           rowRef={i === scrollIndex ? nextRef : undefined}
-          shapeMetaMap={shapeMetaMap}
+          shapeDetails={shapeDetails}
           statusDot
           tripVehicleId={tripVehicleId}
         />

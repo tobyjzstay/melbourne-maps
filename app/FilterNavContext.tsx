@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import React from "react";
 
 // Lets a route badge outside the filters panel open that route IN the filters panel — its mode section

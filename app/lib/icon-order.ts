@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import { compareIconText } from "../filters/format";
 import { isReplacementBus } from "../filters/groups";
 import { stationCode } from "./rail-stations";
@@ -32,8 +32,8 @@ const UNRANKED = MODES.length; // anything unrecognised sorts after every known 
 
 function modeRank(route: Route): number {
   return (
-    MODE_RANK.get(route.feed ?? String(route.route_type)) ??
-    MODE_RANK.get(String(route.route_type)) ??
+    MODE_RANK.get(route.feed ?? String(route.type)) ??
+    MODE_RANK.get(String(route.type)) ??
     UNRANKED
   );
 }
@@ -69,7 +69,7 @@ function textOf(entry: IconEntry): string {
  *  arbitrary strings. Also the sort's last-resort tiebreak, so the order is total and stable. */
 export function iconKey(entry: IconEntry): string {
   if (entry.kind === "station") return `s:${entry.stopId}`;
-  return `r:${entry.route.route_id}`;
+  return `r:${entry.route.id}`;
 }
 
 /** Routes + stations merged into one grid order — see the note above. */

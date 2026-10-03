@@ -14,7 +14,7 @@ type Meta =
   Parameters<typeof variantKeys>[0] extends Map<string, infer V> ? V : never;
 
 const meta = (over: Partial<Meta> & { pattern: number }): Meta => ({
-  route_id: "R",
+  routeId: "R",
   direction: 0,
   mergeGroup: null,
   parentGroup: null,
@@ -87,7 +87,7 @@ describe("variantKeys", () => {
       [
         "a",
         meta({
-          route_id: "17-903",
+          routeId: "17-903",
           pattern: 316,
           mergeGroup: 316,
           parentGroup: 1,
@@ -96,7 +96,7 @@ describe("variantKeys", () => {
       [
         "b",
         meta({
-          route_id: "35-903",
+          routeId: "35-903",
           pattern: 320,
           mergeGroup: 316,
           parentGroup: 2,
@@ -253,7 +253,11 @@ describe("drawnShapeIds", () => {
 
   test("the selection's own shape represents its line", () => {
     assert.deepEqual(
-      drawnShapeIds(["3-96-vpt-5.3.H", "3-96-vpt-9.3.H"], meta, "3-96-vpt-9.3.H"),
+      drawnShapeIds(
+        ["3-96-vpt-5.3.H", "3-96-vpt-9.3.H"],
+        meta,
+        "3-96-vpt-9.3.H",
+      ),
       ["3-96-vpt-9.3.H"],
     );
   });

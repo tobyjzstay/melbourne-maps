@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import { StationId } from "@/generated/station-ids";
 import { RouteId } from "@/generated/route-ids";
 import React from "react";

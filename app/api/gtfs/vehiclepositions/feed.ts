@@ -21,6 +21,8 @@ import {
 } from "@/app/lib/geo";
 import { MAX_FIX_OFFSET_METRES, nextWrongLeg } from "@/app/lib/tram-progress";
 import { getTimestamp } from "@/app/lib/timestamp";
+import type { VehicleMeta } from "@/types/vehicle";
+import { resolveVehicles } from "./resolve";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { createHash } from "node:crypto";
 import zlib from "node:zlib";
@@ -131,9 +133,14 @@ async function fetchFeed(
 // it would also strip the nested `vehicle.vehicle.id`, which the client keys off.
 export function serializeForClient(
   feed: transit_realtime.IFeedMessage,
+  resolved: Record<string, VehicleMeta> = {},
 ): string {
   return JSON.stringify({
     header: feed.header,
+    // What the server worked out about each vehicle — its route, variant, run length and, for the trams
+    // the feed gives no heading for, a bearing. Sent as a map beside the entities rather than folded
+    // into them so the GTFS-R shape on the wire stays exactly the feed's own. See types/vehicle.ts.
+    resolved,
     // Keep only `vehicle` — the sole field a vehicle-positions FeedEntity carries. This drops the
     // top-level `id` without mutating lastMerged. (FeedEntity.id is required in the bindings' type, so
     // it can't be `delete`d; if we ever emit DIFFERENTIAL, is_deleted would need adding back here.)
@@ -185,7 +192,13 @@ async function fetchAndMerge(method: string): Promise<string> {
     };
 
     lastMerged = merge(combined);
-    const body = serializeForClient(lastMerged);
+    // After merge, so it reads the trip ids that will actually be published (rematched V/Line, sweep-
+    // assigned trams, reversed-leg claims already dropped) — resolving before any of that would
+    // attribute vehicles to runs the snapshot goes on to disown.
+    const body = serializeForClient(
+      lastMerged,
+      await resolveVehicles(lastMerged),
+    );
     lastBody = body;
     lastFetchedAt = Date.now();
     return body;

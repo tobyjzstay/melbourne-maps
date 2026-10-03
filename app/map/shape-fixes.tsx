@@ -121,7 +121,7 @@ function distanceToSegment(point: Point, a: Point, b: Point) {
  *
  *  Over the route lines but under the stops, since the lines are what it is about. */
 export function ShapeFixes() {
-  const { hiddenIds, map, shapeMetaMap, shapesMap } =
+  const { hiddenIds, map, shapeDetails, shapesMap } =
     React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
   const { debugMode } = React.useContext(MapSettingsContext);
@@ -133,15 +133,15 @@ export function ShapeFixes() {
   // both, since it hides the base lines and draws its own shape instead.
   const drawn = React.useMemo(() => {
     const grid = new Map<string, [Point, Point][]>();
-    if (!enabled || !shapesMap || !shapeMetaMap) return grid;
+    if (!enabled || !shapesMap || !shapeDetails) return grid;
     const selectedShapeId = selected.trip?.shape_id;
     const isolated = !!(selected.trip ?? selected.vehicle ?? selected.departure); // prettier-ignore
     for (const [shapeId, shape] of shapesMap) {
       if (isolated) {
         if (shapeId !== selectedShapeId) continue;
       } else {
-        const meta = shapeMetaMap.get(shapeId);
-        if (!meta?.mainLine || hiddenIds.has(meta.route_id)) continue;
+        const meta = shapeDetails.get(shapeId);
+        if (!meta?.mainLine || hiddenIds.has(meta.routeId)) continue;
       }
       const points = lineCoords(shape).map(([longitude, latitude]) => ({
         latitude,
@@ -156,7 +156,7 @@ export function ShapeFixes() {
       }
     }
     return grid;
-  }, [enabled, hiddenIds, selected, shapeMetaMap, shapesMap]);
+  }, [enabled, hiddenIds, selected, shapeDetails, shapesMap]);
 
   // Only the fixes whose own line is one of those.
   const data = React.useMemo(() => {

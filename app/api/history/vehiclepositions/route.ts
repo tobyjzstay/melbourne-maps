@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { frameAt } from "@/app/api/archive-store";
 import { serializeForClient } from "@/app/api/gtfs/vehiclepositions/feed";
+import { resolveVehicles } from "@/app/api/gtfs/vehiclepositions/resolve";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
 // The GTFS-R vehicle positions as they were at `?at=<epoch ms>`, from the archive.
@@ -41,7 +42,11 @@ export async function GET(request: Request) {
       },
     });
   }
-  return new Response(serializeForClient(feed), {
+  // Resolved here too, or a historical tram would lose the route attribution and the shape-tangent
+  // heading the live feed now arrives with — the serialiser is shared precisely so the two answer in
+  // the same shape. The resolution is a function of the frame and the static feed, so it re-derives
+  // exactly what that instant carried.
+  return new Response(serializeForClient(feed, await resolveVehicles(feed)), {
     headers: {
       "Content-Type": "application/json",
       // The archive never changes, so a snapshot for a given instant is permanently valid.

@@ -1,12 +1,7 @@
+import type { Route } from "@/types/route";
+import type { ShapePath } from "@/types/shape";
 import { Feed } from "@/types/feed";
-import {
-  Direction,
-  LocationType,
-  Route,
-  RouteType,
-  Shape,
-  Trip,
-} from "@/types/gtfs";
+import { Direction, LocationType, RouteType, Trip } from "@/types/gtfs";
 import { Stop } from "@/types/stop";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { Status } from "../components/StatusDot";
@@ -28,7 +23,7 @@ import {
 } from "../lib/stop-name";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { variantSuffix } from "../lib/variants";
-import { PatternSchedule, ShapeMeta } from "../util";
+import type { ShapeDetail } from "@/types/shape";
 import { compareIconText, getName } from "./format";
 import { groupKey } from "./groups";
 import { melbNow } from "./status";
@@ -177,16 +172,14 @@ const STOP_NOS_BY_STOP_ID: Map<string, number[]> = (() => {
 export function buildSearchIndex({
   stopMap,
   routeMap,
-  shapeMetaMap,
+  shapeDetails,
   shapesMap,
-  patternSchedule,
   mainShapeIds,
 }: {
   mainShapeIds: Set<string>;
-  patternSchedule: PatternSchedule | null;
   routeMap: Map<string, Route> | null;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  shapesMap: Map<string, Shape[]> | null;
+  shapeDetails: Map<string, ShapeDetail> | null;
+  shapesMap: Map<string, ShapePath> | null;
   stopMap: Map<string, Stop> | null;
 }): Entry[] {
   const entries: Entry[] = [];
@@ -267,17 +260,17 @@ export function buildSearchIndex({
     }
   }
 
-  if (routeMap && shapeMetaMap && shapesMap) {
+  if (routeMap && shapeDetails && shapesMap) {
     // Mirror the filter's route model: collapse the route_ids GTFS splits one service across (same
     // groupKey = feed + short + long name) into one route, then build its variants with the same
     // buildVariants (stop-pattern grouping via mergeGroup + schedule). So search shows exactly the routes
     // and variants the filter does — every distinct destination/direction, each once, with a live status
     // dot. This is grouping the SAME route's ids, not de-duping distinct entries.
-    const tripsByGroup = new Map<string, Trip[]>();
+    const tripsByGroup = new Map<string, ShapeDetail[]>();
     const routeByGroup = new Map<string, Route>();
     const routeGroupMembers = new Map<string, Route[]>();
-    for (const [shapeId, meta] of shapeMetaMap) {
-      const route = routeMap.get(meta.route_id);
+    for (const meta of shapeDetails.values()) {
+      const route = routeMap.get(meta.routeId);
       if (!route) continue;
       const gkey = groupKey(route, routeMap);
       // Same rule as the filter list: the group's name is the one most of its partitions agree on, so
@@ -289,26 +282,18 @@ export function buildSearchIndex({
         routeGroupMembers.set(gkey, members);
         routeByGroup.set(
           gkey,
-          pickRepresentative(members, (member) => member.route_long_name ?? ""),
+          pickRepresentative(members, (member) => member.longName ?? ""),
         );
       }
-      const trip: Trip = {
-        trip_id: meta.trip_id,
-        route_id: meta.route_id as Trip["route_id"],
-        shape_id: shapeId,
-        trip_headsign: meta.headsign,
-        direction_id: meta.direction as Direction,
-        service_id: "",
-      };
       const list = tripsByGroup.get(gkey);
-      if (list) list.push(trip);
-      else tripsByGroup.set(gkey, [trip]);
+      if (list) list.push(meta);
+      else tripsByGroup.set(gkey, [meta]);
     }
-    for (const [gkey, trips] of tripsByGroup) {
+    for (const [gkey, shapesOfRoute] of tripsByGroup) {
       const route = routeByGroup.get(gkey)!;
       const code = getRouteCode(route) ?? "";
-      const long = route.route_long_name ?? "";
-      const short = route.route_short_name ?? "";
+      const long = route.longName ?? "";
+      const short = route.shortName ?? "";
       // Route-level terms (code + names); each variant's headsign is added below so a destination search
       // still finds the route. One wrapper entry per route carries all its variants.
       const terms: Term[] = [T(lower(code), "routeCode")];
@@ -317,10 +302,9 @@ export function buildSearchIndex({
         terms.push(T(lower(short), "name"));
       const variants: RouteVariantHit[] = [];
       for (const variant of buildVariants(
-        trips,
+        shapesOfRoute,
         shapesMap,
-        shapeMetaMap,
-        patternSchedule,
+        shapeDetails,
       )) {
         const { trip } = variant;
         const shapeId = trip.shape_id;
@@ -328,7 +312,7 @@ export function buildSearchIndex({
         // The literal displayed headsign — getName strips the tram "- Stop Dn" suffix, and we match that
         // (not the raw), so a route isn't surfaced by a short-working's "… Stop 19" on a bare "19".
         const headsign =
-          getName(route.route_type, trip.trip_headsign ?? "") || long || code;
+          getName(route.type, trip.trip_headsign ?? "") || long || code;
         if (trip.trip_headsign) terms.push(T(lower(headsign), "name"));
         variants.push({
           key: `variant:${shapeId}`,
@@ -336,8 +320,8 @@ export function buildSearchIndex({
           direction:
             variant.direction === Direction.Inbound ? "Inbound" : "Outbound",
           suffix: variantSuffix(
-            shapeMetaMap.get(shapeId)?.kind,
-            route.route_type,
+            shapeDetails.get(shapeId)?.kind,
+            route.type,
             mainShapeIds.has(shapeId),
           ),
           trip,
@@ -363,7 +347,7 @@ export function buildSearchIndex({
           key: `route:${gkey}`,
           label: code,
           // Header name formatted like the filter's RouteRow (getName).
-          name: long ? getName(route.route_type, long) : null,
+          name: long ? getName(route.type, long) : null,
           route,
           variants,
         },
@@ -376,7 +360,7 @@ export function buildSearchIndex({
 
 // Build the index over the LIVE vehicles (vehicleMap). Unlike the base index this is dynamic — the caller
 // rebuilds it each poll (~hundreds of entries, cheap). Each vehicle resolves its route + destination from
-// the already-loaded maps (trip → shape via tripShapeMap → shapeMetaMap) and its physical identity from the
+// the already-loaded maps (trip → shape via tripShapeMap → shapeDetails) and its physical identity from the
 // pure getFleet(), so it's searchable by route, destination, fleet class, and fleet/unit number — no fetch.
 /**
  * The dot for one live vehicle row in the search results.
@@ -392,31 +376,30 @@ export function buildSearchIndex({
  * late-running scheduled trip stays LIVE rather than being called unscheduled.
  */
 function liveStatus(
-  meta: ShapeMeta | undefined,
-  patternSchedule: PatternSchedule | null,
+  meta: ShapeDetail | undefined,
   weekday: number,
   evidence: { gtfsr: boolean; tracker: boolean },
 ): Status | null {
   // No shape or metadata: the vehicle is real but its variant is unresolvable, so there is nothing to
   // call off-schedule. Treated as scheduled rather than accusing it of running an unscheduled trip.
   if (!meta) return statusOf({ ...evidence, scheduled: true });
-  const week = patternSchedule?.get(meta.pattern);
-  const hasSchedule = patternSchedule != null && meta.pattern >= 0;
-  const ranToday = hasSchedule
-    ? (week?.[weekday]?.length ?? 0) > 0 ||
-      (week?.[(weekday + 6) % 7] ?? []).some((dep) => dep >= 1440)
-    : (meta.days & (1 << weekday)) !== 0;
+  // The week comes off the shape now, not a whole-network pattern map.
+  const week = meta.schedule;
+  const ranToday =
+    week && meta.pattern >= 0
+      ? (week[weekday]?.length ?? 0) > 0 ||
+        (week[(weekday + 6) % 7] ?? []).some((departure) => departure >= 1440)
+      : (meta.days & (1 << weekday)) !== 0;
   return statusOf({ ...evidence, scheduled: ranToday });
 }
 
 export function buildVehicleIndex({
   vehicleMap,
   routeMap,
-  shapeMetaMap,
+  shapeDetails,
   tripShapeMap,
   mainShapeIds,
   shapelessTripIds,
-  patternSchedule,
   tramRuns,
   approximateIds,
   layoverIds,
@@ -436,11 +419,10 @@ export function buildVehicleIndex({
   mainShapeIds: Set<string>;
   // Per-pattern weekly timetable — decides whether a live vehicle's variant is scheduled today (LIVE) or
   // an off-schedule extra (UNSCHEDULED). See liveStatus.
-  patternSchedule: PatternSchedule | null;
   routeMap: Map<string, Route> | null;
+  shapeDetails: Map<string, ShapeDetail> | null;
   // trip_ids resolved to NO shape, as opposed to not resolved yet — see the suffix below.
   shapelessTripIds: Set<string>;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
   // What TramTracker says each running tram is doing, by fleet number (see the sweep). A tram it supplies
   // has no GTFS trip, so the headsign and variant derived below come out empty and guessed respectively —
   // its headboard states both. Also makes the destination SEARCHABLE, which a render-time patch couldn't:
@@ -465,8 +447,8 @@ export function buildVehicleIndex({
   for (const [mapKey, v] of vehicleMap) {
     const tripId = v.trip?.tripId ?? v.vehicle?.id ?? "";
     const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
-    const meta = shapeId ? shapeMetaMap?.get(shapeId) : undefined;
-    const routeId = v.trip?.routeId ?? meta?.route_id;
+    const meta = shapeId ? shapeDetails?.get(shapeId) : undefined;
+    const routeId = v.trip?.routeId ?? meta?.routeId;
     const feedRoute = routeId ? routeMap.get(routeId) : undefined;
     if (!feedRoute) continue; // need a route for the badge + route-based fields
 
@@ -531,13 +513,13 @@ export function buildVehicleIndex({
       : shapeResolved
         ? variantSuffix(
             meta?.kind,
-            route.route_type,
+            route.type,
             !!shapeId && mainShapeIds.has(shapeId),
           )
         : "";
     const rawHeadsign = tramRun?.destination || (meta?.headsign ?? "");
-    const headsign = rawHeadsign ? getName(route.route_type, rawHeadsign) : "";
-    const fleet = vehicleId ? getFleet(route.route_type, vehicleId) : undefined;
+    const headsign = rawHeadsign ? getName(route.type, rawHeadsign) : "";
+    const fleet = vehicleId ? getFleet(route.type, vehicleId) : undefined;
     const name = fleet?.name || "";
     const label = fleet?.label || v.vehicle?.label || "";
     const carIds = fleet?.ids?.map((f) => f.id) ?? [];
@@ -586,7 +568,7 @@ export function buildVehicleIndex({
         label: code,
         route,
         suffix,
-        status: seen ? liveStatus(meta, patternSchedule, weekday, seen) : null,
+        status: seen ? liveStatus(meta, weekday, seen) : null,
         // Destination line = the live headsign; empty when the trip carries none, so the row renders
         // "N/A" (like a not-live dummy) rather than substituting the route name.
         primary: headsign,
@@ -779,7 +761,7 @@ const RESULT_GROUPS: SearchResult["kind"][][] = [
 function modeRank(r: SearchResult): number {
   if (r.kind === "station") return modeRankOf(Feed.Train);
   if (r.kind === "route" || r.kind === "vehicle")
-    return modeRankOf(r.route.feed ?? String(r.route.route_type));
+    return modeRankOf(r.route.feed ?? String(r.route.type));
   if (r.kind === "fleet") return modeRankOf(String(r.routeType));
   // A TramTracker-only stop has no GTFS modes, but it is a tram stop by definition.
   if (!r.stop) return modeRankOf(Feed.Tram);
@@ -872,7 +854,7 @@ const unitOf = (r: SearchResult, q: string): string => {
     r.kind === "fleet"
       ? r.fleet
       : r.kind === "vehicle"
-        ? getFleet(r.route.route_type, r.vehicle.vehicle?.id ?? "")
+        ? getFleet(r.route.type, r.vehicle.vehicle?.id ?? "")
         : undefined;
   const matching = (fleet?.ids ?? [])
     .map((f) => lower(f.unit))
@@ -888,7 +870,7 @@ const classOf = (r: SearchResult): string => {
     r.kind === "fleet"
       ? r.fleet
       : r.kind === "vehicle"
-        ? getFleet(r.route.route_type, r.vehicle.vehicle?.id ?? "")
+        ? getFleet(r.route.type, r.vehicle.vehicle?.id ?? "")
         : undefined;
   // Sort by the class NAME, not the label: a sub-config shares its class's name but carries a distinct
   // label (E1.5 trams have name "E2"/"E1" + label "E1.5"), so keying off the label would split "E2"
@@ -933,8 +915,8 @@ export function routeIdentityMatch(
   q: string,
 ): boolean {
   const code = r.label.toLowerCase();
-  const long = (r.route.route_long_name ?? "").toLowerCase();
-  const short = (r.route.route_short_name ?? "").toLowerCase();
+  const long = (r.route.longName ?? "").toLowerCase();
+  const short = (r.route.shortName ?? "").toLowerCase();
   return (
     code === q ||
     (q.length >= 2 &&

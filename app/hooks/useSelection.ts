@@ -1,4 +1,6 @@
-import { Direction, Route, Shape, Trip } from "@/types/gtfs";
+import type { Route } from "@/types/route";
+import type { ShapeDetail, ShapePath } from "@/types/shape";
+import { Direction, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { useLiveTrams } from "../lib/live-trams";
@@ -18,12 +20,7 @@ import type { Selected } from "../map/maps";
 import { countActiveDisruptions } from "../lib/disruptions";
 import type { DisruptionIndex } from "./useDisruptions";
 import { getFitPadding, useSheetHalfHeight } from "./useLayoutMode";
-import {
-  getShapeById,
-  getShapesByIds,
-  getTripsByIds,
-  ShapeMeta,
-} from "../util";
+import { getTripsByIds } from "../util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 
@@ -38,16 +35,21 @@ export function useSelection({
   setSelected,
   routeMap,
   shapesMap,
-  shapeMetaMap,
+  shapeDetails,
+  ensureShapeDetails,
+  ensureRouteShapes,
   tripShapeMap,
   setTripShapeMap,
-  liveShapeIds,
   disruptions,
 }: {
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
   disruptions: DisruptionIndex;
-  liveShapeIds: Set<string>;
+  /** Load every shape of these routes — for a vehicle whose own trip resolves to none, so its route's
+   *  representative line can be drawn. */
+  ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
+  /** Load detail for these shapes, and the rest of their merged variant. */
+  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<void>;
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
   selected: Selected;
@@ -55,22 +57,22 @@ export function useSelection({
   setTripShapeMap: React.Dispatch<
     React.SetStateAction<Map<string, string> | null>
   >;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  shapesMap: Map<string, Shape[]> | null;
+  shapeDetails: Map<string, ShapeDetail>;
+  shapesMap: Map<string, ShapePath> | null;
   tripShapeMap: Map<string, string> | null;
 }) {
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
   // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
   // vehicle heading + fit-bounds + the selected-route highlight.
   const [liveShapeGeom, setLiveShapeGeom] = React.useState<
-    Map<string, Shape[]>
+    Map<string, ShapePath>
   >(new Map());
 
   // Refs so click handlers always see the latest data without re-registering.
-  const shapeMetaMapRef = React.useRef(shapeMetaMap);
+  const shapeMetaMapRef = React.useRef(shapeDetails);
   React.useEffect(() => {
-    shapeMetaMapRef.current = shapeMetaMap;
-  }, [shapeMetaMap]);
+    shapeMetaMapRef.current = shapeDetails;
+  }, [shapeDetails]);
   const shapesMapRef = React.useRef(shapesMap);
   React.useEffect(() => {
     shapesMapRef.current = shapesMap;
@@ -81,8 +83,6 @@ export function useSelection({
   }, [liveShapeGeom]);
 
   // Track in-flight shape fetches so we don't double-fetch the same shape_id.
-  const loadingShapeIdsRef = React.useRef(new Set<string>());
-  const loadingLiveShapesRef = React.useRef(new Set<string>());
 
   // The `selected` we last fit the map to. The on-demand fit effect re-runs whenever
   // tripShapeMap grows (every vehicle poll), so we fit only when this differs — i.e.
@@ -99,7 +99,7 @@ export function useSelection({
   //
   // selectVariant fits only when the geometry is already in shapesMap and delegates the rest to the
   // on-demand effect below — "the on-demand effect in maps.tsx fetches it and calls fitBounds once it
-  // arrives". That held while every cold shape came from getShapeById. An ARCHIVED variant's geometry
+  // arrives". That held while every cold shape came from its own fetch. An ARCHIVED variant's geometry
   // comes from its mode's archive request instead, fetched because the selection asked for it, so it
   // lands in shapesMap rather than liveShapeGeom — and the effect's "already loaded, onClick fit it"
   // short-circuit then swallowed the fit that nobody had performed. Selecting an archived coach variant
@@ -144,35 +144,14 @@ export function useSelection({
     map.fitBounds(last.bounds, { padding: getFitPadding() });
   }, [sheetHalfHeight, map]);
 
-  // Batch-load geometry for live vehicles' shapes that aren't already available
-  // (main shapes live in shapesMap). Without this, vehicles on non-"main" shape
-  // variants — most trams and trains — have no geometry to infer a heading from.
-  React.useEffect(() => {
-    const missing = [...liveShapeIds].filter(
-      (id) =>
-        !shapesMapRef.current?.has(id) &&
-        !liveShapeGeomRef.current.has(id) &&
-        !loadingLiveShapesRef.current.has(id),
-    );
-    if (missing.length === 0) return;
-    missing.forEach((id) => loadingLiveShapesRef.current.add(id));
-    let cancelled = false;
-    getShapesByIds(missing).then((loaded) => {
-      missing.forEach((id) => loadingLiveShapesRef.current.delete(id));
-      if (cancelled || loaded.size === 0) return;
-      setLiveShapeGeom((prev) => {
-        const next = new Map(prev);
-        for (const [id, shapes] of loaded) next.set(id, shapes);
-        return next;
-      });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [liveShapeIds]);
-
-  // Geometry passed to Vehicles for heading + fit-bounds: main shapes plus any
-  // live variants loaded above. Rendering keeps using main-only shapesMap.
+  // Main shapes plus any live variants loaded on selection. Drives the selected-route highlight and the
+  // fit-bounds below; rendering keeps using main-only shapesMap.
+  //
+  // This used to be loaded EAGERLY for every shape with a vehicle on it, because the marker layer
+  // inferred each vehicle's heading from its shape's tangent — 150 shapes the map never draws, 7.7 MB
+  // of a first load, fetched so ~200 tram markers could point the right way. The server now sends that
+  // bearing with the position (see types/vehicle.ts), so geometry is fetched only when a SELECTION
+  // needs to draw it.
   const vehicleShapesMap = React.useMemo(() => {
     if (liveShapeGeom.size === 0) return shapesMap;
     const merged = new Map(shapesMap ?? []);
@@ -184,22 +163,22 @@ export function useSelection({
   // Does the selected service's route have an active disruption? Derived as a stable boolean so the 60s
   // disruptions poll only rebuilds the highlight when this actually flips (not on every poll). Drives the
   // hatched treatment below — the selected-state equivalent of the base map's non-main tram hatching.
-  // route_id → its representative shape: a "main" shape first, then the most-served pattern. Same choice
-  // the stop layer makes for the same reason (see routeRepTrip in stops.tsx).
+  // route_id → its representative shape — the same pick the stop layer and the tram resolver use, and
+  // now the same computation: one server-side index rather than three scans of the whole network's
+  // metadata (see types/representative.ts).
   const routeRepShape = React.useMemo(() => {
     const best = new Map<string, { score: number; shapeId: string }>();
-    if (shapeMetaMap)
-      for (const [shapeId, meta] of shapeMetaMap) {
-        if (!meta.route_id) continue;
-        const score = routeRepScore(meta);
-        const cur = best.get(meta.route_id);
-        if (!cur || score > cur.score)
-          best.set(meta.route_id, { shapeId, score });
-      }
+    for (const [shapeId, detail] of shapeDetails) {
+      if (!detail.routeId) continue;
+      const score = routeRepScore(detail);
+      const current = best.get(detail.routeId);
+      if (!current || score > current.score)
+        best.set(detail.routeId, { shapeId, score });
+    }
     const out = new Map<string, string>();
     for (const [routeId, pick] of best) out.set(routeId, pick.shapeId);
     return out;
-  }, [shapeMetaMap]);
+  }, [shapeDetails]);
 
   // The shape the selection draws, highlights and hatches. Resolved once so the polyline, its geometry
   // fetch and the disruption hatch can't disagree about which line is selected.
@@ -238,42 +217,43 @@ export function useSelection({
   }, [selected, tripShapeMap, routeRepShape, liveTrams]);
 
   // A selection that stands for a whole merged VARIANT — a route/variant row, or a live vehicle running
-  // it (see fansOutToVariant) — highlights every shape in the group. Fetch any of those not already held
-  // (main shapes are in shapesMap) so each polyline draws, with its own ticks (route-ticks emits for the
-  // same drawable set). A clicked departure draws only its own shape, loaded by the fit effect below.
+  // it (see fansOutToVariant) — highlights every shape in the group, and each needs its path.
+  //
+  // No fetch: the detail fetched for the selection ALREADY carries them. The server answers a shape_id
+  // with its whole merged variant and each record's own geometry, so the group's paths arrive with the
+  // group. This used to be a second round trip — a POST of the missing shape_ids to the GTFS shapes
+  // endpoint — issued after the metadata had been scanned to work out what the group even was.
   React.useEffect(() => {
-    if (!shapeMetaMap || !fansOutToVariant(selected)) return;
-    if (!selectedShapeId) return;
-    const group = mergeGroupShapeIds(selectedShapeId, shapeMetaMap);
-    const missing = group.filter(
-      (id) =>
-        !shapesMapRef.current?.has(id) &&
-        !liveShapeGeomRef.current.has(id) &&
-        !loadingShapeIdsRef.current.has(id),
-    );
-    if (missing.length === 0) return;
-    missing.forEach((id) => loadingShapeIdsRef.current.add(id));
-    let cancelled = false;
-    getShapesByIds(missing).then((loaded) => {
-      missing.forEach((id) => loadingShapeIdsRef.current.delete(id));
-      if (cancelled || loaded.size === 0) return;
-      setLiveShapeGeom((prev) => {
-        const next = new Map(prev);
-        for (const [id, shapes] of loaded)
-          if (!next.has(id)) next.set(id, shapes);
-        return next;
-      });
+    if (shapeDetails.size === 0) return;
+    setLiveShapeGeom((previous) => {
+      let next: Map<string, ShapePath> | null = null;
+      for (const [shapeId, detail] of shapeDetails) {
+        if (!detail.path.length) continue;
+        if (previous.has(shapeId) || shapesMapRef.current?.has(shapeId))
+          continue;
+        next ??= new Map(previous);
+        next.set(shapeId, detail.path);
+      }
+      return next ?? previous;
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [selected, selectedShapeId, shapeMetaMap]);
+  }, [shapeDetails]);
 
   const selectedRouteId =
     selected.trip?.route_id ??
-    (selectedShapeId
-      ? shapeMetaMap?.get(selectedShapeId)?.route_id
-      : undefined);
+    (selectedShapeId ? shapeDetails?.get(selectedShapeId)?.routeId : undefined);
+
+  // THE LAZY FETCH. Everything downstream of a selection — the stop timeline, the variant icon, the
+  // services board, the merged shapes the highlight draws — reads shape detail, and under the lazy
+  // split none of it is held until something asks. This is the ask.
+  //
+  // By SHAPE where there is one: the server answers with its whole merged variant, so the fan-out
+  // resolves in the same round trip. By ROUTE where there is not — a tram the sweep placed but could
+  // not match to a trip has a route and nothing else, and its route's representative line is what gets
+  // drawn for it (see routeRepShape).
+  React.useEffect(() => {
+    if (selectedShapeId) void ensureShapeDetails([selectedShapeId]);
+    else if (selectedRouteId) void ensureRouteShapes([selectedRouteId]);
+  }, [selectedShapeId, selectedRouteId, ensureShapeDetails, ensureRouteShapes]);
   // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the line.
   // Merely "has an entry in byRouteId" would hatch almost every selection — the PTV source lists planned
   // disruptions against ~200 routes, most of them car-park closures months out.
@@ -304,12 +284,12 @@ export function useSelection({
     // whole parent-group (express + all-stops + reissues + platform variants). A clicked DEPARTURE keeps
     // to its own shape: it names one service, not the variant. Ticks follow the same split.
     const groupShapeIds =
-      shapeMetaMap && fansOutToVariant(selected)
-        ? mergeGroupShapeIds(shapeId, shapeMetaMap)
+      shapeDetails && fansOutToVariant(selected)
+        ? mergeGroupShapeIds(shapeId, shapeDetails)
         : [shapeId];
 
     const routeId =
-      selected.trip?.route_id ?? shapeMetaMap?.get(shapeId)?.route_id;
+      selected.trip?.route_id ?? shapeDetails?.get(shapeId)?.routeId;
     const route = routeId ? routeMap?.get(routeId) : undefined;
     const color = route ? getRouteColors(route).color : COLORS.unknown.color;
     // A "double line" service (p.166): Stony Point / Flemington Racecourse. Drawn with a white centre
@@ -318,7 +298,7 @@ export function useSelection({
     const double = !!routeId && DOUBLE_LINE_ROUTE_IDS.has(routeId);
 
     const features = [];
-    const seenGeom = new Set<Shape[]>(); // dedup reissues sharing a geometry (same array instance)
+    const seenGeom = new Set<ShapePath>(); // dedup reissues sharing a geometry (same array instance)
     for (const sid of groupShapeIds) {
       const shapes = vehicleShapesMap?.get(sid);
       if (!shapes || seenGeom.has(shapes)) continue;
@@ -350,7 +330,7 @@ export function useSelection({
     selectedShapeId,
     tripShapeMap,
     vehicleShapesMap,
-    shapeMetaMap,
+    shapeDetails,
     routeMap,
     hasDisruption,
   ]);
@@ -430,32 +410,14 @@ export function useSelection({
       return;
     }
 
-    // Cold shape (e.g. a variant/route-line click on an unloaded, non-live shape) — fetch it into
-    // liveShapeGeom, NOT shapesMap. shapesMap drives the routes source and the corridor-label memo,
-    // both of which would rebuild across every shape (a large lag spike) for a variant that
-    // routes-line doesn't even draw. The selected-route highlight reads vehicleShapesMap (shapesMap
-    // + liveShapeGeom), so the polyline still renders; the labels stay untouched.
-    if (loadingShapeIdsRef.current.has(shapeId)) return;
-    let cancelled = false;
-    loadingShapeIdsRef.current.add(shapeId);
-    getShapeById(shapeId).then((shapes) => {
-      loadingShapeIdsRef.current.delete(shapeId);
-      if (cancelled || !shapes) return;
-      setLiveShapeGeom((prev) => {
-        if (prev.has(shapeId)) return prev;
-        const next = new Map(prev);
-        next.set(shapeId, shapes);
-        return next;
-      });
-      if (fitToShape) {
-        fittedSelectionRef.current = selected;
-        const bounds = shapeBounds(shapes);
-        if (bounds) fitTo(bounds);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+    // Cold shape (a variant or route-line click on something not drawn by default): nothing to do
+    // here but wait. The selection ALREADY asked for this shape's detail (see ensureShapeDetails
+    // above), and that answer carries the geometry — which lands in liveShapeGeom, re-runs this
+    // effect, and is caught by the `live` branch, fit and all.
+    //
+    // This used to fetch it a second time, from /api/gtfs/shapes?shape_id=, for the same shape in the
+    // same instant. The app's own endpoint answers the shape WITH its path, so the GTFS round trip was
+    // pure duplication.
     // `shapesMap` / `liveShapeGeom` are read as STATE here, not through their refs, so this effect
     // re-runs when the geometry it's waiting for actually lands. It used to read the refs with only
     // [selected, tripShapeMap, ...] as deps, which stranded the fit: on a variant/route click the loader
@@ -483,8 +445,8 @@ export function useSelection({
       const meta = shapeMetaMapRef.current?.get(shapeId);
       if (!meta) return;
       const trip: Trip = {
-        trip_id: meta.trip_id,
-        route_id: meta.route_id as Trip["route_id"],
+        trip_id: meta.tripId,
+        route_id: meta.routeId as Trip["route_id"],
         shape_id: shapeId,
         trip_headsign: meta.headsign,
         direction_id: meta.direction as Direction,
@@ -550,7 +512,7 @@ export function useSelection({
       // Resolve the chip to a line that is ACTUALLY DRAWN under it, by asking what the route layer is
       // rendering there and keeping the feature belonging to this chip's route.
       //
-      // Not by looking the route up in shapeMetaMap: a tram route has several "main" shapes — the line
+      // Not by looking the route up in shapeDetails: a tram route has several "main" shapes — the line
       // plus its short workings and depot runs — and the first one that scan finds is whichever the map
       // happened to store first. Clicking the "70" chip selected 70a, a variant that isn't on the map at
       // all, so the map highlighted nothing and the panel described a service the user never picked.
@@ -564,8 +526,7 @@ export function useSelection({
         .queryRenderedFeatures(box, { layers: [LAYERS.routes.line] })
         .map((f) => f.properties?.shape_id as string | undefined)
         .find(
-          (id) =>
-            !!id && shapeMetaMapRef.current?.get(id)?.route_id === routeId,
+          (id) => !!id && shapeMetaMapRef.current?.get(id)?.routeId === routeId,
         );
       // Nothing of that route drawn here — leave the selection alone rather than guess at a shape the
       // user can't see.
@@ -656,7 +617,8 @@ export function useSelection({
     };
   }, [map, setSelected]);
 
-  // selectedShapeId goes out so the vehicle layer can pin itself to the same variant this draws — a
-  // vehicle's shape is resolved here (sweep first, then its trip), and nowhere else knows it.
-  return { vehicleShapesMap, selectedShapeId };
+  // Nothing to hand back: this hook is called for its effects (the highlight, the on-demand geometry,
+  // the fit, the click handlers). It used to return vehicleShapesMap for the marker layer's heading
+  // inference — the server answers that now — and selectedShapeId, which maps.tsx has always derived
+  // for itself.
 }

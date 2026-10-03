@@ -1,20 +1,24 @@
-import { Direction, Shape, Trip } from "@/types/gtfs";
+import type { ShapePath } from "@/types/shape";
+import { Direction, type Trip } from "@/types/gtfs";
 import { shapeFingerprint, variantKeys } from "../lib/variants";
-import { PatternSchedule, ShapeMeta } from "../util";
-import { Variant, VariantSchedule } from "./types";
+import type { ShapeDetail } from "@/types/shape";
+import type { Variant, VariantSchedule } from "./types";
 
 // Shared read-only "no scheduled departures" week (7 empty days) for a pattern with no timetable.
 const EMPTY_WEEK: number[][] = [[], [], [], [], [], [], []];
 
 // One schedule per merged pattern, each pairing that pattern's own departures with its own run length.
 // Deliberately NOT unioned into a single week: see VariantSchedule.
+//
+// The week comes off the SHAPE now. It used to be looked up in a whole-network pattern→timetable map
+// that shipped with the metadata for all 11,936 shapes; each shape carries its own pattern's week, so
+// the variant is built from the shapes it was built from.
 function scheduleOf(
   durationByPattern: Map<number, number>,
-  schedule: PatternSchedule | null,
+  weekByPattern: Map<number, number[][]>,
 ): VariantSchedule[] {
-  if (!schedule) return [];
   return [...durationByPattern].map(([pattern, duration]) => ({
-    departures: schedule.get(pattern) ?? EMPTY_WEEK,
+    departures: weekByPattern.get(pattern) ?? EMPTY_WEEK,
     duration,
   }));
 }
@@ -33,18 +37,29 @@ function scheduleOf(
  * Below that, prefer a main shape — its geometry is already loaded, so the label can show endpoints and
  * selecting needs no fetch — and otherwise take whatever came first.
  */
-function representativeRank(meta: ShapeMeta | undefined): number {
+function representativeRank(meta: ShapeDetail | undefined): number {
   if (!meta) return 0;
   if (meta.mergeGroup != null && meta.pattern === meta.mergeGroup) return 2;
   return meta.kind === "main" ? 1 : 0;
 }
 
+/** Build a route's variants from its own shapes.
+ *
+ *  Takes the SHAPES rather than trips: each ShapeDetail already names its representative trip, so the
+ *  synthetic Trip the rows and the selection work in is made here instead of by every caller. */
 export function buildVariants(
-  routeTrips: Trip[],
-  shapesMap: Map<string, Shape[]>,
-  shapeMetaMap: Map<string, ShapeMeta>,
-  patternSchedule: PatternSchedule | null,
+  shapes: ShapeDetail[],
+  shapesMap: Map<string, ShapePath>,
+  shapeMetaMap: Map<string, ShapeDetail>,
 ): Variant[] {
+  const routeTrips: Trip[] = shapes.map((shape) => ({
+    trip_id: shape.tripId,
+    route_id: shape.routeId as Trip["route_id"],
+    shape_id: shape.id,
+    trip_headsign: shape.headsign,
+    direction_id: shape.direction as Trip["direction_id"],
+    service_id: "",
+  }));
   // Group trips by variant key (see variantKeys). Every shape sharing an ordered stop sequence
   // collapses to one variant — this catches the many service-period shape_ids PTV reissues for one
   // pattern — as does an express and the all-stops variant it shares a physical path and headsign with.
@@ -67,6 +82,11 @@ export function buildVariants(
   >();
   const fpCache = new Map<string, string>();
   const keys = variantKeys(shapeMetaMap);
+  // pattern → its weekly departures, gathered from the shapes themselves.
+  const weekByPattern = new Map<number, number[][]>();
+  for (const meta of shapeMetaMap.values())
+    if (meta.pattern >= 0 && meta.schedule)
+      weekByPattern.set(meta.pattern, meta.schedule);
 
   for (const trip of routeTrips) {
     if (!trip.shape_id) continue;
@@ -134,10 +154,10 @@ export function buildVariants(
       tripCount,
       shapeIds,
       days,
-      schedules: scheduleOf(durations, patternSchedule),
-      // Trust the date-accurate timetable only when there's a real pattern AND the schedule is loaded;
-      // otherwise the status dot falls back to the all-time `days` mask.
-      hasSchedule: patternSchedule != null && durations.size > 0,
+      schedules: scheduleOf(durations, weekByPattern),
+      // Trust the date-accurate timetable only when there's a real pattern AND its week came with the
+      // shapes; otherwise the status dot falls back to the all-time `days` mask.
+      hasSchedule: weekByPattern.size > 0 && durations.size > 0,
       // Stale only when EVERY shape here is archived. A variant collects the shape_ids that share a
       // geometry, and the feed reissues those ids constantly — so one surviving shape means the path is
       // still run and the variant is current, whatever the archive also holds for it.
@@ -152,7 +172,7 @@ export function buildVariants(
   return variants;
 }
 
-export function makeVariantComparator(shapeMetaMap?: Map<string, ShapeMeta>) {
+export function makeVariantComparator(shapeMetaMap?: Map<string, ShapeDetail>) {
   return (a: Variant, b: Variant) => {
     const { trip_headsign: aHeadsign = "" } = a.trip;
     const { trip_headsign: bHeadsign = "" } = b.trip;

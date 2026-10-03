@@ -1,5 +1,6 @@
+import type { Route } from "@/types/route";
 import { Feed } from "@/types/feed";
-import { Route, RouteType } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
 import { routeZOrder } from "./z-index";
 
 // Combined route-code labels for shared corridors: where several routes run the EXACT same segment,
@@ -38,11 +39,11 @@ export const MAX_LABEL_SLOTS = 8;
  *
  *  An unrecognised feed gets a family of its own, so a new mode never silently merges into another. */
 export function labelFamily(route: Route): string {
-  const feed = route.feed ?? String(route.route_type);
+  const feed = route.feed ?? String(route.type);
   // Feeds with no distinct route_type of their own.
   if (feed === Feed.SkyBus) return "road";
   if (feed === Feed.SRL || feed === Feed.MAR) return "rail";
-  switch (route.route_type) {
+  switch (route.type) {
     case RouteType.Tram:
       return "tram";
     case RouteType.Rail:

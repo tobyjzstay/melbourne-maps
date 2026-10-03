@@ -1,4 +1,4 @@
-import { Route } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import { Marquee } from "../components/Marquee";
 import { cn } from "../lib/cn";
 import { Status, StatusDot } from "../components/StatusDot";
@@ -30,9 +30,9 @@ export function VariantButton({
   const iconSize = useRowIconSize("sm");
   const { trip } = variant;
   const { trip_headsign } = trip;
-  const { route_type } = route;
+  const { type } = route;
 
-  const name = getName(route_type, trip_headsign);
+  const name = getName(type, trip_headsign);
 
   return (
     <button

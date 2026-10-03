@@ -1,5 +1,6 @@
+import type { Route } from "@/types/route";
 import { Feed } from "@/types/feed";
-import { Route, RouteType } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
 import { routeGroupKeys } from "../lib/route-group";
 
 export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
@@ -18,7 +19,7 @@ export const NO_NETWORK_FEEDS: Set<Feed> = new Set([
 // typed route_type. Most carry no shapes (so no variants), but they're still real routes — surface them
 // in a separate section rather than mixed among the real lines.
 export const isReplacementBus = (route: Route): boolean =>
-  route.route_type === RouteType.ReplacementBus;
+  route.type === RouteType.ReplacementBus;
 
 /** The identity route_ids are grouped by — see app/lib/route-group.ts for the rule (name OR route_id
  *  body) and the evidence for it. Must stay in step with routeGroupKey in app/api/util.ts, which computes
@@ -36,18 +37,18 @@ export function groupKey(
   if (routeMap && !keys) {
     keys = routeGroupKeys(
       [...routeMap.values()].map((r) => ({
-        routeId: r.route_id,
-        feed: r.feed ?? String(r.route_type),
-        shortName: r.route_short_name ?? "",
-        longName: r.route_long_name ?? "",
+        routeId: r.id,
+        feed: r.feed ?? String(r.type),
+        shortName: r.shortName ?? "",
+        longName: r.longName ?? "",
       })),
     );
     keyCache.set(routeMap, keys);
   }
   // No map, or a route it doesn't hold: still keyed, it just groups alone.
   return (
-    keys?.get(route.route_id) ??
-    `n\x1f${route.feed ?? String(route.route_type)}\x1f${route.route_short_name ?? ""}\x1f${route.route_long_name ?? ""}`
+    keys?.get(route.id) ??
+    `n\x1f${route.feed ?? String(route.type)}\x1f${route.shortName ?? ""}\x1f${route.longName ?? ""}`
   );
 }
 
@@ -65,9 +66,9 @@ export const DEFAULT_SHOWN_FEEDS = new Set<string>([
 export function defaultHiddenRouteIds(routes: Iterable<Route>): Set<string> {
   const hidden = new Set<string>();
   for (const route of routes) {
-    const feed = route.feed ?? String(route.route_type);
+    const feed = route.feed ?? String(route.type);
     if (!DEFAULT_SHOWN_FEEDS.has(feed) || isReplacementBus(route))
-      hidden.add(route.route_id);
+      hidden.add(route.id);
   }
   return hidden;
 }

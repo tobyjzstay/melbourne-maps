@@ -1,4 +1,4 @@
-import { Shape } from "@/types/gtfs";
+import { COORDS_PER_POINT, type ShapePath } from "@/types/shape";
 
 export enum Bearing {
   North = "North",
@@ -182,17 +182,21 @@ export function closestPointOnShape(point: Point, path: Point[]): Point | null {
 }
 
 export function shapeBounds(
-  shapes: Shape[],
+  path: ShapePath,
 ): [[number, number], [number, number]] | null {
   let minLng = Infinity,
     maxLng = -Infinity,
     minLat = Infinity,
     maxLat = -Infinity;
-  for (const s of shapes) {
-    if (s.shape_pt_lon < minLng) minLng = s.shape_pt_lon;
-    if (s.shape_pt_lon > maxLng) maxLng = s.shape_pt_lon;
-    if (s.shape_pt_lat < minLat) minLat = s.shape_pt_lat;
-    if (s.shape_pt_lat > maxLat) maxLat = s.shape_pt_lat;
+  // Lat and lon alternate (see ShapePath), so this walks the array two at a time rather than reading
+  // properties off a point object.
+  for (let i = 0; i < path.length; i += COORDS_PER_POINT) {
+    const lat = path[i];
+    const lon = path[i + 1];
+    if (lon < minLng) minLng = lon;
+    if (lon > maxLng) maxLng = lon;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
   }
   if (!isFinite(minLng)) return null;
   return [
@@ -239,7 +243,7 @@ export function zoomToFitSpan(
 export function alongAcross(
   past: { bearing: number; lat: number; lon: number },
   fix: { lat: number; lon: number },
-): { across: number; along: number; } {
+): { across: number; along: number } {
   const north = (past.lat - fix.lat) * METRES_PER_DEGREE;
   const east =
     (past.lon - fix.lon) *

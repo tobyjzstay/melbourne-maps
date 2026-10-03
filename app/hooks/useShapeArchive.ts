@@ -1,7 +1,8 @@
+import type { ShapeDetail, ShapePath } from "@/types/shape";
 import React from "react";
 import type { VariantKind } from "../lib/variants";
-import { tryFetch, type ShapeMeta } from "../util";
-import type { Route, Shape } from "@/types/gtfs";
+import { tryFetch } from "../util";
+import type { Route } from "@/types/route";
 import type { Stop } from "@/types/stop";
 
 // Route variants a PREVIOUS weekly GTFS feed had that the current one has dropped.
@@ -23,8 +24,8 @@ import type { Stop } from "@/types/stop";
 // server-side, down to just the shapes the current feed has dropped — there is no week to choose.
 
 type ArchivePayload = {
-  g: number[][];
-  m: Record<
+  geometries: number[][];
+  metadata: Record<
     string,
     {
       direction: number;
@@ -41,15 +42,16 @@ type ArchivePayload = {
     }
   >;
   routes: Route[];
-  s: Record<string, number>;
+  shapeIndex: Record<string, number>;
   stops: Stop[];
 };
 
 export type ShapeArchive = {
-  metaMap: Map<string, ShapeMeta>;
+  /** The archive's own shape records — the withdrawn variants nothing else can describe. */
+  detailMap: Map<string, ShapeDetail>;
   /** Routes the snapshot ran, including ones the live feed has since dropped. */
   routeMap: Map<string, Route>;
-  shapesMap: Map<string, Shape[]>;
+  shapesMap: Map<string, ShapePath>;
   /** Stops the live feed has dropped — an archived timeline calls at these and can name them only from
    *  here. Without them it prints a raw id, as the Showgrounds Station run did. */
   stopMap: Map<string, Stop>;
@@ -89,16 +91,16 @@ export function useShapeArchive(
 ): ShapeArchive | null {
   // The all-modes index: what every archived variant IS. Fetched once.
   const [index, setIndex] = React.useState<{
+    detailMap: Map<string, ShapeDetail>;
     /** shape_id → the mode whose geometry request carries it. */
     feedOf: Map<string, string>;
-    metaMap: Map<string, ShapeMeta>;
     routeMap: Map<string, Route>;
     stopMap: Map<string, Stop>;
   } | null>(null);
   // The geometry, per mode, kept across toggles and across changes to which modes are on.
   const [paths, setPaths] = React.useState<{
     feeds: Set<string>;
-    shapesMap: Map<string, Shape[]>;
+    shapesMap: Map<string, ShapePath>;
   }>({ feeds: new Set(), shapesMap: new Map() });
 
   const indexInFlight = React.useRef(false);
@@ -110,18 +112,18 @@ export function useShapeArchive(
       .then((response) => (response?.ok ? response.json() : null))
       .then((body: ArchivePayload | null) => {
         if (!live) return;
-        const metaMap = new Map<string, ShapeMeta>();
+        const metaMap = new Map<string, ShapeDetail>();
         const feedOf = new Map<string, string>();
-        for (const [shapeId, meta] of Object.entries(body?.m ?? {})) {
-          metaMap.set(shapeId, metaOf(meta));
+        for (const [shapeId, meta] of Object.entries(body?.metadata ?? {})) {
+          metaMap.set(shapeId, metaOf(shapeId, meta));
           if (meta.feed) feedOf.set(shapeId, meta.feed);
         }
         const routeMap = new Map<string, Route>();
         for (const route of body?.routes ?? [])
-          routeMap.set(route.route_id, route);
+          routeMap.set(route.id, route);
         const stopMap = new Map<string, Stop>();
         for (const stop of body?.stops ?? []) stopMap.set(stop.id, stop);
-        setIndex({ metaMap, feedOf, routeMap, stopMap });
+        setIndex({ detailMap: metaMap, feedOf, routeMap, stopMap });
       })
       .finally(() => {
         indexInFlight.current = false;
@@ -177,13 +179,13 @@ export function useShapeArchive(
           // Marked asked even on a failure or an empty answer: retrying it every render would hammer
           // the endpoint, and a mode with no archived geometry is a perfectly good answer.
           const shapesMap = new Map(prev.shapesMap);
-          if (body) {
-            const geometries = body.g.map(coordsToShapes);
-            for (const [shapeId, at] of Object.entries(body.s)) {
-              const geometry = geometries[at];
+          if (body)
+            // The wire arrays, kept as they arrive — same as the live decoder (see ShapePath). Shapes
+            // sharing a geometry share the instance, which is what the dedup downstream keys on.
+            for (const [shapeId, at] of Object.entries(body.shapeIndex)) {
+              const geometry = body.geometries[at];
               if (geometry) shapesMap.set(shapeId, geometry);
             }
-          }
           return { feeds: new Set([...prev.feeds, ...asked]), shapesMap };
         });
       })
@@ -199,7 +201,7 @@ export function useShapeArchive(
     () =>
       enabled && index
         ? {
-            metaMap: index.metaMap,
+            detailMap: index.detailMap,
             routeMap: index.routeMap,
             stopMap: index.stopMap,
             shapesMap: paths.shapesMap,
@@ -209,11 +211,18 @@ export function useShapeArchive(
   );
 }
 
-/** One archived shape's metadata, as the client holds it. */
-function metaOf(meta: ArchivePayload["m"][string]): ShapeMeta {
+/** One archived shape's record, in the app's own ShapeDetail shape. */
+function metaOf(
+  shapeId: string,
+  meta: ArchivePayload["metadata"][string],
+): ShapeDetail {
   return {
-    route_id: meta.route_id,
-    trip_id: meta.trip_id,
+    id: shapeId,
+    routeId: meta.route_id,
+    tripId: meta.trip_id,
+    // The archive's own geometry is held beside this, in shapesMap — an archived record describes the
+    // variant, and the path is fetched per mode like the live one.
+    path: [],
     direction: meta.direction,
     headsign: meta.headsign,
     isMain: meta.isMain,
@@ -234,19 +243,6 @@ function metaOf(meta: ArchivePayload["m"][string]): ShapeMeta {
     archived: { geom: meta.geom },
     ...(meta.mergeWith ? { mergeWith: meta.mergeWith } : {}),
   };
-}
-
-/** Flat [lat, lon, …] → the Shape rows the map draws from. Mirrors the live payload's decoding. */
-function coordsToShapes(coords: number[]): Shape[] {
-  const shapes: Shape[] = [];
-  for (let i = 0; i < coords.length; i += 2)
-    shapes.push({
-      shape_id: "",
-      shape_pt_lat: coords[i],
-      shape_pt_lon: coords[i + 1],
-      shape_pt_sequence: i >> 1,
-    });
-  return shapes;
 }
 
 /**
@@ -277,11 +273,11 @@ function coordsToShapes(coords: number[]): Shape[] {
  * live metadata and the two arrive independently: the archive can land first.
  */
 export function adoptMergeTargets(
-  merged: Map<string, ShapeMeta> | null,
-  live: Map<string, ShapeMeta> | null,
-): Map<string, ShapeMeta> | null {
+  merged: Map<string, ShapeDetail> | null,
+  live: Map<string, ShapeDetail> | null,
+): Map<string, ShapeDetail> | null {
   if (!merged || !live) return merged;
-  let out: Map<string, ShapeMeta> | null = null;
+  let out: Map<string, ShapeDetail> | null = null;
   for (const [shapeId, meta] of merged) {
     if (!meta.archived || !meta.mergeWith) continue;
     const target = live.get(meta.mergeWith);

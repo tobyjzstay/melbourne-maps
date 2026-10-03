@@ -1,5 +1,6 @@
+import type { Route } from "@/types/route";
+import type { ShapePath } from "@/types/shape";
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { Route, Shape } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP } from "../constants";
@@ -18,7 +19,7 @@ import {
 } from "../lib/route-labels";
 import { getRouteCode, getRouteColors } from "../lib/routes";
 import { BOX } from "../components/RouteIcon";
-import { ShapeMeta } from "../util";
+import type { ShapeRender } from "@/types/shape";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 // How far apart the combined code labels repeat along a line (px). Larger = fewer labels.
@@ -33,7 +34,7 @@ export function useRouteLabels({
   map,
   routeMap,
   shapesMap,
-  shapeMetaMap,
+  shapeDetails,
   hiddenIds,
   nightMode,
   networkModes,
@@ -47,8 +48,8 @@ export function useRouteLabels({
   routeMap: Map<string, Route> | null;
   // A route/vehicle/trip is selected → the base lines are hidden, so hide their labels too.
   selectedRoute: boolean;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  shapesMap: Map<string, Shape[]> | null;
+  shapeDetails: Map<string, ShapeRender> | null;
+  shapesMap: Map<string, ShapePath> | null;
   showRouteLabels: boolean;
 }) {
   // iconId → the per-corridor code specs, so the styleimagemissing handler can draw the label.
@@ -61,18 +62,18 @@ export function useRouteLabels({
   // recomputes when the route geometry changes, not when the colour scheme is toggled.
   const corridors = React.useMemo(
     () =>
-      routeMap && shapesMap && shapeMetaMap
+      routeMap && shapesMap && shapeDetails
         ? buildRouteCorridors(
-            collectCorridorInput(routeMap, shapesMap, shapeMetaMap),
+            collectCorridorInput(routeMap, shapesMap, shapeDetails),
             (rid) => {
               const route = routeMap.get(rid);
               return route
-                ? `${getRouteCode(route) ?? ""}|${route.route_type}`
+                ? `${getRouteCode(route) ?? ""}|${route.type}`
                 : rid;
             },
           )
         : [],
-    [routeMap, shapesMap, shapeMetaMap],
+    [routeMap, shapesMap, shapeDetails],
   );
 
   // Screen-space label layout: merge corridor labels that would overlap at the current zoom, draw
@@ -169,7 +170,7 @@ export function useRouteLabels({
         const route = routeMap.get(rid);
         if (!route) continue;
         const { color, textColor } = getRouteColors(route);
-        const feed = route.feed ?? String(route.route_type);
+        const feed = route.feed ?? String(route.type);
         // Rail-replacement buses sit in the metro-train feed but aren't part of that network — exclude
         // them from the service-network colour so their chip keeps its own colour.
         const networked = networkModes.has(feed) && !isReplacementBus(route);

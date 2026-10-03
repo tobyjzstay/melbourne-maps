@@ -1,9 +1,10 @@
-import { Route, Shape } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { refreshFromVehicleBatch } from "../lib/live-trams";
 import { VEHICLES } from "../constants";
+import type { VehicleMeta } from "@/types/vehicle";
 import { getTripsByIds } from "../util";
 
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
@@ -15,11 +16,9 @@ const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 // refreshes immediately when a mode is switched back on.
 export function useVehiclePolling({
   routeMap,
-  shapesMap,
   activeFeeds,
   tripShapeMap,
   setTripShapeMap,
-  setLiveShapeIds,
   historyAt = null,
 }: {
   activeFeeds: Set<string>;
@@ -28,15 +27,20 @@ export function useVehiclePolling({
    *  See app/hooks/useHistory.ts. */
   historyAt?: number | null;
   routeMap: Map<string, Route> | null;
-  setLiveShapeIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   setTripShapeMap: React.Dispatch<
     React.SetStateAction<Map<string, string> | null>
   >;
-  shapesMap: Map<string, Shape[]> | null;
   tripShapeMap: Map<string, string> | null;
 }) {
   const [vehicleMap, setVehicleMap] = React.useState<
     Map<string, transit_realtime.IVehiclePosition>
+  >(new Map());
+  // What the SERVER worked out about each vehicle this poll — route, variant, run length, and a heading
+  // for the vehicles the feed gives none for. Keyed exactly as vehicleMap is. It arrives in the same
+  // response, so it is never out of step with the positions it describes, and the marker layer reads it
+  // instead of deriving the same facts from the shape metadata and geometry (see types/vehicle.ts).
+  const [vehicleMetaMap, setVehicleMetaMap] = React.useState<
+    Map<string, VehicleMeta>
   >(new Map());
   // Trips we ASKED about and that came back with no shape (or weren't in the static feed at all), as
   // opposed to trips we simply haven't resolved yet. `tripShapeMap` can't express the difference — an
@@ -72,7 +76,10 @@ export function useVehiclePolling({
   const updateRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
-    if (!routeMap || !shapesMap) return;
+    // Routes only. This also waited on the shape geometry, back when a marker could not be drawn
+    // without it — which held the first poll behind the map's own payload for no reason the markers
+    // can still point to.
+    if (!routeMap) return;
 
     const update = async () => {
       // All modes/zones unchecked → nothing to show. Skip the fetch and the heavy
@@ -84,43 +91,50 @@ export function useVehiclePolling({
             ? "/api/gtfs/vehiclepositions"
             : `/api/history/vehiclepositions?at=${historyAt}`,
         );
-        const feed: transit_realtime.IFeedMessage = await response.json();
+        const feed: transit_realtime.IFeedMessage & {
+          resolved?: Record<string, VehicleMeta>;
+        } = await response.json();
 
-        const currentShapeIds = new Set<string>();
+        // The server's own resolution, keyed as vehicleMap is.
+        const resolvedMeta = new Map<string, VehicleMeta>(
+          Object.entries(feed.resolved ?? {}),
+        );
+        setVehicleMetaMap(resolvedMeta);
+
+        // Trip → shape, straight from the snapshot. This used to be a second round-trip per unseen trip
+        // (the batch below), which is why a vehicle's route and heading lagged its position by a poll on
+        // first sight. The batch stays for the residue the server could not resolve — a live-only trip
+        // absent from the static feed — and extinguishes itself for everything else, since those trips
+        // are in tripShapeMap before it is consulted.
+        const fromServer: [string, string][] = [];
         const unknownTripIds: string[] = [];
-        feed.entity?.forEach(({ vehicle }) => {
-          if (!vehicle) return;
-          const tripId = vehicle.trip?.tripId;
-          if (!tripId) return;
-          const shapeId = tripShapeMapRef.current?.get(tripId);
-          if (shapeId) currentShapeIds.add(shapeId);
-          else if (
+        for (const { vehicle } of feed.entity ?? []) {
+          const tripId = vehicle?.trip?.tripId;
+          if (!tripId) continue;
+          const key = vehicle?.vehicle?.id ?? tripId;
+          const shapeId = resolvedMeta.get(key)?.shapeId;
+          if (shapeId) {
+            if (!tripShapeMapRef.current?.has(tripId))
+              fromServer.push([tripId, shapeId]);
+          } else if (
             !tripShapeMapRef.current?.has(tripId) &&
             !shapelessTripIdsRef.current.has(tripId)
           )
+            // The residue: a trip the server could not resolve to a shape, usually a live-only id absent
+            // from the static feed. Asked about below so "unresolvable" can be told from "not yet asked".
             unknownTripIds.push(tripId);
-        });
+        }
+        if (fromServer.length > 0)
+          setTripShapeMap((prev) => {
+            const next = new Map(prev ?? []);
+            for (const [tripId, shapeId] of fromServer)
+              next.set(tripId, shapeId);
+            return next;
+          });
 
-        // Shapes with a vehicle on them RIGHT NOW — pruned each poll (not cumulative), so the filter's
-        // status dot drops from a live dot back to a "running" ring once a variant's last vehicle leaves.
-        // Keep the previous Set when membership is unchanged so a position-only poll doesn't re-render
-        // consumers (the geometry loader in useSelection, the filter dots).
-        // Tram estimates ride on this batch rather than a clock of their own — see
-        // refreshFromVehicleBatch. Fired here, after a successful parse, so a failed fetch doesn't
-        // advance the estimates past the last thing we actually know.
-        refreshFromVehicleBatch();
-
-        setLiveShapeIds((prev) => {
-          if (
-            prev.size === currentShapeIds.size &&
-            [...currentShapeIds].every((id) => prev.has(id))
-          )
-            return prev;
-          return currentShapeIds;
-        });
-
-        // Batch-resolve any trip_ids not yet in the cache via ?trip_id=X,Y,... Newly-resolved shapes
-        // enter liveShapeIds on the next poll's recompute above (a one-poll delay for a brand-new trip).
+        // Batch-resolve the residue via ?trip_id=X,Y,… — the trips the server's own resolution could
+        // not place. Rare now (it answers the whole fleet from the static feed), so this is the live-only
+        // trip ids and nothing else.
         if (unknownTripIds.length > 0) {
           getTripsByIds(unknownTripIds).then((trips) => {
             const updates: [string, string][] = [];
@@ -132,9 +146,9 @@ export function useVehiclePolling({
             // trip carries no shape_id or it isn't in the static feed (a live-only trip). Recording that
             // is what lets the icon tell "unresolvable" from "not yet resolved", and stops this asking
             // again on every poll for the rest of the session.
-            const resolved = new Set(updates.map(([tripId]) => tripId));
+            const answered = new Set(updates.map(([tripId]) => tripId));
             const shapeless = unknownTripIds.filter(
-              (tripId) => !resolved.has(tripId),
+              (tripId) => !answered.has(tripId),
             );
             if (shapeless.length > 0)
               setShapelessTripIds((prev) => {
@@ -150,6 +164,11 @@ export function useVehiclePolling({
             });
           });
         }
+
+        // Tram estimates ride on this batch rather than a clock of their own — see
+        // refreshFromVehicleBatch. Fired here, after a successful parse, so a failed fetch doesn't
+        // advance the estimates past the last thing we actually know.
+        refreshFromVehicleBatch();
 
         setVehicleMap((prev) => {
           const next = new Map(prev);
@@ -222,7 +241,7 @@ export function useVehiclePolling({
     if (historyAt != null) return;
     const interval = setInterval(update, UPDATE_INTERVAL);
     return () => clearInterval(interval);
-  }, [routeMap, shapesMap, setTripShapeMap, setLiveShapeIds, historyAt]);
+  }, [routeMap, setTripShapeMap, historyAt]);
 
   // Refresh immediately when zones go from all-off to something visible, so vehicles
   // reappear at once rather than after the next poll tick.
@@ -233,5 +252,5 @@ export function useVehiclePolling({
     wasEmptyRef.current = nowEmpty;
   }, [activeFeeds]);
 
-  return { vehicleMap, markersMapRef, shapelessTripIds };
+  return { vehicleMap, vehicleMetaMap, markersMapRef, shapelessTripIds };
 }

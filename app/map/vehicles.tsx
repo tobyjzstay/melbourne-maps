@@ -1,5 +1,8 @@
+import type { Route } from "@/types/route";
+import type { ShapeDetail } from "@/types/shape";
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { Route, RouteType, Shape } from "@/types/gtfs";
+import type { VehicleMeta } from "@/types/vehicle";
+import { RouteType } from "@/types/gtfs";
 import { transit_realtime } from "gtfs-realtime-bindings";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -8,13 +11,7 @@ import { COLORS, VEHICLES } from "../constants";
 import { isReplacementBus } from "../filters/groups";
 import { fleetClassOf } from "../lib/fleet";
 import { easeInOutQuad } from "../lib/ease";
-import {
-  Bearing,
-  bearingAlongShape,
-  Cardinal,
-  Point,
-  toCardinal,
-} from "../lib/geo";
+import { Bearing, Cardinal, toCardinal } from "../lib/geo";
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { MODES } from "../lib/modes";
 import { getRouteCode, getRouteColors } from "../lib/routes";
@@ -25,7 +22,6 @@ import { MapContext, MarkersMapContext, Selected } from "./maps";
 import { iconBox, IconSize, RouteIcon } from "../components/RouteIcon";
 import { isCompact, useCompact } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
-import { ShapeMeta } from "../util";
 import { appNow, useNow } from "../hooks/useClock";
 
 // The route badge a marker is drawn from. A finger gets the LARGE badge — 49x27px against 35x19 — since
@@ -46,59 +42,36 @@ const MODE_IMAGES: Map<string, string | undefined> = new Map(
   MODES.map((m) => [m.feed, m.image]),
 );
 
-// Sorted {lat,lon} path per shape geometry, cached so headings for hundreds of
-// live vehicles don't re-sort and re-allocate the full polyline every render.
-// Keyed by the Shape[] reference (stable per shape in the shape maps).
-const pathCache = new WeakMap<Shape[], Point[]>();
-function preparePath(shapes: Shape[]): Point[] {
-  let path = pathCache.get(shapes);
-  if (!path) {
-    path = shapes
-      .slice()
-      .sort((a, b) => a.shape_pt_sequence - b.shape_pt_sequence)
-      .map((s) => ({ latitude: s.shape_pt_lat, longitude: s.shape_pt_lon }));
-    pathCache.set(shapes, path);
-  }
-  return path;
-}
-
 // Heading resolution, in priority order:
-//  1. the feed's own position.bearing when provided — regional rail, metro and
-//     buses carry it (and it's the true heading, so no shape needed). Regional
-//     rail *only* has this: its live trip_ids reference a service period absent
-//     from the static GTFS, so its trip→shape lookup fails.
-//  2. otherwise infer from the trip's shape tangent — trams omit bearing from the
-//     feed, but their trips resolve to a shape so the tangent works.
+//  1. the feed's own position.bearing when provided — regional rail, metro and buses carry it (and it's
+//     the true heading, so nothing needs inferring). Regional rail *only* has this: its live trip_ids
+//     reference a service period absent from the static GTFS, so its trip→shape lookup fails.
+//  2. otherwise the bearing the SERVER inferred from the trip shape's tangent at this position — trams
+//     omit bearing from the feed entirely, but their trips resolve to a shape so the tangent works.
+//
+// (2) used to be computed here, which meant the client had to hold the geometry of every shape with a
+// vehicle on it — 150 shapes the map does not otherwise draw, fetched by POST, 7.7 MB of a first load —
+// purely to point ~200 tram markers the right way. The answer is the same for every client and changes
+// only when the feed refreshes, so it is computed once per snapshot and arrives with the positions.
 function resolveHeading(
   vehicle: transit_realtime.IVehiclePosition,
-  tripShapeMap: Map<string, string>,
-  shapesMap: Map<string, Shape[]>,
+  meta: VehicleMeta | undefined,
 ): number | null {
   const pos = vehicle.position;
   if (!pos || (pos.latitude === 0 && pos.longitude === 0)) return null;
-  // Use the feed's bearing whenever the field is present — regional rail, metro
-  // and buses include it, and it's the true heading (0 is a valid due-north
-  // value, not "unset"). Trams omit the field entirely (undefined), so they fall
-  // through to shape-tangent inference below.
-  if (pos.bearing != null) return ((pos.bearing % 360) + 360) % 360;
-  const tripId = vehicle.trip?.tripId;
-  const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
-  const shapes = shapeId ? shapesMap.get(shapeId) : undefined;
-  if (!shapes || shapes.length < 2) return null;
-  return bearingAlongShape(pos, preparePath(shapes));
+  // Use the feed's bearing whenever the field is present — 0 is a valid due-north value, not "unset".
+  const reported = pos.bearing ?? meta?.bearing;
+  return reported == null ? null : ((reported % 360) + 360) % 360;
 }
 
 function resolveRoute(
   vehicle: transit_realtime.IVehiclePosition,
   routeMap: Map<string, Route>,
-  tripShapeMap: Map<string, string>,
-  shapeMetaMap: Map<string, ShapeMeta>,
+  meta: VehicleMeta | undefined,
 ): Route | null {
-  const tripId = vehicle.trip?.tripId;
-  const shapeId = tripId ? tripShapeMap.get(tripId) : undefined;
-  // Authoritative: a shape belongs to exactly one route (verified 1:1 in the
-  // data), so the resolved shape's route_id is the vehicle's real GTFS route_id.
-  const viaShape = shapeId ? shapeMetaMap.get(shapeId)?.route_id : undefined;
+  // Authoritative: a shape belongs to exactly one route (verified 1:1 in the data), so the route the
+  // server resolved through this vehicle's shape is its real GTFS route_id.
+  const viaShape = meta?.routeId;
   // The GTFS-R feed's trip.routeId is only a real route_id for trams/trains; buses
   // send the route *number* (short_name), which is ambiguous and not a route_id —
   // so only trust the feed value when it is itself a known route_id.
@@ -144,11 +117,11 @@ export const Vehicles = React.memo(function Vehicles({
   placedTramIds,
   reportedAt,
   routeMap,
-  shapesMap,
   tripShapeMap,
   unschedulableIds,
-  shapeMetaMap,
+  shapeDetails,
   vehicleMap,
+  vehicleMetaMap,
   vehicleSuffixes,
   approximateIds,
   layoverIds,
@@ -195,13 +168,18 @@ export const Vehicles = React.memo(function Vehicles({
   // browse view.
   selectedVehicleId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  shapeMetaMap: Map<string, ShapeMeta> | null;
-  shapesMap: Map<string, Shape[]> | null;
+  /** Only for the SELECTED shape's variant key, below — a selection can name a shape no vehicle is on,
+   *  so that one key can't come from the per-vehicle resolution. Nothing about drawing a marker reads
+   *  it any more, which is why it is absent from the guard below. */
+  shapeDetails: Map<string, ShapeDetail> | null;
   tripShapeMap: Map<string, string> | null;
   /** Vehicle ids whose trip is absent from the static feed — no plan and no shape, so nothing can date
    *  their run. See the unschedulable gate below and `unschedulable` in app/api/scheduled-positions.ts. */
   unschedulableIds?: Set<string>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
+  /** The server's own resolution for each vehicle — route, variant, run length, heading (see
+   *  types/vehicle.ts). Keyed as vehicleMap is. */
+  vehicleMetaMap: Map<string, VehicleMeta>;
   // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
   // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
   vehicleSuffixes?: Map<
@@ -218,8 +196,7 @@ export const Vehicles = React.memo(function Vehicles({
     }
   >;
 }) {
-  const { activeFeeds, mainShapeIds, shapelessTripIds } =
-    React.useContext(MapContext);
+  const { activeFeeds, shapelessTripIds } = React.useContext(MapContext);
   const {
     fleetClasses,
     networkModes,
@@ -283,8 +260,8 @@ export const Vehicles = React.memo(function Vehicles({
   // variant, so all of its vehicles show — across service-period reissues AND the express/all-stops
   // shapes we merged. A selected VEHICLE does not pin a key: see `visible` below.
   const selectedVariantKey =
-    selectedShapeId != null && shapeMetaMap
-      ? variantKeyOf(selectedShapeId, shapeMetaMap)
+    selectedShapeId != null && shapeDetails
+      ? variantKeyOf(selectedShapeId, shapeDetails)
       : null;
 
   return (
@@ -294,8 +271,11 @@ export const Vehicles = React.memo(function Vehicles({
           (positions unchanged). A deliberate render cache, hence the ref-in-render suppression. */}
       {/* eslint-disable-next-line react-hooks/refs */}
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
-        if (!map || !routeMap || !shapesMap || !tripShapeMap || !shapeMetaMap)
-          return null;
+        // Only the route map, now: everything else a marker needs about its vehicle arrives with the
+        // vehicle. This used to require the shape metadata for all ~12k shapes and the geometry of every
+        // shape with a vehicle on it, so the entire fleet stayed invisible until both had landed.
+        if (!map || !routeMap || !tripShapeMap) return null;
+        const vehicleMeta = vehicleMetaMap.get(vehicleId);
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
         // Reject missing OR out-of-range coordinates: the feed occasionally emits a garbage/swapped
@@ -377,10 +357,7 @@ export const Vehicles = React.memo(function Vehicles({
         // whose position hasn't updated in minutes, or one running late past its scheduled end — keeps
         // rendering (either now is still before its end, or it's still reporting), and a new journey
         // (fresh start/reports) resets both checks.
-        const durationSec = vehicle.trip?.tripId
-          ? shapeMetaMap.get(tripShapeMap.get(vehicle.trip.tripId) ?? "")
-              ?.duration
-          : undefined;
+        const durationSec = vehicleMeta?.durationSec;
         const endMs =
           startMs != null && durationSec ? startMs + durationSec * 1000 : null;
         if (
@@ -431,12 +408,7 @@ export const Vehicles = React.memo(function Vehicles({
         // fabricated route_id. Unmatched vehicles are almost always mid-resolution
         // (their trip_id is still being fetched → shape → route) and appear a
         // moment later; the rest are live trips absent from the static GTFS.
-        const feedRoute = resolveRoute(
-          vehicle,
-          routeMap,
-          tripShapeMap,
-          shapeMetaMap,
-        );
+        const feedRoute = resolveRoute(vehicle, routeMap, vehicleMeta);
         if (!feedRoute) return null;
         // TRAMTRACKER WINS ON WHAT THIS TRAM IS RUNNING. Its headboard is the number on the front of the
         // tram — what a rider reads — and it changes at the moment the tram takes up the next run, while
@@ -459,7 +431,7 @@ export const Vehicles = React.memo(function Vehicles({
             : undefined;
         const route = sweptRoute ?? feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
-        if (nightMode && !NIGHT_ROUTE_IDS.has(route.route_id)) return null;
+        if (nightMode && !NIGHT_ROUTE_IDS.has(route.id)) return null;
         // The class filter, when one is set: draw ONLY the classes asked for. A vehicle whose class no
         // roster claims — every bus, and any id outside the tables — goes too: asking for Z3s and being
         // shown a screen of vehicles that merely aren't known not to be Z3s is not the filter anyone
@@ -467,7 +439,7 @@ export const Vehicles = React.memo(function Vehicles({
         if (
           !isSelected &&
           fleetClasses.size > 0 &&
-          !fleetClasses.has(fleetClassOf(route.route_type, fleetNumber) ?? "")
+          !fleetClasses.has(fleetClassOf(route.type, fleetNumber) ?? "")
         )
           return null;
         // The trip's shape, else the one the sweep matched. tripShapeMap is built from the metadata's
@@ -497,7 +469,7 @@ export const Vehicles = React.memo(function Vehicles({
         ) {
           heading = cached.heading;
         } else {
-          heading = resolveHeading(vehicle, tripShapeMap, shapesMap);
+          heading = resolveHeading(vehicle, vehicleMeta);
           headingCache.current.set(vehicleId, {
             shapeId,
             lat,
@@ -506,9 +478,7 @@ export const Vehicles = React.memo(function Vehicles({
             heading,
           });
         }
-        const vehicleKind = shapeId
-          ? shapeMetaMap.get(shapeId)?.kind
-          : undefined;
+        const vehicleKind = vehicleMeta?.kind;
         // A known suffix wins: a tram from the TramTracker sweep carries no trip by construction (the
         // sweep can't identify one), so the heuristic below would brand every one of them a variant —
         // but its headboard states the running variant outright, so it's passed in instead.
@@ -531,14 +501,14 @@ export const Vehicles = React.memo(function Vehicles({
           (sweptEntry && sweptEntry.routeNo === getRouteCode(route)
             ? sweptEntry.suffix
             : undefined) ??
-          (shapeResolved
-            ? variantSuffix(
-                vehicleKind,
-                route.route_type,
-                !!shapeId && mainShapeIds.has(shapeId),
-              )
+          // `isMain` comes with the vehicle (see types/vehicle.ts). It used to be looked up in
+          // mainShapeIds, a set derived from the metadata for all ~12k shapes — which meant a tram
+          // badge could not be right until that whole payload had landed, and read "<route>a" until it
+          // did. Absent still means NOT KNOWN, so the suffix waits rather than guessing.
+          (shapeResolved && vehicleMeta?.isMain != null
+            ? variantSuffix(vehicleKind, route.type, vehicleMeta.isMain)
             : "");
-        const routeFeed = route.feed ?? String(route.route_type);
+        const routeFeed = route.feed ?? String(route.type);
         // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
         // selected vehicle, which stays visible even with its mode (or the master toggle) off.
         if (!isSelected && !activeFeeds.has(routeFeed)) return null;
@@ -559,7 +529,7 @@ export const Vehicles = React.memo(function Vehicles({
         // searching the fleet number still reveals it, badge and all, showing how old the fix is.
         if (
           !isSelected &&
-          route.route_type === RouteType.Tram &&
+          route.type === RouteType.Tram &&
           placedTramIds != null &&
           placedTramIds.size > 0 &&
           !placedTramIds.has(fleetNumber) &&
@@ -594,14 +564,14 @@ export const Vehicles = React.memo(function Vehicles({
         //   neither → browse.
         const onSelectedVariant =
           selectedVariantKey != null &&
-          variantKeyOf(shapeId, shapeMetaMap) === selectedVariantKey;
+          vehicleMeta?.variantKey === selectedVariantKey;
         const visible = isSelected
           ? true
           : selectedVehicleId != null
             ? false
             : selectedShapeId != null
               ? shapeId === selectedShapeId || onSelectedVariant
-              : getVisibility(route.route_id);
+              : getVisibility(route.id);
         // Hidden markers are UNMOUNTED, not CSS-hidden. A mounted MapLibre marker is re-projected every
         // frame during a pan/zoom (subpixelPositioning), and it has no idea it's visually hidden — so
         // keeping ~1000 hidden markers mounted (e.g. while a single vehicle is selected) made panning
@@ -688,10 +658,10 @@ function Marker({
     };
   }, []);
 
-  const { route_id, route_long_name } = route;
+  const { id, longName } = route;
   const { position, timestamp } = vehicle;
   const { latitude, longitude } = position ?? {};
-  const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? route_id;
+  const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? id;
   const { color, textColor } = getRouteColors(route);
   const stale =
     // Staleness against the APP clock (position older than staleSeconds), so a frozen snapshot judges
@@ -708,7 +678,7 @@ function Marker({
 
   // Vehicle-type pictogram: the mode roundel (by route_type/feed) shown at the
   // marker's bottom-left corner — the same pictograms the filter mode headers use.
-  const modeImage = MODE_IMAGES.get(route.feed ?? String(route.route_type));
+  const modeImage = MODE_IMAGES.get(route.feed ?? String(route.type));
   const pictogram =
     showVehicleType && modeImage ? `/pictograms/${modeImage}.svg` : null;
 
@@ -722,7 +692,7 @@ function Marker({
       return;
 
     const zIndex = getZIndex(
-      routeZOrder(route_id),
+      routeZOrder(id),
       stale ? ZIndexLayer.MARKER_STALE : ZIndexLayer.MARKER,
     );
 
@@ -752,11 +722,11 @@ function Marker({
         />,
       );
       markerContent.style.cursor = "pointer";
-      const routeFeed = route.feed ?? String(route.route_type);
+      const routeFeed = route.feed ?? String(route.type);
       markerContent.style.backgroundColor = routeFeed;
-      if (route_long_name) markerContent.title = route_long_name;
+      if (longName) markerContent.title = longName;
       renderedSuffixRef.current = suffix;
-      renderedRouteRef.current = route_id;
+      renderedRouteRef.current = id;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     } else if (
       suffix !== renderedSuffixRef.current ||
@@ -771,7 +741,7 @@ function Marker({
       // of the fleet at once. Tram 6019 at 20:01 on 11 Sep was drawn at its archived position, on its
       // archived line, with its panel reading 96 East Brunswick, and a badge reading 11: the route it
       // is running tonight.
-      route_id !== renderedRouteRef.current ||
+      id !== renderedRouteRef.current ||
       displayChanged
     ) {
       // Suffix resolved after initial render, the route changed, or a display toggle did — rebuild the
@@ -787,9 +757,9 @@ function Marker({
         />,
       );
       // The hover title names the route too, so it goes stale the same way.
-      if (route_long_name) markerContent.title = route_long_name;
+      if (longName) markerContent.title = longName;
       renderedSuffixRef.current = suffix;
-      renderedRouteRef.current = route_id;
+      renderedRouteRef.current = id;
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     }
 
@@ -855,8 +825,8 @@ function Marker({
     map,
     markersMap,
     pictogram,
-    route_id,
-    route_long_name,
+    id,
+    longName,
     showVehicleId,
     showVehicleLabel,
     showVehicleUpdated,

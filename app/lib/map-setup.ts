@@ -159,56 +159,6 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
-  // Hatched alternative services (PTV MSG p.168): tram routes that aren't the main route are
-  // drawn as a solid coloured line (routes-line, whose filter is widened to include them) with
-  // angled white hatch marks spanning the full width — the "route-hatch" line-pattern overlaid
-  // on top. The pattern's transparent gaps let the coloured base show through, and its height
-  // scales to the line width. Added after the tram redraw above, so the marks land on the tram line
-  // that is now the visible one. Filter set in the effect.
-  m.addLayer(
-    {
-      id: LAYERS.routes.hatch,
-      type: "line",
-      source: SOURCES.routes,
-      layout: { "line-join": "round", "line-cap": "butt" },
-      paint: {
-        "line-width": STROKE.route,
-        "line-pattern": "route-hatch",
-      },
-      filter: [
-        "all",
-        ["==", ["get", "is_main"], false],
-        ["==", ["get", "route_type"], RouteType.Tram],
-      ],
-    },
-    insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-  );
-  // Coloured edge lines for the hatched non-main tram lines (PTV MSG p.168): the hatch is laid
-  // down full-width first, then two route-coloured lines — each 1/3 x, offset into the top and
-  // bottom thirds — are drawn over it. That leaves the hatch showing only in the centre third
-  // and caps the full-width marks with solid colour, so no ragged ends. Filters set in the
-  // effect. Two layers because line-offset is single-sided.
-  for (const side of [-1, 1] as const) {
-    m.addLayer(
-      {
-        id: hatchEdgeLayer(LAYERS.routes.line, side < 0 ? "a" : "b"),
-        type: "line",
-        source: SOURCES.routes,
-        layout: { "line-join": "round", "line-cap": "square" },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": MAP.stroke.double.colourLine,
-          "line-offset": side * MAP.stroke.double.colourLine,
-        },
-        filter: [
-          "all",
-          ["==", ["get", "is_main"], false],
-          ["==", ["get", "route_type"], RouteType.Tram],
-        ],
-      },
-      insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
-    );
-  }
   // One-way route line (PTV MSG p.175): the route-coloured direction arrow along every route
   // line, from MAP.zoom.arrow. (The white inner arrow is selected-route only.) Inserted at the
   // BOTTOM of the POLYLINE tier so it renders UNDER the route lines — the arrow only shows where
@@ -275,9 +225,15 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.STOP),
   );
-  // Coloured edge lines over a selected hatched (non-main tram) line — the p.168 treatment on
-  // top of the hatch, matching the base map: two route-coloured lines, each 1/3 of the selected
-  // width, offset into the top and bottom thirds, capping the hatch to the centre third.
+  // Coloured edge lines over a selected DISRUPTED line — the p.168 treatment on top of the hatch:
+  // two route-coloured lines, each 1/3 of the selected width, offset into the top and bottom thirds,
+  // capping the hatch to the centre third.
+  //
+  // The browse map used to carry the same treatment for a tram's non-main variants, which is where the
+  // "matching the base map" this once said came from. That hatch is gone: it asked the client to hold
+  // the metadata for all ~12k shapes just to know which tram shape was its route's main, and said
+  // something about the TIMETABLE that a stroke on a map is a poor way to say. The hatch now means one
+  // thing, disruption, and it is derived client-side from the alerts (see useSelection).
   for (const side of [-1, 1] as const) {
     m.addLayer(
       {

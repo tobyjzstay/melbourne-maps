@@ -106,24 +106,25 @@ const FLEET_CLASS_GROUPS = (() => {
  *  map, where the class filter hides it. */
 function useClassCounts(): Map<string, number> {
   const vehicleMap = React.useContext(VehicleContext);
-  const { routeMap, shapeMetaMap, tripShapeMap } = React.useContext(MapContext);
+  const { routeMap, vehicleMetaMap } = React.useContext(MapContext);
   return React.useMemo(() => {
     const counts = new Map<string, number>();
     if (!routeMap) return counts;
-    for (const vehicle of vehicleMap.values()) {
-      const tripId = vehicle.trip?.tripId ?? vehicle.vehicle?.id ?? "";
-      const shapeId = tripId ? tripShapeMap?.get(tripId) : undefined;
+    for (const [key, vehicle] of vehicleMap) {
+      // The server's own attribution, which is the vehicle's shape's route — authoritative, and here
+      // with the position rather than two lookups away through the trip→shape index and the metadata
+      // for all ~12k shapes. The feed's trip.routeId stays as the fallback it always was: real for
+      // trams and trains, the route NUMBER for buses, so only trusted when the route map knows it.
       const routeId =
-        vehicle.trip?.routeId ??
-        (shapeId ? shapeMetaMap?.get(shapeId)?.route_id : undefined);
+        vehicleMetaMap.get(key)?.routeId ?? vehicle.trip?.routeId ?? undefined;
       const route = routeId ? routeMap.get(routeId) : undefined;
       const fleetClass = route
-        ? fleetClassOf(route.route_type, vehicle.vehicle?.id ?? "")
+        ? fleetClassOf(route.type, vehicle.vehicle?.id ?? "")
         : null;
       if (fleetClass) counts.set(fleetClass, (counts.get(fleetClass) ?? 0) + 1);
     }
     return counts;
-  }, [vehicleMap, routeMap, shapeMetaMap, tripShapeMap]);
+  }, [vehicleMap, routeMap, vehicleMetaMap]);
 }
 
 export function FilterHeader({
