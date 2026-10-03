@@ -1,4 +1,5 @@
-import { RouteType, Stop } from "@/types/gtfs";
+import { RouteType } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { Bug, Focus, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -99,8 +100,7 @@ export function StationInformation({
     if (!map) return;
     const bounds = new maplibregl.LngLatBounds();
     for (const s of station.stops) {
-      if (s.stop_lat != null && s.stop_lon != null)
-        bounds.extend([s.stop_lon, s.stop_lat]);
+      if (s.lat != null && s.lon != null) bounds.extend([s.lon, s.lat]);
     }
     if (!bounds.isEmpty())
       map.fitBounds(bounds, {
@@ -118,9 +118,9 @@ export function StationInformation({
   const selectPlatform = React.useCallback(
     (stop: Stop) => {
       setSelected({ stop });
-      if (map && stop.stop_lat != null && stop.stop_lon != null)
+      if (map && stop.lat != null && stop.lon != null)
         map.flyTo({
-          center: [stop.stop_lon, stop.stop_lat],
+          center: [stop.lon, stop.lat],
           zoom: Math.max(map.getZoom() ?? 0, focusZoom()),
           offset: getFitOffset(),
         });

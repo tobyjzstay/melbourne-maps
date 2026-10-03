@@ -158,33 +158,28 @@ describe("stationKey", () => {
 });
 
 describe("stopDisplayName", () => {
-  const melrose = {
-    stop_name: "Melrose St/Flemington Rd #20",
-    tt_name: "Melrose St & Flemington Rd",
-  };
-
-  test("prefers TramTracker's name", () => {
-    assert.equal(stopDisplayName(melrose), "Melrose St & Flemington Rd");
-  });
-
-  test("takes the feed's name in debug mode", () => {
-    assert.equal(stopDisplayName(melrose, true), "Melrose St/Flemington Rd");
-  });
-
-  test("falls back to the feed's name off the tram network", () => {
-    const station = {
-      stop_name: "Flinders Street Railway Station/Elizabeth St #1",
-    };
+  // One name now: the stop arrives carrying TramTracker's form where TramTracker has one, resolved at
+  // ingest, so there is nothing to choose between here — only cleaning left to do.
+  test("cleans TramTracker's form, which is what a tram stop carries", () => {
     assert.equal(
-      stopDisplayName(station),
-      "Flinders Street Station/Elizabeth St",
+      stopDisplayName({ name: "Melrose St & Flemington Rd" }),
+      "Melrose St & Flemington Rd",
     );
   });
 
-  test("falls back to TramTracker's name where the feed has no stop", () => {
+  test("strips the feed's trailing stop number", () => {
     assert.equal(
-      stopDisplayName({ tt_name: "Melrose St & Flemington Rd" }, true),
-      "Melrose St & Flemington Rd",
+      stopDisplayName({ name: "Melrose St/Flemington Rd #20" }),
+      "Melrose St/Flemington Rd",
+    );
+  });
+
+  test("shortens Railway Station off the tram network", () => {
+    assert.equal(
+      stopDisplayName({
+        name: "Flinders Street Railway Station/Elizabeth St #1",
+      }),
+      "Flinders Street Station/Elizabeth St",
     );
   });
 

@@ -27,7 +27,6 @@ import {
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { StopIcon } from "../components/StopIcon";
 import { focusZoom, getFitPadding } from "../hooks/useLayoutMode";
-import { MapSettingsContext } from "../hooks/useMapSettings";
 import {
   buildSearchIndex,
   buildVehicleIndex,
@@ -114,7 +113,6 @@ export function SearchBar({
   const {
     map,
     stopMap,
-    unmappedTramStops,
     routeMap,
     shapeMetaMap,
     shapesMap,
@@ -193,22 +191,13 @@ export function SearchBar({
     () =>
       buildSearchIndex({
         stopMap,
-        unmappedTramStops,
         routeMap,
         shapeMetaMap,
         shapesMap,
         patternSchedule,
         mainShapeIds,
       }),
-    [
-      stopMap,
-      unmappedTramStops,
-      routeMap,
-      shapeMetaMap,
-      shapesMap,
-      patternSchedule,
-      mainShapeIds,
-    ],
+    [stopMap, routeMap, shapeMetaMap, shapesMap, patternSchedule, mainShapeIds],
   );
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   // What the sweep knows about each running tram: its route icon, running variant and destination.
@@ -472,8 +461,7 @@ export function SearchBar({
         if (map) {
           const b = new maplibregl.LngLatBounds();
           for (const s of row.station.station.stops)
-            if (s.stop_lat != null && s.stop_lon != null)
-              b.extend([s.stop_lon, s.stop_lat]);
+            if (s.lat != null && s.lon != null) b.extend([s.lon, s.lat]);
           if (!b.isEmpty())
             requestAnimationFrame(() =>
               map.fitBounds(b, {
@@ -500,14 +488,9 @@ export function SearchBar({
         });
         return;
       }
-      // The stop-focus effect (app/map/stops.tsx) flies to it — no explicit fit here.
-      // A TramTracker-only stop has no GTFS stop to select; it is identified by its StopNo, which the
-      // panel reads directly (see app/information/index.tsx).
-      setSelected(
-        row.result.stop
-          ? { stop: row.result.stop }
-          : { ttDebug: true, ttStop: row.result.ttStop },
-      );
+      // The stop-focus effect (app/map/stops.tsx) flies to it — no explicit fit here. Every stop in
+      // the index has a record now, TramTracker-only ones included (they are `tt:` stops).
+      setSelected({ stop: row.result.stop });
     },
     [map, fitTrip, setSelected, setFocused],
   );
@@ -893,7 +876,6 @@ function RowButton({
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md. Every kind below shares
   // it, so a route, a station code and a vehicle stay the same size as each other in a mixed list.
   const iconSize = useRowIconSize();
-  const { debugMode } = React.useContext(MapSettingsContext);
   let icon: React.ReactNode;
   let primary: string;
   let secondary: string | null = null;
@@ -981,7 +963,7 @@ function RowButton({
     );
     // The name the MAP is showing: TramTracker's normally, the feed's in debug mode. The index's own
     // label is the feed's (it is built once, and debug is a live toggle), so the row resolves it here.
-    primary = stop ? stopDisplayName(stop, debugMode) : row.result.label;
+    primary = stop ? stopDisplayName(stop) : row.result.label;
     secondary = row.result.sub;
   }
 

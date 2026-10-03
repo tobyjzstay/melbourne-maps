@@ -19,7 +19,7 @@
  * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing DB:
  *   tsx scripts/fix-stop-platforms.ts   (or: pnpm fix:stop-platforms)
  */
-import { Stop } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
@@ -48,8 +48,8 @@ export function fixStopPlatforms(db: DatabaseSync): { patched: number } {
     const row = get.get(stopId) as { json: string } | undefined;
     if (!row) continue; // stop not present in this feed build — skip
     const s = JSON.parse(row.json) as Stop;
-    if (s.platform_code) continue; // never override a real code the feed provides
-    s.platform_code = platform;
+    if (s.platformCode) continue; // never override a real code the feed provides
+    s.platformCode = platform;
     update.run(JSON.stringify(s), stopId);
     patched++;
   }

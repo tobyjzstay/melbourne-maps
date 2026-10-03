@@ -67,7 +67,7 @@ function gtfsTramStops(db: Db): Map<string, string> {
   for (const r of rows) {
     let name = r.id;
     try {
-      name = (JSON.parse(r.json).stop_name as string) ?? r.id;
+      name = (JSON.parse(r.json).name as string) ?? r.id;
     } catch {
       /* keep id */
     }
@@ -82,7 +82,7 @@ const stopName = (db: Db, stopId: string): string | null => {
     .get(stopId) as { json: string } | undefined;
   if (!row) return null;
   try {
-    return (JSON.parse(row.json).stop_name as string) ?? stopId;
+    return (JSON.parse(row.json).name as string) ?? stopId;
   } catch {
     return stopId;
   }

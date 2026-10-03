@@ -5,24 +5,28 @@ import {
   Route,
   RouteType,
   Shape,
-  Stop,
   Trip,
 } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { Status } from "../components/StatusDot";
+import { VEHICLES } from "../constants";
+import { appNow } from "../hooks/useClock";
 import { platformStops } from "../information/Platforms";
 import { Fleet, getFleet, getFleetRoster } from "../lib/fleet";
+import { vehicleEvidence } from "../lib/live-evidence";
 import { MODES } from "../lib/modes";
 import { once } from "../lib/once";
 import { buildRailStations, stationCode } from "../lib/rail-stations";
-import { getRouteCode } from "../lib/routes";
-import { busStopNumber, formatStopName } from "../lib/stop-name";
-import { TRAM_STOP_MAP } from "../lib/tram-stops";
-import { UnmappedTramStop } from "@/types/tramtracker";
 import { pickRepresentative } from "../lib/route-group";
-import { VEHICLES } from "../constants";
-import { vehicleEvidence } from "../lib/live-evidence";
+import { getRouteCode } from "../lib/routes";
 import { statusOf } from "../lib/status";
+import {
+  busStopNumber,
+  formatStopName,
+  TT_STOP_PREFIX,
+} from "../lib/stop-name";
+import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import { variantSuffix } from "../lib/variants";
 import { PatternSchedule, ShapeMeta } from "../util";
 import { compareIconText, getName } from "./format";
@@ -30,7 +34,6 @@ import { groupKey } from "./groups";
 import { melbNow } from "./status";
 import { Variant } from "./types";
 import { buildVariants } from "./variants";
-import { appNow } from "../hooks/useClock";
 
 // Mode priority for sorting within a kind — MODES order (Tram, Metro Train, Regional Train, Bus, …).
 const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
@@ -70,11 +73,8 @@ export type SearchResult =
       key: string;
       kind: "stop";
       label: string;
-      // Absent for a stop TramTracker serves that the bridge has no GTFS id for — `ttStop` carries it
-      // instead. See /api/tramtracker/unmapped-stops.
-      stop?: Stop;
+      stop: Stop;
       sub: string | null;
-      ttStop?: { lat: number; lon: number; name: string; stopNo: number };
     }
   | {
       key: string;
@@ -176,7 +176,6 @@ const STOP_NOS_BY_STOP_ID: Map<string, number[]> = (() => {
 // enough to rebuild, but the inputs are stable post-load so the caller memoises it.
 export function buildSearchIndex({
   stopMap,
-  unmappedTramStops,
   routeMap,
   shapeMetaMap,
   shapesMap,
@@ -189,7 +188,6 @@ export function buildSearchIndex({
   shapeMetaMap: Map<string, ShapeMeta> | null;
   shapesMap: Map<string, Shape[]> | null;
   stopMap: Map<string, Stop> | null;
-  unmappedTramStops: UnmappedTramStop[];
 }): Entry[] {
   const entries: Entry[] = [];
 
@@ -197,10 +195,10 @@ export function buildSearchIndex({
   if (stopMap) {
     // Stations first, and remember their platform ids so those stops don't also list individually.
     for (const st of buildRailStations(stopMap)) {
-      for (const s of st.stops) stationStopIds.add(s.stop_id);
+      for (const s of st.stops) stationStopIds.add(s.id);
       const platforms: PlatformHit[] = platformStops(st.stops).map((s) => ({
-        key: `platform:${s.stop_id}`,
-        label: `Platform ${s.platform_code}`,
+        key: `platform:${s.id}`,
+        label: `Platform ${s.platformCode}`,
         stop: s,
       }));
       const terms: Term[] = [T(lower(st.name), "name")];
@@ -215,7 +213,7 @@ export function buildSearchIndex({
           station: {
             id: st.id,
             name: st.name,
-            stopIds: st.stops.map((s) => s.stop_id),
+            stopIds: st.stops.map((s) => s.id),
             stops: st.stops,
           },
           platforms,
@@ -226,28 +224,26 @@ export function buildSearchIndex({
     // non-boardable nodes (a parent Station/Entrance/Node often shares the station's name, so it would
     // show as a bare duplicate row).
     for (const s of stopMap.values()) {
-      if (stationStopIds.has(s.stop_id)) continue;
-      if (s.location_type != null && s.location_type !== LocationType.Stop)
+      if (stationStopIds.has(s.id)) continue;
+      if (s.locationType != null && s.locationType !== LocationType.Stop)
         continue;
-      if (s.stop_lat == null || s.stop_lon == null) continue;
-      const clean = formatStopName(s.stop_name ?? "");
+      if (s.lat == null || s.lon == null) continue;
+      const clean = formatStopName(s.name ?? "");
       const terms: Term[] = [T(lower(clean), "name")];
-      const raw = lower(s.stop_name ?? "");
+      const raw = lower(s.name ?? "");
       if (raw && raw !== lower(clean)) terms.push(T(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
-      // TramTracker's name for a tram stop is the one the row SHOWS (see stopDisplayName), and it is a
-      // different string — "Melrose St & Flemington Rd" against the feed's "Melrose St/Flemington Rd" —
-      // so it has to be searchable too, or typing what is on screen finds nothing.
-      const ttClean = formatStopName(s.tt_name ?? "");
-      if (ttClean && lower(ttClean) !== lower(clean))
-        terms.push(T(lower(ttClean), "name"));
       // stop_code is a copy of stop_id in this feed (never a real passenger number), but indexing it keeps
       // a stop findable by typing its internal id.
-      if (s.stop_code) terms.push(T(lower(String(s.stop_code)), "stopId"));
-      // Tram stops: make their TramTracker StopNo(s) searchable, and show them as the stop number.
-      const ttNos = STOP_NOS_BY_STOP_ID.get(s.stop_id);
+      if (s.stopCode) terms.push(T(lower(String(s.stopCode)), "stopId"));
+      // Tram stops: make their TramTracker StopNo(s) searchable, and show them as the stop number. A
+      // TramTracker-ONLY stop carries its StopNo in its id — the bridge has no entry to find it by,
+      // which is why the ingest minted `tt:1297` in the first place.
+      const ttNos = s.id.startsWith(TT_STOP_PREFIX)
+        ? [Number(s.id.slice(TT_STOP_PREFIX.length))]
+        : STOP_NOS_BY_STOP_ID.get(s.id);
       if (ttNos) for (const n of ttNos) terms.push(T(String(n), "stopId"));
       // Tram stop number (from the "#45"/"#D2" name suffix) — searched only as "#45"/"Stop 45".
-      if (s.designation) terms.push(T(lower(s.designation), "stopDesignation"));
+      if (s.stopNumber) terms.push(T(lower(s.stopNumber), "stopDesignation"));
       // Bus/coach PTV flag "Stop ID" — searchable by that number, like a tram's.
       const busNo = busStopNumber(s);
       if (busNo) terms.push(T(busNo, "stopId"));
@@ -255,58 +251,17 @@ export function buildSearchIndex({
       // PTV flag "Stop ID" (busNo) — NOT stop_code, which is just the stop_id here. It takes the "Stop N"
       // label; the TramTracker StopNo follows after " · ". A stop with only a TramTracker StopNo shows it
       // bare (it isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
-      const stopNo = s.designation ?? busNo;
+      const stopNo = s.stopNumber ?? busNo;
       const tt = ttNos?.length ? ttNos.join(", ") : null;
       const stopNumber = stopNo ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}` : tt;
       entries.push({
         terms,
         result: {
           kind: "stop",
-          key: `stop:${s.stop_id}`,
+          key: `stop:${s.id}`,
           label: clean,
           sub: stopNumber,
           stop: s,
-        },
-      });
-    }
-
-    // Stops TramTracker serves that the bridge has no GTFS id for (/api/tramtracker/unmapped-stops).
-    // They have no GTFS stop to index, so they are added here from TramTracker's own record — findable
-    // by StopNo, like any tram stop, and by name. Selecting one opens the ordinary stop panel, which
-    // reads them by StopNo rather than by id. See app/map/tt-stops.tsx.
-    for (const stop of unmappedTramStops) {
-      // The whole name first, as a GTFS stop indexes its own — a multi-word query ("salisbury st &
-      // pascoe") is matched against a term, not assembled from them. The words follow so a single one
-      // still finds it.
-      const terms: Term[] = [
-        T(String(stop.stopNo), "stopId"),
-        T(lower(stop.name), "name"),
-      ];
-      for (const word of lower(stop.name)
-        .split(/[^a-z0-9]+/)
-        .filter(Boolean))
-        terms.push(T(word, "name"));
-      // Searchable as "#36"/"Stop 36" like a bridged stop's "#45" — theirs comes off the GTFS name, this
-      // one off TramTracker's flag number (see /api/tramtracker/unmapped-stops).
-      if (stop.flagStopNo)
-        terms.push(T(lower(stop.flagStopNo), "stopDesignation"));
-      entries.push({
-        terms,
-        result: {
-          kind: "stop",
-          key: `tt-stop:${stop.stopNo}`,
-          label: stop.name,
-          // Same sub-line as every other stop: "Stop 36 · 1297" — flag number, then the TramTracker
-          // StopNo. Falls back to the bare StopNo where TramTracker states no flag number.
-          sub: stop.flagStopNo
-            ? `Stop ${stop.flagStopNo} · ${stop.stopNo}`
-            : String(stop.stopNo),
-          ttStop: {
-            lat: stop.lat,
-            lon: stop.lon,
-            name: stop.name,
-            stopNo: stop.stopNo,
-          },
         },
       });
     }
@@ -837,13 +792,11 @@ const num = (s: string | null | undefined) => Number(s) || 0;
 // its first car's number instead of NaN.
 const leadNum = (s: string | null | undefined) =>
   parseInt(String(s ?? ""), 10) || 0;
-// The number a stop sorts by on a numeric query — its GTFS stop_code, else its TramTracker StopNo. A
-// TramTracker-only stop sorts by the StopNo it is identified as.
+// The number a stop sorts by on a numeric query — its GTFS stop_code, else its TramTracker StopNo.
 const stopNum = (r: SearchResult & { kind: "stop" }) => {
-  if (!r.stop) return r.ttStop?.stopNo ?? 0;
-  return r.stop.stop_code
-    ? num(r.stop.stop_code)
-    : (STOP_NOS_BY_STOP_ID.get(r.stop.stop_id)?.[0] ?? 0);
+  return r.stop.stopCode
+    ? num(r.stop.stopCode)
+    : (STOP_NOS_BY_STOP_ID.get(r.stop.id)?.[0] ?? 0);
 };
 
 // Every distinct fleet class token — label/name (Z3, B2, Comeng, HCMT, …) and unit-type prefix (HILL, IRS,

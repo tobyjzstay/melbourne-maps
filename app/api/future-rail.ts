@@ -54,7 +54,15 @@ export type FutureRailConfig = {
   // Curated stations along the line, in order. Existing interchanges (no `coord`)
   // resolve from GTFS by name; brand-new stations carry an approximate coord that
   // is snapped onto the drawn alignment.
-  stations: { coord?: [number, number]; name: string }[];
+  stations: {
+    /** The stop id's code, as `srl:BOX` / `mar:SUN` — the station's PTV code where it already has one,
+     *  invented for the stations that do not exist yet. Namespaced by feed, so the two Melbourne Airport
+     *  stations (one per project) are `srl:MAP` and `mar:MAP` rather than colliding, and reusing a real
+     *  code is unambiguous: `srl:BOX` is the SRL stop at Box Hill, not metro's `vic:rail:BOX`. */
+    code: string;
+    coord?: [number, number];
+    name: string;
+  }[];
 };
 
 type FullCorridorSpec = {
@@ -548,13 +556,20 @@ export async function buildFutureRail(
   );
   const curated = config.stations
     .map((st) => ({
+      code: st.code,
       name: st.name,
       coord: st.coord ?? gtfsByName.get(stationKey(st.name)),
       approx: !!st.coord,
     }))
     .filter(
-      (st): st is { approx: boolean; coord: [number, number]; name: string } =>
-        !!st.coord,
+      (
+        st,
+      ): st is {
+        approx: boolean;
+        code: string;
+        coord: [number, number];
+        name: string;
+      } => !!st.coord,
     );
   const terminusStations: Station[] = [
     ...gtfsStations,
@@ -780,7 +795,7 @@ export async function buildFutureRail(
     const pos = station.approx
       ? centreBetween(station.coord, near.dir0, near.dir1)
       : station.coord;
-    const stopId = `${config.feed}-${slugify(station.name)}`;
+    const stopId = `${config.feed}:${station.code}`;
     stops.push({
       stop_id: stopId,
       stop_name: station.name,

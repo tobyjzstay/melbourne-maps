@@ -10,7 +10,6 @@ export const SOURCES = {
   tramTrack: "tram-track",
   tramTrackerStops: "tramtracker-stops",
   tramTrackerStopLinks: "tramtracker-stop-links",
-  tramTrackerSelectedStop: "tramtracker-selected-stop",
   tramSweepStops: "tram-sweep-stops",
   userLocation: "user-location",
 } as const;
@@ -95,8 +94,6 @@ export const LAYERS = {
     link: "tramtracker-stops-link",
     // The ONE selected TramTracker-only stop, drawn in every mode (the rest of this group is debug-only)
     // so selecting one from search puts something on the map to look at.
-    selectedCircle: "tramtracker-stops-selected-circle",
-    selectedLabel: "tramtracker-stops-selected-label",
   },
   userLocation: {
     // The accuracy halo, and the dot at the middle of it. Added in that order (halo first) so the dot

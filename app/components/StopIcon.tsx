@@ -1,5 +1,5 @@
 import { Feed } from "@/types/feed";
-import { Stop } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { COLORS, MAP } from "../constants";
 import { MODES } from "../lib/modes";
 import { isRailReplacementStop } from "../lib/stop-name";

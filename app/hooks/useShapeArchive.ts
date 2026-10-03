@@ -1,7 +1,8 @@
 import React from "react";
 import type { VariantKind } from "../lib/variants";
 import { tryFetch, type ShapeMeta } from "../util";
-import type { Route, Shape, Stop } from "@/types/gtfs";
+import type { Route, Shape } from "@/types/gtfs";
+import type { Stop } from "@/types/stop";
 
 // Route variants a PREVIOUS weekly GTFS feed had that the current one has dropped.
 //
@@ -119,7 +120,7 @@ export function useShapeArchive(
         for (const route of body?.routes ?? [])
           routeMap.set(route.route_id, route);
         const stopMap = new Map<string, Stop>();
-        for (const stop of body?.stops ?? []) stopMap.set(stop.stop_id, stop);
+        for (const stop of body?.stops ?? []) stopMap.set(stop.id, stop);
         setIndex({ metaMap, feedOf, routeMap, stopMap });
       })
       .finally(() => {

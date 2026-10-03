@@ -3,12 +3,14 @@ import {
   StopDeparturesResponse,
 } from "@/types/departures";
 import { RunPattern } from "@/types/runpattern";
+import { StopDetail } from "@/types/stop";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { useFrozenAt } from "../hooks/useClock";
 import {
   getVehicleServices,
   getShapeTrips,
+  getStop,
   getStationDepartures,
   getStopDepartures,
   getStopInfo,
@@ -139,6 +141,38 @@ export function useTripOrigin(tripId: string | null | undefined) {
       cancelled = true;
     };
   }, [key, at]);
+
+  return data;
+}
+
+/** The SELECTED stop's complete record — the fields /api/stops holds back from the list payload, which
+ *  today means its direction_id. `stopId` null → no fetch.
+ *
+ *  Not polled: a stop's own attributes are static between ingests. */
+export function useStopDetail(stopId: string | null | undefined) {
+  const [data, setData] = React.useState<StopDetail | null>(null);
+  const key = stopId ?? "";
+
+  React.useEffect(() => {
+    let cancelled = false;
+    // Inside the microtask, including the empty-key reset — a synchronous setState in an effect is what
+    // the other hooks here avoid too.
+    queueMicrotask(async () => {
+      if (!key) {
+        if (!cancelled) setData(null);
+        return;
+      }
+      try {
+        const stop = await getStop(key);
+        if (!cancelled) setData(stop);
+      } catch {
+        if (!cancelled) setData(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
 
   return data;
 }
@@ -494,8 +528,9 @@ export function useTramTrackerStopNos(stopId: string | null | undefined) {
   return state.key === stopId ? state.nos : EMPTY_STOP_NOS;
 }
 
-// The full TramTracker detail for a selected stop (accessibility, fare zone, shelter,
-// connecting services, …). null while loading / when unmapped.
+// TramTracker's detail for a stop it serves that has NO GTFS id — the overlay's case, keyed by its
+// StopNo. Every other stop carries the same detail on its own record now (StopDetail.tramTracker, with
+// the connections already resolved), fetched in one go with the rest of the stop.
 export function useStopInfo(
   stopId: string | null | undefined,
   stopNo?: number,

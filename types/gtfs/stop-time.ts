@@ -4,7 +4,7 @@ import {
   Text,
   Time,
 } from "@/types/gtfs/common";
-import { Stop } from "@/types/gtfs/stop";
+import { GtfsStop } from "@/types/gtfs/stop";
 import { Trip } from "@/types/gtfs/trip";
 
 export type StopTime = {
@@ -14,7 +14,7 @@ export type StopTime = {
   pickup_type?: PickupType;
   shape_dist_traveled?: NonNegativeFloat;
   stop_headsign?: Text;
-  stop_id?: Stop["stop_id"];
+  stop_id?: GtfsStop["stop_id"];
   stop_sequence: NonNegativeInteger;
   trip_id: Trip["trip_id"];
 };

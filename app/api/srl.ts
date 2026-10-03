@@ -84,19 +84,43 @@ const SRL_CONFIG: FutureRailConfig = {
   // (Heidelberg, Reservoir, Fawkner, Broadmeadows — early-stage, no released box)
   // still resolve from GTFS; its new stations carry an approximate coord.
   stations: [
-    { name: "Cheltenham Railway Station", coord: [-37.9563, 145.049] },
-    { name: "Clayton Railway Station", coord: [-37.9233, 145.1197] },
-    { name: "Monash Railway Station", coord: [-37.9055, 145.138] },
-    { name: "Glen Waverley Railway Station", coord: [-37.8803, 145.1621] },
-    { name: "Burwood Railway Station", coord: [-37.8508, 145.1116] },
-    { name: "Box Hill Railway Station", coord: [-37.8186, 145.1226] },
-    { name: "Doncaster Railway Station" },
-    { name: "Heidelberg Railway Station" },
-    { name: "Bundoora Railway Station" },
-    { name: "Reservoir Railway Station" },
-    { name: "Fawkner Railway Station" },
-    { name: "Broadmeadows Railway Station" },
-    { name: "Melbourne Airport Railway Station", coord: [-37.6722, 144.8496] },
+    {
+      code: "CTM",
+      name: "Cheltenham Railway Station",
+      coord: [-37.9563, 145.049],
+    },
+    {
+      code: "CLA",
+      name: "Clayton Railway Station",
+      coord: [-37.9233, 145.1197],
+    },
+    { code: "MON", name: "Monash Railway Station", coord: [-37.9055, 145.138] },
+    {
+      code: "GWY",
+      name: "Glen Waverley Railway Station",
+      coord: [-37.8803, 145.1621],
+    },
+    {
+      code: "BWD",
+      name: "Burwood Railway Station",
+      coord: [-37.8508, 145.1116],
+    },
+    {
+      code: "BOX",
+      name: "Box Hill Railway Station",
+      coord: [-37.8186, 145.1226],
+    },
+    { code: "DON", name: "Doncaster Railway Station" },
+    { code: "HDB", name: "Heidelberg Railway Station" },
+    { code: "BUN", name: "Bundoora Railway Station" },
+    { code: "RES", name: "Reservoir Railway Station" },
+    { code: "FAK", name: "Fawkner Railway Station" },
+    { code: "BMS", name: "Broadmeadows Railway Station" },
+    {
+      code: "MAP",
+      name: "Melbourne Airport Railway Station",
+      coord: [-37.6722, 144.8496],
+    },
   ],
 };
 

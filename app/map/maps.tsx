@@ -3,8 +3,8 @@
 
 import { StopDeparture } from "@/types/departures";
 import { Feed } from "@/types/feed";
-import { Route, RouteType, Shape, Stop, Trip } from "@/types/gtfs";
-import { UnmappedTramStop } from "@/types/tramtracker";
+import { Route, RouteType, Shape, Trip } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import maplibregl from "maplibre-gl";
 import React from "react";
@@ -24,11 +24,7 @@ import { ResponsiveLayout } from "../shell/ResponsiveLayout";
 import { UserLocation } from "./user-location";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
-import {
-  TramSweepRings,
-  TramTrackerSelectedStop,
-  TramTrackerStops,
-} from "./tt-stops";
+import { TramSweepRings, TramTrackerStops } from "./tt-stops";
 import { DisruptionsContext, useDisruptions } from "../hooks/useDisruptions";
 import { useLayerVisibility } from "../hooks/useLayerVisibility";
 import { useMapData } from "../hooks/useMapData";
@@ -120,7 +116,6 @@ export const MapContext = React.createContext<{
   tripShapeMap: Map<string, string> | null;
   // The stops TramTracker serves that have no GTFS stop — not in stopMap, because there is no stop_id to
   // key them by. Searchable and selectable all the same (see app/filters/search.ts, app/map/tt-stops.tsx).
-  unmappedTramStops: UnmappedTramStop[];
   // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
   // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
   zoom: number;
@@ -278,7 +273,6 @@ function Maps() {
     tripShapeMap,
     setTripShapeMap,
     stopMap: liveStopMap,
-    unmappedTramStops,
     patternSchedule,
     ensureFeeds,
   } = useMapData();
@@ -1100,7 +1094,6 @@ function Maps() {
       tripShapeMap,
       stopMap,
       liveStopMap,
-      unmappedTramStops,
       archivedStopMap: shapeArchive?.stopMap ?? null,
       patternSchedule,
       hiddenIds,
@@ -1120,7 +1113,6 @@ function Maps() {
       tripShapeMap,
       stopMap,
       liveStopMap,
-      unmappedTramStops,
       shapeArchive,
       patternSchedule,
       hiddenIds,
@@ -1198,7 +1190,6 @@ function Maps() {
               <RailTrack />
               <TramTrack />
               <TramTrackerStops />
-              <TramTrackerSelectedStop />
               <TramSweepRings />
               <ShapeFixes />
               <Stops />

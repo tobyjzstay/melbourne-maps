@@ -1,5 +1,6 @@
-import { Route, RouteType } from "@/types/gtfs";
-import { StopInfo } from "@/types/tramtracker";
+import { Route } from "@/types/gtfs";
+import { StationId } from "@/generated/station-ids";
+import { RouteId } from "@/generated/route-ids";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { IconBadge } from "../components/IconBadge";
@@ -10,37 +11,35 @@ import { MAX_LIST_ROWS } from "./useResizableSecondary";
 
 const GRID_GAP = 4;
 
-// The connecting RAILWAY STATIONS at this stop, as GTFS parent-station ids. Badged ahead of the routes:
-// at a tram stop outside a station, the interchange itself is the useful thing to see — `info.trains`
-// lists the lines calling there, which says which station only if you already know the network.
-export function connectionStations(info: StopInfo | null): string[] {
-  return info?.stations ?? [];
+// A connection id is EITHER a route_id or a station id, in one list (see StopDetail.connections). Which
+// it is, is a lookup rather than a guess about the string's shape: a route_id is in the route map, and a
+// station id is a value of the generated StationId union. An id that is neither — a route the client has
+// not loaded — is dropped rather than badged as the wrong kind.
+const STATION_IDS = new Set<string>(Object.values(StationId));
+
+// The connecting RAILWAY STATIONS at this stop. Badged ahead of the routes: at a tram stop outside a
+// station, the interchange itself is the useful thing to see — the train lines beside it say which
+// station only if you already know the network.
+export function connectionStations(
+  connections: (RouteId | StationId)[] | null,
+): StationId[] {
+  return (connections ?? []).filter((id): id is StationId =>
+    STATION_IDS.has(id),
+  );
 }
 
 // The connecting routes served at this stop, resolved to Route objects. Exported so callers can tell
 // whether there are any before rendering a tab.
+//
+// Unordered — orderIcons does the sorting, so Connections and a disruption's Affected grid put the same
+// badges in the same places.
 export function connectionRoutes(
-  info: StopInfo | null,
+  connections: (RouteId | StationId)[] | null,
   routeMap: Map<string, Route> | null | undefined,
 ): Route[] {
-  if (!info) return [];
-  const { buses, trains, trams } = info;
-  const resolve = (ids: string[]) =>
-    ids
-      .map((id) => routeMap?.get(id))
-      .filter((route): route is Route => !!route);
-  // Unordered here — orderIcons does the sorting, so Connections and a disruption's Affected grid put
-  // the same badges in the same places.
-  return [...resolve(trams), ...resolve(trains), ...resolve(buses)];
-}
-
-// The connecting services TramTracker names that no GTFS route answers to (bus 340). Badged with the
-// routes, but as plain badges — there is nothing to open. Exported alongside the two above so a caller
-// counting cells counts these too.
-export function connectionUnmatched(
-  info: StopInfo | null,
-): { number: string; routeType: RouteType }[] {
-  return info?.unmatched ?? [];
+  return (connections ?? [])
+    .map((id) => routeMap?.get(id))
+    .filter((route): route is Route => !!route);
 }
 
 export function Connections({
@@ -51,12 +50,11 @@ export function Connections({
   // `bare` drops the Section/heading and returns just the (scrollable) grid — for use as a merged tab,
   // where the tab label already says "Connections".
   bare?: boolean;
-  info: StopInfo | null;
+  info: (RouteId | StationId)[] | null;
   routeMap: Map<string, Route> | null | undefined;
 }) {
   const routes = connectionRoutes(info, routeMap);
   const stations = connectionStations(info);
-  const unmatched = connectionUnmatched(info);
 
   // Through the same ladder the list rows use, so a badge in this grid is the size a badge in a row
   // beside it would be. It asked NEITHER question before — a fixed size while every row badge stepped
@@ -68,13 +66,12 @@ export function Connections({
     [size],
   );
 
-  if (routes.length === 0 && stations.length === 0 && unmatched.length === 0)
-    return null;
+  if (routes.length === 0 && stations.length === 0) return null;
 
   // Grouped by mode, stations leading their group — see orderIcons. IconBadge draws (and handles the
   // click on) either kind, the same component the disruptions grid uses, so a station or a route reads
   // and behaves identically wherever it appears.
-  const cells = orderIcons(routes, stations, unmatched).map((entry) => (
+  const cells = orderIcons(routes, stations).map((entry) => (
     <IconBadge entry={entry} key={iconKey(entry)} size={size} />
   ));
   const columns = `repeat(auto-fill, minmax(${gridCellWidth}px, 1fr))`;

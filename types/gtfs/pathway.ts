@@ -1,12 +1,12 @@
 import type { PositiveInteger, UniqueId } from "@/types/gtfs/common";
-import { Stop } from "@/types/gtfs/stop";
+import { GtfsStop } from "@/types/gtfs/stop";
 
 export interface Pathway {
-  from_stop_id: Stop["stop_id"];
+  from_stop_id: GtfsStop["stop_id"];
   is_bidirectional: PathwayDirection;
   pathway_id: UniqueId;
   pathway_mode: PathwayMode;
-  to_stop_id: Stop["stop_id"];
+  to_stop_id: GtfsStop["stop_id"];
   traversal_time?: PositiveInteger;
 }
 

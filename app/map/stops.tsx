@@ -1,4 +1,4 @@
-import { Stop } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { COLORS, MAP, STROKE } from "../constants";
@@ -216,17 +216,17 @@ function buildStopFeatures(
   // Stops that belong to a multi-platform rail station — labelled "Platform X" and given the
   // station's name via the station hull, instead of repeating the station name per platform.
   const stationStopIds = new Set(
-    buildRailStations(stopMap).flatMap((c) => c.stops.map((s) => s.stop_id)),
+    buildRailStations(stopMap).flatMap((c) => c.stops.map((s) => s.id)),
   );
   const features: object[] = [];
   stopMap.forEach((stop, id) => {
-    if (stop.stop_lat == null || stop.stop_lon == null) return;
+    if (stop.lat == null || stop.lon == null) return;
     // Boardable stops only. location_type 1/2/3/4 are parent stations, entrances,
     // generic nodes (lifts, taxi ranks, drop-offs, park & ride, concourses) and
     // boarding areas — none are boarded, so they'd just clutter every station. (The
     // vic:rail accessibility feed, which is all of these, is already excluded from
     // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
-    if (Number(stop.location_type ?? 0) !== 0) return;
+    if (Number(stop.locationType ?? 0) !== 0) return;
     // `modes` is authoritative (rail modes are reclassified from actual service at
     // ingest — see scripts/fix-rail-stops.ts). An explicitly-empty modes list
     // means nothing serves this stop (e.g. an unused duplicate station platform), so
@@ -248,7 +248,7 @@ function buildStopFeatures(
           // Both names travel with the feature; the label layer picks (see the debugMode effect below).
           // Same rule the panel, the stop list and the search row apply — see stopDisplayName.
           name: stopDisplayName(stop),
-          gtfsName: stopDisplayName(stop, true),
+          gtfsName: stopDisplayName(stop),
           mode,
           rr,
           // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
@@ -261,14 +261,14 @@ function buildStopFeatures(
           // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
           // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
           platform:
-            !rr && RAIL_MODES.has(mode) && stop.platform_code
-              ? `Platform ${stop.platform_code}`
+            !rr && RAIL_MODES.has(mode) && stop.platformCode
+              ? `Platform ${stop.platformCode}`
               : "",
           sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
         },
         geometry: {
           type: "Point",
-          coordinates: [stop.stop_lon, stop.stop_lat],
+          coordinates: [stop.lon, stop.lat],
         },
       });
     }
@@ -682,7 +682,7 @@ export function Stops() {
     if (!map || !focusTarget) return;
     const [lat, lon] = ttStop
       ? [ttStop.lat, ttStop.lon]
-      : [stop?.stop_lat, stop?.stop_lon];
+      : [stop?.lat, stop?.lon];
     if (lat == null || lon == null) return;
     void sheetHalfHeight; // dependency-only: re-centre when the settled mid height changes
     const last = focusedStopRef.current;
@@ -822,7 +822,7 @@ export function Stops() {
     // Circles to keep rendered regardless of zoom: every platform of a selected station, or the one
     // selected stop (the base circle layer has a minzoom, so this keeps them visible).
     const stationIds = selected.station?.stopIds;
-    const circleIds = stationIds ?? (stop?.stop_id ? [stop.stop_id] : []);
+    const circleIds = stationIds ?? (stop?.id ? [stop.id] : []);
     map.setFilter(
       SELECTED_CIRCLE,
       circleIds.length
@@ -841,9 +841,7 @@ export function Stops() {
     if (map.getLayer(SELECTED_LABEL))
       map.setFilter(
         SELECTED_LABEL,
-        stop?.stop_id
-          ? (["==", ["get", "stop_id"], stop.stop_id] as Filter)
-          : HIDDEN,
+        stop?.id ? (["==", ["get", "stop_id"], stop.id] as Filter) : HIDDEN,
       );
   }, [map, stop, selected.station]);
 

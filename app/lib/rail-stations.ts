@@ -1,6 +1,6 @@
 import { isRailReplacementStop } from "./stop-name";
 import { Feed } from "@/types/feed";
-import { Stop } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 
 // Rail / regional-rail modes — the modes whose stops are grouped into a station (Metro + Regional).
 export const RAIL_MODES = new Set<string>([Feed.Train, Feed.RegionalTrain]);
@@ -30,42 +30,19 @@ export function buildRailStations(
   if (!stopMap) return [];
   const groups = new Map<string, Stop[]>();
   stopMap.forEach((s) => {
-    if (Number(s.location_type ?? 0) !== 0) return; // boardable stops only
-    if (!s.parent_station || s.stop_lat == null || s.stop_lon == null) return;
+    if (Number(s.locationType ?? 0) !== 0) return; // boardable stops only
+    if (!s.parentStation || s.lat == null || s.lon == null) return;
     if (isRailReplacementStop(s)) return;
     if (!(s.modes ?? []).some((m) => RAIL_MODES.has(m))) return;
-    const list = groups.get(s.parent_station);
+    const list = groups.get(s.parentStation);
     if (list) list.push(s);
-    else groups.set(s.parent_station, [s]);
+    else groups.set(s.parentStation, [s]);
   });
   const out: RailStation[] = [];
   for (const [id, stops] of groups) {
     if (stops.length < 2) continue;
-    const name =
-      stopMap.get(id)?.stop_name || stationNameFrom(stops[0].stop_name);
+    const name = stopMap.get(id)?.name || stationNameFrom(stops[0].name);
     out.push({ id, name, stops });
   }
   return out;
-}
-
-// parent_station id → its RailStation, for looking one up by id (a station badge's `vic:rail:MCE`).
-// buildRailStations scans every stop, so the index is cached against the stopMap instance it was built
-// from — a WeakMap, so it's dropped with the map rather than pinning it. Single-platform stations aren't
-// in here (buildRailStations keeps multi-platform ones only); callers fall back to the stop itself.
-const stationIndexCache = new WeakMap<
-  Map<string, Stop>,
-  Map<string, RailStation>
->();
-
-export function railStationIndex(
-  stopMap: Map<string, Stop> | null | undefined,
-): Map<string, RailStation> {
-  if (!stopMap) return new Map();
-  const hit = stationIndexCache.get(stopMap);
-  if (hit) return hit;
-  const index = new Map(
-    buildRailStations(stopMap).map((station) => [station.id, station]),
-  );
-  stationIndexCache.set(stopMap, index);
-  return index;
 }

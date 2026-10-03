@@ -1,5 +1,5 @@
-import { Route, Shape, Stop } from "@/types/gtfs";
-import { UnmappedTramStop } from "@/types/tramtracker";
+import { Route, Shape } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import React from "react";
 import { DEFAULT_SHOWN_FEEDS } from "../filters/groups";
 import {
@@ -7,8 +7,6 @@ import {
   getMainShapes,
   getRouteMap,
   getStopMap,
-  getTramStopNames,
-  getUnmappedTramStops,
   PatternSchedule,
   ShapeMeta,
 } from "../util";
@@ -42,9 +40,6 @@ export function useMapData() {
   // The stops TramTracker serves that have no GTFS stop at all — kept beside the stop map rather than in
   // it, since everything that keys off a stop_id (drawing, trips, the archive diff) has nothing to key on
   // for these. Search indexes them; selecting one draws it from TramTracker's own coordinate.
-  const [unmappedTramStops, setUnmappedTramStops] = React.useState<
-    UnmappedTramStop[]
-  >([]);
 
   // Load GTFS data. Stops are deferred to a separate non-blocking effect so the heavier 960 KB payload
   // doesn't delay the initial render. Future-rail lines (SRL/MAR) are ingested as a synthetic GTFS
@@ -107,38 +102,6 @@ export function useMapData() {
     let cancelled = false;
     const load = () => {
       if (cancelled) return;
-      void getUnmappedTramStops().then((stops) => {
-        if (!cancelled) setUnmappedTramStops(stops);
-      });
-      void Promise.all([getStopMap(), getTramStopNames()]).then(
-        ([stops, tramNames]) => {
-          if (cancelled || !stops) return;
-          // Parse the tram stop number from the raw GTFS name's "#45"/"#D2" suffix BEFORE the TramTracker
-          // overlay replaces the name (which drops it). Kept for "#45"/"Stop 45" search — see search.ts.
-          for (const s of stops.values()) {
-            // The tram route stop number, from the raw name: a trailing "#45"/"#D2", or (for ~54 inner
-            // stops, e.g. "53A-Matthews Ave/Keilor Rd") a leading "23-"/"53A-" sequence prefix. The
-            // (?=\D) guard skips address ranges like "166-180 Dohertys Rd".
-            const m =
-              s.stop_name?.match(/#([A-Za-z0-9]+)\s*$/) ??
-              s.stop_name?.match(/^(\d+[A-Za-z]?)-(?=\D)/);
-            if (m) s.designation = m[1];
-          }
-          // TramTracker's name for each tram stop, kept BESIDE the GTFS one rather than replacing it. The
-          // map picks between them: TramTracker's normally (the cleaner "A & B" form), GTFS's in debug
-          // mode, where the TramTracker overlay draws its own stops and the two want telling apart.
-          if (tramNames)
-            for (const [id, name] of tramNames) {
-              const s = stops.get(id);
-              if (s) s.tt_name = name;
-            }
-          setStopMap((prev) => {
-            if (prev)
-              for (const [id, s] of prev) if (!stops.has(id)) stops.set(id, s);
-            return stops;
-          });
-        },
-      );
     };
     // typeof, not truthiness: the DOM types declare requestIdleCallback as always present, but Safari
     // has not shipped it. The timeout bounds how long a busy main thread can hold stops back.
@@ -160,10 +123,40 @@ export function useMapData() {
    * are drawn the moment it is ticked and never downloaded if it is not.
    */
   const loaded = React.useRef(new Set<string>());
+  // Tracked separately from the geometry, because the two are seeded differently: the initial load
+  // fetches the default feeds' shapes itself and marks them loaded above, so a shapes-keyed check would
+  // skip the very modes a first visit shows — and their stops would never be fetched at all.
+  const stopsLoaded = React.useRef(new Set<string>());
   const ensureFeeds = React.useCallback(async (feeds: Iterable<string>) => {
-    const missing = [...feeds].filter((feed) => !loaded.current.has(feed));
+    const wanted = [...feeds];
+    // Stops for any mode that hasn't got them yet, including the defaults. Claimed before the await so a
+    // second call arriving while this one is in flight doesn't ask again. They merge into whatever is
+    // already loaded rather than replacing it, so switching a mode off keeps its stops and switching it
+    // back on is free.
+    //
+    // Not deferred to idle the way the whole-table fetch was: the default three modes are 2,233 stops,
+    // 0.06 MB on the wire, which is not worth holding back — it was 28,884 stops and 0.87 MB when that
+    // deferral was written.
+    const missingStops = wanted.filter(
+      (feed) => !stopsLoaded.current.has(feed),
+    );
+    if (missingStops.length) {
+      for (const feed of missingStops) stopsLoaded.current.add(feed);
+      void getStopMap(missingStops).then((stops) => {
+        if (!stops) {
+          for (const feed of missingStops) stopsLoaded.current.delete(feed);
+          return;
+        }
+        setStopMap((previous) => {
+          const merged = new Map(previous ?? []);
+          for (const [id, stop] of stops) merged.set(id, stop);
+          return merged;
+        });
+      });
+    }
+
+    const missing = wanted.filter((feed) => !loaded.current.has(feed));
     if (missing.length === 0) return;
-    // Claimed before the await, or a second call arriving while this one is in flight asks again.
     for (const feed of missing) loaded.current.add(feed);
     const extra = await getFeedGeometry(missing);
     if (!extra) {
@@ -185,7 +178,6 @@ export function useMapData() {
     tripShapeMap,
     setTripShapeMap,
     stopMap,
-    unmappedTramStops,
     patternSchedule,
     ensureFeeds,
   };

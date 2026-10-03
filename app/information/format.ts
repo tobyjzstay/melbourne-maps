@@ -1,12 +1,13 @@
-import { Direction, Stop } from "@/types/gtfs";
+import { Direction } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { COLORS } from "../constants";
 import { LatLng } from "./types";
 
 export const PASSED_STOP_COLOR = COLORS.stale;
 
 export const stopPosition = (stop: Stop | undefined): LatLng | null =>
-  stop && stop.stop_lat != null && stop.stop_lon != null
-    ? { lat: stop.stop_lat, lng: stop.stop_lon }
+  stop && stop.lat != null && stop.lon != null
+    ? { lat: stop.lat, lng: stop.lon }
     : null;
 
 export const hhmm = (iso: string) =>

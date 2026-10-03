@@ -6,7 +6,7 @@ import {
   Pathway,
   Route,
   Shape,
-  Stop,
+  GtfsStop,
   StopTime,
   Transfer,
   Trip,
@@ -34,7 +34,7 @@ export type ValidationMap = {
   [Filename.Pathways]: Pathway[];
   [Filename.Routes]: Route[];
   [Filename.Shapes]: Shape[];
-  [Filename.Stops]: Stop[];
+  [Filename.Stops]: GtfsStop[];
   [Filename.StopTimes]: StopTime[];
   [Filename.Transfers]: Transfer[];
   [Filename.Trips]: Trip[];
@@ -57,7 +57,7 @@ export function validate(filename: string, data: unknown[]): void {
     case Filename.Shapes:
       return validateShapes(data as Shape[]);
     case Filename.Stops:
-      return validateStops(data as Stop[]);
+      return validateStops(data as GtfsStop[]);
     case Filename.StopTimes:
       return validateStopTimes(data as StopTime[]);
     case Filename.Transfers:

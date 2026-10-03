@@ -8,10 +8,11 @@ import {
 } from "@/app/api/tramtracker/ashx";
 import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
-import { stationKey } from "@/app/lib/stop-name";
+import { stationKey, TT_STOP_PREFIX } from "@/app/lib/stop-name";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { TRAIN_STATION_IDS, TRAIN_STATION_ROUTES } from "@/generated/stations";
 import { RouteId } from "@/generated/route-ids";
+import { StationId } from "@/generated/station-ids";
 import { RouteType } from "@/types/gtfs";
 import {
   StopInfo,
@@ -22,17 +23,18 @@ import {
   TtRouteDestinations,
   TtRouteStopDetail,
   TtRouteSummary,
+  TtStop,
   TtStopInformation,
   TtStopRoute,
   TtTramRun,
   TtUpdatesSince,
-  UnmappedTramStop,
 } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
 import { getRouteIdByNumber, matchVariantByTramRun } from "@/app/api/util";
 import { assignedTramTrip } from "@/app/api/tram-sweep";
+import { ashxStopInformation, ashxStopToTtStop } from "./ashx";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
 // Yarra Trams' own real-time prediction service. Distinct from PTV: it gives tram
@@ -308,6 +310,10 @@ async function loadBridge(): Promise<TramStopBridge> {
 export async function getTramTrackerStopNos(
   gtfsStopId: string,
 ): Promise<number[]> {
+  // A `tt:` stop carries its StopNo in its id — there is no bridge entry to find it by, which is the
+  // whole reason the ingest minted the id (see TT_STOP_PREFIX).
+  if (gtfsStopId.startsWith(TT_STOP_PREFIX))
+    return [Number(gtfsStopId.slice(TT_STOP_PREFIX.length))];
   const bridge = await loadBridge();
   return bridge.byGtfs[gtfsStopId] ?? [];
 }
@@ -720,76 +726,77 @@ export async function getTramTrackerRouteStops(
     );
 }
 
-// Full detail for one tram stop from TramTracker's GetStopInformation — richer than the
-// route-stop directory above: accessibility, fare zone, shelter, stop length and the
-// connecting tram/train/bus services. Fetched offline per StopNo for the stop-info blob.
-export type TramStopInfo = {
-  cityDirection: string; // human text, e.g. "towards City"
-  cityStop: boolean; // within the CBD grid
-  connectingBuses: string | null; // e.g. "401,402,403"
-  connectingTrains: string | null; // e.g. "Flagstaff station"
-  connectingTrams: string | null; // e.g. "30,35"
-  easyAccess: boolean; // accessible stop
-  flagStopNo: string; // the number shown on the physical stop flag/sign
-  freeZone: boolean; // inside the Free Tram Zone
-  lat: number;
-  lon: number;
-  name: string;
-  platformStop: boolean; // raised / level-access platform
-  shelter: boolean;
-  stopLength: number; // platform length, metres (0 when unknown)
-  stopNo: number;
-  ytShelter: boolean; // a Yarra Trams shelter
-  zones: string; // fare zones, e.g. "0,1"
-};
+/** GetStopInformation's row → TtStop. This service answers every field the type has, which is why
+ *  everything else about a tram stop in this app ultimately came from here.
+ *
+ *  0 and "" are dropped rather than carried: ws3 says `StopLength: 0` for a stop it has no length for,
+ *  and a length of zero metres is not a fact about a tram stop. Absent reads as "not known", which is
+ *  what it is. See TtStop. */
+export function ws3StopToTtStop(
+  raw: TtStopInformation,
+  stopNo: number,
+): TtStop {
+  return {
+    source: "ws3",
+    stopNo,
+    name: String(raw.StopName ?? ""),
+    flagStopNo: String(raw.FlagStopNo ?? "") || undefined,
+    cityDirection: String(raw.CityDirection ?? "") || undefined,
+    cityStop: Boolean(raw.IsCityStop),
+    easyAccess: Boolean(raw.IsEasyAccess),
+    freeZone: Boolean(raw.IsInFreeZone),
+    platformStop: Boolean(raw.IsPlatformStop),
+    shelter: Boolean(raw.IsShelter),
+    ytShelter: Boolean(raw.IsYTShelter),
+    stopLength: Number(raw.StopLength) || undefined,
+    zones: String(raw.Zones ?? "") || undefined,
+    lat: Number(raw.Latitude) || undefined,
+    lon: Number(raw.Longitude) || undefined,
+    connectingTrams: raw.ConnectingTrams || null,
+    connectingTrains: raw.ConnectingTrains || null,
+    connectingBuses: raw.ConnectingBus || null,
+  };
+}
 
 // Full stop detail for one TramTracker StopNo. null when the stop doesn't exist (a
 // permanent condition — skip it); transient errors propagate so the caller can retry.
 export async function getTramTrackerStopInformation(
   stopNo: number,
-): Promise<TramStopInfo | null> {
-  let rows: Record<string, unknown>[];
+): Promise<TtStop | null> {
+  let rows: TtStopInformation[];
   try {
-    rows = await ttGet<Record<string, unknown>[]>(
-      `GetStopInformation/${stopNo}`,
-    );
+    rows = await ttGet<TtStopInformation[]>(`GetStopInformation/${stopNo}`);
   } catch (error) {
     if (/does not exist/i.test((error as Error).message)) return null;
-    throw error;
+    // The web controllers answer the same question with a fifth of the fields and no token (see
+    // orAshx). Worth taking: a stop the offline blob doesn't cover — the debug overlay's case — would
+    // otherwise show nothing at all while ws3 is down, where this gives it a name, a flag number and a
+    // direction. The facilities stay ABSENT rather than false; see TtStop.
+    try {
+      return ashxStopToTtStop(await ashxStopInformation(stopNo), stopNo);
+    } catch {
+      throw error; // report ws3's failure, not the fallback's
+    }
   }
-  const x = rows?.[0];
-  if (!x) return null;
-  return {
-    stopNo,
-    name: String(x.StopName ?? ""),
-    flagStopNo: String(x.FlagStopNo ?? ""),
-    lat: Number(x.Latitude ?? 0),
-    lon: Number(x.Longitude ?? 0),
-    cityDirection: String(x.CityDirection ?? ""),
-    cityStop: Boolean(x.IsCityStop),
-    easyAccess: Boolean(x.IsEasyAccess),
-    platformStop: Boolean(x.IsPlatformStop),
-    shelter: Boolean(x.IsShelter),
-    ytShelter: Boolean(x.IsYTShelter),
-    freeZone: Boolean(x.IsInFreeZone),
-    zones: String(x.Zones ?? ""),
-    stopLength: Number(x.StopLength ?? 0),
-    connectingTrams: (x.ConnectingTrams as string) || null,
-    connectingTrains: (x.ConnectingTrains as string) || null,
-    connectingBuses: (x.ConnectingBus as string) || null,
-  };
+  const row = rows?.[0];
+  return row ? ws3StopToTtStop(row, stopNo) : null;
 }
 
 // ─── Stop detail lookup (from the offline stop-info blob) ───────────────────────
-let stopInfoCache: Record<string, TramStopInfo> | undefined;
-async function loadStopInfo(): Promise<Record<string, TramStopInfo>> {
+let stopInfoCache: Record<string, TtStop> | undefined;
+async function loadStopInfo(): Promise<Record<string, TtStop>> {
   if (stopInfoCache !== undefined) return stopInfoCache;
   try {
     const buf = await readFile(TRAM_STOP_INFO_PATH);
-    stopInfoCache = JSON.parse(zlib.gunzipSync(buf).toString()) as Record<
+    const blob = JSON.parse(zlib.gunzipSync(buf).toString()) as Record<
       string,
-      TramStopInfo
+      TtStop
     >;
+    // The blob is built by asking ws3 directly (scripts/build-tram-stop-info.ts), so every record in it
+    // is ws3's — stamped on load because the file predates the field, and regenerating it needs a
+    // service that is currently refusing us. See TtStop.source.
+    for (const record of Object.values(blob)) record.source ??= "ws3";
+    stopInfoCache = blob;
   } catch {
     stopInfoCache = {}; // blob not built — connections simply come back empty
   }
@@ -822,129 +829,143 @@ export async function getTramTrackerStopInfoByNo(
   return stopInfoForStopNos([stopNo]);
 }
 
-async function stopInfoForStopNos(stopNos: number[]): Promise<StopInfo | null> {
-  if (stopNos.length === 0) return null;
-  const info = await loadStopInfo();
-
-  const trams = new Set<string>();
-  const buses = new Set<string>();
-  const zones = new Set<string>();
-  // Train route_ids, kept in first-seen (mapping) order so hand-edited ordering shows.
-  const trains: RouteId[] = [];
-  const seenTrain = new Set<string>();
-  // The connecting stations themselves, same first-seen order. Deduped by id, since TramTracker spells
-  // some stations two ways ("Flagstaff Station" / "Flagstaff station") that map to the one station.
-  const stations: string[] = [];
-  const seenStation = new Set<string>();
-  const add = (set: Set<string>, csv: string | null) => {
-    for (const part of (csv ?? "").split(",")) {
-      const t = part.trim();
-      if (t) set.add(t);
-    }
-  };
-
-  let found = false;
-  let name = "";
-  let flagStopNo = "";
-  let lat = 0;
-  let lon = 0;
-  let cityDirection = "";
-  let cityStop = false;
-  let easyAccess = false;
-  let platformStop = false;
-  let shelter = false;
-  let ytShelter = false;
-  let freeZone = false;
-  let stopLength = 0;
-
-  for (const stopNo of stopNos) {
-    // The offline blob only covers StopNos the bridge knows, because that is the list it was built
-    // from. A stop the bridge has no id for is therefore absent from it — and is exactly the stop the
-    // debug overlay asks about — so fall back to TramTracker itself, which has the same detail live.
-    const i =
-      info[String(stopNo)] ?? (await getTramTrackerStopInformation(stopNo));
-    if (!i) continue;
-    if (!found) {
-      // Per-platform fields: take the first StopNo's as representative.
-      flagStopNo = i.flagStopNo;
-      lat = i.lat;
-      lon = i.lon;
-    }
-    found = true;
-    if (!name) name = i.name;
-    if (!cityDirection) cityDirection = i.cityDirection;
-    cityStop ||= i.cityStop;
-    easyAccess ||= i.easyAccess;
-    platformStop ||= i.platformStop;
-    shelter ||= i.shelter;
-    ytShelter ||= i.ytShelter;
-    freeZone ||= i.freeZone;
-    stopLength = Math.max(stopLength, i.stopLength);
-    add(zones, i.zones);
-    add(trams, i.connectingTrams);
-    add(buses, i.connectingBuses);
-    for (const part of (i.connectingTrains ?? "").split(",")) {
-      if (!part.trim()) continue;
-      // Matched case-insensitively against the generated keys: TramTracker writes the same station
-      // both ways ("Flagstaff Station" / "Flagstaff station"), and only one spelling would hit.
-      const station = STATION_BY_NAME.get(stationKey(part).toLowerCase());
-      if (!station) continue;
-      const stationId = TRAIN_STATION_IDS[station];
-      if (stationId && !seenStation.has(stationId)) {
-        seenStation.add(stationId);
-        stations.push(stationId);
-      }
-      for (const routeId of TRAIN_STATION_ROUTES[station] ?? []) {
-        if (!seenTrain.has(routeId)) {
-          seenTrain.add(routeId);
-          trains.push(routeId);
-        }
-      }
-    }
-  }
-  if (!found) return null;
-
-  const byNumber = (a: string, b: string) =>
-    (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || a.localeCompare(b);
-  // Resolve connecting tram/bus route numbers to GTFS route_ids (trains are already route_ids),
-  // so every field is a consistent route_id list. A number with no GTFS route drops out.
-  const byTram = getRouteIdByNumber(RouteType.Tram);
-  const byBus = getRouteIdByNumber(RouteType.Bus);
-  const toRouteIds = (nums: string[], m: Map<string, string>): RouteId[] =>
-    nums.map((n) => m.get(n)).filter((id): id is RouteId => id != null);
-  // The numbers that resolved to nothing. TramTracker names services the GTFS feed doesn't carry (bus
-  // 340), and a stop that connects to one still connects to it — so they travel on as numbers, and the
-  // panel badges them without a route behind them.
-  const unmatchedOf = (
-    nums: string[],
-    m: Map<string, string>,
-    routeType: RouteType,
-  ) => nums.filter((n) => !m.has(n)).map((number) => ({ number, routeType }));
-  return {
-    name,
-    flagStopNo,
-    lat,
-    lon,
-    cityDirection,
-    cityStop,
-    easyAccess,
-    platformStop,
-    shelter,
-    ytShelter,
-    freeZone,
-    zones: [...zones].sort(byNumber).join(","),
-    stopLength,
-    trams: toRouteIds([...trams].sort(byNumber), byTram),
-    trains,
-    buses: toRouteIds([...buses].sort(byNumber), byBus),
-    stations,
-    unmatched: [
-      ...unmatchedOf([...trams].sort(byNumber), byTram, RouteType.Tram),
-      ...unmatchedOf([...buses].sort(byNumber), byBus, RouteType.Bus),
-    ],
-  };
+/** TramTracker's record for a GTFS stop, merged across the StopNo(s) behind it — one TtStop for what
+ *  may be two platform records. Physical attributes are OR'd (true at either platform is true of the
+ *  stop), the length is the larger, and the zones and connection lists are unioned; the name, flag
+ *  number and coordinate are taken from the first StopNo, which is the representative one.
+ *
+ *  ABSENT STAYS ABSENT. A field no source answered is left off rather than defaulted, so a stop whose
+ *  detail came from the .ashx fallback reports no opinion on accessibility instead of denying it.
+ *  `source` is "ws3" unless every contributing record came from .ashx.
+ *
+ *  Null when the stop has no TramTracker record at all — which is every train and bus stop. */
+export async function ttStopForGtfsStopId(
+  gtfsStopId: string,
+): Promise<TtStop | null> {
+  // A `tt:` stop IS a TramTracker stop — the ingest minted its id from the StopNo precisely because no
+  // GTFS stop stands behind it, so there is no bridge entry to look it up by. Read the StopNo back out.
+  if (gtfsStopId.startsWith(TT_STOP_PREFIX))
+    return mergedTtStop([Number(gtfsStopId.slice(TT_STOP_PREFIX.length))]);
+  const bridge = await loadBridge();
+  return mergedTtStop(bridge.byGtfs[gtfsStopId] ?? []);
 }
 
+async function mergedTtStop(stopNos: number[]): Promise<TtStop | null> {
+  if (stopNos.length === 0) return null;
+  const info = await loadStopInfo();
+  let merged: TtStop | null = null;
+  const union = (
+    a: string | null | undefined,
+    b: string | null | undefined,
+  ) => {
+    const parts = new Set(
+      [...(a ?? "").split(","), ...(b ?? "").split(",")]
+        .map((part) => part.trim())
+        .filter(Boolean),
+    );
+    return parts.size ? [...parts].join(",") : undefined;
+  };
+  const or = (a: boolean | undefined, b: boolean | undefined) =>
+    a === undefined && b === undefined ? undefined : Boolean(a) || Boolean(b);
+
+  for (const stopNo of stopNos) {
+    // The blob only covers StopNos the bridge knows, because that is the list it was built from — so a
+    // stop it has no id for (the debug overlay's case) falls through to the service itself.
+    const one =
+      info[String(stopNo)] ?? (await getTramTrackerStopInformation(stopNo));
+    if (!one) continue;
+    if (!merged) {
+      merged = { ...one, stopNo };
+      continue;
+    }
+    merged = {
+      ...merged,
+      source: merged.source === "ws3" || one.source === "ws3" ? "ws3" : "ashx",
+      name: merged.name || one.name,
+      flagStopNo: merged.flagStopNo ?? one.flagStopNo,
+      cityDirection: merged.cityDirection ?? one.cityDirection,
+      description: merged.description ?? one.description,
+      suburb: merged.suburb ?? one.suburb,
+      cityStop: or(merged.cityStop, one.cityStop),
+      easyAccess: or(merged.easyAccess, one.easyAccess),
+      freeZone: or(merged.freeZone, one.freeZone),
+      platformStop: or(merged.platformStop, one.platformStop),
+      shelter: or(merged.shelter, one.shelter),
+      ytShelter: or(merged.ytShelter, one.ytShelter),
+      stopLength:
+        merged.stopLength == null && one.stopLength == null
+          ? undefined
+          : Math.max(merged.stopLength ?? 0, one.stopLength ?? 0),
+      zones: union(merged.zones, one.zones),
+      connectingTrams:
+        union(merged.connectingTrams, one.connectingTrams) ?? null,
+      connectingTrains:
+        union(merged.connectingTrains, one.connectingTrains) ?? null,
+      connectingBuses:
+        union(merged.connectingBuses, one.connectingBuses) ?? null,
+    };
+  }
+  return merged;
+}
+
+/** TramTracker's connection lists, resolved to things the app can link to: tram and bus NUMBERS to GTFS
+ *  route_ids, station NAMES to their station ids and the lines that call there — all in one list,
+ *  because that is how the grid draws them.
+ *
+ *  A number with no GTFS route behind it is DROPPED: TramTracker names services this feed has no route
+ *  for (bus numbers from before the network reviews renumbered them), and a badge that opens nothing,
+ *  for a route that may no longer run, is not worth the cell.
+ *
+ *  Unordered — orderIcons sorts the grid, so sorting here would only be undone. Null for a stop
+ *  TramTracker has no record of, which is every non-tram stop.
+ *
+ *  Station names are matched case-insensitively: TramTracker writes the same station both ways
+ *  ("Flagstaff Station" / "Flagstaff station") and only one spelling would hit. */
+export function resolveConnections(
+  stop: TtStop | null,
+): (RouteId | StationId)[] | null {
+  if (!stop) return null;
+  const split = (csv: string | null | undefined) => {
+    const out = new Set<string>();
+    for (const part of (csv ?? "").split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) out.add(trimmed);
+    }
+    return out;
+  };
+  const out: (RouteId | StationId)[] = [];
+  const seen = new Set<string>();
+  const add = (id: RouteId | StationId | undefined) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push(id);
+  };
+
+  const byTram = getRouteIdByNumber(RouteType.Tram);
+  const byBus = getRouteIdByNumber(RouteType.Bus);
+  for (const number of split(stop.connectingTrams))
+    add(byTram.get(number) as RouteId | undefined);
+  for (const number of split(stop.connectingBuses))
+    add(byBus.get(number) as RouteId | undefined);
+
+  // Trains arrive as station NAMES and resolve to two things at once: the interchange itself, and the
+  // lines that call there.
+  for (const part of split(stop.connectingTrains)) {
+    const station = STATION_BY_NAME.get(stationKey(part).toLowerCase());
+    if (!station) continue;
+    add(TRAIN_STATION_IDS[station]);
+    for (const routeId of TRAIN_STATION_ROUTES[station] ?? []) add(routeId);
+  }
+  return out;
+}
+
+async function stopInfoForStopNos(stopNos: number[]): Promise<StopInfo | null> {
+  // Merge TramTracker's own records across the StopNo(s), then resolve the connections — the same two
+  // steps /api/stops takes for a stop that HAS a GTFS id, so the two paths cannot drift apart.
+  const merged = await mergedTtStop(stopNos);
+  if (!merged) return null;
+  return { ...merged, connections: resolveConnections(merged) ?? [] };
+}
 // Every mapped tram stop's display name: GTFS stop_id → TramTracker name (e.g.
 // "St Georges Rd & Miller St", "St Kilda Junction"), from the same bridge + offline stop-info blob
 // getTramTrackerStopInfo uses — but for all stops at once. Lets the map default tram-stop labels to
@@ -966,35 +987,6 @@ export async function getTramStopNames(): Promise<Record<string, string>> {
     }
   }
   stopNamesCache = out;
-  return out;
-}
-
-// The stops TramTracker CURRENTLY SERVES that the bridge has no GTFS id for. There is no GTFS stop
-// behind them, so they reach the client from here rather than through the stops payload: enough to find
-// one by name or number, put it on the map and open it.
-//
-// Assembled from three stores the app already keeps, each answering the part it owns: the directory says
-// which stops TramTracker serves (and where they are), the bridge's `null`s say which of those have no
-// GTFS equivalent, and the stop-info blob — the same one every other stop's TramTracker detail comes
-// from — supplies the flag number. Driving it from the DIRECTORY is what keeps a retired StopNo out: the
-// bridge remembers stops TramTracker has stopped listing, and those are not stops to offer.
-let unmappedCache: UnmappedTramStop[] | undefined;
-export async function getUnmappedTramStops(): Promise<UnmappedTramStop[]> {
-  if (unmappedCache !== undefined) return unmappedCache;
-  const bridge = TRAM_STOP_MAP as Record<number, string | null>;
-  const info = await loadStopInfo();
-  const out: UnmappedTramStop[] = [];
-  for (const stop of await getTramTrackerStopDirectory()) {
-    if (bridge[stop.stopNo] != null) continue;
-    out.push({
-      stopNo: stop.stopNo,
-      name: stop.name,
-      flagStopNo: info[String(stop.stopNo)]?.flagStopNo || null,
-      lat: stop.lat,
-      lon: stop.lon,
-    });
-  }
-  unmappedCache = out;
   return out;
 }
 

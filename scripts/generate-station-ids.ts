@@ -1,3 +1,4 @@
+import type { Stop } from "@/types/stop";
 import { DB_PATH } from "@/app/api/gtfs-data";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
@@ -17,11 +18,8 @@ async function main() {
       .prepare("SELECT json FROM stops WHERE location_type = 1")
       .all() as Array<{ json: string }>
   ).map((row) => {
-    const stop = JSON.parse(row.json) as {
-      stop_id: string;
-      stop_name?: string;
-    };
-    return { name: stop.stop_name ?? stop.stop_id, stopId: stop.stop_id };
+    const stop = JSON.parse(row.json) as Stop;
+    return { name: stop.name ?? stop.id, stopId: stop.id };
   });
   db.close();
 

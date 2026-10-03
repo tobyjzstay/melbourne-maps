@@ -1,5 +1,6 @@
-import { Stop, StopTime } from "@/types/gtfs";
+import { StopTime } from "@/types/gtfs";
 import { RunPattern } from "@/types/runpattern";
+import { Stop, StopDetail } from "@/types/stop";
 import React from "react";
 import {
   getSkipsForTrip,
@@ -12,6 +13,11 @@ import { stopDisplayName } from "../lib/stop-name";
 import { stopPosition } from "./format";
 import { TimelineStop } from "./types";
 import { useNow } from "../hooks/useClock";
+import { getStops } from "../util";
+
+/** Stop records fetched for a timeline, kept for the session. Shared across selections — the same stops
+ *  recur constantly (every run on a line, both directions) and they do not change between ingests. */
+const STOP_DETAIL_CACHE = new Map<string, StopDetail>();
 
 // Stable empty so render can return it without minting a new array each pass (which would churn deps).
 const EMPTY_SKIPS: TripSkip[] = [];
@@ -23,12 +29,11 @@ const platformOf = (code: string | undefined | null): string | null => {
   return /^\d+[A-Za-z]?$/.test(v) ? v : null;
 };
 
-// A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…) — the same id RunStop
-// carries. Lets the timeline match run-pattern stops to GTFS stops by IDENTITY, not list index.
-const ptvIdOfStop = (s: Stop | undefined): number | null => {
-  const m = /\/stop\/(\d+)\//.exec(s?.stop_url ?? "");
-  return m ? Number(m[1]) : null;
-};
+// A GTFS stop's PTV Timetable stop_id — the same id RunStop carries. Lets the timeline match
+// run-pattern stops to GTFS stops by IDENTITY, not list index. Derived at ingest (see
+// scripts/build-stop-fields.ts); this used to re-parse it out of the stop's PTV url per stop per render.
+const ptvIdOfStop = (stop: Stop | undefined): number | null =>
+  stop?.ptvId ?? null;
 
 // Reduce the GTFS stop pattern to the stops TramTracker names for THIS tram, for a run we've confirmed
 // IS this trip. TramTracker knows what the tram is actually doing; the static pattern can be a stale or
@@ -69,12 +74,12 @@ const ptvIdOfStop = (s: Stop | undefined): number | null => {
 export function applyTramTrackerPattern(
   rows: TimelineStop[],
   ttStops: { estimated: string; stopId: string }[],
-  stopMap: Map<string, Stop> | null | undefined,
+  // A resolver rather than the stop map: a timeline's stops are fetched per selection now (see
+  // stopFor), so the map alone would miss any whose mode is switched off.
+  stopFor: (id: string | undefined | null) => StopDetail | undefined,
   // True when the sweep watched this run BEGIN, so `ttStops` covers it from its first stop rather than
   // from wherever we happened to find the tram — see TramSighting.runStartKnown.
   knownFromStart = false,
-  // Names the stops it inserts the way the rest of the app does — see stopDisplayName.
-  debugMode = false,
 ): TimelineStop[] {
   if (ttStops.length === 0 || rows.length === 0) return rows;
   const ttIds = new Set(ttStops.map((stop) => stop.stopId));
@@ -107,19 +112,19 @@ export function applyTramTrackerPattern(
       continue;
     }
     // A stop TramTracker serves that the pattern doesn't have — insert it at TramTracker's position.
-    const stop = stopMap?.get(stopId);
+    const stop = stopFor(stopId);
     if (!stop) continue; // not a stop we know at all; nothing to place or draw
     out.push({
       key: `tt-${stopId}`,
       stopId,
-      name: stopDisplayName(stop, debugMode) || stopId,
+      name: stopDisplayName(stop) || stopId,
       scheduled: null,
       estimated,
       estimatedTt: estimated,
       estimatedPtv: null,
       utcAnchor: estimated,
       position: stopPosition(stop),
-      wheelchairBoarding: stop.wheelchair_boarding ?? null,
+      wheelchairBoarding: stop.wheelchairBoarding ?? null,
     });
     emitted.add(stopId);
   }
@@ -131,7 +136,6 @@ export function applyTramTrackerPattern(
 // GTFS-R TripUpdate delays, and TramTracker predictions. Handles fetching the GTFS stop_times
 // for `gtfsTripId` and falls back to PTV-only stops until they load.
 export function useTimelineStops({
-  debugMode = false,
   gtfsTripId,
   variantShapeIds,
   pattern,
@@ -146,7 +150,6 @@ export function useTimelineStops({
 }: {
   // Names every row the way the map labels the stop — the feed's name in debug mode, TramTracker's
   // otherwise. See stopDisplayName.
-  debugMode?: boolean;
   gtfsTripId: string | undefined;
   pattern: RunPattern | null;
   // The pattern to lay out, when it isn't the trip's own: the shape matched from the tram's TramTracker
@@ -263,6 +266,45 @@ export function useTimelineStops({
   const patternData = fetched.key === inputKey ? fetched.patternData : null;
   const skips = fetched.key === inputKey ? fetched.skips : EMPTY_SKIPS;
 
+  // EVERY stop this timeline names, as a complete record — fetched rather than read out of the stop map.
+  //
+  // Two reasons it cannot come from the map. The map holds only the modes the user has switched on, and
+  // a route, variant or vehicle stays selectable with its mode off (search and the route list are not
+  // filtered by visibility) — so a bus trip viewed with buses hidden listed raw GTFS stop ids where its
+  // stop names should be. And accessibility now lives on the detail record, because it is read for the
+  // stops of ONE trip at a time and multiplying it across 28,884 stops cost more than fetching it.
+  //
+  // Cached by id across selections, so opening a second run on the same line fetches only what is new.
+  const stopIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const st of gtfsData ?? []) if (st.stop_id) ids.add(st.stop_id);
+    for (const st of patternData ?? []) if (st.stop_id) ids.add(st.stop_id);
+    return [...ids].sort();
+  }, [gtfsData, patternData]);
+  const [details, setDetails] =
+    React.useState<Map<string, StopDetail>>(STOP_DETAIL_CACHE);
+  React.useEffect(() => {
+    const missing = stopIds.filter((id) => !STOP_DETAIL_CACHE.has(id));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void getStops(missing).then((stops) => {
+      if (cancelled || stops.length === 0) return;
+      for (const stop of stops) STOP_DETAIL_CACHE.set(stop.id, stop);
+      // A new Map so React sees the change; the cache itself is shared and keeps growing.
+      setDetails(new Map(STOP_DETAIL_CACHE));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stopIds]);
+  // The detail record where it has arrived, the list record meanwhile — so a stop of a VISIBLE mode is
+  // named immediately and only its accessibility fills in late.
+  const stopFor = React.useCallback(
+    (id: string | undefined | null): StopDetail | undefined =>
+      id ? (details.get(id) ?? stopMap?.get(id)) : undefined,
+    [details, stopMap],
+  );
+
   // The app clock, ticked, so the estimate gate below re-evaluates as time passes.
   const now = useNow(15_000);
 
@@ -342,7 +384,7 @@ export function useTimelineStops({
       for (const ps of ptvSorted) ptvById.set(ps.stopId, ps);
 
       rows = gtfsSorted.map((st): TimelineStop => {
-        const s = stopMap?.get(st.stop_id ?? "");
+        const s = stopFor(st.stop_id);
         const pid = ptvIdOfStop(s);
         const ptv = pid != null ? ptvById.get(pid) : undefined;
         const gtfsTime = st.departure_time ?? st.arrival_time ?? null;
@@ -378,7 +420,7 @@ export function useTimelineStops({
         return {
           key: `${st.stop_id}-${st.stop_sequence}`,
           stopId: st.stop_id ?? null,
-          name: stopDisplayName(s, debugMode) || st.stop_id || "",
+          name: stopDisplayName(s) || st.stop_id || "",
           scheduled: scheduledUtc,
           estimated,
           estimatedTt,
@@ -390,9 +432,9 @@ export function useTimelineStops({
           position: stopPosition(s),
           // GTFS scheduled platform; effective = the live run-pattern platform when present, else the
           // GTFS scheduled. A difference flags a platform change on the row.
-          scheduledPlatform: platformOf(s?.platform_code),
-          platform: platformOf(ptv?.platform) ?? platformOf(s?.platform_code),
-          wheelchairBoarding: s?.wheelchair_boarding ?? null,
+          scheduledPlatform: platformOf(s?.platformCode),
+          platform: platformOf(ptv?.platform) ?? platformOf(s?.platformCode),
+          wheelchairBoarding: s?.wheelchairBoarding ?? null,
         };
       });
     }
@@ -437,9 +479,8 @@ export function useTimelineStops({
       return applyTramTrackerPattern(
         gated,
         tramTrackerStops,
-        stopMap,
+        stopFor,
         tramTrackerFromStart,
-        debugMode,
       );
     const skipsBySeq = new Map(
       skips.map((s) => [s.afterStopSequence, s.stops]),
@@ -451,35 +492,33 @@ export function useTimelineStops({
       if (skipped)
         for (const s of skipped)
           merged.push({
-            key: `skip-${s.stop_id}-${gtfsSorted[i].stop_sequence}`,
-            stopId: s.stop_id,
-            name: stopDisplayName(s, debugMode),
+            key: `skip-${s.id}-${gtfsSorted[i].stop_sequence}`,
+            stopId: s.id,
+            name: stopDisplayName(s),
             scheduled: null,
             estimated: null,
             estimatedTt: null,
             estimatedPtv: null,
             utcAnchor: null,
             position:
-              s.stop_lat != null && s.stop_lon != null
-                ? { lat: s.stop_lat, lng: s.stop_lon }
+              s.lat != null && s.lon != null
+                ? { lat: s.lat, lng: s.lon }
                 : null,
-            wheelchairBoarding: s.wheelchair_boarding,
+            wheelchairBoarding: s.wheelchairBoarding,
             skipped: true,
           });
     }
     return applyTramTrackerPattern(
       merged,
       tramTrackerStops,
-      stopMap,
+      stopFor,
       tramTrackerFromStart,
-      debugMode,
     );
   }, [
-    debugMode,
+    stopFor,
     gtfsData,
     patternData,
     ptvSorted,
-    stopMap,
     serviceDate,
     tripStopDelays,
     tramTrackerByStop,

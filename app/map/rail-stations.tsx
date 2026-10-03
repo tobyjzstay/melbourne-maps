@@ -57,10 +57,7 @@ export function RailStations() {
   const hullData = React.useMemo(() => {
     if (!stations) return null;
     const features = stations.flatMap((c) => {
-      const pts: Pt[] = c.stops.map((s) => [
-        s.stop_lon as number,
-        s.stop_lat as number,
-      ]);
+      const pts: Pt[] = c.stops.map((s) => [s.lon as number, s.lat as number]);
       const lat = pts.reduce((a, p) => a + p[1], 0) / pts.length;
       const latRadius = MAP.station.bufferMeters / 111320;
       const lngRadius =
@@ -208,14 +205,14 @@ export function RailStations() {
         station: {
           id: station.id,
           name: station.name,
-          stopIds: station.stops.map((s) => s.stop_id),
+          stopIds: station.stops.map((s) => s.id),
           stops: station.stops,
         },
       });
       // Fit the station's platforms into view.
       const bounds = new maplibregl.LngLatBounds();
       for (const s of station.stops)
-        bounds.extend([s.stop_lon as number, s.stop_lat as number]);
+        bounds.extend([s.lon as number, s.lat as number]);
       map.fitBounds(bounds, { padding: 120, maxZoom: focusZoom() });
     };
     const onEnter = () => void (map.getCanvas().style.cursor = "pointer");

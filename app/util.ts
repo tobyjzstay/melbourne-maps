@@ -1,7 +1,8 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
-import { Route, Shape, Stop, Trip } from "@/types/gtfs";
+import { Route, Shape, Trip } from "@/types/gtfs";
+import { Stop, StopDetail } from "@/types/stop";
 import { TramSweep } from "@/types/tram-sweep";
-import { StopInfo, UnmappedTramStop } from "@/types/tramtracker";
+import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
 
 /**
@@ -163,17 +164,6 @@ function decodeCompactShapes(payload: unknown): Map<string, Shape[]> {
   return shapeMap;
 }
 
-export async function getShapeMap() {
-  const response = await tryFetch("/api/gtfs/shapes");
-  if (!response?.ok) return null;
-  try {
-    return decodeCompactShapes(await response.json());
-  } catch (error) {
-    console.error("Unable to parse shapes.", error);
-    return null;
-  }
-}
-
 // Decode {g, s, m} from the main shapes endpoint: geometry for main shapes
 // plus metadata for all shapes. Returns null on failure.
 // pattern id → its weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-
@@ -292,16 +282,58 @@ export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
   }
 }
 
-export async function getStopMap() {
-  const response = await tryFetch("/api/gtfs/stops");
+// The stops of the given modes — everything the map draws for them. NOT the complete record: the handful
+// of fields only the selected stop needs are held back (see getStopsData), and getStop fetches those on
+// demand.
+//
+// Narrowed to the modes the user has switched on, and fetched again per mode as more are. Buses alone
+// are 22,613 of the 28,884 stops and start hidden, so asking for everything meant decoding 4.5 MB the
+// map could not draw. No modes = everything, for a caller that does not know its filters yet.
+export async function getStopMap(modes?: Iterable<string>) {
+  const wanted = modes ? [...modes] : [];
+  const response = await tryFetch(
+    `/api/stops${wanted.length ? `?modes=${wanted.map(encodeURIComponent).join(",")}` : ""}`,
+  );
   if (!response?.ok) return null;
   try {
     const stops: Stop[] = await response.json();
-    const stopMap = new Map<Stop["stop_id"], Stop>();
-    for (const stop of stops) stopMap.set(stop.stop_id, stop);
+    const stopMap = new Map<Stop["id"], Stop>();
+    for (const stop of stops) stopMap.set(stop.id, stop);
     return stopMap;
   } catch (error) {
     console.error("Unable to parse stops.", error);
+    return null;
+  }
+}
+
+// One stop's COMPLETE record, including the fields the list payload holds back (direction_id, and the
+// raw stop_url/level_id). Fetched when a stop is selected — multiplying those across 29k stops to save
+// a 50 ms request on click is the trade this endpoint exists to refuse.
+// Complete records for several stops at once. Asking for a STATION also returns its platforms (see
+// getStopRecords), which is how a station can be opened without the whole stops table loaded — its
+// platforms may belong to a mode the user has switched off.
+export async function getStops(stopIds: string[]): Promise<StopDetail[]> {
+  if (stopIds.length === 0) return [];
+  const response = await tryFetch(
+    `/api/stops?stop_id=${stopIds.map(encodeURIComponent).join(",")}`,
+  );
+  if (!response?.ok) return [];
+  try {
+    return (await response.json()) as StopDetail[];
+  } catch {
+    return [];
+  }
+}
+
+export async function getStop(stopId: string): Promise<StopDetail | null> {
+  const response = await tryFetch(
+    `/api/stops?stop_id=${encodeURIComponent(stopId)}`,
+  );
+  if (!response?.ok) return null;
+  try {
+    const stops = (await response.json()) as StopDetail[];
+    return stops[0] ?? null;
+  } catch {
     return null;
   }
 }
@@ -315,47 +347,6 @@ export async function getRouteTicks(): Promise<object | null> {
     if (!response?.ok) return null;
     return (await response.json()) as object;
   } catch {
-    return null;
-  }
-}
-
-// TramTracker stop names keyed by GTFS stop_id — used to default tram-stop labels to the cleaner
-// TramTracker name (see /api/tramtracker/stop-names). Empty map on failure so callers can merge
-// unconditionally.
-export async function getTramStopNames(): Promise<Map<string, string>> {
-  try {
-    const response = await tryFetch("/api/tramtracker/stop-names");
-    if (!response?.ok) return new Map();
-    const obj = (await response.json()) as Record<string, string>;
-    return new Map(Object.entries(obj));
-  } catch {
-    return new Map();
-  }
-}
-
-// The stops TramTracker serves that the bridge has no GTFS id for. Fetched once alongside the stop map:
-// they are not in it (there is no GTFS stop to be in it) but they are searchable, drawable and openable
-// like any other stop. See /api/tramtracker/unmapped-stops.
-export async function getUnmappedTramStops(): Promise<UnmappedTramStop[]> {
-  try {
-    const response = await tryFetch("/api/tramtracker/unmapped-stops");
-    if (!response?.ok) return [];
-    return (await response.json()) as UnmappedTramStop[];
-  } catch {
-    return [];
-  }
-}
-
-export async function getTripMap() {
-  const response = await tryFetch("/api/gtfs/trips");
-  if (!response?.ok) return null;
-  try {
-    const trips: Trip[] = await response.json();
-    const tripMap = new Map<Trip["trip_id"], Trip>();
-    for (const trip of trips) tripMap.set(trip.trip_id, trip);
-    return tripMap;
-  } catch (error) {
-    console.error("Unable to parse trips.", error);
     return null;
   }
 }
@@ -458,11 +449,11 @@ export async function getVariantStops(
 export type TripSkip = {
   afterStopSequence: number;
   stops: {
-    stop_id: string;
-    stop_lat: number | null;
-    stop_lon: number | null;
-    stop_name: string;
-    wheelchair_boarding: number | null;
+    id: string;
+    lat: number | null;
+    lon: number | null;
+    name: string;
+    wheelchairBoarding: number | null;
   }[];
 };
 

@@ -24,7 +24,7 @@ import type {
   Direction,
   Route,
   Shape,
-  Stop,
+  GtfsStop,
   StopTime,
   Trip,
 } from "@/types/gtfs";
@@ -124,7 +124,7 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
         shape_id: shapeId,
       })),
     ),
-    "stops.txt": table<Stop>(
+    "stops.txt": table<GtfsStop>(
       ["stop_id", "stop_name", "stop_lat", "stop_lon"],
       payload.stops.map((s) => ({
         stop_id: s.stop_id,

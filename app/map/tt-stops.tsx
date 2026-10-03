@@ -6,9 +6,9 @@ import { COLORS, MAP, STROKE } from "../constants";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { insertMapLayerBefore } from "../lib/layer-order";
 import { LAYERS, SOURCES } from "../lib/map-layers";
-import { MODES } from "../lib/modes";
 import { type RenderedStops, useRenderedStops } from "../lib/rendered-stops";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
+import { TT_STOP_PREFIX } from "../lib/stop-name";
 import {
   TRAM_CROSSOVER_STOPS,
   TRAM_DEPOT_STOPS,
@@ -25,9 +25,6 @@ const LINK_SOURCE = SOURCES.tramTrackerStopLinks;
 const CIRCLE = LAYERS.tramTrackerStops.circle;
 const LABEL = LAYERS.tramTrackerStops.label;
 const LINK = LAYERS.tramTrackerStops.link;
-const SELECTED_SOURCE = SOURCES.tramTrackerSelectedStop;
-const SELECTED_CIRCLE = LAYERS.tramTrackerStops.selectedCircle;
-const SELECTED_LABEL = LAYERS.tramTrackerStops.selectedLabel;
 const SWEEP_SOURCE = SOURCES.tramSweepStops;
 
 // A DEEPER green than the tram mode colour (#78be20), so these read as tram stops of a different kind
@@ -325,7 +322,7 @@ export function TramTrackerStops() {
       features: ttStops.flatMap((ttStop) => {
         const gtfsStopId = TRAM_STOP_MAP[ttStop.stopNo];
         const gtfs = gtfsStopId ? stopMap?.get(gtfsStopId) : undefined;
-        if (gtfs?.stop_lat == null || gtfs.stop_lon == null) return [];
+        if (gtfs?.lat == null || gtfs.lon == null) return [];
         return [
           {
             type: "Feature" as const,
@@ -333,7 +330,7 @@ export function TramTrackerStops() {
               type: "LineString" as const,
               coordinates: [
                 [ttStop.lon, ttStop.lat],
-                [gtfs.stop_lon, gtfs.stop_lat],
+                [gtfs.lon, gtfs.lat],
               ],
             },
             properties: { gtfsId: gtfsStopId },
@@ -342,83 +339,6 @@ export function TramTrackerStops() {
       }),
     });
   }, [map, ttStops, stopMap, enabled]);
-
-  return null;
-}
-
-const TRAM_COLOR =
-  MODES.find((mode) => mode.feed === Feed.Tram)?.color ?? COLORS.mode.tram;
-
-/** The selected TramTracker-ONLY stop, drawn as an ordinary tram stop.
- *
- *  Not part of the debug overlay above: these stops (/api/tramtracker/unmapped-stops) can be selected
- *  from search in any mode, and there is no GTFS feature for the stops layer to draw — so without this
- *  the map would fly to a blank stretch of road. One stop at a time, at any zoom, in the tram colour,
- *  because that is the one thing about it that isn't in doubt.
- *
- *  Style is the selected-stop style from app/map/stops.tsx: white fill, ring a third of the diameter,
- *  name below (the "S" fallback placement — a stop with no route tick to sit away from). */
-export function TramTrackerSelectedStop() {
-  const { map } = React.useContext(MapContext);
-  const { selected } = React.useContext(SelectedContext);
-  const ttStop = selected.ttStop;
-
-  React.useEffect(() => {
-    if (!map) return;
-    const features = ttStop
-      ? [
-          {
-            type: "Feature" as const,
-            geometry: {
-              type: "Point" as const,
-              coordinates: [ttStop.lon, ttStop.lat],
-            },
-            properties: { name: ttStop.name, stopNo: ttStop.stopNo },
-          },
-        ]
-      : [];
-    const existing = map.getSource(SELECTED_SOURCE) as
-      maplibregl.GeoJSONSource | undefined;
-    if (existing) {
-      existing.setData({ type: "FeatureCollection", features });
-      return;
-    }
-    map.addSource(SELECTED_SOURCE, {
-      type: "geojson",
-      data: { type: "FeatureCollection", features },
-    });
-    map.addLayer(
-      {
-        id: SELECTED_CIRCLE,
-        type: "circle",
-        source: SELECTED_SOURCE,
-        paint: {
-          "circle-color": COLORS.white,
-          "circle-radius": MAP.stroke.stop.compact.radius,
-          "circle-stroke-width": MAP.stroke.stop.compact.ring,
-          "circle-stroke-color": TRAM_COLOR,
-        },
-      },
-      insertMapLayerBefore(map, ZIndexLayer.STOP),
-    );
-    map.addLayer(
-      {
-        id: SELECTED_LABEL,
-        type: "symbol",
-        source: SELECTED_SOURCE,
-        layout: {
-          "text-field": ["get", "name"],
-          "text-font": [MAP.font],
-          "text-size": MAP.stroke.stop.compact.label,
-          "text-anchor": "top",
-          "text-offset": LABEL_OFFSET(MAP.stroke.stop.compact.diameter),
-          "text-max-width": 8,
-        },
-        paint: { "text-color": COLORS.map.text },
-      },
-      insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
-    );
-  }, [map, ttStop]);
 
   return null;
 }
@@ -458,8 +378,7 @@ const radiusProperty = (key: string) => `${key}Radius`;
 
 /** The sweep's stop list, drawn. Debug only, and beneath the stops themselves. */
 export function TramSweepRings() {
-  const { activeFeeds, map, stopMap, unmappedTramStops } =
-    React.useContext(MapContext);
+  const { activeFeeds, map, stopMap } = React.useContext(MapContext);
   const { debugMode, showStops } = React.useContext(MapSettingsContext);
   const rendered = useRenderedStops();
   const enabled =
@@ -479,12 +398,9 @@ export function TramSweepRings() {
         );
     if (!enabled) return;
 
-    // Where each swept StopNo sits: the GTFS stop it bridges to, else TramTracker's own coordinate for
-    // one of the stops with no GTFS id at all. A StopNo neither can place is dropped — there is nothing
-    // to ring.
-    const ttByStopNo = new Map(
-      unmappedTramStops.map((stop) => [stop.stopNo, stop]),
-    );
+    // Where each swept StopNo sits: the GTFS stop it bridges to, else the TramTracker-only stop the
+    // ingest minted for it (`tt:1297`). Both are in the stop map, so one lookup answers either. A StopNo
+    // neither can place is dropped — there is nothing to ring.
     const features = new Map<
       number,
       {
@@ -500,17 +416,17 @@ export function TramSweepRings() {
       for (const stopNo of group.stops) {
         let feature = features.get(stopNo);
         if (!feature) {
-          const gtfsStopId = TRAM_STOP_MAP[stopNo];
-          const gtfs = gtfsStopId ? stopMap?.get(gtfsStopId) : undefined;
-          const ttStop = ttByStopNo.get(stopNo);
-          const lat = gtfs?.stop_lat ?? ttStop?.lat;
-          const lon = gtfs?.stop_lon ?? ttStop?.lon;
+          const stop = stopMap?.get(
+            TRAM_STOP_MAP[stopNo] ?? `${TT_STOP_PREFIX}${stopNo}`,
+          );
+          const lat = stop?.lat;
+          const lon = stop?.lon;
           if (lat == null || lon == null) continue;
           feature = {
             type: "Feature",
             geometry: { type: "Point", coordinates: [lon, lat] },
             // gtfsId so a selection can narrow the rings to the stops it is drawing, as the circles are.
-            properties: { stopNo, gtfsId: gtfsStopId ?? "" },
+            properties: { stopNo, gtfsId: stop?.id ?? "" },
           };
           features.set(stopNo, feature);
         }
@@ -573,7 +489,7 @@ export function TramSweepRings() {
         24,
       );
     builtRef.current = true;
-  }, [map, enabled, stopMap, unmappedTramStops, rendered]);
+  }, [map, enabled, stopMap, rendered]);
 
   return null;
 }

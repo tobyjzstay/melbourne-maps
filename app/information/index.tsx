@@ -1,4 +1,5 @@
 import { StopDeparture } from "@/types/departures";
+import { Feed } from "@/types/feed";
 import {
   Direction,
   Route,
@@ -14,7 +15,6 @@ import {
   CalendarRange,
   CalendarX,
   Clock1,
-  ExternalLink,
   Focus,
   Hash,
   IdCard,
@@ -35,12 +35,19 @@ import { Icon } from "../components/Icon";
 import { IconButton } from "../components/IconButton";
 import { Marquee } from "../components/Marquee";
 import { Panel } from "../components/Panel";
+import { RouteIcon } from "../components/RouteIcon";
 import { Separator } from "../components/Separator";
+import { StopIcon } from "../components/StopIcon";
 import { Summary } from "../components/Summary";
 import { Tabs } from "../components/Tabs";
 import { COLORS } from "../constants";
 import { getName } from "../filters/format";
-import { TRAM_STOP_MAP } from "../lib/tram-stops";
+import {
+  collectDisruptions,
+  DisruptionsContext,
+} from "../hooks/useDisruptions";
+import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 import { cn } from "../lib/cn";
 import { countActiveDisruptions } from "../lib/disruptions";
 import { getFleet } from "../lib/fleet";
@@ -51,10 +58,11 @@ import {
   busStopNumber,
   formatStopName,
   isRailReplacementStop,
-  stopDisplayName,
+  TT_STOP_PREFIX,
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
 import { findTramRun } from "../lib/tram-run";
+import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import {
   drawnShapeIds,
   fansOutToVariant,
@@ -69,20 +77,10 @@ import {
   SelectedContext,
   TrackerShapesContext,
 } from "../map/maps";
-import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import { StopIcon } from "../components/StopIcon";
-import { Feed } from "@/types/feed";
-import {
-  collectDisruptions,
-  DisruptionsContext,
-} from "../hooks/useDisruptions";
-import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
-import { MapSettingsContext } from "../hooks/useMapSettings";
 import {
   connectionRoutes,
   Connections,
-  connectionUnmatched,
   connectionStations,
 } from "./Connections";
 import { DeparturesBoard } from "./DeparturesBoard";
@@ -96,14 +94,15 @@ import {
   servicePeriodStatus,
 } from "./format";
 import {
-  useVehicleServices,
   useRunPattern,
   useShapeTrips,
+  useStopDetail,
   useStopInfo,
   useTramTrackerRun,
   useTramTrackerStopNos,
   useTripOrigin,
   useTripStopDelays,
+  useVehicleServices,
 } from "./hooks";
 import { LastUpdated } from "./LastUpdated";
 import { ServicesBoard } from "./ServicesBoard";
@@ -228,18 +227,22 @@ export const Information = React.memo(function Information({
   const sweptShapes = useLiveTrams(false);
   const { stop, trip, vehicle, departure } = selected;
 
-  const { stop_id: _stopId, stop_url } = stop ?? {};
+  const { id: _stopId } = stop ?? {};
   const { shape_id: _shapeId, trip_id: _tripId } = trip ?? {};
   const { trip: _vehicleTrip, vehicle: _vehicle } = vehicle ?? {};
   const { startDate, startTime } = _vehicleTrip ?? {};
   const startDateTime =
     startDate && startTime ? parseDateTime(startDate, startTime) : null;
-  const url = stop_url;
   const stopId = _stopId;
-  // A stop the hand-maintained bridge has no GTFS id for, selected from the debug overlay. It has no
-  // `stop` and no schedule; its flag number, accessibility, shelter and upcoming services all answer to
-  // its TramTracker StopNo, which is what the two hooks below take instead of an id.
-  const ttStopNo = selected.ttStop?.stopNo;
+  // The TramTracker StopNo behind this selection, where there is one. Two ways to have one: a stop
+  // picked off the debug overlay, which has no `stop` at all and answers only to its StopNo; or a
+  // TramTracker-ONLY stop, which IS an ordinary stop now (`tt:1297`) but has no GTFS schedule — so its
+  // upcoming services still have to be asked for by StopNo. The id carries it.
+  const ttStopNo =
+    selected.ttStop?.stopNo ??
+    (stopId?.startsWith(TT_STOP_PREFIX)
+      ? Number(stopId.slice(TT_STOP_PREFIX.length))
+      : undefined);
   // The vehicle's trip_id is already corrected upstream in the merged feed (see rematchTripIds) — PTV's
   // mislabelled V/Line trips are rewritten to the real trip there — so everything here keys off it directly.
   const tripId = _tripId || _vehicleTrip?.tripId;
@@ -273,7 +276,7 @@ export const Information = React.memo(function Information({
   // alert can name both). Route-level alerts show for any route selection; stop-level for a stop.
   const panelDisruptions = collectDisruptions(disruptions, routeId, [
     stopId,
-    stop?.parent_station,
+    stop?.parentStation,
   ]);
   // None of them affecting services yet ⇒ the whole list is upcoming: the hatch greys out and says so, and
   // on the merged layouts it isn't drawn at all (the tab still carries the content — see the Hatch block).
@@ -1111,9 +1114,23 @@ export const Information = React.memo(function Information({
   serviceRows.sort((a, b) =>
     (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled),
   );
-  // TramTracker detail for a bare stop selection — its attribute chips render in the
-  // metadata row below, and its connections feed the Connections block.
-  const stopInfo = useStopInfo(stopId, ttStopNo);
+  // EVERYTHING about the selected stop, in one request: the fields /api/stops holds back from the list
+  // payload (direction, the PTV url) plus TramTracker's record of it and its resolved connections. The
+  // panel used to make two calls for this — one for the direction, one for the TramTracker half.
+  const stopDetail = useStopDetail(stop?.id ?? null);
+  // TramTracker detail for a bare stop selection — its attribute chips render in the metadata row
+  // below, and its connections feed the Connections block.
+  //
+  // Two ways in, because there are two kinds of selection. A GTFS stop brings it along on its own
+  // record (/api/stops?stop_id=, one request for the whole stop). A stop from the TramTracker overlay
+  // has no GTFS id to ask by, so it still answers to its StopNo — and StopInfo names the same fields,
+  // so both land in the same variables.
+  const overlayOnly = selected.ttStop?.stopNo;
+  const stopInfo = useStopInfo(overlayOnly ? "" : null, overlayOnly);
+  const ttDetail = overlayOnly ? stopInfo : stopDetail?.tramTracker;
+  const connections = overlayOnly
+    ? stopInfo?.connections
+    : stopDetail?.connections;
   const {
     cityDirection,
     easyAccess,
@@ -1121,7 +1138,7 @@ export const Information = React.memo(function Information({
     name: _name,
     shelter,
     ytShelter,
-  } = stopInfo ?? {};
+  } = ttDetail ?? {};
   // The passenger stop number: TramTracker's flag number, else the tram "#45" from the GTFS name
   // (stop.designation), else a bus/coach stop's PTV flag "Stop ID". NOT stop_code — it's always a copy
   // of stop_id in this feed. No number available → no chip (no fallback).
@@ -1129,7 +1146,7 @@ export const Information = React.memo(function Information({
   // "#45" (stop.designation) or a PTV bus flag behind it.
   const stopNumber = selected.ttDebug
     ? flagStopNo
-    : flagStopNo || stop?.designation || (stop ? busStopNumber(stop) : null);
+    : flagStopNo || stop?.stopNumber || (stop ? busStopNumber(stop) : null);
 
   // Accessibility for the header chip. For a tram, TramTracker's LIVE low-floor flag for the actual
   // vehicle on this run is the true source (reflects a substituted/mixed vehicle correctly); it falls back
@@ -1140,7 +1157,7 @@ export const Information = React.memo(function Information({
     ttRun.lowFloor ??
     _accessible ??
     easyAccess ??
-    stop?.wheelchair_boarding === WheelchairBoarding.Accessible;
+    stopDetail?.wheelchairBoarding === WheelchairBoarding.Accessible;
   // Air-con: same precedence — the live per-vehicle flag first, else the static fleet class.
   const airConditioned = ttRun.airConditioned ?? _airConditioned;
   const tripDirection =
@@ -1152,7 +1169,9 @@ export const Information = React.memo(function Information({
   // termini and loops have none and simply show no chip. Rail-replacement bus stops are excluded.
   const wantsStopDirection =
     isStopOnly && !!stop && !isRailReplacementStop(stop);
-  const platformDir = wantsStopDirection ? (stop?.direction_id ?? null) : null;
+  const platformDir = wantsStopDirection
+    ? (stopDetail?.directionId ?? null)
+    : null;
   // Direction is read off the GTFS platform, so a TramTracker debug selection has none to show.
   const direction = selected.ttDebug
     ? null
@@ -1166,18 +1185,18 @@ export const Information = React.memo(function Information({
   // IS the TramTracker overlay, so it keeps TramTracker's name whatever the mode.
   const title =
     (trip_headsign && getName(route_type ?? RouteType.Bus, trip_headsign)) ||
-    stopDisplayName(
-      { stop_name: stop?.stop_name, tt_name: _name ?? stop?.tt_name },
-      debugMode && !selected.ttDebug,
-    ) ||
+    // One name: the stop already carries TramTracker's where it has one (resolved at ingest), so there
+    // is nothing to choose between here. `_name` is the TramTracker overlay's own name, for a stop that
+    // has no GTFS record to carry one.
+    formatStopName(_name ?? stop?.name) ||
     // A selected vehicle/trip with no resolvable headsign (and no stop name) → "N/A", matching the search row.
     "N/A";
   // For a rail platform, append "Platform X" to the subtitle (title stays the station name). Only
   // Metro platforms carry platform_code in the feed; regional platforms (e.g. Southern Cross) don't.
   // Rail-replacement bus stops carry a bogus platform_code ("Replacement bus") — exclude them.
   const platformText =
-    stop?.platform_code && !isRailReplacementStop(stop)
-      ? `Platform ${stop.platform_code}`
+    stop?.platformCode && !isRailReplacementStop(stop)
+      ? `Platform ${stop.platformCode}`
       : null;
   const subtitle = [route_long_name ?? cityDirection, platformText]
     .filter(Boolean)
@@ -1357,7 +1376,7 @@ export const Information = React.memo(function Information({
     // coordinates is what the overlay exists to show.
     const ttStop = selected.ttStop;
     if (ttStop) return { lat: ttStop.lat, lng: ttStop.lon };
-    return stop ? { lat: stop.stop_lat ?? 0, lng: stop.stop_lon ?? 0 } : null;
+    return stop ? { lat: stop.lat ?? 0, lng: stop.lon ?? 0 } : null;
   }, [stop, selected.ttStop]);
 
   // A static (stop/route) selection isn't "followed" like a moving vehicle, so its Focus button is a
@@ -1467,7 +1486,6 @@ export const Information = React.memo(function Information({
     hasTimes,
     loading: gtfsLoading,
   } = useTimelineStops({
-    debugMode,
     gtfsTripId,
     variantShapeIds: isMergedVariant ? serviceShapeIds : undefined,
     pattern,
@@ -1802,14 +1820,6 @@ export const Information = React.memo(function Information({
           )}
           {vehicle && <LastUpdated vehicle={vehicle} />}
           {(shelter || ytShelter) && <Icon icon={Umbrella} label="Shelter" />}
-          {false && (
-            <IconButton
-              label="URL"
-              onClick={() => url && window.open(url, "_blank")}
-            >
-              <Icon icon={ExternalLink} />
-            </IconButton>
-          )}
 
           {process.env.NODE_ENV === "development" && debugMode && (
             <>
@@ -2150,7 +2160,7 @@ export const Information = React.memo(function Information({
         {/* A TramTracker-only stop has no stopId, but its connections come from TramTracker's own stop
             info like every other stop's — so it is gated the same way the board below is. */}
         {(isStopOnly || ttStopNo) && (stopId || ttStopNo) && !bare && (
-          <Connections info={stopInfo} routeMap={routeMap} />
+          <Connections info={connections ?? null} routeMap={routeMap} />
         )}
         {(isStopOnly || ttStopNo) && (stopId || ttStopNo) && (
           // Wrapped so the resize hook can treat the board as the PRIMARY (stopsSectionRef) — that's what
@@ -2165,11 +2175,14 @@ export const Information = React.memo(function Information({
               connections={
                 // Stations count too — a stop can connect to a station without any resolvable line.
                 bare &&
-                connectionRoutes(stopInfo, routeMap).length +
-                  connectionStations(stopInfo).length +
-                  connectionUnmatched(stopInfo).length >
+                connectionRoutes(connections ?? null, routeMap).length +
+                  connectionStations(connections ?? null).length >
                   0 ? (
-                  <Connections bare info={stopInfo} routeMap={routeMap} />
+                  <Connections
+                    bare
+                    info={connections ?? null}
+                    routeMap={routeMap}
+                  />
                 ) : undefined
               }
               disruptions={

@@ -3,6 +3,7 @@ import type {
   TtNextPredictedRoute,
   TtRouteStopDetail,
   TtRouteSummary,
+  TtStop,
   TtStopRoute,
 } from "@/types/tramtracker";
 import type {
@@ -119,6 +120,28 @@ export async function ashxPassingRoutes(
  *  stated accessibility and shelter — those come from the offline stop-info file instead. */
 export async function ashxStopInformation(stopNo: number): Promise<TtAshxStop> {
   return ashxGet<TtAshxStop>("GetStopInformation.ashx", { s: stopNo });
+}
+
+/** An .ashx stop row → TtStop, the shape both services answer in (see types/tramtracker/tt-stop).
+ *
+ *  This service fills FIVE of TtStop's fields and cannot answer the rest, so the rest are left absent
+ *  rather than defaulted: a stop is not "not accessible" because the service that knows is down.
+ *  Which five depends on which call you made — the single-stop lookup states the flag number and city
+ *  direction but reports StopNo as 0, while the route listing states the StopNo, description and suburb
+ *  and leaves the other two null — so `stopNo` is passed in by the caller, which always knows it.
+ *
+ *  Latitude/Longitude are dropped unconditionally: both callers answer 0.0, which is the Gulf of Guinea,
+ *  not a tram stop. */
+export function ashxStopToTtStop(raw: TtAshxStop, stopNo: number): TtStop {
+  return {
+    source: "ashx",
+    stopNo,
+    name: raw.StopName ?? "",
+    flagStopNo: raw.FlagStopNo ?? undefined,
+    cityDirection: raw.CityDirection ?? undefined,
+    description: raw.Description ?? undefined,
+    suburb: raw.Suburb ?? undefined,
+  };
 }
 
 /** The board for one stop: the next trams due, each with its fleet number, destination, flags — and its

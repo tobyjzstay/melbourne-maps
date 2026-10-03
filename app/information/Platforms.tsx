@@ -1,5 +1,5 @@
-import { Stop } from "@/types/gtfs";
 import { Feed } from "@/types/feed";
+import { Stop } from "@/types/stop";
 import React from "react";
 import { Heading } from "../components/Heading";
 import { Marquee } from "../components/Marquee";
@@ -25,9 +25,9 @@ function platformOrder(code: string | undefined): number {
 export function platformStops(stops: Stop[] | undefined): Stop[] {
   if (!stops) return [];
   return stops
-    .filter((s) => !!s.platform_code && !isRailReplacementStop(s))
+    .filter((s) => !!s.platformCode && !isRailReplacementStop(s))
     .sort(
-      (a, b) => platformOrder(a.platform_code) - platformOrder(b.platform_code),
+      (a, b) => platformOrder(a.platformCode) - platformOrder(b.platformCode),
     );
 }
 
@@ -61,7 +61,7 @@ function PlatformRow({
           and lost in the roomy one. */}
       <StopIcon className="size-5 shrink-0 compact:size-4" feed={Feed.Train} />
       <Marquee className="min-w-0 flex-1 text-sm font-semibold compact:text-xs">
-        Platform {stop.platform_code}
+        Platform {stop.platformCode}
       </Marquee>
     </li>
   );
@@ -86,7 +86,7 @@ export function Platforms({
   if (platforms.length === 0) return null;
 
   const rows = platforms.map((s) => (
-    <PlatformRow key={s.stop_id} onSelect={onSelect} stop={s} />
+    <PlatformRow key={s.id} onSelect={onSelect} stop={s} />
   ));
 
   return bare ? (

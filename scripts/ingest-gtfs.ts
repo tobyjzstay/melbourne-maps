@@ -40,15 +40,19 @@ import type {
   Agency,
   Calendar,
   CalendarDate,
+  GtfsStop,
   Level,
   Pathway,
   Route,
   Shape,
-  Stop,
   Transfer,
   Trip,
 } from "@/types/gtfs";
 import { RouteType, WheelchairBoarding } from "@/types/gtfs";
+/** The stop as the ingest works in it: the feed's own row plus the two fields assembled here. It is
+ *  stored this way and then NORMALISED into the app's `Stop` by buildStopFields, at the end of the run —
+ *  so everything between here and there reads GTFS's spelling, and nothing after it does. */
+type IngestStop = GtfsStop & { feed?: string; modes?: string[] };
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
 import { once } from "node:events";
@@ -62,7 +66,7 @@ import { gunzipSync } from "node:zlib";
 import { fixStopCoords } from "./fix-stop-coords";
 import { fixStopPlatforms } from "./fix-stop-platforms";
 import { fixRailStopModes } from "./fix-rail-stops";
-import { buildStopDirections } from "./build-stop-directions";
+import { buildStopFields } from "./build-stop-fields";
 
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
@@ -98,7 +102,7 @@ async function loadEnvLocal() {
 // several TramTracker StopNos (2:1) — treat it accessible if ANY of its platforms is, matching
 // getTramTrackerStopInfo. Mutates stopsById in place; returns how many stops were updated.
 async function enrichTramStopAccess(
-  stopsById: Map<string, Stop>,
+  stopsById: Map<string, IngestStop>,
 ): Promise<number> {
   let blob: Record<string, { easyAccess?: boolean }>;
   try {
@@ -392,7 +396,7 @@ async function ingest(archivePath: string) {
   // In-memory accumulators — all small (stops are ~31k; the shape dedup index is
   // bounded by the number of unique geometries). Everything is written to SQLite;
   // only the derived shape structures also become blobs.
-  const stopsById = new Map<string, Stop>();
+  const stopsById = new Map<string, IngestStop>();
   const stopModes = new Map<string, Set<string>>();
   const g: number[][] = []; // unique shape geometries
   const s: Record<string, number> = {}; // shape_id → index into g
@@ -514,7 +518,7 @@ async function ingest(archivePath: string) {
       const lines = fileLines(zip, "stops.txt");
       if (lines)
         for await (const row of parseRows(Filename.Stops, lines)) {
-          const st = row as Stop;
+          const st = row as IngestStop;
           st.feed = folder;
           stopsById.set(st.stop_id, st);
           if (folderMode) {
@@ -750,11 +754,13 @@ async function ingest(archivePath: string) {
 
   correctShapes(db);
 
-  // Each stop's travel direction — derived from the trips calling there, so it needs shapes classified
-  // (a tram diversion doesn't vote) and every feed's stop_times in place. Static until the next ingest.
-  const directions = buildStopDirections(db);
+  // The stop fields that are ours, not GTFS's (direction_id, ptv_id). Needs shapes classified (a tram
+  // diversion doesn't get a direction vote) and every feed's stop_times in place. Static until the next
+  // ingest, which is the point of doing it here.
+  const stopFields = buildStopFields(db);
   log(
-    `  stop directions resolved=${directions.resolved} ambiguous=${directions.ambiguous}`,
+    `  stop fields direction=${stopFields.directions} (ambiguous=${stopFields.ambiguous})` +
+      ` ptvId=${stopFields.ptvIds} stopNumber=${stopFields.stopNumbers} tramTrackerOnly=${stopFields.unmapped}`,
   );
 
   const tables = [

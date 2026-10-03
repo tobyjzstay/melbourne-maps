@@ -6,10 +6,8 @@
 //
 //   pnpm run generate:tram-stop-info
 import { TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
-import {
-  getTramTrackerStopInformation,
-  TramStopInfo,
-} from "@/app/api/tramtracker/ws3";
+import { getTramTrackerStopInformation } from "@/app/api/tramtracker/ws3";
+import { TtStop } from "@/types/tramtracker";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -19,7 +17,7 @@ const gzip = promisify(zlib.gzip);
 const CONCURRENCY = 6; // parallel TramTracker requests — polite but not glacial
 const RETRIES = 2; // transient failures per stop before giving up on it
 
-async function fetchWithRetry(stopNo: number): Promise<TramStopInfo | null> {
+async function fetchWithRetry(stopNo: number): Promise<TtStop | null> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await getTramTrackerStopInformation(stopNo);
@@ -41,7 +39,7 @@ async function main() {
     `Fetching TramTracker stop information for ${stopNos.length} StopNos…`,
   );
 
-  const info: Record<string, TramStopInfo> = {};
+  const info: Record<string, TtStop> = {};
   let done = 0;
   let missing = 0;
 

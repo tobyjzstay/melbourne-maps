@@ -34,10 +34,18 @@ const MAR_CONFIG: FutureRailConfig = {
     return code ? gtfsMetaIds(code) : undefined;
   },
   stations: [
-    { name: "Sunshine Railway Station" },
-    { name: "Albion Railway Station" },
-    { name: "Keilor East Railway Station", coord: [-37.721, 144.869] },
-    { name: "Melbourne Airport Railway Station", coord: [-37.6722, 144.8496] },
+    { code: "SUN", name: "Sunshine Railway Station" },
+    { code: "ALB", name: "Albion Railway Station" },
+    {
+      code: "KLE",
+      name: "Keilor East Railway Station",
+      coord: [-37.721, 144.869],
+    },
+    {
+      code: "MAP",
+      name: "Melbourne Airport Railway Station",
+      coord: [-37.6722, 144.8496],
+    },
   ],
 };
 

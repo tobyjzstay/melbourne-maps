@@ -1,6 +1,6 @@
+import { Stop } from "@/types/stop";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { Stop } from "@/types/gtfs";
 import { TimelineStop } from "./types";
 import { applyTramTrackerPattern } from "./useTimelineStops";
 
@@ -25,25 +25,29 @@ const stopMap = new Map<string, Stop>(
   ["a", "b", "c", "d", "e", "x"].map((id) => [
     id,
     {
-      stop_id: id,
-      stop_name: `Stop ${id}`,
-      stop_lat: -37.8,
-      stop_lon: 144.9,
+      id: id,
+      name: `Stop ${id}`,
+      lat: -37.8,
+      lon: 144.9,
     } as Stop,
   ]),
 );
+// The helper takes a resolver now, not the map itself — a timeline's stops are fetched per selection, so
+// the stop map alone would miss any whose mode is switched off.
+const stopFor = (id: string | null | undefined) =>
+  id ? stopMap.get(id) : undefined;
 const ids = (rows: TimelineStop[]) =>
   rows.map((r) => `${r.stopId}${r.skipped ? "!" : ""}`).join(" ");
 
 describe("applyTramTrackerPattern", () => {
   test("returns the GTFS rows unchanged when TramTracker has nothing", () => {
     const rows = [row("a"), row("b")];
-    assert.equal(applyTramTrackerPattern(rows, [], stopMap), rows);
+    assert.equal(applyTramTrackerPattern(rows, [], stopFor), rows);
   });
 
   test("returns the GTFS rows unchanged when no stop overlaps (a bad match)", () => {
     const rows = [row("a"), row("b")];
-    assert.equal(applyTramTrackerPattern(rows, tt("y", "z"), stopMap), rows);
+    assert.equal(applyTramTrackerPattern(rows, tt("y", "z"), stopFor), rows);
   });
 
   test("drops the head of a run watched from its start — it begins where TramTracker does", () => {
@@ -51,7 +55,7 @@ describe("applyTramTrackerPattern", () => {
     // leg this tram never made, exactly like the ones past its last prediction.
     const rows = [row("a"), row("b"), row("c"), row("d")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopMap, true)),
+      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopFor, true)),
       "c d",
     );
   });
@@ -62,7 +66,7 @@ describe("applyTramTrackerPattern", () => {
     // against a thirty-stop pattern from Toorak.
     const rows = [row("a"), row("b"), row("c"), row("d")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopMap, false)),
+      ids(applyTramTrackerPattern(rows, tt("c", "d"), stopFor, false)),
       "a b c d",
     );
   });
@@ -71,7 +75,7 @@ describe("applyTramTrackerPattern", () => {
     // The head exception is only the head: b sits between two named stops and goes, e is past the last.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c", "d"), stopMap, false)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "d"), stopFor, false)),
       "a c d",
     );
   });
@@ -79,7 +83,7 @@ describe("applyTramTrackerPattern", () => {
   test("drops a GTFS stop BETWEEN two named stops rather than muting it", () => {
     const rows = [row("a"), row("b"), row("c")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopFor)),
       "a c",
     );
   });
@@ -87,7 +91,7 @@ describe("applyTramTrackerPattern", () => {
   test("keeps the named stops in the pattern's order", () => {
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c", "e"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "e"), stopFor)),
       "a c e",
     );
   });
@@ -97,7 +101,7 @@ describe("applyTramTrackerPattern", () => {
     const out = applyTramTrackerPattern(
       [row("a"), row("b"), row("c")],
       tt("a", "c"),
-      stopMap,
+      stopFor,
     );
     const c = out.find((r) => r.stopId === "c")!;
     assert.equal(c.scheduled, "2026-08-29T10:00:00Z");
@@ -106,7 +110,7 @@ describe("applyTramTrackerPattern", () => {
 
   test("inserts a stop TramTracker serves that GTFS lacks, in TramTracker's order", () => {
     const rows = [row("a"), row("c")];
-    const out = applyTramTrackerPattern(rows, tt("a", "x", "c"), stopMap);
+    const out = applyTramTrackerPattern(rows, tt("a", "x", "c"), stopFor);
     assert.equal(ids(out), "a x c");
     const x = out.find((r) => r.stopId === "x")!;
     assert.equal(x.estimatedTt, "2026-08-29T10:11:00Z");
@@ -117,7 +121,7 @@ describe("applyTramTrackerPattern", () => {
     const out = applyTramTrackerPattern(
       [row("a"), row("c")],
       tt("a", "zzz", "c"),
-      stopMap,
+      stopFor,
     );
     assert.equal(ids(out), "a c");
   });
@@ -125,7 +129,7 @@ describe("applyTramTrackerPattern", () => {
   test("drops stops PAST the last prediction — the run ends at TramTracker's last stop", () => {
     const rows = [row("a"), row("b"), row("c"), row("d")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "b"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "b"), stopFor)),
       "a b",
     );
   });
@@ -134,10 +138,10 @@ describe("applyTramTrackerPattern", () => {
     // Tram 6063: route 70 booked to Docklands, actually short-working to Elizabeth St/Flinders St. "c" is
     // the only named stop, so d and e — never reached — go, while a and b stay as the leg we didn't watch.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
-    assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopMap)), "a b c");
+    assert.equal(ids(applyTramTrackerPattern(rows, tt("c"), stopFor)), "a b c");
     // Watched from the start, the same input is just "c".
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("c"), stopMap, true)),
+      ids(applyTramTrackerPattern(rows, tt("c"), stopFor, true)),
       "c",
     );
   });
@@ -147,7 +151,7 @@ describe("applyTramTrackerPattern", () => {
     // the timeline no longer distinguishes the two cases.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c"), stopFor)),
       "a c",
     );
   });
@@ -159,7 +163,7 @@ describe("applyTramTrackerPattern", () => {
     // neither may end up marked "does not stop here".
     const rows = [row("a"), row("b"), row("c"), row("d")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c", "b", "d"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "b", "d"), stopFor)),
       "a b c d",
     );
   });
@@ -167,7 +171,7 @@ describe("applyTramTrackerPattern", () => {
   test("does not re-insert a stop it has already served", () => {
     const rows = [row("a"), row("b"), row("c")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "b", "a", "c"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "b", "a", "c"), stopFor)),
       "a b c",
     );
   });
@@ -175,7 +179,7 @@ describe("applyTramTrackerPattern", () => {
   test("still truncates after inserting a TramTracker-only stop", () => {
     const rows = [row("a"), row("b"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "b", "x"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "b", "x"), stopFor)),
       "a b x",
     );
   });
@@ -184,7 +188,7 @@ describe("applyTramTrackerPattern", () => {
     // The filter must not cost the insertion: b is unnamed and goes, x is TramTracker's own and stays.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
-      ids(applyTramTrackerPattern(rows, tt("a", "c", "x", "d"), stopMap)),
+      ids(applyTramTrackerPattern(rows, tt("a", "c", "x", "d"), stopFor)),
       "a c x d",
     );
   });
@@ -192,6 +196,6 @@ describe("applyTramTrackerPattern", () => {
   test("returns the pattern untouched when the caller passes no stops (a W8)", () => {
     // How the W8 exemption is enforced: no stops means no claim, so the scheduled pattern stands whole.
     const rows = [row("a"), row("b"), row("c")];
-    assert.equal(applyTramTrackerPattern(rows, [], stopMap), rows);
+    assert.equal(applyTramTrackerPattern(rows, [], stopFor), rows);
   });
 });

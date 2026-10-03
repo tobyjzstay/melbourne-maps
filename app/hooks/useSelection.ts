@@ -600,11 +600,10 @@ export function useSelection({
       const preferred = [
         LAYERS.stops.circle,
         LAYERS.stops.selectedCircle,
-        // The TramTracker overlay's circles are stop circles too (debug mode, plus the one drawn for a
-        // selected TramTracker-only stop in any mode) — and they sit ON the line their trams run along,
-        // so without this a click on one selected the stop AND fitted the whole route into view.
+        // The TramTracker overlay's circles are stop circles too (debug mode) — and they sit ON the line
+        // their trams run along, so without this a click on one selected the stop AND fitted the whole
+        // route into view.
         LAYERS.tramTrackerStops.circle,
-        LAYERS.tramTrackerStops.selectedCircle,
         LAYERS.routeLabels.code,
       ].filter((id) => map.getLayer(id));
       if (

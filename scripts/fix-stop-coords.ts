@@ -20,7 +20,7 @@
  * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing DB:
  *   tsx scripts/fix-stop-coords.ts   (or: pnpm fix:stop-coords)
  */
-import { Stop } from "@/types/gtfs";
+import { Stop } from "@/types/stop";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
@@ -78,8 +78,8 @@ export function fixStopCoords(db: DatabaseSync): { moved: number } {
     const current = { latitude: row.stop_lat, longitude: row.stop_lon };
     if (haversine(current, fix.published) > MATCH_M) continue; // feed has moved on — leave it
     const stop = JSON.parse(row.json) as Stop;
-    stop.stop_lat = fix.corrected.latitude;
-    stop.stop_lon = fix.corrected.longitude;
+    stop.lat = fix.corrected.latitude;
+    stop.lon = fix.corrected.longitude;
     update.run(
       fix.corrected.latitude,
       fix.corrected.longitude,

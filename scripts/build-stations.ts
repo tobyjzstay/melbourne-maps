@@ -10,6 +10,7 @@
 //   pnpm run generate:stations
 import { DB_PATH, TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
 import { Feed } from "@/types/feed";
+import type { Stop } from "@/types/stop";
 import { RouteId } from "@/generated/route-ids";
 import { StationId } from "@/generated/station-ids";
 import { stationKey } from "@/app/lib/stop-name";
@@ -75,20 +76,17 @@ async function main() {
     return feed !== Feed.SRL && feed !== Feed.MAR;
   });
   for (const row of rows) {
-    const stop = JSON.parse(row.j) as {
-      parent_station?: string;
-      stop_name?: string;
-    };
-    const key = norm(stop.stop_name ?? "");
+    const stop = JSON.parse(row.j) as Stop;
+    const key = norm(stop.name ?? "");
     if (!key) continue;
     (byStation.get(key) ?? byStation.set(key, new Set()).get(key)!).add(
       row.route_id,
     );
-    if (stop.parent_station)
+    if (stop.parentStation)
       (
         parentByStation.get(key) ??
         parentByStation.set(key, new Set()).get(key)!
-      ).add(stop.parent_station);
+      ).add(stop.parentStation);
   }
 
   // Distinct connecting-train station names TramTracker actually reports.

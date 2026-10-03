@@ -1,5 +1,6 @@
 import { RouteId } from "@/generated/route-ids";
 import { RouteType } from "@/types/gtfs";
+import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
@@ -57,16 +58,11 @@ export function getRailStations(): {
   if (hit) return hit;
   const out: { lat: number; lon: number; name: string }[] = [];
   for (const row of getDb().prepare("SELECT json FROM stops").iterate()) {
-    const s = JSON.parse((row as { json: string }).json) as {
-      location_type?: number | string;
-      stop_lat?: number;
-      stop_lon?: number;
-      stop_name?: string;
-    };
-    if (!s.stop_name || s.stop_lat == null || s.stop_lon == null) continue;
-    if (String(s.location_type) !== "1") continue;
-    const name = s.stop_name.replace(/\s+Railway Station.*$/i, "").trim();
-    out.push({ name: name || s.stop_name, lat: s.stop_lat, lon: s.stop_lon });
+    const s = JSON.parse((row as { json: string }).json) as Stop;
+    if (!s.name || s.lat == null || s.lon == null) continue;
+    if (String(s.locationType) !== "1") continue;
+    const name = s.name.replace(/\s+Railway Station.*$/i, "").trim();
+    out.push({ name: name || s.name, lat: s.lat, lon: s.lon });
   }
   cache.put(key, out, ONE_DAY);
   return out;
@@ -190,14 +186,10 @@ export function getStopIdsByPtvId(): Map<number, string[]> {
     .prepare("SELECT stop_id, json FROM stops")
     .iterate()) {
     const r = row as { json: string; stop_id: string };
-    const stop = JSON.parse(r.json) as {
-      parent_station?: string;
-      stop_url?: string;
-    };
-    const m = /\/stop\/(\d+)\//.exec(String(stop.stop_url ?? ""));
-    if (!m) continue;
-    const ptvId = Number(m[1]);
-    const id = stop.parent_station?.trim() || r.stop_id;
+    const stop = JSON.parse(r.json) as Stop;
+    const ptvId = stop.ptvId;
+    if (ptvId == null) continue;
+    const id = stop.parentStation?.trim() || r.stop_id;
     const arr = map.get(ptvId);
     if (arr) {
       if (!arr.includes(id)) arr.push(id);
@@ -369,6 +361,147 @@ async function gzippedTable(table: string): Promise<Buffer> {
   const buf = await done;
   cache.put(key, buf, ONE_DAY);
   return buf;
+}
+
+// Fields held back from the whole-stops payload. Every stop the map draws carries the rest, so the list
+// has to be enough for the map AND for search, which matches names, codes and flag numbers in memory
+// over all 29k of them — this is not "geometry only".
+//
+//   stop_url     — 41% of the payload on its own, 147 bytes a stop to carry the 4-digit number that
+//                  ptv_id now states directly. Nothing renders the URL.
+//   level_id     — read by nothing, client or server. The `levels` table itself is untouched.
+//   direction_id — only ever read for the SELECTED stop's Inbound/Outbound chip.
+//   wheelchair_boarding — the selected stop's chip, and the stops of one trip at a time in the
+//                  timeline, which fetches them by id.
+//
+// All three still come back from /api/stops?stop_id=, which answers with the whole record.
+const STOP_LIST_OMITTED = [
+  "$.url",
+  "$.levelId",
+  "$.directionId",
+  "$.wheelchairBoarding",
+];
+
+// The stops payload: one gzipped array, built once per mode set and cached for the day like the plain
+// tables. json_remove does the projection in SQLite, so the rows stay strings the whole way — no parse,
+// no re-serialise, nothing held in memory but the gzip buffer.
+//
+// `modes` narrows it to the stops of the modes asked for, because the client only draws and searches the
+// ones it has switched on. It matters more than it sounds: buses are 22,613 of the 28,884 stops and are
+// OFF by default (see DEFAULT_SHOWN_FEEDS), so a first-time visitor was decoding 4.5 MB of stops it
+// could not show. The default three modes are 2,233 stops — 0.39 MB against 4.88 MB.
+//
+// Empty/absent `modes` means everything, which is what a caller that has not got as far as knowing its
+// filters should get.
+async function stopListPayload(modes: string[]): Promise<Buffer> {
+  // Sorted so the same selection reached from different directions is the same cache entry.
+  const wanted = [...new Set(modes)].sort();
+  const key = `stops:list:v2:${wanted.join(",")}`;
+  const hit = cache.get(key) as Buffer | null;
+  if (hit) return hit;
+  // A stop's `modes` is a JSON array, so the filter is an EXISTS over json_each rather than a column
+  // comparison. Indexed only by the table scan, which is why the result is cached for the day.
+  const where = wanted.length
+    ? `${TABLE_WHERE.stops} AND EXISTS (SELECT 1 FROM json_each(stops.json, '$.modes')
+         WHERE value IN (${wanted.map(() => "?").join(",")}))`
+    : TABLE_WHERE.stops;
+  const gz = zlib.createGzip();
+  const chunks: Buffer[] = [];
+  gz.on("data", (chunk: Buffer) => chunks.push(chunk));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    gz.on("end", () => resolve(Buffer.concat(chunks)));
+    gz.on("error", reject);
+  });
+  gz.write("[");
+  let first = true;
+  for (const row of getDb()
+    .prepare(
+      `SELECT json_remove(json, ${STOP_LIST_OMITTED.map(() => "?").join(", ")}) AS json
+         FROM stops WHERE ${where}`,
+    )
+    .iterate(...STOP_LIST_OMITTED, ...wanted)) {
+    if (!gz.write((first ? "" : ",") + (row as { json: string }).json))
+      await new Promise((resolve) => gz.once("drain", resolve));
+    first = false;
+  }
+  gz.end("]");
+  const buf = await done;
+  cache.put(key, buf, ONE_DAY);
+  return buf;
+}
+
+/** The stored record for each of `ids`, in no particular order and silently short of any id the store
+ *  does not have. TramTracker's half is attached by the route (app/api/stops), not here: it lives in the
+ *  TramTracker client, which imports this module — so reaching for it from inside would close a cycle. */
+export function getStopRecords(ids: string[]): StopDetail[] {
+  if (ids.length === 0) return [];
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = getDb()
+    .prepare(`SELECT json FROM stops WHERE stop_id IN (${placeholders})`)
+    .all(...ids) as Array<{ json: string }>;
+  const out = rows.map((row) => JSON.parse(row.json) as StopDetail);
+
+  // Asking for a STATION gets its platforms too. A station is a stop like any other here (name,
+  // position, locationType 1) but it is never boarded, so on its own it says nothing about where trains
+  // leave from — and the station panel wants the platforms. They are excluded from the list payload, so
+  // this is the only way to get them.
+  //
+  // BOARDABLE children only. Of the 2,739 rows with a parentStation, 1,860 are the station's entrances
+  // and interior nodes — the accessibility infrastructure the list payload already leaves out — against
+  // 876 actual platforms. Flinders Street has 58 children and 14 platforms. Median 3, max 18, so this
+  // stays small.
+  const seen = new Set(out.map((stop) => stop.id));
+  const children = getDb()
+    .prepare(
+      `SELECT json FROM stops
+        WHERE json_extract(json, '$.parentStation') IN (${placeholders})
+          AND json_extract(json, '$.locationType') IS NULL
+          AND ${TABLE_WHERE.stops}`,
+    )
+    .all(...ids) as Array<{ json: string }>;
+  for (const row of children) {
+    const stop = JSON.parse(row.json) as StopDetail;
+    if (!seen.has(stop.id)) out.push(stop);
+  }
+  return out;
+}
+
+/** The app's own stops endpoint — not a GTFS table dump, which is why it does not live under
+ *  /api/gtfs. Two answers:
+ *
+ *    GET /api/stops                → every stop the map can draw, minus the fields only one stop at a
+ *                                    time ever needs (see STOP_LIST_OMITTED). 10.3 MB → 5.5 MB decoded.
+ *    GET /api/stops?stop_id=11212  → the complete record for those stops, held-back fields included.
+ *                                    Comma-separated ids accepted; unknown ids are simply absent.
+ *
+ *  The split exists because the list is loaded once for all 29k stops and the detail is fetched for the
+ *  one you clicked, so anything that only matters on click should not be multiplied by 29,000. */
+export async function getStopsData(request: Request): Promise<Response> {
+  const { searchParams } = new URL(request.url);
+  const idParam = searchParams.get("stop_id");
+  if (idParam != null) {
+    const records = getStopRecords(
+      idParam
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean),
+    );
+    console.info(
+      getTimestamp(),
+      request.method,
+      200,
+      request.url,
+      `(${records.length} stops)`,
+    );
+    return gzipResponse(await gzip(JSON.stringify(records)));
+  }
+  const modes = (searchParams.get("modes") ?? "")
+    .split(",")
+    .map((mode) => mode.trim())
+    .filter(Boolean);
+  const body = await stopListPayload(modes);
+  console.info(getTimestamp(), request.method, 200, request.url);
+  return gzipResponse(body);
 }
 
 /** A stored geometry as it goes on the wire: the flat [lat, lon, lat, lon, …] array at COORD_DP.
@@ -1310,12 +1443,9 @@ export async function getRouteTicks(): Promise<Response> {
       stop_id: string;
     }>;
     for (let idx = 0; idx < stopRows.length; idx++) {
-      const stop = JSON.parse(stopRows[idx].json) as {
-        stop_lat?: number;
-        stop_lon?: number;
-      };
-      if (stop.stop_lat == null || stop.stop_lon == null) continue;
-      const s = { latitude: stop.stop_lat, longitude: stop.stop_lon };
+      const stop = JSON.parse(stopRows[idx].json) as Stop;
+      if (stop.lat == null || stop.lon == null) continue;
+      const s = { latitude: stop.lat, longitude: stop.lon };
       const foot = closestPointOnShape(s, path);
       if (!foot) continue;
       // First/last stop of the pattern → terminus (a flat cap crossing the line, like the stop-timeline
@@ -1778,8 +1908,7 @@ export function getSkipsData(request: Request): Response {
       let wheelchair: number | null = null;
       try {
         wheelchair = s?.json
-          ? ((JSON.parse(s.json) as { wheelchair_boarding?: number })
-              .wheelchair_boarding ?? null)
+          ? ((JSON.parse(s.json) as StopDetail).wheelchairBoarding ?? null)
           : null;
       } catch {
         wheelchair = null;
@@ -3620,9 +3749,9 @@ export function getStopCoords(): Map<string, { lat: number; lon: number }> {
     .prepare("SELECT stop_id, json FROM stops")
     .iterate()) {
     const { stop_id, json } = row as { json: string; stop_id: string };
-    const parsed = JSON.parse(json) as { stop_lat?: number; stop_lon?: number };
-    if (parsed.stop_lat != null && parsed.stop_lon != null)
-      out.set(stop_id, { lat: parsed.stop_lat, lon: parsed.stop_lon });
+    const parsed = JSON.parse(json) as Stop;
+    if (parsed.lat != null && parsed.lon != null)
+      out.set(stop_id, { lat: parsed.lat, lon: parsed.lon });
   }
   cache.put(key, out, ONE_DAY);
   return out;
@@ -3704,19 +3833,16 @@ export function matchTramServiceTrips(
     }));
 }
 
-// A GTFS stop's PTV Timetable stop_id, parsed from its stop_url (…/stop/{id}/…).
-// This is the static id bridge the departures board uses to fetch live estimates;
-// null when the stop carries no PTV url (→ schedule-only for that stop).
+// A GTFS stop's PTV Timetable stop_id. This is the static id bridge the departures board uses to fetch
+// live estimates; null when the stop has no PTV id (→ schedule-only for that stop). Derived once at
+// ingest (scripts/build-stop-fields.ts), so this is a field read rather than a URL parse.
 export function getStopPtvId(stopId: string): number | null {
   const row = getDb()
-    .prepare("SELECT json FROM stops WHERE stop_id = ?")
-    .get(stopId) as { json: string } | undefined;
-  if (!row) return null;
-  const url = String(
-    (JSON.parse(row.json) as { stop_url?: string }).stop_url ?? "",
-  );
-  const m = /\/stop\/(\d+)\//.exec(url);
-  return m ? Number(m[1]) : null;
+    .prepare(
+      "SELECT json_extract(json, '$.ptvId') AS ptv_id FROM stops WHERE stop_id = ?",
+    )
+    .get(stopId) as { ptv_id: number | null } | undefined;
+  return row?.ptv_id ?? null;
 }
 
 // A GTFS stop's platform_code (rail platform number, e.g. "1"), or null. Each metro platform is its own
@@ -3728,9 +3854,7 @@ export function getStopPlatform(stopId: string): string | null {
     .prepare("SELECT json FROM stops WHERE stop_id = ?")
     .get(stopId) as { json: string } | undefined;
   if (!row) return null;
-  const code = String(
-    (JSON.parse(row.json) as { platform_code?: string }).platform_code ?? "",
-  ).trim();
+  const code = String((JSON.parse(row.json) as Stop).platformCode ?? "").trim();
   return /^\d+[A-Za-z]?$/.test(code) ? code : null;
 }
 
@@ -3753,7 +3877,7 @@ export function getPlatformSiblings(stopId: string): string[] {
   const siblings = rows
     .filter((r) => {
       const code = String(
-        (JSON.parse(r.json) as { platform_code?: string }).platform_code ?? "",
+        (JSON.parse(r.json) as Stop).platformCode ?? "",
       ).trim();
       return /^\d+[A-Za-z]?$/.test(code);
     })
