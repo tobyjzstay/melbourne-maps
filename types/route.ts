@@ -1,0 +1,28 @@
+import type { RouteId } from "@/generated/route-ids";
+import type { Feed } from "@/types/feed";
+import type { Agency, Color, RouteType, Text } from "@/types/gtfs";
+
+/** A route as THIS APP holds and serves it — what /api/routes answers with.
+ *
+ *  The feed's own record is `GtfsRoute`; only the parser, the validators and the ingest deal in that.
+ *  The difference is small but it is the same difference as `Stop` vs `GtfsStop`: `feed` is ours, not
+ *  PTV's, and burying it among the GTFS fields made a fact about our pipeline read like one about the
+ *  operator's data.
+ *
+ *  Unlike stops there is no list/detail split: 1,110 routes come to 0.22 MB, and every field is read for
+ *  every route (the filter list, the map's colours, every badge). Nothing here is worth holding back. */
+export type Route = {
+  /** Which source feed (folder) this route came from — the app's mode key, NOT a GTFS concept. Routes of
+   *  the same folder group together even where route_type is shared with another mode, which is what
+   *  keeps SkyBus apart from metropolitan buses. */
+  feed?: Feed;
+  id: RouteId;
+  /** Hex without the "#", as the feed states it. */
+  color: Color;
+  longName?: Text;
+  shortName?: Text;
+  textColor: Color;
+  type: RouteType;
+  /** Present on a handful of routes only — the feed states it per-route rather than per-agency. */
+  agencyId?: Agency["agency_id"];
+};

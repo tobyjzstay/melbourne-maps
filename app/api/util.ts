@@ -1,5 +1,7 @@
 import { RouteId } from "@/generated/route-ids";
-import { RouteType } from "@/types/gtfs";
+import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
+import type { Feed } from "@/types/feed";
+import type { Route } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
@@ -428,6 +430,68 @@ async function stopListPayload(modes: string[]): Promise<Buffer> {
   const buf = await done;
   cache.put(key, buf, ONE_DAY);
   return buf;
+}
+
+/** The app's own routes endpoint — the same split of concerns as /api/stops, one level up.
+ *
+ *   GET /api/routes                  → every route, in the app's shape (see types/route)
+ *   GET /api/routes?route_id=a,b     → just those
+ *
+ *  Mapped from the stored GTFS record at request time rather than normalised at ingest, which is the
+ *  opposite of what stops do — deliberately. Stops are 28,884 rows, so parsing and re-serialising them
+ *  per cache-miss was the thing worth avoiding; routes are 1,110 rows and 0.22 MB, and mapping them
+ *  costs nothing once a day. It also leaves the stored record GTFS-shaped, so every server-side reader
+ *  (getRouteIdByNumber, the colour lookups, the shape classifier) keeps working untouched. */
+export async function getRoutesData(request: Request): Promise<Response> {
+  const { searchParams } = new URL(request.url);
+  const idParam = searchParams.get("route_id");
+  const ids = (idParam ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (idParam != null && ids.length === 0)
+    return gzipResponse(await gzip("[]"));
+
+  const key = `routes:app:v1:${ids.join(",")}`;
+  const hit = cache.get(key) as Buffer | null;
+  if (hit) {
+    console.info(getTimestamp(), request.method, 200, request.url, "(cached)");
+    return gzipResponse(hit);
+  }
+  const rows = (
+    ids.length
+      ? getDb()
+          .prepare(
+            `SELECT json FROM routes WHERE route_id IN (${ids.map(() => "?").join(",")})`,
+          )
+          .all(...ids)
+      : getDb().prepare("SELECT json FROM routes").all()
+  ) as Array<{ json: string }>;
+  const routes: Route[] = rows.map((row) => {
+    const raw = JSON.parse(row.json) as GtfsRoute & { feed?: Feed };
+    return {
+      id: raw.route_id,
+      type: raw.route_type,
+      color: raw.route_color,
+      textColor: raw.route_text_color,
+      ...(raw.route_short_name != null
+        ? { shortName: raw.route_short_name }
+        : {}),
+      ...(raw.route_long_name != null ? { longName: raw.route_long_name } : {}),
+      ...(raw.feed != null ? { feed: raw.feed } : {}),
+      ...(raw.agency_id != null ? { agencyId: raw.agency_id } : {}),
+    };
+  });
+  const body = await gzip(JSON.stringify(routes));
+  cache.put(key, body, ONE_DAY);
+  console.info(
+    getTimestamp(),
+    request.method,
+    200,
+    request.url,
+    `(${routes.length} routes)`,
+  );
+  return gzipResponse(body);
 }
 
 /** The stored record for each of `ids`, in no particular order and silently short of any id the store
