@@ -48,6 +48,9 @@ export const lonAt = (path: ShapePath, i: number): number =>
  *
  *  `path` is shared by reference between shapes that run the same geometry — see ShapePath. */
 export type Shape = {
+  /** Geometry id (the store's geom_idx) — the stable key shared by every reissue of one physical path.
+   *  The selection matches its drawn shapes by this, not by shape_id. */
+  geom?: number;
   id: string;
   /** This shape's chosen role among its route's variants. Decides the badge suffix: a main tram shows
    *  "1", an alternative service "1a", a depot run "1d". */
@@ -59,6 +62,18 @@ export type Shape = {
   routeId: string;
   /** An express or limited-stops variant: it runs past stops the all-stops pattern calls at. */
   skips?: boolean;
+  /** The stops this shape calls at, in order, as stop_ids.
+   *
+   *  Here so the DIRECTION TICKS can be computed on the client. A tick is the point on the polyline
+   *  nearest one of its stops, pointing at it — a pure function of the geometry, that stop's position
+   *  and the route's colour, all of which the client already holds. The one thing it could not know was
+   *  WHICH stops a shape serves, and proximity is not an answer: a stop 20 m from a line it does not
+   *  serve would get a tick.
+   *
+   *  Sending the input rather than the output is what makes it small. The server used to compute every
+   *  tick for the whole network and ship them — 120,818 point features, 1.28 MB gzipped, of which the
+   *  default view draws 3,858. These ids are 1 KB for the same 141 shapes. */
+  stopIds?: string[];
 };
 
 /** Everything about ONE shape — what /api/shapes?shape_id= answers.
@@ -76,9 +91,6 @@ export type ShapeDetail = Shape & {
   /** Representative trip's scheduled span (first→last stop, seconds). Start time + duration estimates a
    *  vehicle's journey end. Absent for synthetic shapes with no timetable. */
   duration?: number;
-  /** Geometry id (the store's geom_idx) — the stable key shared with route-ticks' `geom`, so a
-   *  selection's drawn shapes can be matched to their ticks. Reissues of one path share it. */
-  geom?: number;
   headsign: string;
   /** The ingest's chosen main shape for its route+direction (the single is_main winner, not its tails). */
   isMain: boolean;
@@ -110,4 +122,9 @@ export type ShapeDetail = Shape & {
  *  A subset of Shape, so a full record satisfies it — which is the point: the list half of /api/shapes
  *  carries exactly this, and a ShapeDetail drops in behind it wherever one has been fetched. */
 export type ShapeRender = Pick<Shape, "kind" | "routeId"> &
-  Partial<Pick<ShapeDetail, "archived" | "mainLine" | "skips" | "tripId">>;
+  Partial<
+    Pick<
+      ShapeDetail,
+      "archived" | "geom" | "mainLine" | "skips" | "stopIds" | "tripId"
+    >
+  >;

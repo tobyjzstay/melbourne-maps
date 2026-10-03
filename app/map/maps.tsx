@@ -3,7 +3,7 @@
 
 import type { Route } from "@/types/route";
 
-import type { ShapeDetail, ShapePath } from "@/types/shape";
+import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
 import type { VehicleMeta } from "@/types/vehicle";
 import { StopDeparture } from "@/types/departures";
 import { Feed } from "@/types/feed";
@@ -112,6 +112,10 @@ export const MapContext = React.createContext<{
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
   map: maplibregl.Map | null;
+  /** The fields drawing needs, for every shape whose geometry is loaded — the list half of
+   *  /api/shapes. Carries each shape's ordered stops, which is what the direction ticks are built
+   *  from (see buildRouteTicks). */
+  renderMeta: Map<string, ShapeRender> | null;
   routeMap: Map<string, Route> | null;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Shape detail for whatever has been asked for so far — a selection, or an expanded filter row.
@@ -1112,6 +1116,7 @@ function Maps() {
       map,
       routeMap,
       shapesMap,
+      renderMeta,
       shapeDetails,
       ensureShapeDetails,
       ensureRouteShapes,
@@ -1133,6 +1138,7 @@ function Maps() {
       map,
       routeMap,
       shapesMap,
+      renderMeta,
       shapeDetails,
       ensureShapeDetails,
       ensureRouteShapes,

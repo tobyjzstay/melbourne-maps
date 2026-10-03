@@ -1,4 +1,3 @@
-import { RouteId } from "@/generated/route-ids";
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import type { Feed } from "@/types/feed";
 import type { ShapeDetail } from "@/types/shape";
@@ -9,18 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { ETA_QUANTUM_MS } from "@/app/lib/tram-progress";
-import { COLORS } from "../constants";
 import { pathDistances } from "../lib/along-shape";
-import {
-  Bearing,
-  bearing,
-  closestPointOnShape,
-  haversine,
-  type Point as GeoPoint,
-  roundCoord,
-  toCardinal,
-} from "../lib/geo";
-import { MODES } from "../lib/modes";
+import { type Point as GeoPoint, roundCoord } from "../lib/geo";
 import { routeGroupKeys } from "../lib/route-group";
 import {
   computeMainShapeIds,
@@ -766,34 +755,6 @@ export async function getAllShapesData(): Promise<Response> {
 }
 
 // The shape_ids the default map actually draws — buildMainShapes's "main line" set (is_main + canonical
-// line shapes). Cached as a side effect of that build so the route-ticks layer can emit ticks for EXACTLY
-// the drawn shapes (every canonical variant), not just is_main. Date-independent (canonical doesn't depend
-// on the date), so a static key; refreshed whenever buildMainShapes rebuilds.
-const MAIN_LINE_SHAPE_IDS_KEY = "main-line-shape-ids:v1";
-async function getMainLineShapeIds(): Promise<Set<string>> {
-  let ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
-  if (!ids) {
-    await mainShapes(); // builds + caches the set (cache-hit + cheap once built today)
-    ids = cache.get(MAIN_LINE_SHAPE_IDS_KEY) as Set<string> | null;
-  }
-  return ids ?? new Set();
-}
-
-// Every shape that can EVER appear as a polyline — one per (variant-group, geometry) across ALL
-// classified shapes, not just browse-drawn ones. Clicking any route/variant/vehicle draws that variant's
-// geometry (mergeGroupShapeIds fan-out), so the route-ticks layer emits ticks for all of these; the
-// selection also fetches + draws the same geometries (see useSelection), keeping ticks and polylines in
-// lockstep for EVERY variant (incl. "hidden until selected" ones). Cached by mainShapes.
-const DRAWABLE_SHAPE_IDS_KEY = "drawable-shape-ids:v2";
-async function getDrawableShapeIds(): Promise<Set<string>> {
-  let ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
-  if (!ids) {
-    await mainShapes();
-    ids = cache.get(DRAWABLE_SHAPE_IDS_KEY) as Set<string> | null;
-  }
-  return ids ?? new Set();
-}
-
 /** A shape's geometry straight from the store, for the ones the browse map does not draw. */
 function geometryOf(shapeId: string): number[] {
   const row = getDb()
@@ -829,6 +790,7 @@ function shapeDetailOf(full: MainShapes, shapeId: string): ShapeDetail | null {
     isMain: meta.isMain,
     mergeGroup: meta.mergeGroup,
     parentGroup: meta.parentGroup,
+    stopIds: shapeStopIds().get(shapeId),
     pattern: meta.pattern,
     trips: meta.trips,
     tripId: meta.trip_id,
@@ -896,15 +858,58 @@ export async function getShapeDetailData(request: Request): Promise<Response> {
  *  is drawn by default, and the two flags the corridor/label builders branch on. Everything else about a
  *  shape — headsign, pattern, trip counts, service days — is for the filter list and the info panel, and
  *  rides in the detail half. */
-const RENDER_FIELDS = ["routeId", "mainLine", "kind", "skips"] as const;
+const RENDER_FIELDS = [
+  "routeId",
+  "mainLine",
+  "kind",
+  "skips",
+  "geom",
+  "stopIds",
+] as const;
 
 /** The store spells it route_id; everything the client sees spells it routeId (see types/shape.ts). */
-const renderFieldsOf = (meta: MainShapes["metadata"][string]) => ({
+const renderFieldsOf = (
+  shapeId: string,
+  meta: MainShapes["metadata"][string],
+  stops: Map<string, string[]>,
+) => ({
   routeId: meta.route_id,
   mainLine: meta.mainLine,
   kind: meta.kind,
   skips: meta.skips,
+  // Both for the client's direction ticks: `geom` is how the selection matches a drawn shape to its
+  // ticks, and `stopIds` is what a tick is computed FROM. See types/shape.ts.
+  geom: meta.geom,
+  stopIds: stops.get(shapeId),
 });
+
+/** shape_id → the stops it calls at, in order. Read from the representative trip's stop_times, built
+ *  once a day: the same query getRouteTicks used to run per shape before it emitted the ticks itself. */
+function shapeStopIds(): Map<string, string[]> {
+  const key = `shape-stop-ids:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<string, string[]> | null;
+  if (hit) return hit;
+  const db = getDb();
+  const stops = new Map<string, string[]>();
+  const forTrip = db.prepare(
+    "SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
+  );
+  for (const row of db
+    .prepare(
+      "SELECT shape_id, trip_id FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL",
+    )
+    .iterate()) {
+    const shape = row as { shape_id: string; trip_id: string };
+    stops.set(
+      shape.shape_id,
+      (forTrip.all(shape.trip_id) as { stop_id: string }[]).map(
+        (stop) => stop.stop_id,
+      ),
+    );
+  }
+  cache.put(key, stops, ONE_DAY);
+  return stops;
+}
 
 /** The app's own shapes endpoint, split the way the client actually uses it.
  *
@@ -942,11 +947,15 @@ export async function getShapesData(request: Request): Promise<Response> {
     : { geometries: full.geometries, shapeIndex: full.shapeIndex };
   // Only the shapes that have geometry here, and only the fields drawing them needs — everything else
   // about a shape is answered by id (see getShapeDetailData).
+  const stopIds = shapeStopIds();
   const metadata: Record<string, Record<string, unknown>> = {};
   for (const shapeId of Object.keys(shapeIndex)) {
     const meta = full.metadata[shapeId];
     if (!meta) continue;
-    const full_ = renderFieldsOf(meta) as Record<string, unknown>;
+    const full_ = renderFieldsOf(shapeId, meta, stopIds) as Record<
+      string,
+      unknown
+    >;
     const slim: Record<string, unknown> = {};
     for (const field of RENDER_FIELDS)
       if (full_[field] !== undefined) slim[field] = full_[field];
@@ -1388,8 +1397,6 @@ async function buildMainShapes() {
       : r.is_main === 1 || canonicalLine.has(r.shape_id);
   const mainRows = shapeRows.filter(isMainLine);
   const mainLineShapes = new Set(mainRows.map((r) => r.shape_id));
-  // Share the drawn-shape set with the route-ticks layer (see getMainLineShapeIds).
-  cache.put(MAIN_LINE_SHAPE_IDS_KEY, mainLineShapes, ONE_DAY);
   const used = [...new Set(mainRows.map((r) => r.geom_idx))].sort(
     (a, b) => a - b,
   );
@@ -1500,7 +1507,6 @@ async function buildMainShapes() {
       seenGroupGeom.add(groupGeometry);
       drawableShapes.add(r.shape_id);
     }
-  cache.put(DRAWABLE_SHAPE_IDS_KEY, drawableShapes, ONE_DAY);
 
   // Per-pattern weekly timetable: for each pattern, the sorted, deduped first-stop departure MINUTES-
   // since-SERVICE-midnight on each GTFS service weekday (Mon=0 … Sun=6). Lets the filter show a time-
@@ -1620,205 +1626,6 @@ async function buildMainShapes() {
 
   return { geometries, shapeIndex, metadata, schedules, validity };
 }
-
-// Direction-tick points for every rendered (main) polyline: at the polyline point nearest each of
-// its stops, a point tagged with the bearing toward the stop and the route colour. The heavy part
-// (~34M segment ops projecting ~60k stops onto ~935k geometry points) runs once and is cached, so
-// the client just renders the gzipped GeoJSON FeatureCollection at /api/route-ticks.
-export async function getRouteTicks(): Promise<Response> {
-  const key = "route-ticks:v16"; // bump when the tick payload changes (v16: tick gained `geom` for geometry-id matching)
-  const hit = cache.get(key) as Buffer | null;
-  if (hit) return gzipResponse(hit);
-  const db = getDb();
-  // Ticks are emitted for every drawable polyline: the drawable set (main-line browse shapes + each drawn
-  // variant's full selection fan-out) plus all tram/rail-replacement variants. mainLineShapes marks the
-  // browse-drawn ones (`main_line` tick property). The client filters to browse (main_line) vs the
-  // selected group (its fan-out) — and the selection fetches+draws those same geometries (useSelection),
-  // so ticks and polylines stay in lockstep.
-  const mainLineShapes = await getMainLineShapeIds();
-  const drawableShapes = await getDrawableShapeIds();
-
-  // Geometry per idx (flat [lat, lon, …], shared across shapes) and route colour per route_id.
-  const geomByIdx = new Map<number, number[]>();
-  for (const row of db
-    .prepare("SELECT idx, coords FROM geometries")
-    .iterate()) {
-    const r = row as { coords: string; idx: number };
-    geomByIdx.set(r.idx, JSON.parse(r.coords));
-  }
-  // Route colour + feed (mode) per route_id. `feed` is derived exactly as buildRoutesGeoJSON does
-  // (route.feed ?? route_type) so the tick stacking key below matches the polylines'.
-  const routeInfo = new Map<
-    string,
-    { color: string; feed: string; routeType: number }
-  >();
-  for (const row of db
-    .prepare("SELECT route_id, route_type, json FROM routes")
-    .iterate()) {
-    const r = row as {
-      json: string;
-      route_id: string;
-      route_type: number | string;
-    };
-    let color: string = COLORS.unknown.color;
-    let feed = String(r.route_type);
-    try {
-      const j = JSON.parse(r.json) as {
-        feed?: string | number;
-        route_color?: string;
-      };
-      if (j.route_color)
-        color = j.route_color.startsWith("#")
-          ? j.route_color
-          : `#${j.route_color}`;
-      if (j.feed != null) feed = String(j.feed);
-    } catch {
-      // Unparseable route json — defaults above.
-    }
-    routeInfo.set(r.route_id, { color, feed, routeType: Number(r.route_type) });
-  }
-
-  // Same stacking key as the polylines (app/map/maps.tsx buildRoutesGeoJSON): mode rank dominates (scale
-  // 100000 > any within-mode z-order), then route z-order; negated because MapLibre draws higher
-  // sort keys on top. Carried on each tick so overlapping ticks stack like — and under — the lines.
-  const modeRank = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
-  const routeZ = new Map<string, number>(
-    Object.values(RouteId).map((id, i) => [id as string, i]),
-  );
-
-  // Each shape's stops, in sequence, via its trip.
-  const stopsForTrip = db.prepare(
-    `SELECT s.stop_id AS stop_id, s.json AS json FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id
-     WHERE st.trip_id = ? ORDER BY st.stop_sequence`,
-  );
-  // Every classified shape with a trip — filtered below to the drawable set (one per variant-group +
-  // geometry, ALL variants). So ticks — including per-variant terminus caps — exist for each
-  // rendered/selectable polyline independently; the client filters to the browse/selected ones.
-  const shapes = db
-    .prepare(
-      "SELECT shape_id, geom_idx, route_id, trip_id, is_main FROM shapes WHERE kind IS NOT NULL AND trip_id IS NOT NULL",
-    )
-    .all() as Array<{
-    geom_idx: number;
-    is_main: number;
-    route_id: string | null;
-    shape_id: string;
-    trip_id: string | null;
-  }>;
-
-  const features: object[] = [];
-  // Per-stop label direction: the cardinal the name label is placed (away from the line, toward the
-  // stop) so it sits opposite the tick — PTV MSG p.162. Keyed by stop_id, taken from the top-priority
-  // (visible, highest sortKey) route's tick at that stop so it matches the tick actually drawn.
-  const stopDir = new Map<string, { bearing: number; sortKey: number }>();
-  for (const sh of shapes) {
-    if (!sh.trip_id) continue;
-    const info = sh.route_id ? routeInfo.get(sh.route_id) : undefined;
-    // Keep every drawable shape — one representative per variant-group + geometry, across ALL variants
-    // (browse main-line + every selectable variant's fan-out). Everything else is a reissue duplicate of
-    // a geometry already covered.
-    if (!drawableShapes.has(sh.shape_id)) continue;
-    const coords = geomByIdx.get(sh.geom_idx);
-    if (!coords || coords.length < 4) continue;
-    const path: { latitude: number; longitude: number }[] = [];
-    for (let i = 0; i < coords.length; i += 2)
-      path.push({ latitude: coords[i], longitude: coords[i + 1] });
-    const color = info?.color ?? COLORS.unknown.color;
-    const sortKey = -(
-      (modeRank.get(info?.feed ?? "") ?? MODES.length) * 100000 +
-      (routeZ.get(sh.route_id ?? "") ?? routeZ.size)
-    );
-    const stopRows = stopsForTrip.all(sh.trip_id) as Array<{
-      json: string;
-      stop_id: string;
-    }>;
-    for (let idx = 0; idx < stopRows.length; idx++) {
-      const stop = JSON.parse(stopRows[idx].json) as Stop;
-      if (stop.lat == null || stop.lon == null) continue;
-      const s = { latitude: stop.lat, longitude: stop.lon };
-      const foot = closestPointOnShape(s, path);
-      if (!foot) continue;
-      // First/last stop of the pattern → terminus (a flat cap crossing the line, like the stop-timeline
-      // terminus), otherwise a normal direction tick.
-      const terminus = idx === 0 || idx === stopRows.length - 1;
-
-      // Direction from the line toward the stop: where the name label is placed (opposite the tick).
-      // Record it per stop against this shape's sortKey so the top (visible) route decides the label side.
-      // Only browse-drawn shapes (the main-line set) drive it — tram/rail-replacement variants shown only
-      // on selection emit tick features but must not flip a stop's label side.
-      const towardBearing = bearing(foot, s);
-      const prevDir = stopDir.get(stopRows[idx].stop_id);
-      if (
-        mainLineShapes.has(sh.shape_id) &&
-        (!prevDir || sortKey > prevDir.sortKey)
-      )
-        stopDir.set(stopRows[idx].stop_id, { sortKey, bearing: towardBearing });
-
-      // A normal tick sits at the polyline point nearest the stop, pointing toward the stop. A terminus
-      // cap instead sits at the polyline END nearest the stop, oriented across the line (perpendicular
-      // to the end segment) so it caps the tip.
-      let markPt = foot;
-      let markBearing = towardBearing;
-      if (terminus) {
-        const start = path[0];
-        const end = path[path.length - 1];
-        const atStart = haversine(s, start) <= haversine(s, end);
-        markPt = atStart ? start : end;
-        const adj = atStart ? path[1] : path[path.length - 2];
-        markBearing = bearing(markPt, adj) + 90; // perpendicular to the end segment (symmetric cap → sign moot)
-      }
-
-      // Round to keep the payload small: 6 dp ≈ 0.1 m, 0.1° bearing is well under a pixel of rotation.
-      // `feed` recolours ticks in the service-network view; `route_id` gates them by route visibility
-      // (a hidden route hides its ticks); `shape_id` selects the exact variant's ticks on selection.
-      features.push({
-        type: "Feature",
-        properties: {
-          bearing: Math.round(((markBearing + 360) % 360) * 10) / 10,
-          color,
-          sortKey,
-          feed: info?.feed ?? "",
-          route_id: sh.route_id ?? "",
-          shape_id: sh.shape_id,
-          // Geometry id (DB geom_idx) — the stable key the client matches a selection's drawn shapes to
-          // (via shapeMetaMap[shape].geom), so reissues sharing a geometry all resolve to this tick.
-          geom: sh.geom_idx,
-          is_main: !!sh.is_main,
-          // Browse-drawn (main-line) shape → its ticks show in browse; other ticks show only on selection.
-          main_line: mainLineShapes.has(sh.shape_id),
-          terminus,
-        },
-        geometry: {
-          type: "Point",
-          coordinates: [
-            roundCoord(markPt.longitude),
-            roundCoord(markPt.latitude),
-          ],
-        },
-      });
-    }
-  }
-
-  // Snap each stop's label bearing to a cardinal letter (N/E/S/W) — the same 4-way snap the vehicle
-  // markers use (toCardinal) — for a compact stop_id → side map the client bakes onto the labels.
-  const stopDirs: Record<string, string> = {};
-  for (const [id, v] of stopDir)
-    stopDirs[id] = CARDINAL_LETTER[toCardinal(v.bearing)];
-
-  const buf = await gzip(
-    JSON.stringify({ type: "FeatureCollection", features, stopDirs }),
-  );
-  cache.put(key, buf, ONE_DAY);
-  return gzipResponse(buf);
-}
-
-// Cardinal → single-letter code, for the compact per-stop label-direction map in getRouteTicks.
-const CARDINAL_LETTER: Record<string, string> = {
-  [Bearing.North]: "N",
-  [Bearing.East]: "E",
-  [Bearing.South]: "S",
-  [Bearing.West]: "W",
-};
 
 /** A shape's polyline as points, with cumulative distances — for placing a vehicle ALONG its line
  *  instead of across the gap between two stops (see placeAlongPath, and writePosition in tram-sweep).

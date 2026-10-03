@@ -26,7 +26,9 @@ import {
   useSheetHalfHeight,
 } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
-import { getRouteTicks, getStopTimesForTrip } from "../util";
+import { getStopTimesForTrip } from "../util";
+import { buildRouteTicks } from "../lib/route-ticks";
+import type { ShapeRender } from "@/types/shape";
 
 const SOURCE = SOURCES.stops;
 const CIRCLE = LAYERS.stops.circle;
@@ -283,7 +285,9 @@ export function Stops() {
     liveStopMap,
     archivedStopMap,
     routeMap,
+    renderMeta,
     shapeDetails,
+    shapesMap,
     tripShapeMap,
     activeFeeds,
     hiddenIds,
@@ -853,34 +857,35 @@ export function Stops() {
   //
   // requestIdleCallback rather than a timeout so it starts when the main thread has actually finished
   // with the initial render, and a timeout fallback for Safari, which still has no idle callback.
-  const [routeTicks, setRouteTicks] = React.useState<GeoJSONData | null>(null);
-  React.useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      if (cancelled) return;
-      void getRouteTicks().then(
-        (data) => !cancelled && data && setRouteTicks(data as GeoJSONData),
-      );
+  // Direction ticks, COMPUTED from what is already loaded — the shapes on screen, their stops, and
+  // their routes' colours. See buildRouteTicks for why this is not a fetch any more.
+  //
+  // Memoised on those inputs, so it re-runs when a mode is switched on or a selection's detail lands,
+  // and not on a vehicle poll. The shape fields come from the merged detail where it exists and the
+  // render half otherwise, so a selected variant's ticks appear with its detail.
+  const tickFields = React.useMemo(() => {
+    const merged = new Map<string, ShapeRender>(renderMeta ?? []);
+    for (const [shapeId, detail] of shapeDetails) merged.set(shapeId, detail);
+    return merged;
+  }, [renderMeta, shapeDetails]);
+  const routeTicks = React.useMemo(() => {
+    const { features, stopDirs } = buildRouteTicks(
+      shapesMap,
+      tickFields,
+      stopMap,
+      routeMap,
+    );
+    return {
+      type: "FeatureCollection" as const,
+      features,
+      stopDirs,
     };
-    // typeof, not a truthiness check: the DOM types declare requestIdleCallback as always present, so
-    // TypeScript rejects the latter — but Safari genuinely has not shipped it.
-    const hasIdle = typeof window.requestIdleCallback === "function";
-    const handle = hasIdle
-      ? window.requestIdleCallback(load, { timeout: 10_000 })
-      : window.setTimeout(load, 2_000);
-    return () => {
-      cancelled = true;
-      if (hasIdle) window.cancelIdleCallback(handle);
-      else window.clearTimeout(handle);
-    };
-  }, []);
+  }, [shapesMap, tickFields, stopMap, routeMap]);
 
   // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────
   // The per-stop directions ride along with the ticks payload (stopDirs). Once loaded, rebuild the
   // stops source with each feature's `dir` set; until then labels default to "S" (below), as before.
-  const stopDirs =
-    (routeTicks as unknown as { stopDirs?: Record<string, string> } | null)
-      ?.stopDirs ?? null;
+  const stopDirs = routeTicks.stopDirs;
 
   // Built in two halves for the same reason the route lines are: the archive has to be able to come and
   // go without the live network being rebuilt around it. The live half is memoised on the live stop map
@@ -1045,10 +1050,10 @@ export function Stops() {
 
   // ─── Direction ticks: load the precomputed all-polyline points once available ────
   React.useEffect(() => {
-    if (!map || !routeTicks) return;
+    if (!map) return;
     const src = map.getSource(TICK_SOURCE) as
       maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(routeTicks);
+    if (src) src.setData(routeTicks as unknown as GeoJSONData);
   }, [map, routeTicks]);
 
   // ─── Direction ticks: recolour to the mode colour for modes in the service-network view ──────────
