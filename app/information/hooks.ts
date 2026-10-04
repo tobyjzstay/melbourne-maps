@@ -1,3 +1,4 @@
+import type { Trip } from "@/types/trip";
 import {
   StationDeparturesResponse,
   StopDeparturesResponse,
@@ -9,22 +10,20 @@ import React from "react";
 import { useFrozenAt } from "../hooks/useClock";
 import {
   getVehicleServices,
-  getShapeTrips,
+  getTrips,
   getStop,
   getStationDepartures,
   getStopDepartures,
   getStopInfo,
   getTramTrackerRun,
   getTramTrackerStopNos,
-  getTripOrigins,
   getTripStopDelays,
-  ShapeTrip,
 } from "../util";
 
 // Upcoming scheduled trips running the selected shape (variant) — the "Services" list. Refreshed
 // periodically so departed trips fall off. `shapeId` undefined → no fetch (empty).
 export function useShapeTrips(shapeIds: string | string[] | undefined) {
-  const [data, setData] = React.useState<ShapeTrip[]>([]);
+  const [data, setData] = React.useState<Trip[]>([]);
   const [loading, setLoading] = React.useState(false);
   // A merged variant passes several shapes; a comma-joined key is both a stable effect dep and the
   // exact `shape_id` param the server splits back apart.
@@ -42,7 +41,10 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
       }
       if (initial) setLoading(true);
       try {
-        const d = await getShapeTrips(key, at);
+        const d = await getTrips({
+          shapeIds: Array.isArray(key) ? key : [key],
+          at,
+        });
         if (!cancelled) setData(d);
       } catch {
         if (!cancelled) setData([]);
@@ -66,7 +68,7 @@ export function useShapeTrips(shapeIds: string | string[] | undefined) {
 // is the run it is on. Refreshed like useShapeTrips so departed trips fall off. `tripId` undefined → no
 // fetch (empty).
 export function useVehicleServices(tripId: string | null | undefined) {
-  const [data, setData] = React.useState<ShapeTrip[]>([]);
+  const [data, setData] = React.useState<Trip[]>([]);
   const [loading, setLoading] = React.useState(false);
   const key = tripId ?? "";
   // The debug instant, when one is held: which trips run, and whether they are scheduled, is a
@@ -104,18 +106,18 @@ export function useVehicleServices(tripId: string | null | undefined) {
 /** One trip's real GTFS origin — its first-stop departure, and the terminus arrival that bounds it.
  *
  *  For the Services board's own rows this comes free: useShapeTrips / useVehicleServices already return a
- *  ShapeTrip per trip, and a row reads `scheduled` straight off it. The tram's CURRENT run is the one
+ *  Trip per trip, and a row reads `scheduled` straight off it. The tram's CURRENT run is the one
  *  case that can fall outside both lists — those key off the SELECTED trip, so selecting a later run
  *  drops the running one — and the row synthesised to replace it had no origin to state, so it stated
  *  the tram's next-stop prediction instead. Same service, two different times depending on which row
  *  you had open (see the current-run row in app/information/index.tsx).
  *
- *  Deliberately the same ShapeTrip the other two hooks return, so a row built from this and a row built
+ *  Deliberately the same Trip the other two hooks return, so a row built from this and a row built
  *  from those state the same quantity rather than merely similar ones.
  *
  *  Not polled: a trip's scheduled origin is static for the service day. */
 export function useTripOrigin(tripId: string | null | undefined) {
-  const [data, setData] = React.useState<ShapeTrip | null>(null);
+  const [data, setData] = React.useState<Trip | null>(null);
   const key = tripId ?? "";
   // The debug instant, when one is held: which trips run, and whether they are scheduled, is a
   // question about a service DAY, and these endpoints answer about today unless told otherwise.
@@ -131,7 +133,7 @@ export function useTripOrigin(tripId: string | null | undefined) {
         return;
       }
       try {
-        const origins = await getTripOrigins([key], at);
+        const origins = await getTrips({ tripIds: [key], at });
         if (!cancelled) setData(origins[0] ?? null);
       } catch {
         if (!cancelled) setData(null);

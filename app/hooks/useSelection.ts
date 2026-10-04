@@ -20,7 +20,7 @@ import type { Selected } from "../map/maps";
 import { countActiveDisruptions } from "../lib/disruptions";
 import type { DisruptionIndex } from "./useDisruptions";
 import { getFitPadding, useSheetHalfHeight } from "./useLayoutMode";
-import { getTripsByIds } from "../util";
+import { getTrips } from "../util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 
@@ -246,14 +246,28 @@ export function useSelection({
   // services board, the merged shapes the highlight draws — reads shape detail, and under the lazy
   // split none of it is held until something asks. This is the ask.
   //
-  // By SHAPE where there is one: the server answers with its whole merged variant, so the fan-out
-  // resolves in the same round trip. By ROUTE where there is not — a tram the sweep placed but could
-  // not match to a trip has a route and nothing else, and its route's representative line is what gets
-  // drawn for it (see routeRepShape).
+  // THE SHAPE, always. Plus the whole ROUTE when the selection stands for a merged variant — a variant
+  // row does, a vehicle does not (see fansOutToVariant). Every shape in a group belongs to the same
+  // route, so the route's shapes answer the group; mergeGroupShapeIds then resolves it from what is
+  // held, with no fan-out on the endpoint. In practice the filter has already fetched them, because you
+  // have to expand a route's row to click one of its variants — this covers the paths that did not come
+  // through the row.
+  //
+  // The route is also what a vehicle with NO shape falls back to: a tram the sweep placed but could not
+  // match to a trip has a route and nothing else, and its route's representative line is drawn for it
+  // (see routeRepShape).
+  const fansOut = fansOutToVariant(selected);
   React.useEffect(() => {
     if (selectedShapeId) void ensureShapeDetails([selectedShapeId]);
-    else if (selectedRouteId) void ensureRouteShapes([selectedRouteId]);
-  }, [selectedShapeId, selectedRouteId, ensureShapeDetails, ensureRouteShapes]);
+    if (selectedRouteId && (fansOut || !selectedShapeId))
+      void ensureRouteShapes([selectedRouteId]);
+  }, [
+    selectedShapeId,
+    selectedRouteId,
+    fansOut,
+    ensureShapeDetails,
+    ensureRouteShapes,
+  ]);
   // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the line.
   // Merely "has an entry in byRouteId" would hatch almost every selection — the PTV source lists planned
   // disruptions against ~200 routes, most of them car-park closures months out.
@@ -361,13 +375,13 @@ export function useSelection({
       !tripShapeMap.has(vehicleTripId)
     ) {
       let cancelled = false;
-      getTripsByIds([vehicleTripId]).then((trips) => {
+      getTrips({ tripIds: [vehicleTripId] }).then((trips) => {
         if (cancelled) return;
         const trip = trips[0];
-        if (trip?.shape_id) {
+        if (trip?.shapeId) {
           setTripShapeMap((prev) => {
             const next = new Map(prev ?? []);
-            next.set(vehicleTripId, trip.shape_id!);
+            next.set(vehicleTripId, trip.shapeId!);
             return next;
           });
         }

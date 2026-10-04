@@ -1,6 +1,9 @@
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import type { Feed } from "@/types/feed";
 import type { ShapeDetail } from "@/types/shape";
+import type { StopTime } from "@/types/stop-time";
+import type { Trip } from "@/types/trip";
+import { RouteId } from "@/generated/route-ids";
 import type { Route } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
@@ -18,6 +21,7 @@ import {
 } from "../lib/variants";
 import { getTimestamp } from "../lib/timestamp";
 import { DB_PATH } from "./gtfs-data";
+import { parseAt } from "./debug-time";
 
 // ─── Runtime GTFS store ────────────────────────────────────────────────────────
 // The heavy lifting (parsing the 500 MB zip-of-zips) happens offline in
@@ -803,12 +807,13 @@ function shapeDetailOf(full: MainShapes, shapeId: string): ShapeDetail | null {
  * The detail half of /api/shapes, by id or by route — the per-shape answer that replaced three
  * whole-network payloads.
  *
- *    GET /api/shapes?shape_id=a,b,c  → those shapes, plus every shape merged into the same variant
+ *    GET /api/shapes?shape_id=a,b,c  → exactly those shapes
  *    GET /api/shapes?route_id=X      → every shape of that route
  *
- * MERGE GROUPS COME BACK WITH THE SHAPE. A selection fans out to its whole variant, and the client used
- * to work out which shapes those were by scanning the metadata for all 11,936 (mergeGroupShapeIds). The
- * group is a property of the shape asked for, so the server answers it: median 1 shape, p90 9.
+ * EXACTLY WHAT WAS ASKED FOR. This used to fan out to the asked-for shape's whole merged variant, which
+ * answered a tram click with 56 shape_ids — one headsign, 16 patterns, 9 distinct paths, the same line
+ * reissued once per service period. A vehicle is on one shape. A VARIANT ROW does stand for its whole
+ * group, but every shape in a group belongs to the same route, so `route_id` already answers it.
  *
  * `route_id` is what the filter asks when a row is expanded, and it is the same question the old
  * route-representative index answered for the whole network at once — the representative is simply the
@@ -836,15 +841,7 @@ export async function getShapeDetailData(request: Request): Promise<Response> {
       .split(",")
       .map((id) => id.trim())
       .filter(Boolean);
-    // Fan out to the whole variant, so a selection draws every shape of it without a second round trip.
-    const keys = variantKeys(variantInputs(full));
-    const groups = new Set(
-      asked.map((shapeId) => keys.get(shapeId)).filter(Boolean) as string[],
-    );
-    const out = new Set(asked.filter((shapeId) => full.metadata[shapeId]));
-    if (groups.size)
-      for (const [shapeId, key] of keys) if (groups.has(key)) out.add(shapeId);
-    ids = [...out];
+    ids = asked.filter((shapeId) => full.metadata[shapeId]);
   }
 
   const details = ids
@@ -2611,6 +2608,206 @@ export function tripStartsAfter(
       DAY_SECS / 2) *
     1000;
   return delta > slackMs;
+}
+
+/**
+ * The app's own trips endpoint, by id or by what the trip belongs to.
+ *
+ *    GET /api/trips?trip_id=a,b,c   → Trip[]        those trips
+ *    GET /api/trips?block_id=X      → Trip[]        a vehicle's run chain, in order
+ *    GET /api/trips?route_id=X      → Trip[]        every trip of a route
+ *    GET /api/trips?shape_id=a,b    → Trip[]   the trips running those shapes
+ *
+ * A trip's scheduled CALLS are their own resource, at /api/stop-times.
+ *
+ * ALL GET. The batch lookups were POSTs because the id list "can hold hundreds of live vehicles" and
+ * would exceed URL limits — which was true when the client resolved every running trip itself. The
+ * vehicle feed now carries each vehicle's shape (see types/vehicle.ts), so this is asked only for the
+ * residue that could not be resolved, and the client chunks the ids anyway so a long list cannot 431.
+ *
+ * Returns the DATA, not a Response: the route handler folds the archive fallbacks in before serialising
+ * (see app/api/trips/route.ts), and it cannot do that through a gzipped body.
+ *
+ * TIMING RIDES WITH THE TRIP. The scheduled origin, its stop and the end time were a second request
+ * (/api/gtfs/trip-origins) made immediately after asking what the trips were — two round trips for one
+ * question about one set of trips.
+ */
+export async function buildTrips(request: Request): Promise<Trip[]> {
+  const { searchParams } = new URL(request.url);
+  const list = (name: string) =>
+    (searchParams.get(name) ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+  let tripIds = list("trip_id");
+  const blockIds = list("block_id");
+  const routeIds = list("route_id");
+  const shapeIds = list("shape_id");
+
+  if (blockIds.length) {
+    // A block is a vehicle's run chain — a dozen trips, bounded by construction.
+    const rows = getDb()
+      .prepare(
+        `SELECT trip_id FROM trips WHERE block_id IN (${blockIds.map(() => "?").join(",")})`,
+      )
+      .all(...blockIds) as { trip_id: string }[];
+    tripIds = [...tripIds, ...rows.map((row) => row.trip_id)];
+  }
+  if (routeIds.length) {
+    // BOUNDED, unlike the other three. A route's trips are its whole timetable — route 58 alone has
+    // 3,156 — so this answers the question anyone actually has of a route ("what is running on it"):
+    // today's service day, ordered by departure, capped. Asking for every trip a route has ever had is
+    // not something the app needs and not something an endpoint should hand out by accident.
+    const rows = getDb()
+      .prepare(
+        `SELECT shape_id FROM shapes WHERE route_id IN (${routeIds.map(() => "?").join(",")})
+           AND shape_id IS NOT NULL`,
+      )
+      .all(...routeIds) as { shape_id: string }[];
+    tripIds = [
+      ...tripIds,
+      ...getShapeTrips(
+        rows.map((row) => row.shape_id),
+        { now: parseAt(searchParams.get("at")) ?? undefined },
+      ).map((trip) => trip.tripId),
+    ];
+  }
+  if (shapeIds.length)
+    tripIds = [
+      ...tripIds,
+      ...getShapeTrips(shapeIds).map((trip) => trip.tripId),
+    ];
+
+  const ids = [...new Set(tripIds)];
+  if (ids.length === 0) return [];
+
+  // The identity half — what the feed says the trip IS. The timing half comes from getTripOrigins,
+  // which already places the first-stop departure on the right service day.
+  const identity = new Map<
+    string,
+    { blockId?: string; headsign?: string; serviceId?: string }
+  >();
+  for (const row of getDb()
+    .prepare(
+      `SELECT trip_id, block_id, headsign, service_id FROM trips
+        WHERE trip_id IN (${ids.map(() => "?").join(",")})`,
+    )
+    .all(...ids) as {
+    block_id: string | null;
+    headsign: string | null;
+    service_id: string | null;
+    trip_id: string;
+  }[])
+    identity.set(row.trip_id, {
+      blockId: row.block_id ?? undefined,
+      headsign: (row.headsign ?? "").trim() || undefined,
+      serviceId: row.service_id ?? undefined,
+    });
+
+  const trips: Trip[] = getTripOrigins(ids, {
+    now: parseAt(searchParams.get("at")),
+  }).map((origin) => ({
+    id: origin.tripId,
+    routeId: (origin.routeId ?? "") as RouteId,
+    shapeId: origin.shapeId ?? undefined,
+    directionId: (origin.directionId ?? undefined) as Trip["directionId"],
+    headsign: origin.destination || identity.get(origin.tripId)?.headsign,
+    blockId: identity.get(origin.tripId)?.blockId,
+    serviceId: identity.get(origin.tripId)?.serviceId,
+    scheduled: origin.scheduled,
+    end: origin.end,
+    serviceDate: origin.serviceDate,
+    originStopId: origin.originStopId,
+    unscheduled: origin.unscheduled,
+  }));
+
+  return trips;
+}
+
+/**
+ * A trip's scheduled calls, in order — the stop timeline.
+ *
+ *    GET /api/stop-times?trip_id=X    that trip's calls
+ *    GET /api/stop-times?shape_id=a,b ONE ordered list for a merged variant (see getVariantStops)
+ *
+ * The skipped stations ride on the call they follow, rather than being a request of their own: a skip
+ * describes the gap after a call, and asking separately meant two requests about one trip fired in the
+ * same instant (/api/gtfs/skips).
+ */
+export function buildStopTimes(request: Request): StopTime[] {
+  const tripId = new URL(request.url).searchParams.get("trip_id");
+  if (!tripId) return [];
+  const calls = (
+    getDb()
+      .prepare(
+        `SELECT stop_id, stop_sequence, arrival_time, departure_time
+           FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
+      )
+      .all(tripId) as {
+      arrival_time: string | null;
+      departure_time: string | null;
+      stop_id: string;
+      stop_sequence: number;
+    }[]
+  ).map(
+    (row): StopTime => ({
+      stopId: row.stop_id,
+      sequence: row.stop_sequence,
+      arrival: row.arrival_time ?? undefined,
+      departure: row.departure_time ?? undefined,
+    }),
+  );
+  const skips = skippedStops(tripId);
+  if (skips.size)
+    for (const call of calls) {
+      const skipped = skips.get(call.sequence);
+      if (skipped?.length) call.skipped = skipped;
+    }
+  return calls;
+}
+
+/** stop_sequence → the stations the trip runs past immediately after it.
+ *
+ *  The `skips` table records, per (route, direction, from, to), which stations a run between those two
+ *  omits — built at ingest by comparing a pattern against the fullest one on its line. Platforms were
+ *  collapsed to parent stations when it was built, so an id here is a station. */
+function skippedStops(tripId: string): Map<number, string[]> {
+  const db = getDb();
+  const trip = db
+    .prepare("SELECT route_id, direction_id FROM trips WHERE trip_id = ?")
+    .get(tripId) as
+    | { direction_id: number | null; route_id: string }
+    | undefined;
+  const out = new Map<number, string[]>();
+  if (!trip || trip.direction_id == null) return out;
+  const served = db
+    .prepare(
+      "SELECT stop_id, stop_sequence FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
+    )
+    .all(tripId) as { stop_id: string; stop_sequence: number }[];
+  if (served.length < 2) return out;
+  const parentStmt = db.prepare(
+    "SELECT parent_station FROM stops WHERE stop_id = ?",
+  );
+  const station = (id: string): string =>
+    (parentStmt.get(id) as { parent_station: string | null } | undefined)
+      ?.parent_station ?? id;
+  const skipStmt = db.prepare(
+    "SELECT skipped FROM skips WHERE route_id = ? AND direction = ? AND from_stop = ? AND to_stop = ?",
+  );
+  for (let index = 0; index < served.length - 1; index++) {
+    const from = station(served[index].stop_id);
+    const to = station(served[index + 1].stop_id);
+    if (from === to) continue;
+    const row = skipStmt.get(trip.route_id, trip.direction_id, from, to) as
+      | { skipped: string }
+      | undefined;
+    if (!row) continue;
+    const ids = JSON.parse(row.skipped) as string[];
+    if (ids.length) out.set(served[index].stop_sequence, ids);
+  }
+  return out;
 }
 
 export function getTripOrigins(

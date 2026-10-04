@@ -286,25 +286,31 @@ export function drawnShapeIds(
 /**
  * Does this selection stand for a whole merged VARIANT, or only for the one service it names?
  *
- * A route/variant row and a live vehicle both answer "this variant". The merge is precisely the statement
- * that those shapes are one thing — route 59's express and its all-stops twin are a single row in the
- * filter list — so a tram selected on one of them has to reveal the other's line, its ticks and the trams
- * running it. Otherwise the map quietly contradicts the list that sent you there: one entry to click, and
- * clicking a vehicle on it shows you half of what it stands for.
+ * A ROUTE/VARIANT ROW does. The merge is precisely the statement that those shapes are one thing —
+ * route 59's express and its all-stops twin are a single row in the filter list — so picking that row
+ * has to reveal every line it stands for, or the map contradicts the list that sent you there.
  *
- * A clicked DEPARTURE is the exception. That is one specific service on one specific trip, chosen from a
+ * A VEHICLE DOES NOT. It is on one shape, and that is the shape to draw. It used to fan out on the same
+ * argument as the row, which read well and measured badly: a metro tram selected on 2-PKM-vpt-1.1.H
+ * pulled its whole group — 56 shape_ids, one headsign, 16 patterns — because PTV reissues the same path
+ * under a new id every service period and the grouping collapses them. Drawing 56 copies of one line is
+ * not showing you more of the service; it is showing you the same service 56 times.
+ *
+ * A clicked DEPARTURE does not either. That is one specific service on one specific trip, chosen from a
  * list of them, so it keeps its own shape and its own vehicle.
  *
  * The one place this rule is written down — the highlight, its geometry fetch, the direction ticks, the
- * vehicle markers and the debug chips all ask here, so they cannot drift apart.
+ * vehicle markers and the debug chips all ask here, so they cannot drift apart. A vehicle selection can
+ * GAIN a trip after the fact (the tram-run matcher injects the scheduled trip it matched), which is why
+ * the vehicle is tested before the trip rather than after.
  */
 export function fansOutToVariant(selection: {
   departure?: unknown;
   trip?: unknown;
   vehicle?: unknown;
 }): boolean {
-  if (selection.departure) return false;
-  return !!selection.trip || !!selection.vehicle;
+  if (selection.departure || selection.vehicle) return false;
+  return !!selection.trip;
 }
 
 /** Suffix appended to a route number for a variant. The main route (`isMain`) gets no suffix; a

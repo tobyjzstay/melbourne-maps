@@ -161,8 +161,7 @@ export function useMapData() {
     });
   }, []);
 
-  /** Detail for these shapes, if it isn't held already. The server answers with the whole merged
-   *  variant of each, so one selection resolves its own fan-out. */
+  /** Detail for these shapes, if it isn't held already — exactly those, nothing around them. */
   const ensureShapeDetails = React.useCallback(
     async (shapeIds: Iterable<string>) => {
       const missing = [...shapeIds].filter(

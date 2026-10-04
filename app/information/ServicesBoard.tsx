@@ -5,7 +5,8 @@ import React from "react";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { useLiveTrams } from "../lib/live-trams";
 import { MapContext, SelectedContext, VehicleContext } from "../map/maps";
-import { getTripOrigins, type ShapeTrip } from "../util";
+import { getTrips } from "../util";
+import type { Trip } from "@/types/trip";
 import type { ShapeDetail } from "@/types/shape";
 import { DepartureRow } from "./DeparturesBoard";
 import { parseDateTime } from "./format";
@@ -17,7 +18,7 @@ import { useFrozenAt, useNow } from "../hooks/useClock";
 const toMinute = (ms: number) => Math.floor(ms / 60000);
 
 // Stable empty map so a board with no injected runs (or before their origins resolve) doesn't churn.
-const EMPTY_ORIGINS = new Map<string, ShapeTrip>();
+const EMPTY_ORIGINS = new Map<string, Trip>();
 
 // The selected variant's trips for today (past + upcoming) as a scrollable list — reuses DepartureRow
 // for each (route icon + destination + time). Past rows are greyed; on selection it scrolls to the
@@ -155,19 +156,19 @@ export function ServicesBoard({
   // the fetch lands, so there's no synchronous reset setState in the effect.
   const [originState, setOriginState] = React.useState<{
     key: string;
-    map: Map<string, ShapeTrip>;
+    map: Map<string, Trip>;
   }>({ key: "", map: EMPTY_ORIGINS });
   // A row's origin is stated on the service day being viewed, not on this one — see getTripOrigins.
   const frozenAt = useFrozenAt();
   React.useEffect(() => {
     if (!injectKey) return;
     let cancelled = false;
-    getTripOrigins(injectKey.split(","), frozenAt)
+    getTrips({ tripIds: injectKey.split(","), at: frozenAt })
       .then((trips) => {
         if (!cancelled)
           setOriginState({
             key: injectKey,
-            map: new Map(trips.map((t) => [t.tripId, t])),
+            map: new Map(trips.map((trip) => [trip.id, trip])),
           });
       })
       .catch(() => {});
@@ -197,7 +198,7 @@ export function ServicesBoard({
         routeType: r?.type ?? -1,
         routeNumber: r?.shortName ?? "",
         destination: (
-          origin?.destination ||
+          origin?.headsign ||
           meta?.headsign ||
           r?.longName ||
           ""
@@ -228,7 +229,7 @@ export function ServicesBoard({
         )
       : rows;
 
-    // A row's `scheduled` is its trip's FIRST-stop departure (see ShapeTrip.scheduled). Where a tram is
+    // A row's `scheduled` is its trip's FIRST-stop departure (see Trip.scheduled). Where a tram is
     // running that trip and TramTracker has said something about that same stop, show the two together —
     // schedule struck through, estimate beside it — which is exactly how the stop timeline renders a row
     // it has both for. Without it a service the map could see running late still read as its timetable.

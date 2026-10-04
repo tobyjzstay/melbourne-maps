@@ -460,6 +460,11 @@ export const Information = React.memo(function Information({
   // this vehicle is actually running. That pattern is worth drawing — it's the route it's on — but it is
   // not this vehicle's schedule, and must never be timed. See the serviceDate passed to useTimelineStops.
   const usingRepTrip = !tripId && gtfsTripId != null;
+  // The shape the TRIP runs, from whichever source knows it: the selected trip states its own, and the
+  // live trip→shape index covers a vehicle's. Null when neither does — which is not the same as a
+  // mismatch (see patternShapeId).
+  const tripShape =
+    _shapeId ?? (gtfsTripId ? tripShapeMap?.get(gtfsTripId) : undefined) ?? null;
   // A VARIANT selection: a route variant was picked — from the filter panel's variant list, or by
   // clicking the line or its code label on the map — and nothing identifies a journey. There is no
   // vehicle running it and no departure was chosen, so what the user asked for is the route's stopping
@@ -902,7 +907,8 @@ export const Information = React.memo(function Information({
   const runningTripId = _vehicleTrip?.tripId ?? sweptTram?.tripId ?? null;
   const serviceRows: StopDeparture[] = serviceTrips.flatMap((t) => {
     const rid = t.routeId ?? routeId;
-    if (!rid) return [];
+    // No scheduled origin means no row: a Services row IS a scheduled departure time.
+    if (!rid || !t.scheduled) return [];
     const r = routeMap?.get(rid) ?? route;
     return [
       {
@@ -911,14 +917,14 @@ export const Information = React.memo(function Information({
         // whole fleet block on a vehicle id). Rows other than the running one are flagged `future` so
         // only that one reads LIVE — the vehicle is live, just not on those trips yet.
         ...(vehicle && vehicleId
-          ? { vehicleRef: vehicleId, future: t.tripId !== runningTripId }
+          ? { vehicleRef: vehicleId, future: t.id !== runningTripId }
           : {}),
-        tripId: t.tripId,
+        tripId: t.id,
         routeId: rid,
         routeType: r?.type ?? -1,
         routeNumber: r?.shortName ?? "",
-        destination: t.destination,
-        directionId: t.directionId,
+        destination: t.headsign ?? "",
+        directionId: t.directionId ?? null,
         shapeId: t.shapeId ?? shapeId ?? null,
         scheduled: t.scheduled,
         // A Services row's `scheduled` IS the trip's origin, so its running window is [scheduled, end].
@@ -1502,11 +1508,14 @@ export const Information = React.memo(function Information({
     // MAP is drawing — the shape scored against its TramTracker stops — and not from the trip's, which
     // for a catalogue-tier match is a different pattern borrowed for its times. Measured live, 55 of 346
     // trams were in that state: the line showed one route and the stop list another.
+    //
+    // Only when the two are KNOWN to differ. This used to ask tripShapeMap alone, which is the LIVE
+    // trip→shape index — so for any trip the vehicle feed has not reported (a variant row's
+    // representative, most obviously) it answered `undefined`, which read as "differs" when it meant
+    // "don't know". Selecting route 58's La Trobe Street variant then fetched the stop list of
+    // 3-58-vpt-3.6.H, the very shape its trip already runs, alongside the trip's own calls.
     patternShapeId:
-      isTram &&
-      shapeId &&
-      gtfsTripId &&
-      tripShapeMap?.get(gtfsTripId) !== shapeId
+      isTram && shapeId && gtfsTripId && tripShape != null && tripShape !== shapeId
         ? shapeId
         : null,
     stopMap,

@@ -1,7 +1,8 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
-import { Trip } from "@/types/gtfs";
 import type { Route } from "@/types/route";
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
+import type { StopTime } from "@/types/stop-time";
+import type { Trip as AppTrip } from "@/types/trip";
 export type { ShapeRender };
 import { Stop, StopDetail } from "@/types/stop";
 import { TramSweep } from "@/types/tram-sweep";
@@ -115,6 +116,157 @@ export async function getServiceAlerts(): Promise<Disruption[]> {
 }
 
 /** Every route, in the app's own shape (see types/route.ts) — not the feed's. */
+/** The trips endpoint, by id or by what the trip belongs to (see /api/trips).
+ *
+ *  CHUNKED. Trip ids are 18-24 characters and a peak fleet is ~780 of them, which would make a 15 KB
+ *  URL — so the id list is split into requests that cannot reach a server's URL limit. That limit is
+ *  the whole reason the batch lookups were POSTs; the realistic list is now a handful (the vehicle feed
+ *  carries each vehicle's shape, so only what it could not resolve is asked about here), but a cap that
+ *  depends on staying lucky is not a cap. */
+const TRIP_IDS_PER_REQUEST = 60;
+
+/**
+ * Trips already fetched, and the fetches in flight for them.
+ *
+ * SELECTING ONE VEHICLE ASKED FOR ITS TRIP THREE TIMES, in the same millisecond: the selection wanted
+ * its shape, the services board wanted its scheduled origin, and the timeline wanted both — three
+ * independent consumers of one answer, none aware of the others, and tryFetch only coalesces requests
+ * that are in flight at the same moment.
+ *
+ * So the cache is keyed by TRIP. A trip is static timetable data, so there is nothing to invalidate —
+ * except `at`, the debug instant, which changes whether a run counts as scheduled; it is part of the
+ * key. The calls are their own resource now (/api/stop-times), which is what makes this a plain cache
+ * rather than one that has to reason about which asks a held record can answer.
+ */
+const tripCache = new Map<string, AppTrip | Promise<void>>();
+const tripKey = (tripId: string, at?: number | null) =>
+  `${at ?? "now"}\u001f${tripId}`;
+
+export async function getTrips(query: {
+  at?: number | null;
+  blockId?: string;
+  routeId?: string;
+  shapeIds?: string[];
+  tripIds?: string[];
+}): Promise<AppTrip[]> {
+  const base: string[] = [];
+  if (query.blockId) base.push(`block_id=${encodeURIComponent(query.blockId)}`);
+  if (query.routeId) base.push(`route_id=${encodeURIComponent(query.routeId)}`);
+  if (query.shapeIds?.length)
+    base.push(`shape_id=${encodeURIComponent(query.shapeIds.join(","))}`);
+  if (query.at != null) base.push(`at=${query.at}`);
+
+  const asked = query.tripIds ?? [];
+  // Anything already held (or already being fetched by someone else) is not asked for again. Only
+  // applies to a pure by-id lookup: a block/route/shape query is asking WHICH trips, which the cache
+  // cannot answer.
+  const byIdOnly = base.every((part) => part.startsWith("at="));
+  const cached: AppTrip[] = [];
+  const waits: Promise<void>[] = [];
+  const ids: string[] = [];
+  if (byIdOnly) {
+    for (const tripId of asked) {
+      const held = tripCache.get(tripKey(tripId, query.at));
+      if (held instanceof Promise) {
+        waits.push(held);
+        continue;
+      }
+      if (held) {
+        cached.push(held);
+        continue;
+      }
+      ids.push(tripId);
+    }
+  } else ids.push(...asked);
+
+  const batches: string[][] = [];
+  for (let at = 0; at < ids.length; at += TRIP_IDS_PER_REQUEST)
+    batches.push(ids.slice(at, at + TRIP_IDS_PER_REQUEST));
+  // No ids at all is a valid query (block/route/shape); one empty batch runs it once. With ids, an
+  // empty batch list means every one of them was cached or in flight.
+  if (batches.length === 0) {
+    if (asked.length > 0 || base.length === 0) {
+      // Wait for whoever is already fetching the rest, then read their results out of the cache.
+      await Promise.all(waits);
+      return [
+        ...cached,
+        ...asked.flatMap((tripId) => {
+          const held = tripCache.get(tripKey(tripId, query.at));
+          return held instanceof Promise || !held ? [] : [held];
+        }),
+      ];
+    }
+    batches.push([]);
+  }
+
+  const answers = await Promise.all(
+    batches.map(async (batch) => {
+      const parts = [...base];
+      if (batch.length)
+        parts.push(`trip_id=${encodeURIComponent(batch.join(","))}`);
+      const run = (async () => {
+        const response = await tryFetch(`/api/trips?${parts.join("&")}`);
+        if (!response?.ok) return [];
+        try {
+          return (await response.json()) as AppTrip[];
+        } catch (error) {
+          console.error("Unable to parse trips.", error);
+          return [];
+        }
+      })();
+      // Published BEFORE awaiting, so a consumer asking a microtask later joins this request rather
+      // than opening its own — which is the whole of the three-requests-per-selection problem.
+      if (byIdOnly) {
+        const pending = run.then(() => undefined).catch(() => undefined);
+        for (const tripId of batch)
+          tripCache.set(tripKey(tripId, query.at), pending);
+      }
+      const trips = await run;
+      if (byIdOnly)
+        for (const trip of trips)
+          tripCache.set(tripKey(trip.id, query.at), trip);
+      // An id that came back with nothing must not stay "in flight" forever.
+      if (byIdOnly) {
+        const got = new Set(trips.map((trip) => trip.id));
+        for (const tripId of batch)
+          if (!got.has(tripId)) tripCache.delete(tripKey(tripId, query.at));
+      }
+      return trips;
+    }),
+  );
+  await Promise.all(waits);
+  return [...cached, ...answers.flat()];
+}
+
+/** One trip's scheduled calls, in order — the stop timeline. Null when the fetch failed, which the
+ *  timeline reads as "keep what is on screen"; an empty array means the trip genuinely has none. */
+export async function getStopTimes(tripId: string): Promise<StopTime[] | null> {
+  const response = await tryFetch(
+    `/api/stop-times?trip_id=${encodeURIComponent(tripId)}`,
+  );
+  if (!response?.ok) return null;
+  try {
+    return (await response.json()) as StopTime[];
+  } catch {
+    return null;
+  }
+}
+
+/** The UNION of stops served by a merged variant's shapes, in physical order — so a merged variant's
+ *  timeline shows every stop as served, not an express member's skips greyed. */
+export async function getVariantStops(shapeIds: string[]): Promise<StopTime[]> {
+  if (shapeIds.length === 0) return [];
+  const response = await tryFetch(
+    `/api/stop-times?shape_id=${encodeURIComponent(shapeIds.join(","))}`,
+  );
+  if (!response?.ok) return [];
+  try {
+    return (await response.json()) as StopTime[];
+  } catch {
+    return [];
+  }
+}
+
 export async function getRouteMap() {
   const response = await tryFetch("/api/routes");
   if (!response?.ok) return null;
@@ -169,12 +321,12 @@ export type PatternSchedule = Map<number, number[][]>;
  *  of them cost 0.66 MB to repeat the same two strings. */
 export type PatternValidity = Map<number, [string, string]>;
 
-/** Detail for the named shapes — and for every shape merged into the same variant as one of them, so a
- *  selection can draw its whole variant without a second round trip.
+/** Detail for the named shapes.
  *
  *  This is the shapes answer to /api/stops?stop_id=. It replaced three whole-network payloads that were
  *  downloaded on every load (the metadata for all 11,936 shapes, a route-representative index, and a
- *  variants endpoint); asked per shape it is a few hundred bytes. */
+ *  variants endpoint); asked per shape it is a few hundred bytes.
+ */
 export async function getShapeDetails(
   shapeIds: Iterable<string>,
 ): Promise<ShapeDetail[]> {
@@ -242,26 +394,6 @@ export async function getShapes(feeds?: Iterable<string>): Promise<{
   }
 }
 
-
-// Fetch one or more trips by trip_id (comma-separated list accepted).
-// Returns Trip[] in the same format as the full trips endpoint, just filtered.
-export async function getTripsByIds(tripIds: string[]): Promise<Trip[]> {
-  if (tripIds.length === 0) return [];
-  // POST rather than a ?trip_id= query string: the id list can hold hundreds of
-  // live trips, which would exceed URL-length limits (HTTP 431) as a GET.
-  const response = await tryFetch("/api/gtfs/trips", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ trip_ids: tripIds }),
-  });
-  if (!response?.ok) return [];
-  try {
-    return (await response.json()) as Trip[];
-  } catch {
-    return [];
-  }
-}
-
 // The stops of the given modes — everything the map draws for them. NOT the complete record: the handful
 // of fields only the selected stop needs are held back (see getStopsData), and getStop fetches those on
 // demand.
@@ -317,7 +449,6 @@ export async function getStop(stopId: string): Promise<StopDetail | null> {
     return null;
   }
 }
-
 
 export type ShapeMeta = {
   // This shape came from an ARCHIVED weekly feed and is absent from the current one — the live payload
@@ -387,29 +518,6 @@ export type ShapeMeta = {
   // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
 };
 
-// Fetch stop-time rows for a single trip on demand.
-export async function getStopTimesForTrip(
-  tripId: string,
-): Promise<import("@/types/gtfs").StopTime[] | null> {
-  const res = await tryFetch(
-    `/api/gtfs/stop-times?trip_id=${encodeURIComponent(tripId)}`,
-  );
-  if (!res?.ok) return null;
-  return res.json();
-}
-
-// The UNION of stops served by a merged variant's shapes (all group patterns), in physical order —
-// so a merged variant's timeline shows every stop as served, not an express member's skips greyed.
-export async function getVariantStops(
-  shapeIds: string[],
-): Promise<import("@/types/gtfs").StopTime[]> {
-  const res = await tryFetch(
-    `/api/gtfs/stop-times?shapes=${encodeURIComponent(shapeIds.join(","))}`,
-  );
-  if (!res?.ok) return [];
-  return res.json();
-}
-
 // Stations the trip passes without stopping (express runs), grouped by the served stop_sequence they
 // follow — see app/api/util.ts getSkipsData. Empty for all-stops trips.
 export type TripSkip = {
@@ -457,84 +565,33 @@ export type ShapeTrip = {
   unscheduled?: boolean;
 };
 
-// A single shape, or several (a merged variant) whose trips are combined into one list.
-//
-// `at` is the debug instant, when one is held: which trips run, and whether they are scheduled at all,
-// is a question about a service DAY, so a board shown for a past moment has to ask about that day.
-export async function getShapeTrips(
-  shapeId: string | string[],
-  at?: number | null,
-): Promise<ShapeTrip[]> {
-  const param = Array.isArray(shapeId) ? shapeId.join(",") : shapeId;
-  const res = await tryFetch(
-    `/api/gtfs/shape-trips?shape_id=${encodeURIComponent(param)}` +
-      (at == null ? "" : `&at=${at}`),
-  );
-  if (!res?.ok) return [];
-  return res.json();
-}
-
-// Real GTFS origin (first-stop time on the service day of `at`, or today's) + scheduled/unscheduled
-// status for a batch of trip_ids. Used to place a live vehicle running an off-schedule trip into the Services list at its true
-// origin — the realtime start_time is unreliable (mangled for trams). Returns one ShapeTrip per trip
-// that exists in the static feed.
-export async function getTripOrigins(
-  tripIds: string[],
-  at?: number | null,
-): Promise<ShapeTrip[]> {
-  if (tripIds.length === 0) return [];
-  const res = await tryFetch("/api/gtfs/trip-origins", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    // In the body with the ids: the list is why this is a POST at all.
-    body: JSON.stringify({ trip_ids: tripIds, at: at ?? undefined }),
-  });
-  if (!res?.ok) return [];
-  try {
-    return (await res.json()) as ShapeTrip[];
-  } catch {
-    return [];
-  }
-}
-
-// Every trip filed under one GTFS block — one vehicle's consecutive run. Empty for a block that isn't
-// in the feed, and there is nothing to ask for when a trip carries no block at all (see
-// getVehicleServices). block_id is a column of trips like any other; see TABLE_FILTER_COLUMNS.
-export async function getTripsByBlock(blockId: string): Promise<Trip[]> {
-  const res = await tryFetch(
-    `/api/gtfs/trips?block_id=${encodeURIComponent(blockId)}`,
-  );
-  if (!res?.ok) return [];
-  try {
-    return (await res.json()) as Trip[];
-  } catch {
-    return [];
-  }
-}
-
 // The services one selected vehicle is running: the trips in the GTFS block its current trip belongs to,
 // and always that trip itself — a block the feed doesn't cover, or an added run outside its own block,
-// still has to show the service the vehicle is on. Same ShapeTrip shape as getShapeTrips, so the
-// Services board renders these rows identically.
+// still has to show the service the vehicle is on.
 //
-// Composed from three existing endpoints rather than a bespoke one (/api/gtfs/block-trips did all of
-// this server-side and duplicated getTripOrigins' query to do it). The block hop is skipped for most
-// vehicles: block_id is metro-only and null even for 23% of metro trips, so trams, buses, V/Line and
-// anything on a works timetable go straight to the single-trip case in one request.
+// TWO requests now, not three. A trip carries its own block AND its scheduled origin (see types/trip.ts),
+// so asking what the trip is already answers both "which block" and "when does it run" — the third hop
+// was a separate trip-origins call asking the second of those about ids we had just fetched.
+//
+// The block hop is skipped for most vehicles: block_id is metro-only and null even for 23% of metro
+// trips, so trams, buses, V/Line and anything on a works timetable resolve in the single request.
 export async function getVehicleServices(
   tripId: string,
   at?: number | null,
-): Promise<ShapeTrip[]> {
-  const [trip] = await getTripsByIds([tripId]);
-  const blockId = trip?.block_id;
-  const ids = new Set<string>([tripId]);
-  if (blockId)
-    for (const sibling of await getTripsByBlock(blockId))
-      ids.add(sibling.trip_id);
-  const services = await getTripOrigins([...ids], at);
-  // Ordered like the variant list the board also renders — trip-origins answers per trip and says
+): Promise<AppTrip[]> {
+  const [trip] = await getTrips({ tripIds: [tripId], at });
+  if (!trip) return [];
+  const services = trip.blockId
+    ? await getTrips({ blockId: trip.blockId, at })
+    : [trip];
+  // The block query answers for the whole chain but need not include this trip — an added run sits
+  // outside its own block — so it is always in the list.
+  if (!services.some((service) => service.id === tripId)) services.push(trip);
+  // Ordered like the variant list the board also renders: the endpoint answers per trip and says
   // nothing about sequence.
-  return services.sort((a, b) => a.scheduled.localeCompare(b.scheduled));
+  return services.sort((a, b) =>
+    (a.scheduled ?? "").localeCompare(b.scheduled ?? ""),
+  );
 }
 
 // Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.

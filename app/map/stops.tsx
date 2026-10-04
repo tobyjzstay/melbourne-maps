@@ -26,7 +26,7 @@ import {
   useSheetHalfHeight,
 } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
-import { getStopTimesForTrip } from "../util";
+import { getStopTimes } from "../util";
 import { buildRouteTicks } from "../lib/route-ticks";
 import type { ShapeRender } from "@/types/shape";
 
@@ -340,6 +340,13 @@ export function Stops() {
     trip?.route_id ?? vehicleMeta?.routeId ?? knownFeedRoute;
   const resolvedTripId =
     trip?.trip_id ??
+    // THE VEHICLE'S OWN TRIP, when it resolved to one. This used to take `vehicleMeta.tripId` first —
+    // the representative trip ingest picked for the SHAPE — which is a different trip from the one the
+    // vehicle is running. Same stopping pattern, so the highlight looked right, but it meant selecting
+    // one vehicle fetched two trips: this layer asked about the stand-in while the timeline asked about
+    // the real one. A trip that is in tripShapeMap is a static trip by construction, so when there is a
+    // shape there is a trip worth naming.
+    (vehicleShapeId ? vehicleTripId : undefined) ??
     vehicleMeta?.tripId ??
     // The live trip id itself — an added/realtime-only "vpt" or V/Line id absent from the static feed.
     // We resolve TO it (not the route's representative trip) so a trip with no static stop_times shows
@@ -390,10 +397,10 @@ export function Stops() {
   React.useEffect(() => {
     if (!token || !resolvedTripId) return;
     let cancelled = false;
-    getStopTimesForTrip(resolvedTripId).then((stopTimes) => {
-      if (cancelled || !stopTimes) return; // null = fetch failed → keep current, don't hide on error
-      const ids = stopTimes
-        .map((st) => st.stop_id)
+    getStopTimes(resolvedTripId).then((calls) => {
+      if (cancelled || !calls) return; // null = fetch failed → keep current, don't hide on error
+      const ids = calls
+        .map((call) => call.stopId)
         .filter((id): id is string => !!id);
       // Store the result even when EMPTY: a selected trip with no static stop_times (an added/realtime
       // "vpt" or V/Line trip) resolves to an empty set, so the sync effect filters the stop layers to

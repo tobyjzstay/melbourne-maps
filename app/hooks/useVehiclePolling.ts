@@ -5,7 +5,7 @@ import React from "react";
 import { refreshFromVehicleBatch } from "../lib/live-trams";
 import { VEHICLES } from "../constants";
 import type { VehicleMeta } from "@/types/vehicle";
-import { getTripsByIds } from "../util";
+import { getTrips } from "../util";
 
 const UPDATE_INTERVAL = VEHICLES.pollIntervalMs;
 
@@ -136,11 +136,10 @@ export function useVehiclePolling({
         // not place. Rare now (it answers the whole fleet from the static feed), so this is the live-only
         // trip ids and nothing else.
         if (unknownTripIds.length > 0) {
-          getTripsByIds(unknownTripIds).then((trips) => {
+          getTrips({ tripIds: unknownTripIds }).then((trips) => {
             const updates: [string, string][] = [];
             for (const trip of trips) {
-              if (trip.trip_id && trip.shape_id)
-                updates.push([trip.trip_id, trip.shape_id]);
+              if (trip.id && trip.shapeId) updates.push([trip.id, trip.shapeId]);
             }
             // Everything we asked about and didn't get a shape for is ANSWERED, not pending: either the
             // trip carries no shape_id or it isn't in the static feed (a live-only trip). Recording that

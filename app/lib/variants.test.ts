@@ -154,7 +154,8 @@ describe("mergeGroupShapeIds", () => {
 });
 
 // Which selections stand for a whole merged variant. Route 59's express and all-stops mains are ONE row
-// in the filter list, so a tram selected on either has to bring the other's line, ticks and trams with it.
+// in the filter list, so picking that row has to bring every line it stands for. A VEHICLE is on one
+// shape and brings only that one.
 describe("fansOutToVariant", () => {
   const trip = { trip_id: "t" };
   const vehicle = { vehicle: { id: "2119" } };
@@ -164,9 +165,14 @@ describe("fansOutToVariant", () => {
     assert.equal(fansOutToVariant({ trip }), true);
   });
 
-  test("59: a selected vehicle fans out to the variant it is running", () => {
-    assert.equal(fansOutToVariant({ vehicle }), true);
-    assert.equal(fansOutToVariant({ trip, vehicle }), true);
+  test("a selected vehicle keeps to the one shape it is on", () => {
+    assert.equal(fansOutToVariant({ vehicle }), false);
+  });
+
+  // The tram-run matcher injects the scheduled trip it matched onto a vehicle selection, so a vehicle
+  // can acquire a trip after the fact — it is still a vehicle, and still one shape.
+  test("a vehicle that has gained a trip still keeps to its shape", () => {
+    assert.equal(fansOutToVariant({ trip, vehicle }), false);
   });
 
   test("a clicked departure keeps to its own service", () => {
