@@ -102,7 +102,9 @@ export const MapContext = React.createContext<{
   /** Load every shape of these routes — what a filter row needs when it is expanded. */
   ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
   /** Load detail for these shapes, and for the rest of their merged variant. */
-  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<void>;
+  /** Load detail for these shapes if it isn't held, and RETURN the records — so a caller can act on
+   *  them straight away rather than waiting for the re-render that publishes them. */
+  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<ShapeDetail[]>;
   getVisibility: (id: string) => boolean;
   hiddenIds: Set<string>;
   // The current feed's stops alone — the base the stops source is built from, so a live stop renders

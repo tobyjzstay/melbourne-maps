@@ -49,7 +49,9 @@ export function useSelection({
    *  representative line can be drawn. */
   ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
   /** Load detail for these shapes, and the rest of their merged variant. */
-  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<void>;
+  /** Load detail for these shapes if it isn't held, and RETURN the records — so a caller can act on
+   *  them straight away rather than waiting for the re-render that publishes them. */
+  ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<ShapeDetail[]>;
   map: maplibregl.Map | null;
   routeMap: Map<string, Route> | null;
   selected: Selected;
@@ -452,11 +454,22 @@ export function useSelection({
     fitTo,
   ]);
 
-  // Select a shape: build the synthetic Trip its meta describes, then fit to it. Shared by the two ways
-  // of picking a line — clicking the line, and clicking its code chip.
+  // Select a shape: build the synthetic Trip its detail describes, then fit to it. Shared by the two
+  // ways of picking a line — clicking the line, and clicking its code chip.
+  //
+  // FETCHES THE DETAIL FIRST. A drawn line carries only what it takes to draw it (routeId, kind,
+  // mainLine, skips — see ShapeRender); the trip_id, headsign and direction a selection is built from
+  // live in the shape's detail, which is lazy and is not held until something asks for it. This used to
+  // read the whole-network metadata and could assume it was there; after the split it returned silently
+  // for any line the user had not already selected, which is every one of them — clicking a route on
+  // the map did nothing at all.
   const selectShape = React.useCallback(
-    (shapeId: string) => {
-      const meta = shapeMetaMapRef.current?.get(shapeId);
+    async (shapeId: string) => {
+      // Read from what the load RETURNS, not from the ref it will eventually populate: the ref syncs in
+      // an effect, which has not run when this await resolves.
+      const meta =
+        shapeMetaMapRef.current?.get(shapeId) ??
+        (await ensureShapeDetails([shapeId]))[0];
       if (!meta) return;
       const trip: Trip = {
         trip_id: meta.tripId,
@@ -473,7 +486,7 @@ export function useSelection({
       // first — otherwise the fit clears the taller filters height. See getFitPadding / selectVariant.
       if (bounds) requestAnimationFrame(() => fitTo(bounds));
     },
-    [setSelected, fitTo],
+    [setSelected, fitTo, ensureShapeDetails],
   );
 
   // Click a route-code label → select the line that chip names.
@@ -536,12 +549,12 @@ export function useSelection({
         [e.point.x - LABEL_HIT_PAD, e.point.y - LABEL_HIT_PAD],
         [e.point.x + LABEL_HIT_PAD, e.point.y + LABEL_HIT_PAD],
       ];
+      // Matched on the FEATURE's own route_id, which the line carries (see buildRoutesGeoJSON) — not on
+      // a shape-detail lookup, which is lazy and empty for a line nobody has selected yet.
       const shapeId = map
         .queryRenderedFeatures(box, { layers: [LAYERS.routes.line] })
-        .map((f) => f.properties?.shape_id as string | undefined)
-        .find(
-          (id) => !!id && shapeMetaMapRef.current?.get(id)?.routeId === routeId,
-        );
+        .find((feature) => feature.properties?.route_id === routeId)
+        ?.properties?.shape_id as string | undefined;
       // Nothing of that route drawn here — leave the selection alone rather than guess at a shape the
       // user can't see.
       if (shapeId) selectShape(shapeId);

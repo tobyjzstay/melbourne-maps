@@ -858,7 +858,24 @@ export const Information = React.memo(function Information({
   );
   // A merged variant's services combine every shape in its group. Only for a bare route/variant selection
   // — a selected vehicle shows its own run chain instead (see vehicleBlockTripId below).
-  const serviceShapeIds = isRouteSelection ? groupShapeIds : undefined;
+  //
+  // ONE ID PER DISTINCT PATTERN, not every shape. The endpoint expands each id it is given to every
+  // shape sharing its (route, direction, pattern), so the reissues — which are the bulk of a group, the
+  // identical path under a new shape_id each service period — all resolve to the same answer. Route
+  // 57's group is four ids over one pattern and one geometry: asking for all four returned the same 77
+  // trips as asking for one. What a genuine merge adds is a SECOND pattern (route 59's express beside
+  // its all-stops twin), and that is what this keeps.
+  const oneShapePerPattern = (shapeIds: string[]) => {
+    const byPattern = new Map<number, string>();
+    for (const id of shapeIds) {
+      const pattern = shapeDetails?.get(id)?.pattern ?? -1;
+      if (!byPattern.has(pattern)) byPattern.set(pattern, id);
+    }
+    return byPattern.size > 0 ? [...byPattern.values()] : shapeIds;
+  };
+  const serviceShapeIds = isRouteSelection
+    ? oneShapePerPattern(groupShapeIds)
+    : undefined;
   // A live vehicle running this variant but with NO static service today (a fully-unscheduled variant):
   // shapeTrips is empty, yet ServicesBoard will inject the live run, so the section must still show.
   //

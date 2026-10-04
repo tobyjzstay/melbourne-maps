@@ -150,32 +150,51 @@ export function useMapData() {
     });
   }, []);
 
-  const detailAsked = React.useRef(new Set<string>());
+  // THE STORE IS THE REF, not the state. `shapeDetails` below mirrors it so React re-renders, but a
+  // caller that awaits a load has to be able to read the answer immediately — and state does not work
+  // that way: the ref consumers sync from it in an effect, which has not run when the await resolves.
+  // Clicking a route line read exactly that gap and found nothing, so the first click on any line
+  // silently did nothing and the second one worked.
+  const detailStore = React.useRef(new Map<string, ShapeDetail>());
+  const detailInFlight = React.useRef(new Map<string, Promise<void>>());
   const routesAsked = React.useRef(new Set<string>());
-  const absorb = React.useCallback((details: ShapeDetail[]) => {
+  const publish = React.useCallback((details: ShapeDetail[]) => {
     if (details.length === 0) return;
-    setShapeDetails((previous) => {
-      const merged = new Map(previous);
-      for (const detail of details) merged.set(detail.id, detail);
-      return merged;
-    });
+    for (const detail of details) detailStore.current.set(detail.id, detail);
+    setShapeDetails(new Map(detailStore.current));
   }, []);
 
-  /** Detail for these shapes, if it isn't held already — exactly those, nothing around them. */
+  /** Detail for these shapes, if it isn't held already — exactly those, nothing around them.
+   *
+   *  RETURNS the records asked for, so a caller can act on them without waiting for a render. */
   const ensureShapeDetails = React.useCallback(
-    async (shapeIds: Iterable<string>) => {
-      const missing = [...shapeIds].filter(
-        (shapeId) => shapeId && !detailAsked.current.has(shapeId),
+    async (shapeIds: Iterable<string>): Promise<ShapeDetail[]> => {
+      const ids = [...shapeIds].filter(Boolean);
+      const waits = ids
+        .map((shapeId) => detailInFlight.current.get(shapeId))
+        .filter((pending): pending is Promise<void> => !!pending);
+      const missing = ids.filter(
+        (shapeId) =>
+          !detailStore.current.has(shapeId) &&
+          !detailInFlight.current.has(shapeId),
       );
-      if (missing.length === 0) return;
-      for (const shapeId of missing) detailAsked.current.add(shapeId);
-      const details = await getShapeDetails(missing);
-      // Mark the group members asked too — they arrived unasked, and re-requesting one of them would
-      // fetch the same group again.
-      for (const detail of details) detailAsked.current.add(detail.id);
-      absorb(details);
+      if (missing.length > 0) {
+        const run = (async () => {
+          const details = await getShapeDetails(missing);
+          publish(details);
+        })().finally(() => {
+          for (const shapeId of missing) detailInFlight.current.delete(shapeId);
+        });
+        // Claimed before awaiting, so a second caller joins this load rather than opening its own.
+        for (const shapeId of missing) detailInFlight.current.set(shapeId, run);
+        waits.push(run);
+      }
+      await Promise.all(waits);
+      return ids
+        .map((shapeId) => detailStore.current.get(shapeId))
+        .filter((detail): detail is ShapeDetail => !!detail);
     },
-    [absorb],
+    [publish],
   );
 
   /** Every shape of these routes — what a filter row needs when it is expanded, and what anything
@@ -187,11 +206,9 @@ export function useMapData() {
       );
       if (missing.length === 0) return;
       for (const routeId of missing) routesAsked.current.add(routeId);
-      const details = await getRouteShapes(missing);
-      for (const detail of details) detailAsked.current.add(detail.id);
-      absorb(details);
+      publish(await getRouteShapes(missing));
     },
-    [absorb],
+    [publish],
   );
 
   return {
