@@ -1,32 +1,24 @@
 import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
-import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import { TRAM_TRACK_PATH } from "./gtfs-data";
+import { getTrackBlob } from "./track-blob";
 import { getTimestamp } from "../lib/timestamp";
 
 export type { TrackLayout };
 
 const gzip = promisify(gzipCb);
-const BLOB_CACHE_KEY = "tram-track";
-const BLOB_CACHE_MS = 7 * 86_400_000; // the tram track network barely changes
 
 // The gzipped GeoJSON blob served by /api/tram-track. Served from the pre-built blob (offline
-// `pnpm run generate:tracks`) for an instant first response; falls back to a live Overpass build when the
-// blob is missing. Cached in memory so the buffer is gzipped once. Shared by the route and the startup
-// warmer (instrumentation.ts) so any client's first query is already ready.
+// `pnpm run generate:tracks`) for an instant first response; falls back to a live Overpass build when
+// the blob is missing. Cached in memory against the file's own identity, so a regenerate is picked up
+// without a restart (see getTrackBlob). Shared by the route and the startup warmer
+// (instrumentation.ts) so any client's first query is already ready.
 export async function getTramTrackBlob(): Promise<Buffer> {
-  const cached = cache.get(BLOB_CACHE_KEY) as Buffer | null;
-  if (cached) return cached;
-  let body: Buffer;
-  try {
-    body = await readFile(TRAM_TRACK_PATH);
-  } catch {
-    body = await gzip(JSON.stringify(buildTrackLayout(await getTramTracks())));
-  }
-  cache.put(BLOB_CACHE_KEY, body, BLOB_CACHE_MS);
-  return body;
+  return getTrackBlob("tram-track", TRAM_TRACK_PATH, async () =>
+    gzip(JSON.stringify(buildTrackLayout(await getTramTracks()))),
+  );
 }
 
 // Resolve node ids to GeoJSON coordinates — shared by the runtime endpoint and the offline pre-builder.
@@ -58,7 +50,19 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.kumi.systems/api/interpreter",
 ];
 const BBOX = "-38.05,144.84,-37.66,145.18"; // Melbourne metro tram area
-const QUERY = `[out:json][timeout:180];way["railway"="tram"](${BBOX});(._;>;);out;`;
+// Operational track, plus the track that is still in the road with nothing running on it. OSM retags a
+// line out of service as `railway=disused` + `disused:railway=tram`, so asking for `railway=tram` alone
+// missed every metre of it — 1.9 km on Domain Road and 0.8 km on Park Street, South Yarra, closed since
+// 2017 for the Metro Tunnel works and still wired, still joined to the St Kilda Road network.
+//
+// The disused half additionally requires `electrified`, which is what separates track a tram could run
+// on from track it could not: no overhead, no tram. In practice it drops two five-metre `service=yard`
+// stubs at St Georges Road / Miller Street — rails with no wire, in a junction full of live track, that
+// are not part of the network in any useful sense.
+//
+// `abandoned:` and `razed:` are deliberately NOT asked for. Those mean the rails are gone (lifted, or
+// paved over), and drawing them would put track on the map that isn't on the ground.
+const QUERY = `[out:json][timeout:180];(way["railway"="tram"](${BBOX});way["disused:railway"="tram"]["electrified"](${BBOX}););(._;>;);out;`;
 // Client-side ceiling per endpoint. Node's fetch has NO default timeout, so without this a stalled
 // connection (Overpass busy: socket accepted, no response) hangs forever — never resolving, never
 // rejecting, so the caller's retry never fires. Aborting converts a stall into a rejection, so we move
@@ -164,11 +168,16 @@ function parse(json: {
       });
     } else if (el.type === "way" && Array.isArray(el.nodes)) {
       const { forward, backward } = parseOneway(el.tags?.oneway);
+      // `railway=tram` wins if a way somehow carries both: an operational tag is a statement about
+      // today, the disused one about what it used to be.
+      const disused =
+        el.tags?.railway !== "tram" && el.tags?.["disused:railway"] === "tram";
       ways.push({
         id: el.id,
         nodes: el.nodes,
         forward,
         backward,
+        ...(disused ? { disused } : {}),
         service: el.tags?.service,
         maxspeed: parseMaxspeed(el.tags?.maxspeed),
       });

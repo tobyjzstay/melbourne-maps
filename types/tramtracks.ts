@@ -9,6 +9,10 @@ export type OsmNode = {
 export type OsmWay = {
   /** traversable in reverse node order */
   backward: boolean;
+  /** The rails are still in the road, and still wired, but nothing runs on them — OSM's
+   *  `railway=disused` + `disused:railway=tram`. Drawn like any other track (it is physically there
+   *  and connected), but a routing graph must never traverse it. */
+  disused?: boolean;
   /** traversable in node order */
   forward: boolean;
   /** rail only: raw OSM tags used to categorise the network */
@@ -31,8 +35,9 @@ export type TramTracks = {
 };
 
 // Drawable tram track geometry as GeoJSON — one LineString per OSM way, coordinates in [lng, lat] order.
-// The exact payload /api/tram-track returns and TramTrack draws (no per-way properties: the map only
-// renders the lines; direction/service live in the raw TramTracks used by the routing graph).
+// The exact payload /api/tram-track returns and TramTrack draws (no per-way properties: the map draws
+// every metre of physical track the same, in use or not; direction/service live in the raw TramTracks
+// used by the routing graph).
 export type TrackLayout = {
   features: {
     geometry: { coordinates: [number, number][]; type: "LineString" };

@@ -1,14 +1,12 @@
 import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
-import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import { getTimestamp } from "../lib/timestamp";
 import { RAIL_TRACK_PATH } from "./gtfs-data";
+import { getTrackBlob } from "./track-blob";
 
 const gzip = promisify(gzipCb);
-const BLOB_CACHE_KEY = "rail-track";
-const BLOB_CACHE_MS = 7 * 86_400_000; // the rail network barely changes
 
 // Resolve the raw OSM rail network to drawable GeoJSON — one LineString per operational running way, no
 // per-way properties (the client draws the whole network as one layer, like trams). Excluded here:
@@ -40,19 +38,13 @@ export function buildRailLayout(tracks: TramTracks): TrackLayout {
 
 // The gzipped GeoJSON blob served by /api/rail-track. Served from the pre-built blob (offline
 // `pnpm run generate:rail-tracks`) for an instant first response; falls back to a live Overpass build
-// when the blob is missing. Cached in memory so the buffer is gzipped once. Shared by the route and the
-// startup warmer (instrumentation.ts) so any client's first query is already ready.
+// when the blob is missing. Cached in memory against the file's own identity, so a regenerate is
+// picked up without a restart (see getTrackBlob). Shared by the route and the startup warmer
+// (instrumentation.ts) so any client's first query is already ready.
 export async function getRailTrackBlob(): Promise<Buffer> {
-  const cached = cache.get(BLOB_CACHE_KEY) as Buffer | null;
-  if (cached) return cached;
-  let body: Buffer;
-  try {
-    body = await readFile(RAIL_TRACK_PATH);
-  } catch {
-    body = await gzip(JSON.stringify(buildRailLayout(await getRailNetwork())));
-  }
-  cache.put(BLOB_CACHE_KEY, body, BLOB_CACHE_MS);
-  return body;
+  return getTrackBlob("rail-track", RAIL_TRACK_PATH, async () =>
+    gzip(JSON.stringify(buildRailLayout(await getRailNetwork()))),
+  );
 }
 
 // Physical rail network (heavy rail) in Victoria from OpenStreetMap.
