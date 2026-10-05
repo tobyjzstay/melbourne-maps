@@ -4,32 +4,17 @@ import React from "react";
 import { Heading } from "../components/Heading";
 import { Marquee } from "../components/Marquee";
 import { Section } from "../components/Section";
-import { isRailReplacementStop } from "../lib/stop-name";
+import { platformStops } from "../lib/rail-stations";
+
+// Re-exported from its home in rail-stations: this file was where it lived, and the station panel
+// imports it alongside <Platforms /> itself.
+export { platformStops };
 import { StopIcon } from "../components/StopIcon";
 // Cap the list at MAX_LIST_ROWS rows, then scroll — the same cap in every layout (see Connections).
 // Computed in CSS rather than px here because a row is 32px for a finger and 24px for a mouse, at any
 // width (see the `compact:` variant in globals.css): --list-rows is MAX_LIST_ROWS and --list-row-h is the
 // height actually rendered, so this cap can't drift from either.
 const MAX_HEIGHT = "calc(var(--list-rows) * var(--list-row-h))";
-
-// Numeric order for a platform code, keeping "9" before "10". Codeless/alpha codes sort last.
-function platformOrder(code: string | undefined): number {
-  const n = parseInt(code ?? "", 10);
-  return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;
-}
-
-// The child platforms of a parent station that carry a real platform_code, sorted by number. Exported
-// so callers can tell whether there are any before rendering a tab/section: many stations (e.g. Southern
-// Cross) have no per-platform codes in the feed, so they get no Platforms list. Rail-replacement stops
-// carry a bogus code ("Replacement bus") and are excluded.
-export function platformStops(stops: Stop[] | undefined): Stop[] {
-  if (!stops) return [];
-  return stops
-    .filter((s) => !!s.platformCode && !isRailReplacementStop(s))
-    .sort(
-      (a, b) => platformOrder(a.platformCode) - platformOrder(b.platformCode),
-    );
-}
 
 function PlatformRow({
   stop,

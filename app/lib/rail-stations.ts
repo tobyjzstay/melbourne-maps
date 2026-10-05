@@ -46,3 +46,29 @@ export function buildRailStations(
   }
   return out;
 }
+
+// Numeric order for a platform code, keeping "9" before "10". Codeless/alpha codes sort last.
+function platformOrder(code: string | undefined): number {
+  const n = parseInt(code ?? "", 10);
+  return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;
+}
+
+/**
+ * The child platforms of a parent station that carry a real platform_code, sorted by number.
+ *
+ * Callers use it to tell whether there are any before rendering a tab/section: many stations (e.g.
+ * Southern Cross) have no per-platform codes in the feed, so they get no Platforms list.
+ * Rail-replacement stops carry a bogus code ("Replacement bus") and are excluded.
+ *
+ * Here rather than beside the <Platforms /> component it was written for, because the search index
+ * needs it and that index is now built on the server too — importing it from a .tsx would drag React
+ * into a route handler.
+ */
+export function platformStops(stops: Stop[] | undefined): Stop[] {
+  if (!stops) return [];
+  return stops
+    .filter((s) => !!s.platformCode && !isRailReplacementStop(s))
+    .sort(
+      (a, b) => platformOrder(a.platformCode) - platformOrder(b.platformCode),
+    );
+}

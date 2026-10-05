@@ -1,4 +1,5 @@
 import type { Route } from "@/types/route";
+import type { SearchKind } from "@/types/search";
 import { Feed } from "@/types/feed";
 import { RouteType, Trip } from "@/types/gtfs";
 import { ChevronRight, Search, X } from "lucide-react";
@@ -13,9 +14,13 @@ import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { tramRunIdentity } from "../lib/tram-run";
 import { MODES } from "../lib/modes";
-import { stationCode } from "../lib/rail-stations";
-import { stopDisplayName } from "../lib/stop-name";
+import { platformStops, stationCode } from "../lib/rail-stations";
+import { formatStopName, stopDisplayName } from "../lib/stop-name";
 import { getRouteCode } from "../lib/routes";
+import { pickRepresentative } from "../lib/route-group";
+import { stopSubLabel } from "../lib/search/terms";
+import { useSearchHits } from "../hooks/useSearchHits";
+import { getName } from "./format";
 import {
   ApproximateVehiclesContext,
   LayoverVehiclesContext,
@@ -29,12 +34,11 @@ import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { StopIcon } from "../components/StopIcon";
 import { focusZoom, getFitPadding } from "../hooks/useLayoutMode";
 import {
-  buildSearchIndex,
   buildVehicleIndex,
   dummyFleetEntries,
   liveFleetKey,
   PlatformHit,
-  routeIdentityMatch,
+  routeVariantHits,
   RouteVariantHit,
   searchIndex,
   SearchResult,
@@ -73,12 +77,11 @@ const isSelectable = (row: Row) => row.kind !== "routeHeader";
 
 // The dropdown left of the input scopes results to one category. "Stop" covers rail stations too;
 // "Vehicle" covers both live vehicles and not-live "dummy" fleet matches.
+//
+// It is now the SOURCE, not a filter over a combined list: route and stop are answered by
+// /api/search (one request, scoped to the category) and vehicle is matched locally. The groups were
+// never interleaved anyway — see RESULT_GROUPS.
 type Category = "route" | "stop" | "vehicle";
-const CATEGORY_KINDS: Record<Category, SearchResult["kind"][]> = {
-  route: ["route"],
-  stop: ["stop", "station"],
-  vehicle: ["vehicle", "fleet"],
-};
 const CATEGORY_LABELS: Record<Category, string> = {
   route: "Route",
   stop: "Stop",
@@ -113,9 +116,9 @@ export function SearchBar({
 }) {
   const {
     map,
-    stopMap,
     routeMap,
     shapeDetails,
+    ensureRouteShapes,
     shapesMap,
     tripShapeMap,
     mainShapeIds,
@@ -186,18 +189,16 @@ export function SearchBar({
   // Ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
   const now = useNow(30_000);
 
-  // Built once the base data lands (stable thereafter), so a keystroke just scans it.
-  const index = React.useMemo(
-    () =>
-      buildSearchIndex({
-        stopMap,
-        routeMap,
-        shapeDetails,
-        shapesMap,
-        mainShapeIds,
-      }),
-    [stopMap, routeMap, shapeDetails, shapesMap, mainShapeIds],
-  );
+  // Routes, rail stations and stops come from the server now. They used to be indexed here from "the
+  // already-loaded base data", which stopped being an answer once that data went lazy: shape detail
+  // is fetched per selection, so a route's variants are not around to index, and the stop map only
+  // covers the modes switched on. See /api/search — it holds the whole network and matches it with
+  // the same term and scoring rules this file still uses for vehicles.
+  //
+  // Scoped to the chosen category, which costs nothing to do: the results list never interleaves the
+  // groups anyway, so a route search has no reason to carry 28,884 stops past it.
+  const searchKind: SearchKind | null =
+    category === "vehicle" ? null : category;
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   // What the sweep knows about each running tram: its route icon, running variant and destination.
   //
@@ -346,15 +347,83 @@ export function SearchBar({
     () => dummyFleetEntries(deferredQuery, liveFleetIds),
     [deferredQuery, liveFleetIds],
   );
-  const results = React.useMemo(
-    () => searchIndex([index, vehicleIndex, dummyEntries], deferredQuery),
-    [index, vehicleIndex, dummyEntries, deferredQuery],
+  // The server's answer for the route/stop categories (nothing for vehicles — see searchKind).
+  const { hits, loading } = useSearchHits(deferredQuery, searchKind);
+
+  // Turn the wire hits into the rows this list renders. A route arrives as the route_ids it collapsed
+  // and nothing else, because every colour, name and type is already in the route map — so the
+  // header is assembled here and its variants are built from whatever shapes have been fetched for
+  // it (none, until the row is opened). A stop arrives whole, because the stop map no longer holds
+  // the modes that are switched off.
+  const serverResults = React.useMemo<SearchResult[]>(() => {
+    const out: SearchResult[] = [];
+    for (const hit of hits) {
+      if (hit.kind === "stop") {
+        out.push({
+          kind: "stop",
+          key: `stop:${hit.stop.id}`,
+          label: formatStopName(hit.stop.name ?? ""),
+          sub: stopSubLabel(hit.stop),
+          stop: hit.stop,
+        });
+        continue;
+      }
+      if (hit.kind === "station") {
+        out.push({
+          kind: "station",
+          key: `station:${hit.id}`,
+          label: hit.name,
+          station: {
+            id: hit.id,
+            name: hit.name,
+            stopIds: hit.stops.map((stop) => stop.id),
+            stops: hit.stops,
+          },
+          // Which platforms are SHOWN is the same rule the station panel applies — coded ones only.
+          platforms: platformStops(hit.stops).map((stop) => ({
+            key: `platform:${stop.id}`,
+            label: `Platform ${stop.platformCode}`,
+            stop,
+          })),
+        });
+        continue;
+      }
+      // The group's representative: the member whose long name most of them agree on, exactly as the
+      // filter list picks it, so the two can never title the same route differently.
+      const members = hit.routeIds
+        .map((routeId) => routeMap?.get(routeId as Route["id"]))
+        .filter((route): route is Route => !!route);
+      if (members.length === 0) continue; // a route_id this client has never heard of
+      const route = pickRepresentative(members, (m) => m.longName ?? "");
+      const ids = new Set<string>(hit.routeIds);
+      const details = new Map(
+        [...shapeDetails].filter(([, detail]) => ids.has(detail.routeId)),
+      );
+      const long = route.longName ?? "";
+      out.push({
+        kind: "route",
+        key: `route:${hit.routeIds.join(",")}`,
+        label: getRouteCode(route) ?? "",
+        matched: hit.matched,
+        name: long ? getName(route.type, long) : null,
+        route,
+        routeIds: hit.routeIds,
+        variants: routeVariantHits(route, details, shapesMap, mainShapeIds),
+      });
+    }
+    return out;
+  }, [hits, routeMap, shapeDetails, shapesMap, mainShapeIds]);
+
+  // Vehicles are still matched here: they come from the realtime poll and the static fleet roster,
+  // neither of which the server holds, and they are never ranked against a route or a stop.
+  const vehicleResults = React.useMemo(
+    () =>
+      searchKind
+        ? []
+        : searchIndex([vehicleIndex, dummyEntries], deferredQuery),
+    [searchKind, vehicleIndex, dummyEntries, deferredQuery],
   );
-  // Scope to the selected category.
-  const filtered = React.useMemo(() => {
-    const kinds = CATEGORY_KINDS[category];
-    return results.filter((r) => kinds.includes(r.kind));
-  }, [results, category]);
+  const filtered = searchKind ? serverResults : vehicleResults;
   const q = deferredQuery.trim().toLowerCase();
   // Parents open by DEFAULT for this query: a lone parent (nothing to disambiguate — just show it), else
   // only routes matched via a child (a variant headsign, not the route's own code/name), so the matching
@@ -367,12 +436,14 @@ export function SearchBar({
     if (parents.length === 1) {
       set.add(parents[0].key);
     } else {
+      // `matched` is set exactly when the query named a DESTINATION rather than the route itself
+      // (see /api/search), which is the same test routeIdentityMatch used to make here — only now
+      // the side that knows every destination is the side that answers it.
       for (const r of parents)
-        if (r.kind === "route" && q.length >= 2 && !routeIdentityMatch(r, q))
-          set.add(r.key);
+        if (r.kind === "route" && r.matched) set.add(r.key);
     }
     return set;
-  }, [filtered, q]);
+  }, [filtered]);
   // Effective expanded set = the auto default, with the user's per-query manual toggles flipped in.
   const expanded = React.useMemo(() => {
     const set = new Set(autoExpand);
@@ -396,6 +467,16 @@ export function SearchBar({
     },
     [q],
   );
+  // An opened route's variants are built from its own shapes, so opening one is what asks for them —
+  // the same trigger the filter list uses, and the same ensureRouteShapes, so a route opened in one
+  // place is already loaded in the other. Covers the auto-opened rows too: `expanded` is the
+  // effective set, not just what the user clicked.
+  React.useEffect(() => {
+    for (const result of filtered)
+      if (result.kind === "route" && expanded.has(result.key))
+        void ensureRouteShapes(result.routeIds);
+  }, [filtered, expanded, ensureRouteShapes]);
+
   // Flatten to the render/keyboard list: a route/station expands into a header + its child rows.
   const rows = React.useMemo<Row[]>(() => {
     const out: Row[] = [];
@@ -429,7 +510,13 @@ export function SearchBar({
   const fitTrip = React.useCallback(
     (trip: Trip) => {
       setSelected({ trip });
-      const shapes = trip.shape_id ? shapesMap?.get(trip.shape_id) : null;
+      // The drawn geometry if the mode is on, else the path that came with the shape detail — search
+      // reaches routes whose feed was never downloaded, and a selection that doesn't move the map is
+      // a selection you can't find.
+      const shapes = trip.shape_id
+        ? (shapesMap?.get(trip.shape_id) ??
+          shapeDetails.get(trip.shape_id)?.path)
+        : null;
       if (map && shapes) {
         const b = shapeBounds(shapes);
         if (b)
@@ -438,7 +525,7 @@ export function SearchBar({
           );
       }
     },
-    [map, shapesMap, setSelected],
+    [map, shapesMap, shapeDetails, setSelected],
   );
 
   const selectRow = React.useCallback(
@@ -738,7 +825,7 @@ export function SearchBar({
               className="flex justify-center p-2 text-subheading text-base compact:text-sm"
               role="none"
             >
-              No matches
+              {loading ? "Searching…" : "No matches"}
             </li>
           ) : (
             resultItems

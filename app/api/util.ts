@@ -431,6 +431,44 @@ async function stopListPayload(modes: string[]): Promise<Buffer> {
   return buf;
 }
 
+/** Every route in the app's shape, or just the ones named — the body of /api/routes, callable
+ *  in-process so the search index does not go back out over HTTP to read its own routes. */
+export function getAppRoutes(ids: readonly string[] = []): Route[] {
+  const rows = (
+    ids.length
+      ? getDb()
+          .prepare(
+            `SELECT json FROM routes WHERE route_id IN (${ids.map(() => "?").join(",")})`,
+          )
+          .all(...ids)
+      : getDb().prepare("SELECT json FROM routes").all()
+  ) as Array<{ json: string }>;
+  // Which routes have a shape at all. A route with none draws nothing and cannot be toggled, so the
+  // filter drops it from the list and from its mode's checkbox — and working that out used to mean
+  // downloading every shape in the network. It is one indexed scan of the shapes table here.
+  const shaped = new Set<string>();
+  for (const row of getDb()
+    .prepare("SELECT DISTINCT route_id FROM shapes WHERE route_id IS NOT NULL")
+    .iterate())
+    shaped.add((row as { route_id: string }).route_id);
+  return rows.map((row) => {
+    const raw = JSON.parse(row.json) as GtfsRoute & { feed?: Feed };
+    return {
+      id: raw.route_id,
+      hasShape: shaped.has(raw.route_id),
+      type: raw.route_type,
+      color: raw.route_color,
+      textColor: raw.route_text_color,
+      ...(raw.route_short_name != null
+        ? { shortName: raw.route_short_name }
+        : {}),
+      ...(raw.route_long_name != null ? { longName: raw.route_long_name } : {}),
+      ...(raw.feed != null ? { feed: raw.feed } : {}),
+      ...(raw.agency_id != null ? { agencyId: raw.agency_id } : {}),
+    };
+  });
+}
+
 /** The app's own routes endpoint — the same split of concerns as /api/stops, one level up.
  *
  *   GET /api/routes                  → every route, in the app's shape (see types/route)
@@ -458,39 +496,7 @@ export async function getRoutesData(request: Request): Promise<Response> {
     console.info(getTimestamp(), request.method, 200, request.url, "(cached)");
     return gzipResponse(hit);
   }
-  const rows = (
-    ids.length
-      ? getDb()
-          .prepare(
-            `SELECT json FROM routes WHERE route_id IN (${ids.map(() => "?").join(",")})`,
-          )
-          .all(...ids)
-      : getDb().prepare("SELECT json FROM routes").all()
-  ) as Array<{ json: string }>;
-  // Which routes have a shape at all. A route with none draws nothing and cannot be toggled, so the
-  // filter drops it from the list and from its mode's checkbox — and working that out used to mean
-  // downloading every shape in the network. It is one indexed scan of the shapes table here.
-  const shaped = new Set<string>();
-  for (const row of getDb()
-    .prepare("SELECT DISTINCT route_id FROM shapes WHERE route_id IS NOT NULL")
-    .iterate())
-    shaped.add((row as { route_id: string }).route_id);
-  const routes: Route[] = rows.map((row) => {
-    const raw = JSON.parse(row.json) as GtfsRoute & { feed?: Feed };
-    return {
-      id: raw.route_id,
-      hasShape: shaped.has(raw.route_id),
-      type: raw.route_type,
-      color: raw.route_color,
-      textColor: raw.route_text_color,
-      ...(raw.route_short_name != null
-        ? { shortName: raw.route_short_name }
-        : {}),
-      ...(raw.route_long_name != null ? { longName: raw.route_long_name } : {}),
-      ...(raw.feed != null ? { feed: raw.feed } : {}),
-      ...(raw.agency_id != null ? { agencyId: raw.agency_id } : {}),
-    };
-  });
+  const routes = getAppRoutes(ids);
   const body = await gzip(JSON.stringify(routes));
   cache.put(key, body, ONE_DAY);
   console.info(
@@ -501,6 +507,91 @@ export async function getRoutesData(request: Request): Promise<Response> {
     `(${routes.length} routes)`,
   );
   return gzipResponse(body);
+}
+
+/** The LIST-shape record for each of `ids` — byte-for-byte what /api/stops serves in its array, so a
+ *  search hit can be merged straight into the client's stop map. `getStopRecords` is the detail half:
+ *  it keeps the held-back fields and pulls a station's platforms in with it, neither of which a search
+ *  result wants. */
+export function getStopListRecords(ids: readonly string[]): Stop[] {
+  if (ids.length === 0) return [];
+  const rows = getDb()
+    .prepare(
+      `SELECT json_remove(json, ${STOP_LIST_OMITTED.map(() => "?").join(", ")}) AS json
+         FROM stops WHERE stop_id IN (${ids.map(() => "?").join(",")}) AND ${TABLE_WHERE.stops}`,
+    )
+    .all(...STOP_LIST_OMITTED, ...ids) as Array<{ json: string }>;
+  return rows.map((row) => JSON.parse(row.json) as Stop);
+}
+
+/** Every stop the list payload serves, parsed — for building an index over all of them at once.
+ *
+ *  Deliberately NOT cached: it is 28,884 objects and the only caller keeps the index it derives rather
+ *  than the stops, so holding both would double the cost for nothing. */
+export function getAllStopListRecords(): Stop[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT json_remove(json, ${STOP_LIST_OMITTED.map(() => "?").join(", ")}) AS json
+         FROM stops WHERE ${TABLE_WHERE.stops}`,
+    )
+    .all(...STOP_LIST_OMITTED) as Array<{ json: string }>;
+  return rows.map((row) => JSON.parse(row.json) as Stop);
+}
+
+/** What each route's classified shapes say they are heading to — one row per shape that states a
+ *  headsign, so a destination search can find the route and name the variant to reveal.
+ *
+ *  Raw shapes rather than merged variants on purpose: a merge group is same-path AND same-headsign, so
+ *  merging changes which shape_id represents a destination but never the SET of destinations. Running
+ *  the variant merge over the whole network to learn nothing new would mean building every geometry. */
+export type RouteDestination = {
+  direction: number;
+  headsign: string;
+  isMain: boolean;
+  /** The stopping pattern this shape runs. A destination is NOT a variant — route 705 runs two
+   *  different paths to Springvale Station in the same direction — so the pattern is what tells two
+   *  real variants apart from the reissues of one, which share it. */
+  pattern: number;
+  shapeId: string;
+  trips: number;
+};
+
+export function getRouteDestinations(): Map<string, RouteDestination[]> {
+  const key = "search:destinations:v1";
+  const hit = cache.get(key) as Map<string, RouteDestination[]> | null;
+  if (hit) return hit;
+  const out = new Map<string, RouteDestination[]>();
+  for (const row of getDb()
+    .prepare(
+      `SELECT shape_id, route_id, headsign, direction, is_main, pattern, pat_trips
+         FROM shapes
+        WHERE kind IS NOT NULL AND route_id IS NOT NULL
+          AND headsign IS NOT NULL AND headsign != ''`,
+    )
+    .iterate()) {
+    const r = row as {
+      direction: number | null;
+      headsign: string;
+      is_main: number | null;
+      pat_trips: number | null;
+      pattern: number | null;
+      route_id: string;
+      shape_id: string;
+    };
+    const list = out.get(r.route_id);
+    const entry = {
+      shapeId: r.shape_id,
+      headsign: r.headsign,
+      direction: r.direction ?? 0,
+      isMain: !!r.is_main,
+      pattern: r.pattern ?? -1,
+      trips: r.pat_trips ?? 0,
+    };
+    if (list) list.push(entry);
+    else out.set(r.route_id, [entry]);
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
 }
 
 /** The stored record for each of `ids`, in no particular order and silently short of any id the store
@@ -2750,14 +2841,12 @@ export function buildStopTimes(request: Request): StopTime[] {
       stop_id: string;
       stop_sequence: number;
     }[]
-  ).map(
-    (row): StopTime => ({
-      stopId: row.stop_id,
-      sequence: row.stop_sequence,
-      arrival: row.arrival_time ?? undefined,
-      departure: row.departure_time ?? undefined,
-    }),
-  );
+  ).map((row): StopTime => ({
+    stopId: row.stop_id,
+    sequence: row.stop_sequence,
+    arrival: row.arrival_time ?? undefined,
+    departure: row.departure_time ?? undefined,
+  }));
   const skips = skippedStops(tripId);
   if (skips.size)
     for (const call of calls) {
@@ -2777,8 +2866,7 @@ function skippedStops(tripId: string): Map<number, string[]> {
   const trip = db
     .prepare("SELECT route_id, direction_id FROM trips WHERE trip_id = ?")
     .get(tripId) as
-    | { direction_id: number | null; route_id: string }
-    | undefined;
+    { direction_id: number | null; route_id: string } | undefined;
   const out = new Map<number, string[]>();
   if (!trip || trip.direction_id == null) return out;
   const served = db
@@ -2801,8 +2889,7 @@ function skippedStops(tripId: string): Map<number, string[]> {
     const to = station(served[index + 1].stop_id);
     if (from === to) continue;
     const row = skipStmt.get(trip.route_id, trip.direction_id, from, to) as
-      | { skipped: string }
-      | undefined;
+      { skipped: string } | undefined;
     if (!row) continue;
     const ids = JSON.parse(row.skipped) as string[];
     if (ids.length) out.set(served[index].stop_sequence, ids);

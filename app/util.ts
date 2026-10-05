@@ -1,4 +1,5 @@
 import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
+import type { SearchKind, SearchResponse } from "@/types/search";
 import type { Route } from "@/types/route";
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
 import type { StopTime } from "@/types/stop-time";
@@ -390,6 +391,59 @@ export async function getShapes(feeds?: Iterable<string>): Promise<{
     return { shapesMap: decodeCompactShapes(payload), renderMeta };
   } catch (error) {
     console.error("Unable to parse shapes.", error);
+    return null;
+  }
+}
+
+/**
+ * Routes, rail stations or stops matching a typed query.
+ *
+ * The server's half of search — see app/api/search. Scoped to one kind because the search bar shows
+ * one category at a time, and because vehicles are not here at all: they are matched on the client
+ * against the realtime poll and the static fleet roster.
+ *
+ * Answers are stable for the day (the index behind them is rebuilt daily from a static feed), so they
+ * are memoised per query rather than re-fetched as the user backspaces through one.
+ */
+const searchCache = new Map<string, SearchResponse>();
+
+const searchKey = (query: string, kind: SearchKind) =>
+  `${kind}\u001f${query.trim().toLowerCase()}`;
+
+/** The answer for this query if it has already been fetched, without asking again.
+ *
+ *  Lets the caller tell "I have this" from "I need to go and get it" synchronously — a query already
+ *  answered renders at once instead of waiting out a debounce, which is most of them once the user
+ *  starts backspacing. */
+export function peekSearchHits(
+  query: string,
+  kind: SearchKind,
+): SearchResponse | null {
+  if (!query.trim()) return { hits: [], truncated: false };
+  return searchCache.get(searchKey(query, kind)) ?? null;
+}
+
+export async function getSearchHits(
+  query: string,
+  kind: SearchKind,
+  signal?: AbortSignal,
+): Promise<SearchResponse | null> {
+  const q = query.trim();
+  if (!q) return { hits: [], truncated: false };
+  const key = searchKey(q, kind);
+  const cached = searchCache.get(key);
+  if (cached) return cached;
+  const response = await tryFetch(
+    `/api/search?kind=${kind}&q=${encodeURIComponent(q)}`,
+    signal ? { signal } : undefined,
+  );
+  if (!response?.ok) return null;
+  try {
+    const payload = (await response.json()) as SearchResponse;
+    searchCache.set(key, payload);
+    return payload;
+  } catch (error) {
+    console.error("Unable to parse search results.", error);
     return null;
   }
 }
