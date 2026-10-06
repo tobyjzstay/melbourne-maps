@@ -98,7 +98,19 @@ export function parseQuery(query: string): ParsedQuery {
 
 /** How well one entry matched: its coarse band (strong → weak), its fine score, and which field won. */
 export type Score = {
-  /** Coarse band: exact/prefix (strong) > word-start > substring. Leads the sort. */
+  /**
+   * Coarse band, and the FIRST sort key — so it decides what the list is grouped into before
+   * anything else does.
+   *
+   * Two bands, not three. A match at the start of the term and one at the start of a word inside it
+   * are both the thing the user typed, so they belong in one group: it was three bands, and with
+   * mode as the second key that walked the whole mode order three times over — trams, trains, buses;
+   * reset; trams, trains, buses. `score` below still separates them WITHIN the band, so "Sth Melb
+   * Beach" still precedes "Kew via St Kilda".
+   *
+   * Band 1 is the remainder: a match in the middle of a word, which is a different kind of answer
+   * ("Ea(st) Coburg" for "st") and earns its own group at the end.
+   */
   band: number;
   /** The field the best term belonged to — a class query uses this to drop incidental matches. */
   matchKind: TermKind | null;
@@ -154,7 +166,9 @@ export function scoreTerms(terms: Term[], parsed: ParsedQuery): Score | null {
   }
   if (best === Infinity) return null;
   return {
-    band: best <= 1 ? 0 : best === 2 ? 1 : 2,
+    // Band 0 is everything that matched at the start of the term or of a word in it; band 1 is a
+    // mid-word match. See Score.band.
+    band: best <= 2 ? 0 : 1,
     score: best,
     matchKind: bestKind,
   };

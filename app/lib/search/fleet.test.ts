@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { RouteType } from "@/types/gtfs";
-import { dummyFleetEntries, liveFleetKey } from "./search";
+import { getFleet } from "../fleet";
+import { dummyFleetEntries, liveFleetKey } from "./fleet";
 
-// What the dropdown would offer for a query, as "mode:label" pairs.
+// What the dropdown would offer for a query, as "mode:label" pairs. The hit names the vehicle and
+// nothing else, so the class label is resolved the way the client resolves it — through getFleet.
 const offered = (query: string, live: string[] = []) =>
   dummyFleetEntries(query, new Set(live))
     .map((entry) => {
-      const result = entry.result as {
-        fleet: { label?: string };
-        routeType: RouteType;
-      };
-      return `${RouteType[result.routeType]}:${result.fleet.label}`;
+      const label = getFleet(entry.routeType, entry.vehicleId)?.label;
+      return `${RouteType[entry.routeType]}:${label}`;
     })
     .sort();
 

@@ -35,7 +35,13 @@ export const TERM_RULES: Record<
   Exclude<TermKind, "stopDesignation">,
   { minLen: number; mode: MatchMode }
 > = {
-  name: { minLen: 2, mode: "substring" }, // stop/route names + (literal) headsigns
+  // Stop/route names + (literal) headsigns. Two, which a name being matched ANYWHERE inside it makes
+  // very broad: Melbourne names the overwhelming majority of its stops "<something> St" or
+  // "<something> Rd", so "rd" is inside 15,679 of them and "st" 15,434. That was briefly raised to
+  // three to bound the response, and it is two again because bounding the response is no longer this
+  // rule's job — the results are paged (see LIMITS in app/api/search/route.ts), so a broad query
+  // costs one page however many it matches, and the ranking puts the close matches on that page.
+  name: { minLen: 2, mode: "substring" },
   routeCode: { minLen: 1, mode: "exact" }, // "19" is route 19, not 190/191/G19
   stationCode: { minLen: 2, mode: "exact" }, // rail station code, exact: "MCE" → Melbourne Central
   stopId: { minLen: 1, mode: "exact" }, // stop_code / TramTracker StopNo — the whole number

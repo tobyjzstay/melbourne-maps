@@ -2,7 +2,7 @@ import type { Route } from "@/types/route";
 import type { SearchKind } from "@/types/search";
 import { Feed } from "@/types/feed";
 import { RouteType, Trip } from "@/types/gtfs";
-import { ChevronRight, Search, X } from "lucide-react";
+import { ChevronRight, Loader2, Search, X } from "lucide-react";
 import maplibregl from "maplibre-gl";
 import React from "react";
 import { Icon } from "../components/Icon";
@@ -34,14 +34,22 @@ import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { StopIcon } from "../components/StopIcon";
 import { focusZoom, getFitPadding } from "../hooks/useLayoutMode";
 import {
-  buildVehicleIndex,
   dummyFleetEntries,
+  type FleetEntry,
+  idTerms,
+  leadNum,
   liveFleetKey,
+  matchedUnit,
+} from "../lib/search/fleet";
+import { parseQuery, scoreTerms, type Score } from "../lib/search/rank";
+import { getFleet } from "../lib/fleet";
+import {
+  fleetResult,
   PlatformHit,
   routeVariantHits,
   RouteVariantHit,
-  searchIndex,
   SearchResult,
+  vehicleResult,
 } from "./search";
 import { routeStatus, variantStatus } from "./status";
 import { useFrozenAt, useNow } from "../hooks/useClock";
@@ -71,6 +79,11 @@ type Row =
       route: RouteResult;
       v: RouteVariantHit;
     };
+
+// How many results may be left below the fold before the next page is asked for. In ROWS rather than
+// pixels because that is the thing the user is moving through, and because a row is not one height —
+// a stop with a subtext is half again as tall as one without.
+const NEXT_PAGE_ROWS = 10;
 
 // Route headers (labels) aren't selectable — keyboard nav and clicks skip them.
 const isSelectable = (row: Row) => row.kind !== "routeHeader";
@@ -114,16 +127,8 @@ export function SearchBar({
   focused: boolean;
   setFocused: (v: boolean) => void;
 }) {
-  const {
-    map,
-    routeMap,
-    shapeDetails,
-    ensureRouteShapes,
-    shapesMap,
-    tripShapeMap,
-    mainShapeIds,
-    shapelessTripIds,
-  } = React.useContext(MapContext);
+  const { map, routeMap, shapeDetails, ensureShapeDetails, shapesMap } =
+    React.useContext(MapContext);
   // Passed to buildVehicleIndex so the index is rebuilt against the new instant when the picker freezes
   // or clears. Null means live, which is what the app clock reads anyway.
   const frozenAt = useFrozenAt();
@@ -197,8 +202,7 @@ export function SearchBar({
   //
   // Scoped to the chosen category, which costs nothing to do: the results list never interleaves the
   // groups anyway, so a route search has no reason to carry 28,884 stops past it.
-  const searchKind: SearchKind | null =
-    category === "vehicle" ? null : category;
+  const searchKind: SearchKind = category;
   // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
   // What the sweep knows about each running tram: its route icon, running variant and destination.
   //
@@ -297,58 +301,13 @@ export function SearchBar({
     return out;
   }, [liveTramsForIndex, routeMap, shapeDetails]);
 
-  const vehicleIndex = React.useMemo(
-    () =>
-      buildVehicleIndex({
-        vehicleMap,
-        routeMap,
-        shapeDetails,
-        tripShapeMap,
-        mainShapeIds,
-        shapelessTripIds,
-        tramRuns,
-        approximateIds,
-        layoverIds,
-        at: frozenAt,
-      }),
-    [
-      vehicleMap,
-      routeMap,
-      shapeDetails,
-      tripShapeMap,
-      mainShapeIds,
-      shapelessTripIds,
-      tramRuns,
-      approximateIds,
-      layoverIds,
-      frozenAt,
-    ],
-  );
-  // Every fleet id/core currently live, so a typed number that IS live shows its (richer) live result and
-  // we skip the "dummy" fallback for it. Keyed BY MODE (liveFleetKey): a bare number means a different
-  // vehicle in each one, so an unscoped set let a live metro car suppress the tram sharing its digits.
-  const liveFleetIds = React.useMemo(() => {
-    const s = new Set<string>();
-    for (const e of vehicleIndex) {
-      if (e.result.kind !== "vehicle") continue;
-      const { type } = e.result.route;
-      for (const { t, k } of e.terms)
-        if (k === "vehicleId" || k === "vehicleIdNum")
-          s.add(liveFleetKey(type, t));
-    }
-    return s;
-  }, [vehicleIndex]);
   // Defer the scan so fast typing never blocks the input from painting.
   const deferredQuery = React.useDeferredValue(query);
-  // "Dummy" vehicles matching the query (built from fleet.ts, not live) — a typed number, or every roster
-  // vehicle of a searched class. Query-dependent, so recomputed per keystroke and scanned alongside the
-  // static + live indexes; live ids are excluded (their live result is richer).
-  const dummyEntries = React.useMemo(
-    () => dummyFleetEntries(deferredQuery, liveFleetIds),
-    [deferredQuery, liveFleetIds],
+  // Every category's answer — routes, stops and stations, vehicles and fleet numbers.
+  const { answered, hasMore, hits, loading, loadMore } = useSearchHits(
+    deferredQuery,
+    searchKind,
   );
-  // The server's answer for the route/stop categories (nothing for vehicles — see searchKind).
-  const { hits, loading } = useSearchHits(deferredQuery, searchKind);
 
   // Turn the wire hits into the rows this list renders. A route arrives as the route_ids it collapsed
   // and nothing else, because every colour, name and type is already in the route map — so the
@@ -388,6 +347,21 @@ export function SearchBar({
         });
         continue;
       }
+      if (hit.kind === "vehicle") {
+        // A reference: the hit names the vehicle, this resolves the half that changes between polls
+        // from the snapshot the client is already holding. A vehicle that has dropped out of the
+        // feed since the search answered simply isn't a row.
+        const row = vehicleResult(hit, {
+          approximateIds,
+          at: frozenAt,
+          layoverIds,
+          routeMap,
+          tramRuns,
+          vehicleMap,
+        });
+        if (row) out.push(row);
+        continue;
+      }
       // The group's representative: the member whose long name most of them agree on, exactly as the
       // filter list picks it, so the two can never title the same route differently.
       const members = hit.routeIds
@@ -395,11 +369,16 @@ export function SearchBar({
         .filter((route): route is Route => !!route);
       if (members.length === 0) continue; // a route_id this client has never heard of
       const route = pickRepresentative(members, (m) => m.longName ?? "");
-      const ids = new Set<string>(hit.routeIds);
-      const details = new Map(
-        [...shapeDetails].filter(([, detail]) => ids.has(detail.routeId)),
-      );
       const long = route.longName ?? "";
+      // Which variants hang off this row. `matched` is set when the query named a DESTINATION rather
+      // than the route itself, and then those are the rows: searching a destination should show the
+      // destination, not the route's whole list — "Flinders St" under route 16 is one variant, not
+      // the eight it also runs. An identity match (the code, or the route's name) names none, and the
+      // row stands for the route, so it shows all of them.
+      const named = hit.matched?.length ? new Set(hit.matched) : null;
+      const variants = named
+        ? hit.variants.filter((variant) => named.has(variant.key))
+        : hit.variants;
       out.push({
         kind: "route",
         key: `route:${hit.routeIds.join(",")}`,
@@ -407,23 +386,92 @@ export function SearchBar({
         matched: hit.matched,
         name: long ? getName(route.type, long) : null,
         route,
-        routeIds: hit.routeIds,
-        variants: routeVariantHits(route, details, shapesMap, mainShapeIds),
+        variants: routeVariantHits(variants),
       });
     }
     return out;
-  }, [hits, routeMap, shapeDetails, shapesMap, mainShapeIds]);
+  }, [
+    hits,
+    routeMap,
+    vehicleMap,
+    tramRuns,
+    approximateIds,
+    layoverIds,
+    frozenAt,
+  ]);
 
-  // Vehicles are still matched here: they come from the realtime poll and the static fleet roster,
-  // neither of which the server holds, and they are never ranked against a route or a stop.
-  const vehicleResults = React.useMemo(
-    () =>
-      searchKind
-        ? []
-        : searchIndex([vehicleIndex, dummyEntries], deferredQuery),
-    [searchKind, vehicleIndex, dummyEntries, deferredQuery],
-  );
-  const filtered = searchKind ? serverResults : vehicleResults;
+  // Fleet numbers that are NOT running, matched here against the roster the client has compiled in.
+  // The server deliberately does not list them: they are static, and whether one is running is a
+  // question about the LIVE view — which the client's is larger than the server's, because a third of
+  // the tram fleet reaches the map through the sweep rather than GTFS-R.
+  const liveFleetIds = React.useMemo(() => {
+    const ids = new Set<string>();
+    for (const result of serverResults) {
+      if (result.kind !== "vehicle") continue;
+      // Split the way the roster indexes itself. A metro set reports as one id — "9001M-9901M" — and
+      // the roster knows it as its individual cars, so comparing the raw id matched nothing and every
+      // running HCMT appeared twice, once live and once as its own not-running dummy.
+      const vehicleId = result.vehicle.vehicle?.id ?? "";
+      const fleet = getFleet(result.route.type, vehicleId);
+      const carIds = fleet?.ids?.map((car) => car.id) ?? [];
+      for (const term of idTerms([vehicleId, ...carIds], /-/))
+        ids.add(liveFleetKey(result.route.type, term.t));
+    }
+    return ids;
+  }, [serverResults]);
+  const dummyResults = React.useMemo(() => {
+    if (category !== "vehicle") return [];
+    // Matched against the query the LIVE hits answer, not against what has been typed — while a new
+    // answer is in flight the two differ, and mixing a stale live list with a fresh roster one is a
+    // list of neither query.
+    const parsed = parseQuery(answered);
+    if (!parsed.q) return [];
+    const out: { entry: FleetEntry; result: SearchResult; score: Score }[] = [];
+    for (const entry of dummyFleetEntries(parsed.q, liveFleetIds)) {
+      const score = scoreTerms(entry.terms, parsed);
+      const result = score && fleetResult(entry);
+      if (score && result) out.push({ entry, result, score });
+    }
+    return out;
+  }, [category, answered, liveFleetIds]);
+
+  // One list. The server's live hits arrive already ranked against each other; the roster rows are
+  // ranked here and merged in, which on a class query interleaves them by class, then unit, then id —
+  // so a vehicle that is not running sits at its natural position among the ones that are, rather
+  // than after all of them.
+  const filtered = React.useMemo(() => {
+    if (dummyResults.length === 0) return serverResults;
+    const parsed = parseQuery(answered);
+    const unitOf = (result: SearchResult) =>
+      result.kind === "fleet"
+        ? matchedUnit(
+            (result.fleet.ids ?? []).map((car) => car.unit.toLowerCase()),
+            parsed.q,
+          )
+        : "";
+    const classOf = (result: SearchResult) =>
+      result.kind === "fleet"
+        ? (result.fleet.name ?? result.fleet.label ?? "").toLowerCase()
+        : result.kind === "vehicle"
+          ? (
+              getFleet(result.route.type, result.vehicle.vehicle?.id ?? "")
+                ?.name ?? ""
+            ).toLowerCase()
+          : "";
+    const numberOf = (result: SearchResult) =>
+      result.kind === "fleet"
+        ? leadNum(result.label)
+        : result.kind === "vehicle"
+          ? leadNum(result.vehicle.vehicle?.id)
+          : 0;
+    return [...serverResults, ...dummyResults.map(({ result }) => result)].sort(
+      (a, b) =>
+        classOf(a).localeCompare(classOf(b)) ||
+        unitOf(a).localeCompare(unitOf(b), undefined, { numeric: true }) ||
+        numberOf(a) - numberOf(b) ||
+        a.key.localeCompare(b.key),
+    );
+  }, [serverResults, dummyResults, answered]);
   const q = deferredQuery.trim().toLowerCase();
   // Parents open by DEFAULT for this query: a lone parent (nothing to disambiguate — just show it), else
   // only routes matched via a child (a variant headsign, not the route's own code/name), so the matching
@@ -467,16 +515,6 @@ export function SearchBar({
     },
     [q],
   );
-  // An opened route's variants are built from its own shapes, so opening one is what asks for them —
-  // the same trigger the filter list uses, and the same ensureRouteShapes, so a route opened in one
-  // place is already loaded in the other. Covers the auto-opened rows too: `expanded` is the
-  // effective set, not just what the user clicked.
-  React.useEffect(() => {
-    for (const result of filtered)
-      if (result.kind === "route" && expanded.has(result.key))
-        void ensureRouteShapes(result.routeIds);
-  }, [filtered, expanded, ensureRouteShapes]);
-
   // Flatten to the render/keyboard list: a route/station expands into a header + its child rows.
   const rows = React.useMemo<Row[]>(() => {
     const out: Row[] = [];
@@ -503,29 +541,48 @@ export function SearchBar({
     return out;
   }, [filtered, expanded]);
 
+  // Ask for the next page once there are only NEXT_PAGE_ROWS left below the fold. A scroll handler
+  // rather than a sentinel element because the <ul> IS the scroll container, so there is nothing to
+  // observe an intersection against until the rows overflow it.
+  //
+  // The remaining rows are the remaining SCROLL divided by the mean row height, which is the list's
+  // own height over its row count — rows vary (a subtext makes one half again as tall), and an
+  // average over a hundred of them is a better estimate than any single measurement.
+  const onResultsScroll = (event: React.UIEvent<HTMLUListElement>) => {
+    if (!hasMore) return;
+    const { scrollTop, clientHeight, scrollHeight } = event.currentTarget;
+    const rowHeight = scrollHeight / Math.max(1, rows.length);
+    const remaining = (scrollHeight - scrollTop - clientHeight) / rowHeight;
+    if (remaining <= NEXT_PAGE_ROWS) loadMore();
+  };
+
   const open = focused && query.trim().length > 0;
 
   // Fit a trip's shape into view, like picking it in the filter list (the details view republishes the
   // sheet mid height first, so defer a frame — see stops focus effect / selectVariant).
   const fitTrip = React.useCallback(
-    (trip: Trip) => {
-      setSelected({ trip });
-      // The drawn geometry if the mode is on, else the path that came with the shape detail — search
-      // reaches routes whose feed was never downloaded, and a selection that doesn't move the map is
-      // a selection you can't find.
-      const shapes = trip.shape_id
-        ? (shapesMap?.get(trip.shape_id) ??
-          shapeDetails.get(trip.shape_id)?.path)
-        : null;
-      if (map && shapes) {
-        const b = shapeBounds(shapes);
-        if (b)
-          requestAnimationFrame(() =>
-            map.fitBounds(b, { padding: getFitPadding() }),
-          );
-      }
+    async (trip: Trip, variantShapeIds: string[]) => {
+      // The hit named every shape of this variant, so the selection carries them and the lazy fetch
+      // has no reason to ask for the whole route to find them out (see Selected.variantShapeIds).
+      setSelected({ trip, variantShapeIds });
+      const shapeId = trip.shape_id;
+      if (!map || !shapeId) return;
+      // THIS is where a search result costs a request. The hit carried everything needed to render
+      // the row, so nothing was fetched while the user was typing or opening rows; the geometry is
+      // wanted only now, to frame what they picked. Already-drawn geometry first (the mode is on),
+      // then the store, then ask — search reaches routes whose feed was never downloaded, and a
+      // selection that doesn't move the map is a selection you can't find.
+      const path =
+        shapesMap?.get(shapeId) ??
+        shapeDetails.get(shapeId)?.path ??
+        (await ensureShapeDetails([shapeId]))[0]?.path;
+      const bounds = path && shapeBounds(path);
+      if (bounds)
+        requestAnimationFrame(() =>
+          map.fitBounds(bounds, { padding: getFitPadding() }),
+        );
     },
-    [map, shapesMap, shapeDetails, setSelected],
+    [map, shapesMap, shapeDetails, ensureShapeDetails, setSelected],
   );
 
   const selectRow = React.useCallback(
@@ -534,7 +591,8 @@ export function SearchBar({
       setActive(-1);
       // Keep the query text (so the user can refine); just close the dropdown. Re-opens on click/typing.
       setFocused(false);
-      if (row.kind === "routeVariant") return fitTrip(row.v.trip);
+      if (row.kind === "routeVariant")
+        return void fitTrip(row.v.trip, row.v.variant.shapeIds);
       if (row.kind === "stationPlatform") {
         // A platform is a stop — the stop-focus effect flies to it.
         setSelected({ stop: row.platform.stop });
@@ -818,6 +876,7 @@ export function SearchBar({
           // list never showed that because it uses `flex-1` and ends wherever the sheet does.
           //
           // Ten rows, which is about where the old cap sat. `- 1` gap because n rows have n−1 between them.
+          onScroll={onResultsScroll}
           role="tree"
         >
           {rows.length === 0 ? (
@@ -828,7 +887,22 @@ export function SearchBar({
               {loading ? "Searching…" : "No matches"}
             </li>
           ) : (
-            resultItems
+            <>
+              {resultItems}
+              {/* The foot of a list with more to come — the same spinner every other loading list in
+                  the app uses (see Heading, ServicesBoard). Shown from what the SERVER returned, not
+                  from what is on screen: the rendered list is a different quantity in both
+                  directions, since a route expands into its variants and the vehicle list has the
+                  roster merged in. */}
+              {hasMore && (
+                <li className="flex justify-center p-2" role="none">
+                  <Loader2
+                    aria-label="Loading more results"
+                    className="size-4 shrink-0 animate-spin text-subheading"
+                  />
+                </li>
+              )}
+            </>
           )}
         </ul>
       )}
@@ -1026,7 +1100,15 @@ function RowButton({
     // A "dummy" vehicle: not in GTFS-R. For a TRAM the sweep usually still has it, so show the route it's
     // running and where it's headed — the same shape as a live vehicle row. Otherwise fall back to the
     // bare fleet identity: no route (RouteIcon shows its N/A badge in the mode colour) and an N/A primary.
-    const live = liveFleet.get(row.result.vehicleId);
+    //
+    // TRAMS ONLY, because liveFleet is keyed by the bare fleet number and TramTracker only knows trams.
+    // A bare number is not unique across modes — 7006 is both a G-class tram and a V/Line Sprinter —
+    // and consulting it unscoped drew the Sprinter as "59 Flinders Street Station", the tram's run.
+    // Same reason liveFleetKey scopes its own lookup by mode.
+    const live =
+      row.result.routeType === RouteType.Tram
+        ? liveFleet.get(row.result.vehicleId)
+        : undefined;
     icon =
       live?.route !== undefined ? (
         <RouteIcon route={live.route} size={iconSize} suffix={live.suffix} />

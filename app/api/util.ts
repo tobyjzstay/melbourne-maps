@@ -1,6 +1,6 @@
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import type { Feed } from "@/types/feed";
-import type { ShapeDetail } from "@/types/shape";
+import type { ShapeDetail, ShapePath } from "@/types/shape";
 import type { StopTime } from "@/types/stop-time";
 import type { Trip } from "@/types/trip";
 import { RouteId } from "@/generated/route-ids";
@@ -538,62 +538,6 @@ export function getAllStopListRecords(): Stop[] {
   return rows.map((row) => JSON.parse(row.json) as Stop);
 }
 
-/** What each route's classified shapes say they are heading to — one row per shape that states a
- *  headsign, so a destination search can find the route and name the variant to reveal.
- *
- *  Raw shapes rather than merged variants on purpose: a merge group is same-path AND same-headsign, so
- *  merging changes which shape_id represents a destination but never the SET of destinations. Running
- *  the variant merge over the whole network to learn nothing new would mean building every geometry. */
-export type RouteDestination = {
-  direction: number;
-  headsign: string;
-  isMain: boolean;
-  /** The stopping pattern this shape runs. A destination is NOT a variant — route 705 runs two
-   *  different paths to Springvale Station in the same direction — so the pattern is what tells two
-   *  real variants apart from the reissues of one, which share it. */
-  pattern: number;
-  shapeId: string;
-  trips: number;
-};
-
-export function getRouteDestinations(): Map<string, RouteDestination[]> {
-  const key = "search:destinations:v1";
-  const hit = cache.get(key) as Map<string, RouteDestination[]> | null;
-  if (hit) return hit;
-  const out = new Map<string, RouteDestination[]>();
-  for (const row of getDb()
-    .prepare(
-      `SELECT shape_id, route_id, headsign, direction, is_main, pattern, pat_trips
-         FROM shapes
-        WHERE kind IS NOT NULL AND route_id IS NOT NULL
-          AND headsign IS NOT NULL AND headsign != ''`,
-    )
-    .iterate()) {
-    const r = row as {
-      direction: number | null;
-      headsign: string;
-      is_main: number | null;
-      pat_trips: number | null;
-      pattern: number | null;
-      route_id: string;
-      shape_id: string;
-    };
-    const list = out.get(r.route_id);
-    const entry = {
-      shapeId: r.shape_id,
-      headsign: r.headsign,
-      direction: r.direction ?? 0,
-      isMain: !!r.is_main,
-      pattern: r.pattern ?? -1,
-      trips: r.pat_trips ?? 0,
-    };
-    if (list) list.push(entry);
-    else out.set(r.route_id, [entry]);
-  }
-  cache.put(key, out, ONE_DAY);
-  return out;
-}
-
 /** The stored record for each of `ids`, in no particular order and silently short of any id the store
  *  does not have. TramTracker's half is attached by the route (app/api/stops), not here: it lives in the
  *  TramTracker client, which imports this module — so reaching for it from inside would close a cycle. */
@@ -895,6 +839,48 @@ function shapeDetailOf(full: MainShapes, shapeId: string): ShapeDetail | null {
 }
 
 /**
+ * Every route's shapes, with a geometry map whose arrays are SHARED between shapes that run the same
+ * path — the inputs buildVariants needs, for the whole network at once.
+ *
+ *  The sharing is the point. buildVariants falls back to a geometry fingerprint for a shape with no
+ *  usable stopping pattern, and shapeFingerprint memoises on the ARRAY IDENTITY it is handed. A client
+ *  gets that for free (one decoded array per deduped geometry, see decodeCompactShapes); building a
+ *  fresh array per shape here would compute the same fingerprint over and over AND, worse, is a
+ *  different input shape from the one the client feeds the same function. `geom` is the store's own
+ *  geometry id, which reissues of one path share, so keying on it reproduces the client's arrangement
+ *  exactly.
+ *
+ *  NOT cached. This is every shape in the network with its geometry attached — the decoded form of a
+ *  4 MB payload, and ~250 MB of live objects. Its one caller keeps only the variants it derives, so
+ *  holding the inputs too would multiply the cost of the thing by the cost of its scaffolding. The
+ *  expensive half (mainShapes) is cached for the day anyway, so rebuilding this is cheap.
+ */
+export async function getRouteVariantInputs(): Promise<{
+  detailsByRoute: Map<string, ShapeDetail[]>;
+  paths: Map<string, ShapePath>;
+}> {
+  const full = await mainShapes();
+  const detailsByRoute = new Map<string, ShapeDetail[]>();
+  const paths = new Map<string, ShapePath>();
+  const byGeom = new Map<number, ShapePath>();
+  for (const shapeId of Object.keys(full.metadata)) {
+    const detail = shapeDetailOf(full, shapeId);
+    if (!detail?.routeId) continue;
+    const list = detailsByRoute.get(detail.routeId);
+    if (list) list.push(detail);
+    else detailsByRoute.set(detail.routeId, [detail]);
+    // A shape with no geometry id cannot be shared with anything, so it keeps its own array.
+    const shared = detail.geom == null ? undefined : byGeom.get(detail.geom);
+    if (shared) paths.set(shapeId, shared);
+    else {
+      if (detail.geom != null) byGeom.set(detail.geom, detail.path);
+      paths.set(shapeId, detail.path);
+    }
+  }
+  return { detailsByRoute, paths };
+}
+
+/**
  * The detail half of /api/shapes, by id or by route — the per-shape answer that replaced three
  * whole-network payloads.
  *
@@ -1080,6 +1066,8 @@ export async function shapeVehicleAttributes(): Promise<
     attributes.set(shapeId, {
       isMain: mainShapeIds.has(shapeId),
       durationSec: meta.duration,
+      days: meta.days,
+      headsign: meta.headsign,
       // The store holds `kind` as a free string; the ingest only ever writes the three VariantKind
       // values (verified against the table: main 4,863 / other 6,995 / depot 78), and a row with no
       // kind at all is defaulted to "other" where the metadata is built.
@@ -1092,7 +1080,14 @@ export async function shapeVehicleAttributes(): Promise<
 }
 
 export type ShapeVehicleAttributes = {
+  /** All-time weekday footprint of the shape's pattern (bit0=Mon … bit6=Sun). */
+  days?: number;
   durationSec?: number;
+  /** Where the shape's representative trip is headed, as the feed writes it.
+   *
+   *  Read by the vehicle search index, NOT by resolveVehicles — a string per vehicle cost 8.2 KB on a
+   *  payload that reloads every fifteen seconds, which is why search matches on the server instead. */
+  headsign?: string;
   isMain?: boolean;
   kind?: VariantKind;
   routeId?: string;

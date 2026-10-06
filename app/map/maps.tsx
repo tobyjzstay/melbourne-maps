@@ -74,6 +74,18 @@ export type Selected = {
   // A stop the bridge has no GTFS id for, so there is no `stop` to select. Identified by its TramTracker
   // StopNo, which is what its flag number, accessibility, shelter and upcoming services all answer to.
   ttStop?: { lat: number; lon: number; name: string; stopNo: number };
+  /** Every shape of the selected TRIP's merged variant, when whoever selected it already knew them.
+   *
+   *  Saves the lazy fetch from asking for the trip's whole ROUTE to find them. It asks for the route
+   *  because a variant row stands for its group and the group had to be discovered from what was held
+   *  — which was free while the only way to reach a variant row was to expand a filter row that had
+   *  already fetched the route. A search hit names every shape of every variant it offers (see
+   *  SearchVariant.shapeIds) and fetches nothing to render them, so for a result selected out of
+   *  search the route fan-out was 76 KB to learn 20 ids it was already holding.
+   *
+   *  Absent means "not known" — a route-line click or a departure row has a shape and no group, and
+   *  those still fall back to the route. See useSelection's lazy fetch. */
+  variantShapeIds?: string[];
   vehicle?: transit_realtime.IVehiclePosition;
 };
 

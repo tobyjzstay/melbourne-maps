@@ -403,12 +403,13 @@ export async function getShapes(feeds?: Iterable<string>): Promise<{
  * against the realtime poll and the static fleet roster.
  *
  * Answers are stable for the day (the index behind them is rebuilt daily from a static feed), so they
- * are memoised per query rather than re-fetched as the user backspaces through one.
+ * are memoised per query AND page — scrolling back up a long list, or backspacing through a word,
+ * never re-asks for something already held.
  */
 const searchCache = new Map<string, SearchResponse>();
 
-const searchKey = (query: string, kind: SearchKind) =>
-  `${kind}\u001f${query.trim().toLowerCase()}`;
+const searchKey = (query: string, kind: SearchKind, offset: number) =>
+  `${kind}\u001f${offset}\u001f${query.trim().toLowerCase()}`;
 
 /** The answer for this query if it has already been fetched, without asking again.
  *
@@ -418,23 +419,26 @@ const searchKey = (query: string, kind: SearchKind) =>
 export function peekSearchHits(
   query: string,
   kind: SearchKind,
+  offset = 0,
 ): SearchResponse | null {
-  if (!query.trim()) return { hits: [], truncated: false };
-  return searchCache.get(searchKey(query, kind)) ?? null;
+  if (!query.trim()) return { hits: [], total: 0 };
+  return searchCache.get(searchKey(query, kind, offset)) ?? null;
 }
 
 export async function getSearchHits(
   query: string,
   kind: SearchKind,
+  offset = 0,
   signal?: AbortSignal,
 ): Promise<SearchResponse | null> {
   const q = query.trim();
-  if (!q) return { hits: [], truncated: false };
-  const key = searchKey(q, kind);
+  if (!q) return { hits: [], total: 0 };
+  const key = searchKey(q, kind, offset);
   const cached = searchCache.get(key);
   if (cached) return cached;
   const response = await tryFetch(
-    `/api/search?kind=${kind}&q=${encodeURIComponent(q)}`,
+    `/api/search?kind=${kind}&q=${encodeURIComponent(q)}` +
+      (offset ? `&offset=${offset}` : ""),
     signal ? { signal } : undefined,
   );
   if (!response?.ok) return null;

@@ -36,4 +36,12 @@ export async function register() {
   void import("@/app/api/osmrail")
     .then((m) => m.getRailTrackBlob())
     .catch(() => {});
+
+  // The route half of the search index. Building it merges every route's shapes into its variants,
+  // which is a few seconds of work over the whole network — fine once a day, not fine in front of
+  // whoever happens to type the first query. Same one-off warm as the blobs above; the stop half is
+  // left cold because it is an order of magnitude cheaper to build.
+  void import("@/app/api/search")
+    .then((m) => m.warmSearchIndex("route"))
+    .catch(() => {});
 }

@@ -307,15 +307,15 @@ export function Filters({
   // Takes the GROUP, not an id: openRoute may hold a member id an information-panel badge asked for
   // rather than the id this row displays, and re-tapping the open row has to close it either way.
   const toggleExpanded = (group: RouteGroup) =>
-    onOpenRoute(
-      drillIn || openGroupKey !== group.key ? group.route.id : null,
-    );
+    onOpenRoute(drillIn || openGroupKey !== group.key ? group.route.id : null);
 
   const selectVariant = (variant: Variant) => {
     if (!map || !shapesMap) return;
     const { shape_id } = variant.trip;
     if (!shape_id) return;
-    setSelected({ trip: variant.trip });
+    // The row was built from this variant, so its group is already known — no need for the lazy
+    // fetch to re-derive it from the route (see Selected.variantShapeIds).
+    setSelected({ trip: variant.trip, variantShapeIds: variant.shapeIds });
     const shapes = shapesMap.get(shape_id);
     if (shapes) {
       const bounds = shapeBounds(shapes);
@@ -412,8 +412,7 @@ export function Filters({
         >
           {getName(
             drilledGroup.route.type,
-            drilledGroup.route.longName ??
-              drilledGroup.route.shortName,
+            drilledGroup.route.longName ?? drilledGroup.route.shortName,
           )}
         </Marquee>
         <IconButton label="Back" onClick={() => onOpenRoute(null)}>

@@ -248,24 +248,30 @@ export function useSelection({
   // services board, the merged shapes the highlight draws — reads shape detail, and under the lazy
   // split none of it is held until something asks. This is the ask.
   //
-  // THE SHAPE, always. Plus the whole ROUTE when the selection stands for a merged variant — a variant
-  // row does, a vehicle does not (see fansOutToVariant). Every shape in a group belongs to the same
-  // route, so the route's shapes answer the group; mergeGroupShapeIds then resolves it from what is
-  // held, with no fan-out on the endpoint. In practice the filter has already fetched them, because you
-  // have to expand a route's row to click one of its variants — this covers the paths that did not come
-  // through the row.
+  // THE SHAPE, always. Plus the rest of its merged variant when the selection stands for one — a
+  // variant row does, a vehicle does not (see fansOutToVariant).
   //
-  // The route is also what a vehicle with NO shape falls back to: a tram the sweep placed but could not
-  // match to a trip has a route and nothing else, and its route's representative line is drawn for it
-  // (see routeRepShape).
+  // The GROUP ITSELF if the selection states it (variantShapeIds), else the whole ROUTE. The route is
+  // the fallback because the group has to be discovered from what is held: every shape in a group
+  // belongs to one route, so the route's shapes answer it and mergeGroupShapeIds resolves it locally.
+  // That was free while the only way to reach a variant row was to expand a filter row that had
+  // already fetched the route — it is not free from search, which renders its rows without fetching
+  // anything and would pay 76 KB on an Alamein selection to learn the 20 ids it already held.
+  //
+  // The route is also what a vehicle with NO shape falls back to: a tram the sweep placed but could
+  // not match to a trip has a route and nothing else, and its route's representative line is drawn
+  // for it (see routeRepShape).
   const fansOut = fansOutToVariant(selected);
+  const knownGroup = selected.variantShapeIds;
   React.useEffect(() => {
     if (selectedShapeId) void ensureShapeDetails([selectedShapeId]);
-    if (selectedRouteId && (fansOut || !selectedShapeId))
+    if (knownGroup?.length) void ensureShapeDetails(knownGroup);
+    else if (selectedRouteId && (fansOut || !selectedShapeId))
       void ensureRouteShapes([selectedRouteId]);
   }, [
     selectedShapeId,
     selectedRouteId,
+    knownGroup,
     fansOut,
     ensureShapeDetails,
     ensureRouteShapes,
@@ -553,8 +559,8 @@ export function useSelection({
       // a shape-detail lookup, which is lazy and empty for a line nobody has selected yet.
       const shapeId = map
         .queryRenderedFeatures(box, { layers: [LAYERS.routes.line] })
-        .find((feature) => feature.properties?.route_id === routeId)
-        ?.properties?.shape_id as string | undefined;
+        .find((feature) => feature.properties?.route_id === routeId)?.properties
+        ?.shape_id as string | undefined;
       // Nothing of that route drawn here — leave the selection alone rather than guess at a shape the
       // user can't see.
       if (shapeId) selectShape(shapeId);

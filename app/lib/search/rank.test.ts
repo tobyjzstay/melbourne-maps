@@ -129,11 +129,20 @@ describe("scoreTerms: per-field rules", () => {
   });
 
   test("matches a name on any fragment of two characters or more", () => {
-    assert.equal(hits([T("flinders street", "name")], "ind"), true);
+    for (const query of ["fl", "ind", "street"])
+      assert.equal(hits([T("flinders street", "name")], query), true, query);
   });
 
   test("ignores a one-character name query", () => {
     assert.equal(hits([T("flinders street", "name")], "f"), false);
+  });
+
+  // The fields matched EXACTLY keep their own, shorter, minimums — a route code, a station code and
+  // a stop number are all still reachable by typing them in full.
+  test("a short query still reaches the exactly-matched fields", () => {
+    assert.equal(hits([T("19", "routeCode")], "19"), true);
+    assert.equal(hits([T("ml", "stationCode")], "ml"), true);
+    assert.equal(hits([T("45", "stopId")], "45"), true);
   });
 
   test("matches a station code only in full", () => {
@@ -170,12 +179,18 @@ describe("scoreTerms: bands", () => {
     assert.equal(band([T("flinders street", "name")], "flinders"), 0);
   });
 
-  test("puts a word-start match in the middle band", () => {
-    assert.equal(band([T("flinders street", "name")], "street"), 1);
+  // A word-start match shares the strong band with a leading one — both are the thing the user
+  // typed — and the fine score keeps them apart inside it.
+  test("puts a word-start match in the strongest band, below a leading one", () => {
+    assert.equal(band([T("flinders street", "name")], "street"), 0);
+    assert.ok(
+      score([T("flinders street", "name")], "street")!.score >
+        score([T("flinders street", "name")], "flinders")!.score,
+    );
   });
 
-  test("puts a mid-word match in the weakest band", () => {
-    assert.equal(band([T("flinders street", "name")], "inders"), 2);
+  test("puts a mid-word match in the weak band", () => {
+    assert.equal(band([T("flinders street", "name")], "inders"), 1);
   });
 
   test("ranks a digits-only id below a full id match", () => {
