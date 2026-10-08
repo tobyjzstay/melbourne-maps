@@ -12,6 +12,7 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
 import {
+  LiveRoutesContext,
   LiveShapesContext,
   MapContext,
   SelectedContext,
@@ -30,6 +31,7 @@ import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
+import { mergeRouteSchedules } from "./status";
 import { buildVariants } from "./variants";
 import type { ShapeDetail } from "@/types/shape";
 import { useNow } from "../hooks/useClock";
@@ -71,6 +73,7 @@ export function Filters({
     map,
     routeMap,
     shapeDetails,
+    routeSchedules,
     ensureRouteShapes,
     shapesMap,
     hiddenIds,
@@ -80,6 +83,8 @@ export function Filters({
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
   const liveShapeIds = React.useContext(LiveShapesContext);
+  // Which ROUTES are running, for the rows whose shapes have not been fetched (see LiveRoutesContext).
+  const liveRoutes = React.useContext(LiveRoutesContext);
   const trackerShapeIds = React.useContext(TrackerShapesContext);
   const disruptions = React.useContext(DisruptionsContext);
   const { networkModes, tramTrack, update, toggle } =
@@ -370,6 +375,11 @@ export function Filters({
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group)}
       route={group.route}
+      // What the dot falls back to before this group's shapes have been fetched — which, for every
+      // row the user has not opened, is always.
+      schedule={mergeRouteSchedules(group.memberIds, routeSchedules)}
+      scheduleLive={group.memberIds.some((id) => liveRoutes.gtfsr.has(id))}
+      scheduleTracked={group.memberIds.some((id) => liveRoutes.tracker.has(id))}
       shapeDetails={shapeDetails}
       trackerShapeIds={trackerShapeIds}
       variants={displayVariantsByGroup.get(group.key) ?? []}

@@ -76,6 +76,7 @@ export type Disruption = {
   url?: string;
 };
 
+/** @deprecated The endpoint this described is gone — disruptions are a section of /api/sync now. */
 export type ServiceAlertsResponse = {
   disruptions: Disruption[];
 };

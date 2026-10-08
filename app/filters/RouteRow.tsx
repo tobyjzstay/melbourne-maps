@@ -1,4 +1,4 @@
-import type { Route } from "@/types/route";
+import type { Route, RouteSchedule } from "@/types/route";
 import { Disruption } from "@/types/disruptions";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import React from "react";
@@ -12,7 +12,7 @@ import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { ShapeDetail } from "@/types/shape";
 import { getName } from "./format";
 import { RouteVariants } from "./RouteVariants";
-import { routeStatus } from "./status";
+import { routeScheduleStatus, routeStatus } from "./status";
 import { Variant } from "./types";
 
 type RouteRowProps = {
@@ -30,6 +30,13 @@ type RouteRowProps = {
   onToggle: () => void;
   onToggleExpanded: () => void;
   route: Route;
+  /** When this route runs, merged across the group's members — the dot's source before the group's
+   *  shapes have been fetched. Undefined until the summary lands, or for a route it has nothing on. */
+  schedule?: RouteSchedule;
+  /** Something is running this route right now, by route rather than by shape (see LiveRoutesContext).
+   *  The coarse half of the same answer `liveShapeIds` gives once the variants exist. */
+  scheduleLive?: boolean;
+  scheduleTracked?: boolean;
   shapeDetails: Map<string, ShapeDetail> | null;
   trackerShapeIds: Set<string>;
   variants: Variant[];
@@ -37,6 +44,9 @@ type RouteRowProps = {
 
 export function RouteRow({
   route,
+  schedule,
+  scheduleLive = false,
+  scheduleTracked = false,
   checked,
   loaded,
   expanded,
@@ -79,7 +89,13 @@ export function RouteRow({
   // none of them. That is a route the network has dropped — the City Circle disappearing from the metro
   // feed, rather than a variant being reissued under a new id. One current variant and the route is
   // current, which is the same rule a variant applies to its own shapes one level down.
-  const archived = hasVariants && variants.every((variant) => variant.archived);
+  //
+  // At least one variant, because `[].every()` is TRUE: a row whose shapes have not been fetched has
+  // no variants, and the empty set vacuously satisfies "every one of them is archived". Every route
+  // in the list therefore rendered greyed out until it was opened — styled as a route the network had
+  // dropped, when all it was was unasked for.
+  const archived =
+    variants.length > 0 && variants.every((variant) => variant.archived);
 
   return (
     <li ref={rowRef}>
@@ -119,13 +135,28 @@ export function RouteRow({
             )}
             {hasVariants && (
               <span className="flex items-center gap-1">
+                {/* The variants when they are held — they carry the full timetable, so the dot is
+                    exact — and the route's schedule summary until then. That is what the row shows
+                    for as long as it has never been opened, which for most of the list is forever;
+                    before the summary existed it showed no dot at all, which read as "nothing is
+                    running" across the whole network. The two can disagree only where a route's
+                    service has a gap; see RouteSchedule. */}
                 <StatusDot
-                  status={routeStatus(
-                    variants,
-                    liveShapeIds,
-                    trackerShapeIds,
-                    now,
-                  )}
+                  status={
+                    variants.length > 0
+                      ? routeStatus(
+                          variants,
+                          liveShapeIds,
+                          trackerShapeIds,
+                          now,
+                        )
+                      : routeScheduleStatus(
+                          schedule,
+                          scheduleLive,
+                          scheduleTracked,
+                          now,
+                        )
+                  }
                 />
                 <Icon
                   className={cn("transition", expanded && "rotate-90")}

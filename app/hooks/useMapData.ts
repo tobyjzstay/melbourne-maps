@@ -1,9 +1,10 @@
-import type { Route } from "@/types/route";
+import type { Route, RouteSchedule } from "@/types/route";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
 import { Stop } from "@/types/stop";
 import React from "react";
 import {
   getRouteMap,
+  getRouteSchedules,
   getRouteShapes,
   getShapeDetails,
   getShapes,
@@ -44,6 +45,14 @@ export function useMapData() {
   // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
   // forward into this single map as each arrives.
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
+  // When each route runs, per route_id — what the filter list's status dots are drawn from before a
+  // route's shapes have been fetched. Static for the day and 15.8 KB, so it is asked for once and is
+  // never on anything's critical path: until it lands the dots are simply absent, which is what they
+  // were before it existed.
+  const [routeSchedules, setRouteSchedules] = React.useState<Record<
+    string,
+    RouteSchedule
+  > | null>(null);
   // The stops TramTracker serves that have no GTFS stop at all — kept beside the stop map rather than in
   // it, since everything that keys off a stop_id (drawing, trips, the archive diff) has nothing to key on
   // for these. Search indexes them; selecting one draws it from TramTracker's own coordinate.
@@ -82,6 +91,17 @@ export function useMapData() {
       }, wait);
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Its own effect, like the stops: nothing waits on it.
+  React.useEffect(() => {
+    let cancelled = false;
+    void getRouteSchedules().then((schedules) => {
+      if (!cancelled && schedules) setRouteSchedules(schedules);
+    });
     return () => {
       cancelled = true;
     };
@@ -213,6 +233,7 @@ export function useMapData() {
 
   return {
     routeMap,
+    routeSchedules,
     shapeDetails,
     ensureShapeDetails,
     ensureRouteShapes,

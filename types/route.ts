@@ -11,6 +11,19 @@ import type { Agency, Color, RouteType, Text } from "@/types/gtfs";
  *
  *  Unlike stops there is no list/detail split: 1,110 routes come to 0.22 MB, and every field is read for
  *  every route (the filter list, the map's colours, every badge). Nothing here is worth holding back. */
+/** When a route runs, compactly enough to ship for the whole network — what the filter list's status
+ *  dot is computed from before the route's shapes have been fetched. Built by getRouteSchedules; see
+ *  there for what it deliberately cannot say. */
+export type RouteSchedule = {
+  /** The longest representative trip on the route, in MINUTES. */
+  duration: number;
+  /** First departure, minutes since service midnight, Mon=0 … Sun=6. -1 where there is no service.
+   *  May exceed 1440: a 25:14 trip is 1514 on its own service day. */
+  first: number[];
+  /** Last departure, same units. */
+  last: number[];
+};
+
 export type Route = {
   /** Present on a handful of routes only — the feed states it per-route rather than per-agency. */
   agencyId?: Agency["agency_id"];

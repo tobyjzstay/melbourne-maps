@@ -1,3 +1,4 @@
+import type { RouteSchedule } from "@/types/route";
 import { Status } from "../components/StatusDot";
 import { bestStatus, statusOf } from "../lib/status";
 import { Variant, VariantSchedule } from "./types";
@@ -123,6 +124,84 @@ function ranToday(variant: Variant, now: number): boolean {
         (dep) => dep >= MINUTES_PER_DAY,
       ),
   );
+}
+
+/**
+ * One route group's schedule, merged from its members'.
+ *
+ * The server states a fact per route_id and says nothing about grouping, so the collapse is the
+ * client's: earliest first, latest last, longest run. A group with nothing known is undefined, which
+ * routeScheduleStatus reads as "no timetable" rather than "no service".
+ */
+export function mergeRouteSchedules(
+  routeIds: readonly string[],
+  schedules: Record<string, RouteSchedule> | null,
+): RouteSchedule | undefined {
+  if (!schedules) return undefined;
+  let merged: RouteSchedule | undefined;
+  for (const routeId of routeIds) {
+    const schedule = schedules[routeId];
+    if (!schedule) continue;
+    if (!merged) {
+      merged = {
+        duration: schedule.duration,
+        first: [...schedule.first],
+        last: [...schedule.last],
+      };
+      continue;
+    }
+    merged.duration = Math.max(merged.duration, schedule.duration);
+    for (let day = 0; day < 7; day++) {
+      const first = schedule.first[day] ?? -1;
+      const last = schedule.last[day] ?? -1;
+      if (first >= 0)
+        merged.first[day] =
+          merged.first[day] < 0 ? first : Math.min(merged.first[day], first);
+      if (last >= 0) merged.last[day] = Math.max(merged.last[day], last);
+    }
+  }
+  return merged;
+}
+
+/**
+ * A route's dot from its SCHEDULE SUMMARY rather than its variants — what a row shows before its
+ * shapes have been fetched, which for most of the list is always.
+ *
+ * The same rule as variantStatus, read off first-and-last instead of the full timetable: a route has
+ * service today when it has a first departure on this service day (or yesterday's last one is still
+ * running), and is running now when the clock is inside [first, last + duration). Measured against
+ * the same two service-day frames, so a route whose last trip departs at 24:40 is still running at
+ * 00:30 the next morning.
+ *
+ * It cannot see a GAP — a peak-only route reads as running at noon. That is the summary's one lie
+ * and the reason the per-variant dots take over once a row is opened; see RouteSchedule.
+ */
+export function routeScheduleStatus(
+  schedule: { duration: number; first: number[]; last: number[] } | undefined,
+  gtfsr: boolean,
+  tracker: boolean,
+  now: number,
+): Status | null {
+  // Nothing known about when it runs — the same answer variantStatus gives a patternless variant:
+  // only ever claim to be running when a vehicle is actually on it.
+  if (!schedule)
+    return statusOf({ gtfsr, tracker, scheduled: gtfsr || tracker });
+  const { weekday, minute } = melbNow(now);
+  const frames = [
+    { day: weekday, offset: minute },
+    { day: (weekday + 6) % 7, offset: minute + MINUTES_PER_DAY },
+  ];
+  let running = false;
+  let ranToday = false;
+  for (const { day, offset } of frames) {
+    const first = schedule.first[day] ?? -1;
+    const last = schedule.last[day] ?? -1;
+    if (first < 0) continue;
+    ranToday = true;
+    if (offset >= first && offset < last + Math.max(1, schedule.duration))
+      running = true;
+  }
+  return statusOf({ gtfsr, tracker, scheduled: ranToday, runningNow: running });
 }
 
 /** The parent row's dot: the highest-priority status among its variants, or none. */

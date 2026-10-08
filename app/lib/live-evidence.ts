@@ -58,6 +58,11 @@ export function isPhantom(vehicle: VehicleLiveness): boolean {
 export type EvidenceVehicle = VehicleLiveness & {
   /** The map placed it from a TramTracker estimate rather than its own reported fix. */
   approximate?: boolean;
+  /** The route it is running, from the poll's own resolution (VehicleMeta.routeId).
+   *
+   *  Carried alongside the shape because a ROUTE row has to answer "is anything running me" before
+   *  it knows its own shapes — its variants are built from shapes it has not fetched yet. */
+  routeId?: string | null;
   /** The shape it resolves to, by the same lookup the marker uses. */
   shapeId?: string | null;
   /** The key it is held under in the vehicle map — suffixed for the extra markers a selection draws. */
@@ -99,14 +104,27 @@ export function shapeEvidence(
   vehicles: Iterable<EvidenceVehicle>,
   nowSeconds: number,
   staleSeconds: number,
-): { gtfsr: Set<string>; tracker: Set<string> } {
+): {
+  gtfsr: Set<string>;
+  /** The same evidence grouped by ROUTE. One walk, because the two answer the same question at
+   *  different resolutions and a second pass would be a second chance to classify a vehicle
+   *  differently. Empty for a caller whose vehicles carry no routeId. */
+  routes: { gtfsr: Set<string>; tracker: Set<string> };
+  tracker: Set<string>;
+} {
   const gtfsr = new Set<string>();
   const tracker = new Set<string>();
+  const routes = { gtfsr: new Set<string>(), tracker: new Set<string>() };
   for (const vehicle of vehicles) {
     const seen = vehicleEvidence(vehicle, nowSeconds, staleSeconds);
-    if (!seen || !vehicle.shapeId) continue;
+    if (!seen) continue;
+    if (vehicle.routeId) {
+      if (seen.tracker) routes.tracker.add(vehicle.routeId);
+      else if (seen.gtfsr) routes.gtfsr.add(vehicle.routeId);
+    }
+    if (!vehicle.shapeId) continue;
     if (seen.tracker) tracker.add(vehicle.shapeId);
     else if (seen.gtfsr) gtfsr.add(vehicle.shapeId);
   }
-  return { gtfsr, tracker };
+  return { gtfsr, tracker, routes };
 }

@@ -1,7 +1,7 @@
 // @refresh reset
 "use client";
 
-import type { Route } from "@/types/route";
+import type { Route, RouteSchedule } from "@/types/route";
 
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
 import type { VehicleMeta } from "@/types/vehicle";
@@ -35,6 +35,7 @@ import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
 import { TramSweepRings, TramTrackerStops } from "./tt-stops";
 import { DisruptionsContext, useDisruptions } from "../hooks/useDisruptions";
+import { useSync } from "../hooks/useSync";
 import { useLayerVisibility } from "../hooks/useLayerVisibility";
 import { useMapData } from "../hooks/useMapData";
 import {
@@ -103,6 +104,16 @@ export const SelectedContext = React.createContext<{
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }>(Object.create(null));
 
+/** Which ROUTES something is running right now, by the same evidence rules as the shape sets above.
+ *
+ *  Coarser on purpose: a filter row has to show whether its route is running before its variants — and
+ *  so its shapes — have been fetched, which for most of the list is always. The poll states each
+ *  vehicle's route_id (VehicleMeta.routeId), so this needs nothing the client does not already hold. */
+export const LiveRoutesContext = React.createContext<{
+  gtfsr: Set<string>;
+  tracker: Set<string>;
+}>({ gtfsr: new Set(), tracker: new Set() });
+
 export const MapContext = React.createContext<{
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
   // visibility by mode.
@@ -131,6 +142,9 @@ export const MapContext = React.createContext<{
    *  from (see buildRouteTicks). */
   renderMeta: Map<string, ShapeRender> | null;
   routeMap: Map<string, Route> | null;
+  /** When each route runs, per route_id — what a row's status dot is drawn from before its shapes
+   *  have been fetched. Null until it lands; the dots are simply absent until then. */
+  routeSchedules: Record<string, RouteSchedule> | null;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Shape detail for whatever has been asked for so far — a selection, or an expanded filter row.
    *  Lazily filled: a shape that is not in here has simply not been looked at yet. */
@@ -251,7 +265,9 @@ function Maps() {
   const [zoom, setZoom] = React.useState(ZOOM);
   // Active disruptions (service alerts), indexed by route_id / stop_id — polled once here, shared via
   // context to the filter and info panels.
-  const disruptions = useDisruptions();
+  // One poll for everything the app keeps current — alerts, and which routes are running.
+  const sync = useSync();
+  const disruptions = useDisruptions(sync.alerts);
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
     if (!mapContainer.current) return;
@@ -310,6 +326,7 @@ function Maps() {
     shapeDetails: liveShapeDetails,
     ensureShapeDetails,
     ensureRouteShapes,
+    routeSchedules,
   } = useMapData();
   // Persisted alongside the display settings (see filterPersist). Lazy-init from storage (client-only, so
   // no hydration concern). A stored id for a route that no longer exists is harmless — it simply matches
@@ -1040,8 +1057,8 @@ function Maps() {
     return newest;
   }, [sweptTrams, vehicleMapWithTrams]);
 
-  const { gtfsrShapeIds, trackerShapeIds } = React.useMemo(() => {
-    const { gtfsr, tracker } = shapeEvidence(
+  const { gtfsrShapeIds, trackerShapeIds, liveRoutes } = React.useMemo(() => {
+    const { gtfsr, tracker, routes } = shapeEvidence(
       [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
         const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
         const swept = sweptSuffixes?.get(vehicleId);
@@ -1062,14 +1079,22 @@ function Maps() {
           // trams contributed no evidence at all and the route showed no running dot.
           shapeId:
             (tripId ? tripShapeMap?.get(tripId) : undefined) ?? swept?.shapeId,
+          // The poll's own answer for the route, which needs no shape — a filter row has to know
+          // whether anything is running it before its variants (and so its shapes) are fetched.
+          routeId: vehicleMetaMap.get(vehicleId)?.routeId,
         };
       }),
       nowSeconds,
       VEHICLES.staleSeconds,
     );
-    return { gtfsrShapeIds: gtfsr, trackerShapeIds: tracker };
+    return {
+      gtfsrShapeIds: gtfsr,
+      trackerShapeIds: tracker,
+      liveRoutes: routes,
+    };
   }, [
     vehicleMapWithTrams,
+    vehicleMetaMap,
     sweptSuffixes,
     sweptIds,
     layoverIds,
@@ -1129,6 +1154,7 @@ function Maps() {
     () => ({
       map,
       routeMap,
+      routeSchedules,
       shapesMap,
       renderMeta,
       shapeDetails,
@@ -1151,6 +1177,7 @@ function Maps() {
     [
       map,
       routeMap,
+      routeSchedules,
       shapesMap,
       renderMeta,
       shapeDetails,
@@ -1223,13 +1250,15 @@ function Maps() {
               <DisruptionsContext.Provider value={disruptions}>
                 <LiveShapesContext.Provider value={gtfsrShapeIds}>
                   <TrackerShapesContext.Provider value={trackerShapeIds}>
-                    <LayoverVehiclesContext.Provider value={layoverIds}>
-                      <ApproximateVehiclesContext.Provider value={sweptIds}>
-                        <VehicleContext.Provider value={vehicleMapWithTrams}>
-                          <ResponsiveLayout selected={selected} />
-                        </VehicleContext.Provider>
-                      </ApproximateVehiclesContext.Provider>
-                    </LayoverVehiclesContext.Provider>
+                    <LiveRoutesContext.Provider value={liveRoutes}>
+                      <LayoverVehiclesContext.Provider value={layoverIds}>
+                        <ApproximateVehiclesContext.Provider value={sweptIds}>
+                          <VehicleContext.Provider value={vehicleMapWithTrams}>
+                            <ResponsiveLayout selected={selected} />
+                          </VehicleContext.Provider>
+                        </ApproximateVehiclesContext.Provider>
+                      </LayoverVehiclesContext.Provider>
+                    </LiveRoutesContext.Provider>
                   </TrackerShapesContext.Provider>
                 </LiveShapesContext.Provider>
               </DisruptionsContext.Provider>

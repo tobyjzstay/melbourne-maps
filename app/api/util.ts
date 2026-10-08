@@ -4,7 +4,7 @@ import type { ShapeDetail, ShapePath } from "@/types/shape";
 import type { StopTime } from "@/types/stop-time";
 import type { Trip } from "@/types/trip";
 import { RouteId } from "@/generated/route-ids";
-import type { Route } from "@/types/route";
+import type { Route, RouteSchedule } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
 import { DatabaseSync } from "node:sqlite";
@@ -836,6 +836,62 @@ function shapeDetailOf(full: MainShapes, shapeId: string): ShapeDetail | null {
     schedule: full.schedules[meta.pattern],
     validity: full.validity[meta.pattern],
   };
+}
+
+/**
+ * When each route runs, compactly enough to ship for the whole network.
+ *
+ *  The filter list draws a status dot per route, and it used to read that off the route's VARIANTS —
+ *  which are built from its shapes, which are fetched when the row is opened. So every row in the
+ *  list sat there dotless until it had been clicked, which is the wrong way round: the dot is the
+ *  reason to click.
+ *
+ *  First and last departure per weekday, plus the longest run, is what makes that answerable without
+ *  the shapes. Measured over the whole network against the alternatives: shipping what the dot reads
+ *  today (every variant's weekly departures) is 203 KB, the union of those departures per route is
+ *  141 KB, and this is 15.8 KB.
+ *
+ *  THE PRICE is a route whose service has a GAP — a peak-only route, or a Night Network one — which
+ *  reads as running through the middle of it, because first-and-last cannot see the hole. The dot is
+ *  a summary and that is the summary's one lie; the per-variant rows, once opened, still tell the
+ *  truth.
+ *
+ *  Per route_id rather than per route GROUP so that nothing here depends on the grouping: the client
+ *  collapses route_ids its own way (see groupKey) and takes the min, max and max of the members.
+ */
+export async function getRouteSchedules(): Promise<
+  Record<string, RouteSchedule>
+> {
+  // Keyed by the Melbourne date: the departures are the week's ACTIVE services, so a new day is a
+  // different answer (see buildMainShapes).
+  const key = `route-schedules:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Record<string, RouteSchedule> | null;
+  if (hit) return hit;
+  const full = await mainShapes();
+  const out: Record<string, RouteSchedule> = {};
+  for (const meta of Object.values(full.metadata)) {
+    if (!meta.route_id) continue;
+    const row = (out[meta.route_id] ??= {
+      duration: 0,
+      first: [-1, -1, -1, -1, -1, -1, -1],
+      last: [-1, -1, -1, -1, -1, -1, -1],
+    });
+    row.duration = Math.max(row.duration, Math.round(meta.duration / 60));
+    const week = full.schedules[meta.pattern];
+    if (!week) continue;
+    for (let day = 0; day < 7; day++) {
+      const departures = week[day];
+      // Sorted at build time, so the ends are the first and last.
+      if (!departures?.length) continue;
+      const earliest = departures[0];
+      const latest = departures[departures.length - 1];
+      row.first[day] =
+        row.first[day] < 0 ? earliest : Math.min(row.first[day], earliest);
+      row.last[day] = Math.max(row.last[day], latest);
+    }
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
 }
 
 /**

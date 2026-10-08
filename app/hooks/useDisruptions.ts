@@ -1,10 +1,10 @@
 import React from "react";
 import { Disruption } from "@/types/disruptions";
 import { compareDisruptions } from "../lib/disruptions";
-import { getServiceAlerts } from "../util";
 
 // Active disruptions plus lookups by the GTFS ids we render on, so a route row / stop / panel can ask
-// "is this affected?" in O(1). Built from the service-alerts feed (see app/api/gtfs/servicealerts).
+// "is this affected?" in O(1). Built from the `alerts` section of /api/sync, which unions the GTFS-R
+// service alerts with the PTV Timetable API's disruptions (see app/api/sync/sections.ts).
 export type DisruptionIndex = {
   all: Disruption[];
   byRouteId: Map<string, Disruption[]>;
@@ -80,22 +80,10 @@ function buildIndex(disruptions: Disruption[]): DisruptionIndex {
   return { all, byRouteId, byStopId, byRouteType };
 }
 
-// Poll the service-alerts feed (it changes slowly) and expose the indexed result. Call once and share
-// via DisruptionsContext so there's a single poll for the whole app.
-export function useDisruptions(): DisruptionIndex {
-  const [disruptions, setDisruptions] = React.useState<Disruption[]>([]);
-  React.useEffect(() => {
-    let cancelled = false;
-    const load = () =>
-      getServiceAlerts().then((d) => {
-        if (!cancelled) setDisruptions(d);
-      });
-    load();
-    const id = setInterval(load, 60_000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, []);
+// Index the disruptions for lookup by route and stop. The fetching is NOT here: alerts are one
+// section of /api/sync (see useSync), which holds them until the server says they moved — this used
+// to poll the whole 211 KB feed every sixty seconds for data that changes a few times a day. The
+// array identity is the signal, so an unchanged tick rebuilds nothing.
+export function useDisruptions(disruptions: Disruption[]): DisruptionIndex {
   return React.useMemo(() => buildIndex(disruptions), [disruptions]);
 }

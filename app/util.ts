@@ -1,4 +1,4 @@
-import { Disruption, ServiceAlertsResponse } from "@/types/disruptions";
+import type { RouteSchedule } from "@/types/route";
 import type { SearchKind, SearchResponse } from "@/types/search";
 import type { Route } from "@/types/route";
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
@@ -101,18 +101,6 @@ async function attemptFetch(
       }
       await new Promise((resolve) => setTimeout(resolve, backoffMs[attempt]));
     }
-  }
-}
-
-// Active service alerts (disruptions) across all modes. Empty when the feed isn't configured.
-export async function getServiceAlerts(): Promise<Disruption[]> {
-  try {
-    const res = await tryFetch("/api/gtfs/servicealerts");
-    if (!res?.ok) return [];
-    const { disruptions } = (await res.json()) as ServiceAlertsResponse;
-    return disruptions ?? [];
-  } catch {
-    return [];
   }
 }
 
@@ -391,6 +379,24 @@ export async function getShapes(feeds?: Iterable<string>): Promise<{
     return { shapesMap: decodeCompactShapes(payload), renderMeta };
   } catch (error) {
     console.error("Unable to parse shapes.", error);
+    return null;
+  }
+}
+
+/** When each route runs — first and last departure per weekday, and the longest run, per route_id.
+ *
+ *  What the filter list's status dots are drawn from before a route's shapes have been fetched.
+ *  Static for the day and 23 KB for the whole network, so it is asked for once. */
+export async function getRouteSchedules(): Promise<Record<
+  string,
+  RouteSchedule
+> | null> {
+  const response = await tryFetch("/api/route-schedules");
+  if (!response?.ok) return null;
+  try {
+    return (await response.json()) as Record<string, RouteSchedule>;
+  } catch (error) {
+    console.error("Unable to parse route schedules.", error);
     return null;
   }
 }

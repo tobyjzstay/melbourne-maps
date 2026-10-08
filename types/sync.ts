@@ -1,0 +1,79 @@
+import type { Disruption } from "@/types/disruptions";
+import type { RouteId } from "@/generated/route-ids";
+
+/**
+ * The metadata the app keeps current on a timer, in one request.
+ *
+ * ONE ENDPOINT, A CURSOR PER SECTION. The alternative — an endpoint each — is what the app did, and
+ * it meant re-downloading everything on every tick whether or not it had changed: service alerts
+ * alone were 211 KB a minute, 12.7 MB an hour, for data that changes a few times a day.
+ *
+ * THE CLIENT STATES WHAT IT HAS, and the server answers from that alone. The alternative — the server
+ * remembering what it last sent each client — fails exactly where this has to work: a response that
+ * never arrives leaves the server believing the client is current, so that data is never sent again,
+ * and recovering needs acknowledgements, which is TCP rebuilt one layer up. Here a lost response
+ * changes nothing. The next tick asks the identical question and gets the identical answer.
+ *
+ * VEHICLE POSITIONS ARE NOT HERE. They change on every snapshot, so they would be sent every time and
+ * would set the cadence for everything else; they are also about to be narrowed to the modes a client
+ * is actually showing, which is a different question from "what is true about the network".
+ */
+export type SyncSections = {
+  /** Disruptions across all modes, from both sources — see buildAlerts. Changes rarely. */
+  alerts: Disruption[];
+  /** Which routes something is running right now, by the same evidence rules the map's dots use.
+   *
+   *  Here rather than derived from the vehicle poll because that poll is becoming a FILTERED view —
+   *  only the modes a client is drawing — and "is this route running" has to stay answerable for a
+   *  route whose mode is switched off. */
+  routes: { gtfsr: RouteId[]; tracker: RouteId[] };
+};
+
+export type SyncSectionName = keyof SyncSections;
+
+/** Which routes joined or left since the client's cursor. Both lists, because a route going quiet is
+ *  as much of a change as one starting up. */
+export type RoutesPatch = {
+  gtfsr: { added: RouteId[]; removed: RouteId[] };
+  tracker: { added: RouteId[]; removed: RouteId[] };
+};
+
+/** What a section can be patched with. A section with no entry here is only ever sent whole. */
+export type SyncPatches = {
+  routes: RoutesPatch;
+};
+
+/**
+ * What the client would PREFER, borrowed from GTFS-R's own FeedHeader.incrementality.
+ *
+ * A preference, not an instruction: the server answers `diff` only when it still holds the state the
+ * client's cursor names — it keeps a bounded window — and otherwise sends the section whole. So a
+ * client that has been away, or that reconnects to a restarted server, is corrected rather than left
+ * applying a patch to something that is not there. Read the incrementality of the ANSWER.
+ */
+export type SyncIncrementality = "diff" | "full";
+
+/** One section that has moved on. `full` replaces what the client holds; `diff` is applied to it. */
+export type SyncSectionUpdate<K extends SyncSectionName> =
+  | { data: SyncSections[K]; incrementality: "full" }
+  | {
+      incrementality: "diff";
+      patch: K extends keyof SyncPatches ? SyncPatches[K] : never;
+    };
+
+/**
+ * What GET /api/sync answers with.
+ *
+ * `since` names every section the server has, always — it is the cursor the client sends back next
+ * time. `sections` carries only the ones that moved, so an unchanged poll is the cursors alone.
+ *
+ * The cursor is the instant the data last CHANGED, not when it was last built: the sources are
+ * rebuilt on their own schedules and usually produce the same answer, and a build stamp would make
+ * every rebuild look like news.
+ */
+export type SyncResponse = {
+  sections: Partial<{
+    [K in SyncSectionName]: SyncSectionUpdate<K>;
+  }>;
+  since: Record<SyncSectionName, number>;
+};
