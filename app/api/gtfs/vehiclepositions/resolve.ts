@@ -37,7 +37,7 @@ function hasBearing(position: transit_realtime.IPosition): boolean {
   );
 }
 
-/** How the client keys its vehicle map (see useVehiclePolling) — the resolved records have to be
+/** How the client keys its vehicle map (see useVehicles) — the resolved records have to be
  *  reachable under the same key or they would simply never be found. Not feed.ts's getVehicleId, which
  *  is `vehicle.id` alone and leaves a vehicle with no id under the empty string. */
 function vehicleKey(vehicle: transit_realtime.IVehiclePosition): string | null {

@@ -14,6 +14,50 @@ import type { VariantKind } from "@/app/lib/variants";
  *  Every field is optional because resolution genuinely fails for some vehicles — a live-only trip id
  *  absent from the static feed resolves to no shape, and so to no route, duration or variant. ABSENT
  *  MEANS NOT KNOWN; it never means zero. */
+/**
+ * What TramTracker's stop boards say a tram is running.
+ *
+ * TRAMS ONLY — nothing else has a headboard. It is here rather than in a side map keyed by vehicle id
+ * because it is a fact ABOUT THE VEHICLE, and the side map had to register each tram under three keys
+ * (`<fleet>`, `<fleet>~tt`, `<fleet>~feed`) to keep its markers agreeing with each other. Missing one
+ * is how tram 6078 came to draw "86d" on its estimate and "86" on the fix beside it. On the record the
+ * companion inherits the principal's board and the two cannot disagree.
+ */
+export type TramBoard = {
+  /** From the REMEMBERED set rather than the current sweep: good enough to label a marker, not
+   *  evidence that the tram is running right now. The live-evidence gates test this. */
+  fromMemory?: boolean;
+  /**
+   * TramTracker's estimate for the ORIGIN of the trip this tram is assigned, where it has one.
+   *
+   * The whole of what the services board reads out of the sweep's per-stop predictions. A row there
+   * is a trip, and its time is that trip's FIRST-stop departure, so the only prediction that can ever
+   * be shown against it is the one for that stop — at most one of the ~9 a tram carries, and present
+   * only while the tram has yet to start the run. Sending the other 1,430 across the fleet, as the
+   * raw sweep did, was 7.5 KB a beat to render under 1 KB of it.
+   *
+   * The stop is named rather than implied, so the board can still check it against the row's own
+   * origin: an INJECTED run (see injectCandidates) need not start where the trip's schedule says.
+   */
+  originEstimate?: { estimated: string; stopId: string };
+  /** The GTFS route behind the headboard. ITS OWN, not the vehicle's `routeId` above: the two are
+   *  compared, and a marker whose feed route disagrees with the boards is redrawn as the route
+   *  TramTracker says it is running. Collapsing them would compare the feed's answer with itself.
+   *  Null when the headboard number resolves to no GTFS route — then the feed's route stands. */
+  routeId: string | null;
+  /** The headboard's route number — "3a" gives routeNo "3". Checked against the route the marker is
+   *  drawing, because a tram GTFS-R still has on the run it just finished, while the boards already
+   *  show the next one, would otherwise take its badge from one and its variant from the other. */
+  routeNo: string;
+  /** The shape the sweep matched this tram to. The fallback when the trip cannot be resolved — which
+   *  for a sweep-only tram is ALWAYS, since tripShapeMap is grown from the GTFS-R feed and that feed
+   *  never carried the tram. Route 82 is entirely sweep-only. Null for a memory, which carries no
+   *  shape and needs none: a memory is never live evidence, so nothing reads it. */
+  shapeId: string | null;
+  /** The variant letter off the headboard: "3a" → "a", "57" → "". */
+  suffix: string;
+};
+
 export type VehicleMeta = {
   /** Heading in degrees, inferred from the tangent of the trip's shape at the vehicle's position.
    *
@@ -22,6 +66,9 @@ export type VehicleMeta = {
    *  nearly all of it: they omit bearing from the feed entirely. The feed's own `position.bearing`
    *  still wins wherever it exists, so this never overrides a true heading. */
   bearing?: number;
+  /** TramTracker's word on what this tram is running. Absent for everything that is not a tram, and
+   *  for a tram the boards have never named. */
+  board?: TramBoard;
   /** The representative trip's scheduled span in seconds (ShapeMeta.duration). With the vehicle's start
    *  time this estimates when its run should be over, which is how a long-finished vehicle is hidden. */
   durationSec?: number;

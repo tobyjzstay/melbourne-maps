@@ -71,6 +71,7 @@ import {
   Selected,
   SelectedContext,
   TrackerShapesContext,
+  TramRunsContext,
 } from "../map/maps";
 import { SheetContext } from "../SheetContext";
 import {
@@ -203,11 +204,16 @@ export const Information = React.memo(function Information({
     tripShapeMap,
     mainShapeIds,
     shapelessTripIds,
+    vehicleMetaMap,
   } = React.useContext(MapContext);
+  // What each tram the boards know is running, from /api/sync. Replaces three reads of the sweep that
+  // had nothing to do with per-stop detail: the headboard below, and whether TramTracker is answering
+  // at all. Available with the tram mode OFF, which the sweep is not.
+  const tramRuns = React.useContext(TramRunsContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const disruptions = React.useContext(DisruptionsContext);
   // Shapes with a live vehicle right now. Reference-stable across position-only polls (see
-  // useVehiclePolling), so reading it here only re-renders when a variant gains/loses a vehicle — used
+  // useVehicles), so reading it here only re-renders when a variant gains/loses a vehicle — used
   // to decide whether an unscheduled variant (no static services) still has a live service to show.
   const liveShapeIds = React.useContext(LiveShapesContext);
   /** The same, for trams only TramTracker can see — layovers already excluded. See trackerShapeIds. */
@@ -217,8 +223,9 @@ export const Information = React.memo(function Information({
   const approximateIds = React.useContext(ApproximateVehiclesContext);
   const { setSelected, setAutoFocus, refocus } =
     React.useContext(SelectedContext);
-  // Subscribe only — the map drives the polling. Read here for the scored shape below; `sweptTram` further
-  // down is the same store, kept separate because it also gates on the selection being a tram.
+  // Subscribe only. ONE read is left on it — `laterRuns` below, which needs the selected tram's
+  // `upcoming`. That arrives because `sweptTram` further down asks for this tram's detail, and both
+  // read the same shared store; this call starts no sweep of its own.
   const sweptShapes = useLiveTrams(false);
   const { stop, trip, vehicle, departure } = selected;
 
@@ -253,7 +260,7 @@ export const Information = React.memo(function Information({
   // trip's first meant the panel derived its variant letter, stop list and route line from the
   // full-length pattern until the per-tram run endpoint answered, then re-derived them.
   const sweptShapeId = _vehicle?.id
-    ? sweptShapes.byFleet.get(String(_vehicle.id))?.shapeId
+    ? vehicleMetaMap.get(String(_vehicle.id))?.board?.shapeId
     : null;
   const shapeId =
     _shapeId ||
@@ -701,9 +708,14 @@ export const Information = React.memo(function Information({
   // reads "N/A". The network sweep saw the same board row when it found the tram, so it still has the
   // destination then. Enabled only for a selected tram; the map usually has this sweep running already,
   // in which case the store is shared and this costs nothing.
-  const sweptTram = useLiveTrams(isTram && !!vehicleId).byFleet.get(
-    vehicleId ?? "",
-  );
+  //
+  // The fleet number is passed as `detail` as well as gating the poll: per-stop predictions are left
+  // out of the sweep for every tram but the one a panel is open on (see the route), and the timeline
+  // below is the surface they exist for.
+  const sweptTram = useLiveTrams(
+    isTram && !!vehicleId,
+    isTram ? vehicleId : null,
+  ).byFleet.get(vehicleId ?? "");
   // Per-stop TramTracker estimates for the timeline: the tram's live run when it's currently on this
   // trip, else nothing. (We deliberately don't splice in the board's own boarding-stop estimate: for a
   // dummy the trip is a representative pattern, so that stop can map to the wrong occurrence — e.g. a
@@ -1246,8 +1258,7 @@ export const Information = React.memo(function Information({
   // still comes first below.
   const sweptHeadboard =
     vehicleId && vehicle && !departure
-      ? (sweptShapes.byFleet.get(vehicleId) ??
-        sweptShapes.remembered.get(vehicleId))
+      ? (tramRuns.byFleet.get(vehicleId) ?? tramRuns.remembered.get(vehicleId))
       : undefined;
   const sweptSuffix =
     sweptHeadboard && route && sweptHeadboard.routeNo === getRouteCode(route)
@@ -1518,7 +1529,7 @@ export const Information = React.memo(function Information({
     // TramTracker is the SOURCE for trams whenever it is answering, so GTFS-R must not fill its
     // silences — see tramTrackerDriving. Asked of the sweep as a whole, not of this tram: a tram it has
     // not placed, on a section it reports nothing from, is TramTracker saying nothing runs there.
-    tramTrackerDriving: isTram && sweptShapes.byFleet.size > 0,
+    tramTrackerDriving: isTram && tramRuns.byFleet.size > 0,
     tramTrackerStops,
     tramTrackerFromStart,
     // With no estimates behind the tram, the leg it has already run is drawn from the pattern the

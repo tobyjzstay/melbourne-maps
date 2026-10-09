@@ -11,7 +11,6 @@ import { Select } from "../components/Select";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
-import { useLiveTrams } from "../lib/live-trams";
 import { tramRunIdentity } from "../lib/tram-run";
 import { MODES } from "../lib/modes";
 import { platformStops, stationCode } from "../lib/rail-stations";
@@ -26,6 +25,7 @@ import {
   LayoverVehiclesContext,
   LiveShapesContext,
   MapContext,
+  TramRunsContext,
   SelectedContext,
   TrackerShapesContext,
   VehicleContext,
@@ -138,12 +138,26 @@ export function SearchBar({
   const trackerShapeIds = React.useContext(TrackerShapesContext);
   // Trams the sweep placed rather than the feed — their dot says running, not live (see liveStatus).
   const approximateIds = React.useContext(ApproximateVehiclesContext);
+  // What each tram is running, from /api/sync rather than the sweep. The list has to answer for a tram
+  // WITH THE TRAM MODE OFF — and with it off nothing is sweeping, which is why this cannot come from
+  // the sweep store or from /api/vehicles (whose contract is that it sends only subscribed slices).
+  const liveTramsForIndex = React.useContext(TramRunsContext);
   const layoverIds = React.useContext(LayoverVehiclesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
   const vehicleMap = React.useContext(VehicleContext);
 
   const [query, setQuery] = React.useState("");
   const [category, setCategory] = React.useState<Category>("route");
+  // Routes, rail stations and stops come from the server now. They used to be indexed here from "the
+  // already-loaded base data", which stopped being an answer once that data went lazy: shape detail
+  // is fetched per selection, so a route's variants are not around to index, and the stop map only
+  // covers the modes switched on. See /api/search — it holds the whole network and matches it with
+  // the same term and scoring rules this file still uses for vehicles.
+  //
+  // Scoped to the chosen category, which costs nothing to do: the results list never interleaves the
+  // groups anyway, so a route search has no reason to carry 28,884 stops past it.
+  const searchKind: SearchKind = category;
+
   const [active, setActive] = React.useState(-1); // highlighted row (keyboard or hover)
   // What set the current highlight: a hover clears when the pointer leaves the row, but keyboard nav
   // persists (so a highlight the mouse isn't on only stays if the keyboard put it there).
@@ -194,26 +208,6 @@ export function SearchBar({
   // Ticked every 30s so the status dots' "running now / upcoming" advances (matches Filters).
   const now = useNow(30_000);
 
-  // Routes, rail stations and stops come from the server now. They used to be indexed here from "the
-  // already-loaded base data", which stopped being an answer once that data went lazy: shape detail
-  // is fetched per selection, so a route's variants are not around to index, and the stop map only
-  // covers the modes switched on. See /api/search — it holds the whole network and matches it with
-  // the same term and scoring rules this file still uses for vehicles.
-  //
-  // Scoped to the chosen category, which costs nothing to do: the results list never interleaves the
-  // groups anyway, so a route search has no reason to carry 28,884 stops past it.
-  const searchKind: SearchKind = category;
-  // The live vehicles — a separate, cheap index rebuilt whenever the poll refreshes vehicleMap.
-  // What the sweep knows about each running tram: its route icon, running variant and destination.
-  //
-  // Read (not driven) here: a swept tram only reaches the live-vehicle index because the MAP is already
-  // sweeping, so this subscribes for re-renders without starting one of its own. Polling is requested
-  // separately, below, for the case the map can't cover — a tram searched while the tram mode is off,
-  // which produces a fleet dummy and no live vehicle at all.
-  //
-  // Keyed by fleet number, which is exactly what GTFS-R uses as a tram's vehicle id, so one map serves
-  // the live index, the fleet dummies and the row renderer alike.
-  const liveTramsForIndex = useLiveTrams(false);
   // What the sweep (and, for a tram GTFS-R is already placing, its last sighting) says each tram is
   // running — resolved by the shared rules in tramRunIdentity, so a row cannot describe a tram
   // differently from the panel it opens. `placed` is true here because every entry in this map is

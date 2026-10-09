@@ -20,9 +20,13 @@ import { getName } from "../filters/format";
 import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
-import { useLiveTrams } from "../lib/live-trams";
 import { findTramRun, tramRunIdentity } from "../lib/tram-run";
-import { MapContext, Selected, SelectedContext } from "../map/maps";
+import {
+  MapContext,
+  Selected,
+  SelectedContext,
+  TramRunsContext,
+} from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { getFitPadding } from "../hooks/useLayoutMode";
 import { getTramTrackerRun } from "../util";
@@ -68,7 +72,11 @@ export function FleetInformation({
   // tram can hand off instantly instead of waiting on a per-tram call. Fall back to that call when the
   // sweep hasn't landed, doesn't have it, or saw it only at a stop serving both directions (`up` null),
   // since a guessed direction picks the wrong way's stopping pattern.
-  const liveTrams = useLiveTrams();
+  //
+  // From /api/sync rather than the sweep: this panel opens from a SEARCH ROW, which can be reached with
+  // the tram mode switched off — and with it off nothing is sweeping. It also used to be a second
+  // poller, starting ~300 upstream board calls merely by mounting.
+  const liveTrams = React.useContext(TramRunsContext);
   // The shared resolver, so this panel and the search row it was opened from cannot disagree about what
   // the tram is running (see tramRunIdentity). No `placed`: nothing else has this tram on the map yet —
   // locating it is what this panel is for — so a remembered sighting must not answer for it.

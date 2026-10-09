@@ -60,6 +60,9 @@ const WATCHDOG_MS = 15_000;
 // the store: every consumer must see the same moment, and a snapshot that only some of them had would be
 // worse than no snapshot at all. Debug-only — see HistoryContext.
 let historyAt: number | null = null;
+/** The tram whose panel is open, if any — the only one the server sends per-stop predictions for.
+ *  Last writer wins, because only one vehicle can be selected at a time. */
+let detailFleet: string | null = null;
 
 let state: LiveTrams = EMPTY;
 const listeners = new Set<() => void>();
@@ -77,7 +80,8 @@ async function refresh() {
   inflight = true;
   try {
     const askedFor = historyAt;
-    const sweep = await getLiveTrams(askedFor);
+    const askedDetail = detailFleet;
+    const sweep = await getLiveTrams(askedFor, askedDetail);
     // The picker moved while this was in flight; the answer is about the wrong moment now.
     if (askedFor !== historyAt) return;
     if (sweep) {
@@ -200,7 +204,14 @@ function requestPolling() {
  *  one, and callers should use it: a sweep is ~300 upstream board calls, so a component that merely might
  *  need live trams would otherwise start one on every page load and keep it going every 30s for the life
  *  of the tab. A non-polling caller still reads whatever another caller's sweep produced. */
-export function useLiveTrams(poll = true): LiveTrams {
+export function useLiveTrams(poll = true, detail?: string | null): LiveTrams {
+  // Asking for a tram's predictions re-fetches at once rather than waiting for the next batch: the
+  // panel has just opened, and the estimates it needs were deliberately left out of the last response.
+  React.useEffect(() => {
+    if (detail === undefined || detail === detailFleet) return;
+    detailFleet = detail ?? null;
+    if (detailFleet) void refresh();
+  }, [detail]);
   const subscribe = React.useCallback(
     (listener: () => void) => {
       const stopListening = addListener(listener);

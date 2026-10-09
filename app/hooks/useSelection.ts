@@ -1,9 +1,9 @@
 import type { Route } from "@/types/route";
+import type { VehicleMeta } from "@/types/vehicle";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
 import { Direction, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
 import React from "react";
-import { useLiveTrams } from "../lib/live-trams";
 import { COLORS, MAP } from "../constants";
 import { shapeBounds } from "../lib/geo";
 import { LAYERS, SOURCES } from "../lib/map-layers";
@@ -41,6 +41,7 @@ export function useSelection({
   tripShapeMap,
   setTripShapeMap,
   disruptions,
+  vehicleMetaMap,
 }: {
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
@@ -62,6 +63,10 @@ export function useSelection({
   shapeDetails: Map<string, ShapeDetail>;
   shapesMap: Map<string, ShapePath> | null;
   tripShapeMap: Map<string, string> | null;
+  /** What the server worked out about each live vehicle. Read for a tram's `board.shapeId` — the
+   *  variant the sweep SCORED against that tram's own stops, which beats the one its GTFS trip
+   *  implies. It used to come from the sweep store directly; it rides on the vehicle now. */
+  vehicleMetaMap: Map<string, VehicleMeta>;
 }) {
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
   // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
@@ -200,13 +205,12 @@ export function useSelection({
   // distinguishes a truncated working from the full-length pattern — and it is already in this store, no
   // fetch required. Reading the trip's shape first meant drawing the full route and then swapping to the
   // scored one a round trip later, once the panel had injected it: two renders, and the first one wrong.
-  const liveTrams = useLiveTrams(false);
   const selectedShapeId = React.useMemo(() => {
     const vehicleTripId = selected.vehicle?.trip?.tripId;
     const feedRouteId = selected.vehicle?.trip?.routeId;
     const fleetNumber = selected.vehicle?.vehicle?.id;
     const swept = fleetNumber
-      ? liveTrams.byFleet.get(String(fleetNumber))?.shapeId
+      ? vehicleMetaMap.get(String(fleetNumber))?.board?.shapeId
       : null;
     return (
       selected.trip?.shape_id ??
@@ -216,7 +220,7 @@ export function useSelection({
         ? routeRepShape.get(feedRouteId)
         : undefined)
     );
-  }, [selected, tripShapeMap, routeRepShape, liveTrams]);
+  }, [selected, tripShapeMap, routeRepShape, vehicleMetaMap]);
 
   // A selection that stands for a whole merged VARIANT — a route/variant row, or a live vehicle running
   // it (see fansOutToVariant) — highlights every shape in the group, and each needs its path.

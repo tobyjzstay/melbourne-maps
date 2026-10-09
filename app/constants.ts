@@ -230,3 +230,32 @@ export const COLORS = {
   // cannot read a CSS variable, so the literal lives here beside the other canvas colours.
   muted: "#707372", // --color-ptv-mid-grey
 } as const;
+
+/**
+ * How often /api/sync rebuilds the batch behind it.
+ *
+ * Every section is read from a SERVER-SIDE POLLER with a cadence of its own, so rebuilding faster
+ * than the quickest of those can only re-hash an answer none of them can have changed yet. The batch
+ * is therefore held for `batchMs` and the same one answers every request inside that window — the
+ * arrangement /api/gtfs/vehiclepositions and the TramTracker sweep already use.
+ *
+ * The MINIMUM, not the average: a longer window would hold back whichever source is quickest, and
+ * `routes` is quick because it rides the GTFS-R vehicle poll rather than the minute-long sweep that
+ * feeds `trams`.
+ *
+ * Shared with the client, which schedules its next request against the batch's own build time rather
+ * than a fixed interval of its own — see useSync.
+ */
+const SYNC_SOURCE_MS = {
+  /** Both alert sources cache for a minute (CACHE_MS in servicealerts/feed.ts and ptv.ts). */
+  alerts: 60_000,
+  /** Its quickest input is the GTFS-R vehicle feed, not the sweep (CACHE_MS in vehiclepositions). */
+  routes: 15_000,
+  /** The sweep's board window (SWEEP_TTL_MS = BOARD_TTL_MS). */
+  trams: 60_000,
+} as const;
+
+export const SYNC = {
+  batchMs: Math.min(...Object.values(SYNC_SOURCE_MS)),
+  sourceMs: SYNC_SOURCE_MS,
+};

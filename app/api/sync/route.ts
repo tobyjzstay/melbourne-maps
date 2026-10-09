@@ -1,25 +1,28 @@
 export const dynamic = "force-dynamic";
 
+import { gzipJson } from "@/app/api/util";
+import { getTimestamp } from "@/app/lib/timestamp";
+import type { RouteId } from "@/generated/route-ids";
 import type {
   RoutesPatch,
-  SyncIncrementality,
   SyncResponse,
   SyncSectionName,
   SyncSections,
 } from "@/types/sync";
-import type { RouteId } from "@/generated/route-ids";
-import { gzipJson } from "@/app/api/util";
-import { getTimestamp } from "@/app/lib/timestamp";
-import { SECTION_NAMES, sectionOf, stateAt } from "./sections";
+import { parseIncrementality } from "@/app/lib/incrementality";
+import { transit_realtime } from "gtfs-realtime-bindings";
+import { stateAt, syncBatch } from "./sections";
+
+const { Incrementality } = transit_realtime.FeedHeader;
 
 // The metadata the app keeps current, in one request.
 //
 //   GET /api/sync                                      → every section, whole
 //   GET /api/sync?have=alerts:1770000000000,routes:…    → only what has moved since those instants
-//   GET /api/sync?have=…&want=diff                     → and patch what can be patched
+//   GET /api/sync?have=…&incrementality=1              → and patch what can be patched
 //
 // `have` is the client's cursor per section: the instant that section's data last CHANGED, as the
-// server reported it. `want` is a preference, not an instruction — a section is patched only when
+// server reported it. `incrementality` is a preference, not an instruction — a section is patched only when
 // the server still holds the state that cursor names (see HISTORY), and sent whole otherwise, so a
 // client that has been away is corrected rather than left patching something that is not there.
 //
@@ -48,8 +51,7 @@ function routesPatch(
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const want: SyncIncrementality =
-    searchParams.get("want") === "diff" ? "diff" : "full";
+  const incrementality = parseIncrementality(searchParams.get("incrementality"));
   const have = new Map<string, number>(
     (searchParams.get("have") ?? "")
       .split(",")
@@ -64,10 +66,9 @@ export async function GET(request: Request) {
       }),
   );
 
-  // Built in parallel: they share no state, and one being slow should not hold up the others.
-  const built = await Promise.all(
-    SECTION_NAMES.map(async (name) => [name, await sectionOf(name)] as const),
-  );
+  // One held batch answers every request inside its window — see syncBatch. `builtAt` goes on the
+  // wire so the client can ask again exactly when it expires rather than on a beat of its own.
+  const { sections: built, timestamp: builtAt } = await syncBatch();
 
   const since = {} as Record<SyncSectionName, number>;
   const sections: SyncResponse["sections"] = {};
@@ -80,10 +81,12 @@ export async function GET(request: Request) {
     // Patch only where there is something to patch WITH — the state the cursor names, still held —
     // and only for a section that has a patch shape at all.
     const previous =
-      want === "diff" && cursor != null ? stateAt(name, cursor) : undefined;
+      incrementality === Incrementality.DIFFERENTIAL && cursor != null
+        ? stateAt(name, cursor)
+        : undefined;
     if (name === "routes" && previous) {
       sections.routes = {
-        incrementality: "diff",
+        incrementality: Incrementality.DIFFERENTIAL,
         patch: routesPatch(
           previous.data as SyncSections["routes"],
           section.data as SyncSections["routes"],
@@ -95,7 +98,7 @@ export async function GET(request: Request) {
     // The cast is the price of a heterogeneous registry: each builder's type is checked where it is
     // declared (see BUILDERS), and the key and value here come from the same entry.
     (sections as Record<string, unknown>)[name] = {
-      incrementality: "full",
+      incrementality: Incrementality.FULL_DATASET,
       data: section.data,
     };
     notes.push(`${name}~full`);
@@ -108,5 +111,5 @@ export async function GET(request: Request) {
     request.url,
     notes.length ? `(${notes.join(" ")})` : "(nothing new)",
   );
-  return gzipJson({ since, sections } satisfies SyncResponse);
+  return gzipJson({ sections, since, timestamp: builtAt } satisfies SyncResponse);
 }

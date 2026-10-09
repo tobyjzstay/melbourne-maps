@@ -122,7 +122,6 @@ export const Vehicles = React.memo(function Vehicles({
   shapeDetails,
   vehicleMap,
   vehicleMetaMap,
-  vehicleSuffixes,
   approximateIds,
   layoverIds,
   getVisibility,
@@ -180,21 +179,6 @@ export const Vehicles = React.memo(function Vehicles({
   /** The server's own resolution for each vehicle — route, variant, run length, heading (see
    *  types/vehicle.ts). Keyed as vehicleMap is. */
   vehicleMetaMap: Map<string, VehicleMeta>;
-  // Route-variant suffix per vehicle id, for vehicles whose variant is known from outside the static
-  // feed — currently the TramTracker sweep, whose trams carry no trip to resolve one from.
-  vehicleSuffixes?: Map<
-    string,
-    {
-      /** From the remembered set rather than this sweep — labels the marker, but doesn't attest that the
-       *  tram is running (see the identified test below). */
-      fromMemory: boolean;
-      routeId: string | null;
-      routeNo: string;
-      /** The shape the sweep matched, for a tram whose trip the static feed cannot resolve. */
-      shapeId: string | null;
-      suffix: string;
-    }
-  >;
 }) {
   const { activeFeeds, shapelessTripIds } = React.useContext(MapContext);
   const {
@@ -323,7 +307,10 @@ export const Vehicles = React.memo(function Vehicles({
         //
         // Hidden from the browse view only: search indexes the vehicle map rather than what the layer
         // drew, so such a vehicle stays findable and selecting it reveals it.
-        const sweptEntry = vehicleSuffixes?.get(vehicleId);
+        // TramTracker's word on this tram, carried ON the vehicle (see TramBoard) rather than
+        // looked up in a side map keyed three ways per tram — which is what let a tram's estimate and
+        // the fix beside it disagree about its own badge.
+        const sweptEntry = vehicleMeta?.board;
         // When this VEHICLE last reported — the thing every "has it gone quiet" test below has to count
         // from. For a marker drawn at an estimate that is not the entry's own timestamp, which is the
         // recompute; the vehicle's own fix is carried alongside instead (see reportedAt).

@@ -776,11 +776,17 @@ export async function getTramTrackerRun(
 // whatever static data it has rather than blanking.
 export async function getLiveTrams(
   at?: number | null,
+  /** The one tram to include per-stop predictions for — the fleet number of a tram whose panel is
+   *  open. The endpoint sends `estimates` for nobody otherwise: ~9 stops each across 150 trams is a
+   *  third of the payload, and exactly one surface renders them. */
+  detail?: string | null,
 ): Promise<TramSweep | null> {
   // `at` set = the debug time-travel picker is holding an archived instant, so the sweep comes from the
   // archive instead of the wire. Same payload type either way (see app/api/history/tram-sweep).
   const res = await tryFetch(
-    at == null ? "/api/tramtracker/live" : `/api/history/tram-sweep?at=${at}`,
+    at == null
+      ? `/api/tramtracker/live${detail ? `?detail=${encodeURIComponent(detail)}` : ""}`
+      : `/api/history/tram-sweep?at=${at}`,
   );
   if (!res?.ok) return null;
   try {

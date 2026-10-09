@@ -1,11 +1,6 @@
 import type { Route } from "@/types/route";
 import type { ShapeDetail } from "@/types/shape";
 import { RouteType, Direction } from "@/types/gtfs";
-import type {
-  RememberedTram,
-  TramSighting,
-  UnplacedTram,
-} from "@/types/tram-sweep";
 import { getName } from "../filters/format";
 import { getRouteCode } from "./routes";
 import { routeRepScore } from "./variants";
@@ -100,12 +95,30 @@ export type TramRunIdentity = {
   up: boolean | null;
 };
 
+/**
+ * The minimum these rules actually read.
+ *
+ * Declared rather than taking the sweep's own record types, because two callers now feed them from
+ * different places: the information panel from the TramTracker sweep it already holds, and the search
+ * list from /api/sync's `trams` section — which exists because the list must answer for a tram whose
+ * MODE IS SWITCHED OFF, and so cannot read a sweep the map only runs when trams are visible.
+ */
+type RunSource = {
+  destination?: string;
+  // Absent is the same claim as null for both of these — "this source does not say" — so they are
+  // normalised at the three read sites rather than forcing every caller to spell out a null.
+  endedAt?: string | null;
+  headBoardRouteNo: string;
+  routeNo: string;
+  up?: boolean | null;
+};
+
 export function tramRunIdentity(
   vehicleId: string,
   live: {
-    byFleet: Map<string, TramSighting>;
-    remembered: Map<string, RememberedTram>;
-    unplaced: Map<string, UnplacedTram>;
+    byFleet: Map<string, RunSource>;
+    remembered: Map<string, RunSource>;
+    unplaced: Map<string, RunSource>;
   },
   context: {
     /** True when another source already has this tram on the map, which is what licenses rule 4. */
@@ -123,23 +136,28 @@ export function tramRunIdentity(
       staleSince: null,
       routeNo: sighting.routeNo,
       suffix: headboardSuffix(sighting.headBoardRouteNo),
-      up: sighting.up,
+      up: sighting.up ?? null,
       destination:
         sighting.destination ||
-        runHeadsign(sighting.routeNo, sighting.up, routeMap, shapeDetails),
+        runHeadsign(
+          sighting.routeNo,
+          sighting.up ?? null,
+          routeMap,
+          shapeDetails,
+        ),
     };
   const unplaced = live.unplaced.get(vehicleId);
   if (unplaced && unplaced.routeNo)
     return {
       from: "unplaced",
-      staleSince: unplaced.endedAt,
+      staleSince: unplaced.endedAt ?? null,
       routeNo: unplaced.routeNo,
       suffix: headboardSuffix(unplaced.headBoardRouteNo),
-      up: unplaced.up,
+      up: unplaced.up ?? null,
       // Named by the same rule as rule 2, so the row reads like a normal one.
       destination: runHeadsign(
         unplaced.routeNo,
-        unplaced.up,
+        unplaced.up ?? null,
         routeMap,
         shapeDetails,
       ),
@@ -153,7 +171,7 @@ export function tramRunIdentity(
         routeNo: remembered.routeNo,
         suffix: headboardSuffix(remembered.headBoardRouteNo),
         up: null,
-        destination: remembered.destination,
+        destination: remembered.destination ?? "",
       }
     : null;
 }
