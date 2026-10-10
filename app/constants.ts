@@ -259,3 +259,24 @@ export const SYNC = {
   batchMs: Math.min(...Object.values(SYNC_SOURCE_MS)),
   sourceMs: SYNC_SOURCE_MS,
 };
+
+/**
+ * TRAMTRACKER IS SWITCHED OFF AS A DATA SOURCE.
+ *
+ * Its positions are predictions, not observations: a stop-board sighting advanced along a plan by a
+ * clock. In aggregate they measure closer than the reported fix (p50 125 m against 318 m), but when
+ * the plan behind one is wrong the marker is wrong by hundreds of metres with nothing to correct it —
+ * the dispute mechanism needs a fix within MAX_FIX_OFFSET_METRES of our own estimate, and one further
+ * out is discarded as "another street" AND clears the strike count, so the worse the estimate the
+ * more certainly it is protected. Measured on one snapshot: 9% of trams were being interpolated along
+ * a leg their own matched trip does not contain.
+ *
+ * With this false, no board is read and no run is fetched: `sweepLiveTrams` answers an empty sweep
+ * without touching the upstream, and the background poller never starts. Everything downstream is
+ * already written for TramTracker being unavailable — it went down for a day on 29 Sep 2026 — so the
+ * tram panel, the search rows and /api/sync's `trams` section degrade rather than break.
+ *
+ * The COST is coverage: the GTFS-R tram feed carries a fraction of the fleet, and `scheduled-positions`
+ * defers trams to TramTracker rather than placing them itself, so those trams are simply not drawn.
+ */
+export const TRAMTRACKER_ENABLED = false;

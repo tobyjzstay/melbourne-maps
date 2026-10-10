@@ -8,7 +8,6 @@ import {
   getTripStopDelays,
 } from "@/app/api/gtfs/tripupdates/feed";
 import { serviceDayOf } from "@/app/api/tram-index";
-import { tramTrackerLive } from "@/app/api/tram-sweep";
 import {
   bearingAtDistance,
   legAlongPath,
@@ -51,10 +50,22 @@ export type ScheduledPosition = {
    *  from the timetable alone — see anchor(). Absent for a trip nothing reports, which has no position to
    *  carry, and for a fix too old, too far off the shape, or too far from the schedule to be lateness. */
   anchored?: boolean;
-  bearing: number;
+  /** NULL when nothing could say which way it faces. Not 0 — that is due north, a real heading, and a
+   *  marker drawn pointing north because the geometry could not be read is a confident lie. Absent, the
+   *  marker draws with no arrow at all (see renderBearingArrow). */
+  bearing: number | null;
   /** The lateness applied, in ms — carried so the placement can be measured against the reported fix
    *  without re-deriving it. Positive is late. */
   delayMs: number;
+  /** THE SERVICE DAY THIS PLACEMENT WAS COMPUTED AGAINST (YYYYMMDD) — the same one tripPlan read the
+   *  timetable for, so it is already load-bearing: the position on screen came out of that day's plan.
+   *
+   *  Carried because a GHOST has no other way to be dated. The info panel resolves a run's service day
+   *  to decide whether its stop list may be timed, and until now it could only read the GTFS-R trip
+   *  descriptor's start_date — which a ghost, by definition, has no feed entity to carry. So every trip
+   *  nothing is reporting opened on a full stop list with no times in it, which at a quiet hour is most
+   *  of the fleet. */
+  serviceDate: string;
   latitude: number;
   longitude: number;
   /** True when a live observation stands behind this placement, which is what the map draws SOLID.
@@ -501,7 +512,7 @@ export function anchor(
   /** A gain to use instead of the mode's own curve. For the harnesses that compare candidate curves:
    *  scoring them through this one code path is what keeps the comparison about the curve. */
   gainOverride?: number,
-): { bearing: number; latitude: number; longitude: number } | null {
+): { bearing: number | null; latitude: number; longitude: number } | null {
   const gain = gainOverride ?? anchorGain(mode, (now - fix.at) / 1000);
   if (gain <= 0) return null;
   const shape = planned.shapeId ? shapePath(planned.shapeId) : null;
@@ -529,7 +540,10 @@ export function anchor(
   const point = pointAtDistance(shape.path, shape.cum, along);
   if (!point) return null;
   return {
-    bearing: bearingAtDistance(shape.path, shape.cum, along) ?? 0,
+    // No `?? 0`. bearingAtDistance returns null for a path it cannot take a tangent from (a
+    // zero-length segment, a point past the end), and coercing that to 0 pointed the marker due north
+    // while claiming the same confidence as a measured heading.
+    bearing: bearingAtDistance(shape.path, shape.cum, along),
     latitude: point.latitude,
     longitude: point.longitude,
   };
@@ -670,8 +684,6 @@ async function compute(now: number): Promise<ScheduledPositions> {
       unschedulable: [],
       vehicles: [],
     };
-  // Asked once for the cycle: it is a statement about the SOURCE, not about any one vehicle.
-  const tramTrackerUp = tramTrackerLive();
   const vehicles: ScheduledPosition[] = [];
   /** Vehicle ids whose run the timetable says is finished — see the planEnded check below. */
   const ended: string[] = [];
@@ -702,10 +714,6 @@ async function compute(now: number): Promise<ScheduledPositions> {
       continue;
     }
     claimed.add(tripId);
-    // TRAMS ARE TRAMTRACKER'S WHENEVER TRAMTRACKER IS UP — see tramTrackerLive, which is also where the
-    // reason is written down. Not "this tram is one the sweep placed": a tram the sweep has NOT placed,
-    // on a route it is otherwise covering, is TramTracker saying nothing is running there, and a
-    // schedule estimate drawn over that is a contradiction rather than a gap-fill.
     // ...and the REST OF THIS VEHICLE'S CHAIN. A GTFS block is one train's consecutive services, so a
     // trip further along it cannot have anything running it yet: this train has to finish the one it is
     // on first, and no other train is booked for it. GTFS-R predicts those stops regardless — it is
@@ -733,10 +741,6 @@ async function compute(now: number): Promise<ScheduledPositions> {
       continue;
     }
     const mode = modeOf(planned.routeId);
-    if (mode === "tram" && tramTrackerUp) {
-      skip("tramTracker");
-      continue;
-    }
     // The vehicle's OWN last position, carried forward, in preference to the timetable's absolute claim
     // — see anchor(). Only where it reports one and the two can be compared along the same geometry;
     // otherwise the timetable position stands, which is what this drew before.
@@ -881,6 +885,8 @@ async function compute(now: number): Promise<ScheduledPositions> {
       shapeId: planned.shapeId,
       tripId,
       delayMs,
+      // The descriptor's own day — the one tripPlan was given above.
+      serviceDate: trip.startDate,
     });
   }
 
@@ -893,13 +899,6 @@ async function compute(now: number): Promise<ScheduledPositions> {
   const serviceDate = serviceDayOf(now);
   for (const [tripId, delays] of await getAllTripDelays()) {
     if (claimed.has(tripId)) continue;
-    // The trip-sourced half of the same rule: while TramTracker is up, a tram service it does not name
-    // is one it is saying nothing about, and a driverless ghost for it is the works section repopulated.
-    // Melbourne trip ids carry the mode up front (03 = tram).
-    if (tripId.startsWith("03-") && tramTrackerUp) {
-      skip("tramTracker");
-      continue;
-    }
     // The current service day, since the index keeps delays rather than the descriptor they arrived
     // with. serviceDayOf puts the boundary at 03:00, so a trip still running after midnight is dated
     // to the day it started.
@@ -928,6 +927,7 @@ async function compute(now: number): Promise<ScheduledPositions> {
       shapeId: planned.shapeId,
       tripId,
       delayMs,
+      serviceDate,
     });
   }
   console.info(

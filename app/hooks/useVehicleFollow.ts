@@ -53,13 +53,49 @@ export function useVehicleFollow({
   // on (re-used by every re-centre so one can't undo the zoom-in — see below).
   const session = React.useRef<{
     focused: boolean;
+    /** `performance.now()` the opening zoom-in is due to finish. Re-centres are held off until then —
+     *  see `settling`. */
+    focusUntil: number;
+    /** The camera command this session last ISSUED. A re-run that would repeat it exactly is a
+     *  redundant focus and must not touch the camera — see `commanded` below. */
+    last: { lat: number; lon: number; zoom: number } | null;
     sel: Selected | null;
     zoom: number;
   }>({
     sel: null,
     focused: false,
+    focusUntil: 0,
+    last: null,
     zoom: 0,
   });
+
+  /** Is the opening focus gesture still in flight?
+   *
+   *  A re-centre during it CANCELS it and eases somewhere slightly different, which is the stutter you
+   *  see on a vehicle drawn from a PREDICTION. Those placements are recomputed to `now` on every
+   *  snapshot, so the pin response that selecting triggers legitimately carries the vehicle a few metres
+   *  further along its shape — `commanded` cannot suppress it, and should not: the position really did
+   *  change. It is simply not worth interrupting a 700ms gesture for, when the next poll re-centres
+   *  anyway. A vehicle covers single-figure metres in that window.
+   *
+   *  Only the OPENING gesture is protected. Once it has landed, every poll re-centres as before. */
+  const settling = () => performance.now() < session.current.focusUntil;
+
+  /** Has the camera already been sent exactly here? Positions arrive rounded to COORD_DP (6dp), so an
+   *  unchanged vehicle gives bit-identical numbers and this is an equality test, not a tolerance.
+   *
+   *  THE EFFECT RE-RUNS FAR MORE OFTEN THAN THE VEHICLE MOVES. `vehicleMap` is a fresh Map every poll
+   *  and `sheetHeight`/`fix` republish on their own schedules, so a re-run says "something re-rendered",
+   *  not "the vehicle is somewhere new". Re-commanding then CANCELS the animation in flight and starts
+   *  another: selecting a vehicle measured as one continuous 1066ms camera move where the zoom-in asks
+   *  for 700ms, because a second easeTo landed ~80ms in and ran its own full VEHICLES.animationMs. That
+   *  is the "double zoom" — not two gestures, one gesture interrupted and replaced.
+   *
+   *  A real position update still re-centres: different numbers, so this returns false. */
+  const commanded = (lat: number, lon: number, zoom: number) => {
+    const last = session.current.last;
+    return !!last && last.lat === lat && last.lon === lon && last.zoom === zoom;
+  };
 
   // The sheet's CURRENT settled snap height — re-centre (below) when it changes (the sheet settles to a
   // new snap, e.g. dragged from half to peek), so the followed vehicle re-fits the map now visible above
@@ -72,7 +108,10 @@ export function useVehicleFollow({
   React.useEffect(() => {
     if (!map || !selected.vehicle || !autoFocus) {
       // Not following → mark unfocused so re-arming (autoFocus back on) counts as a fresh session.
+      // `last` goes too: re-arming must be free to command the same camera position again.
       session.current.focused = false;
+      session.current.focusUntil = 0;
+      session.current.last = null;
       return;
     }
     const v = selected.vehicle;
@@ -128,9 +167,20 @@ export function useVehicleFollow({
         zoomIn || Math.abs(needed - session.current.zoom) > ZOOM_SLACK
           ? needed
           : session.current.zoom;
-      session.current = { sel: selected, focused: true, zoom };
       void sheetHeight; // dependency-only: re-frame when the sheet settles at a new snap
       if (!zoomIn && !hasMapRoom()) return;
+      // Nothing has moved — see `commanded`. Checked before the session is written so the guard still
+      // holds the command that is actually on screen.
+      if (!zoomIn && commanded(centre.latitude, centre.longitude, zoom)) return;
+      // The opening gesture is still running — see `settling`.
+      if (!zoomIn && settling()) return;
+      session.current = {
+        sel: selected,
+        focused: true,
+        focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
+        zoom,
+        last: { lat: centre.latitude, lon: centre.longitude, zoom },
+      };
       map.easeTo({
         center: [centre.longitude, centre.latitude],
         zoom,
@@ -149,8 +199,23 @@ export function useVehicleFollow({
     const targetZoom = zoomIn
       ? Math.max(map.getZoom() ?? 0, focusZoom())
       : session.current.zoom;
-    session.current = { sel: selected, focused: true, zoom: targetZoom };
     void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
+    // Nothing has moved — see `commanded`. Never skips the session-opening zoom-in, which must run even
+    // when the camera happens to be sitting where it is going.
+    if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom)) {
+      session.current = { ...session.current, sel: selected, focused: true, zoom: targetZoom };
+      return;
+    }
+    // The opening gesture is still running — see `settling`. The session is left untouched so the next
+    // re-centre still measures itself against the command that is actually on screen.
+    if (!zoomIn && settling()) return;
+    session.current = {
+      sel: selected,
+      focused: true,
+      focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
+      zoom: targetZoom,
+      last: { lat: pos.latitude, lon: pos.longitude, zoom: targetZoom },
+    };
     // Nothing to re-centre into. On a landscape phone the sheet covers all but ~30px of the viewport, and
     // the offset below would shift the camera far enough to put the vehicle under the sheet — so the map
     // panned and the vehicle became less visible, not more. The session state above is still updated, so

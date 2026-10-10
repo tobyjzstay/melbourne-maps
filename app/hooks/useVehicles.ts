@@ -122,6 +122,11 @@ export function useVehicles({
    *  NOT accumulated state: it is rebuilt from each response and never consulted to interpret one. */
   const drawn = React.useRef(new Set<string>());
   const inFlight = React.useRef(false);
+  /** A load asked for while one was already running. The selection-change refresh below is the reason
+   *  this is not simply dropped: it fires at an arbitrary moment relative to the 15s poll, and if it
+   *  lands mid-flight the answer in progress is for the WRONG pin — so dropping it leaves the stale
+   *  pin's extras on screen until the next tick. */
+  const queued = React.useRef(false);
 
   const activeFeedsRef = React.useRef(activeFeeds);
   const routeMapRef = React.useRef(routeMap);
@@ -144,7 +149,10 @@ export function useVehicles({
       if (feeds.size === 0) return;
       // One request at a time: two overlapping ones can land out of order, and the older answer would
       // walk a cursor backwards and force a needless full re-send.
-      if (inFlight.current) return;
+      if (inFlight.current) {
+        queued.current = true;
+        return;
+      }
       inFlight.current = true;
       try {
         // A mode switched off is simply not named. There is nothing to unsubscribe from and nothing
@@ -200,9 +208,10 @@ export function useVehicles({
             pairs.push([record.tripId, record.meta.shapeId]);
         }
 
-        // The selection's companion: the other source's position for the same vehicle, so the gap
-        // between observation and estimate is visible rather than described. Suffixed so the layer
-        // mounts a second marker; the id inside stays the real one so a click still resolves it.
+        // WHERE IT WAS LAST SEEN, beside where it is. Only for the selection: browsing shows the one
+        // position the merge picked, and opening a vehicle is what asks the second question. Suffixed
+        // so the layer mounts a second marker; the id inside stays the real one so a click still
+        // resolves it.
         const pinned = payload.pinned;
         if (pinned?.companion) {
           const companion = pinned.companion;
@@ -211,6 +220,9 @@ export function useVehicles({
           }`;
           vehicleMap.set(key, toPosition(companion, pinned));
           vehicleMetaMap.set(key, pinned.meta);
+          // SOLID when it is a reported fix: ghosting means "derived", and this marker exists to show
+          // the one position that was actually measured. Only a tracker companion is an estimate and
+          // ghosts like any other.
           if (companion.placement.source !== "fix") approximateIds.add(key);
           if (companion.observed) observedIds.add(key);
         }
@@ -255,6 +267,12 @@ export function useVehicles({
         // the identical question and gets the identical answer.
       } finally {
         inFlight.current = false;
+        // Re-run ONCE for whoever was turned away above. Cleared first, so the re-run's own callers
+        // queue afresh rather than this looping on a standing flag.
+        if (queued.current) {
+          queued.current = false;
+          void load();
+        }
       }
     };
 
@@ -276,8 +294,20 @@ export function useVehicles({
     if (wasEmpty.current && !empty) void updateRef.current?.();
     wasEmpty.current = empty;
   }, [activeFeeds]);
+  // ANY change of selection, including CLEARING it. This used to be `if (selectedVehicleId)`, written
+  // for the arriving half — a newly selected vehicle in a hidden mode would otherwise wait a whole poll
+  // to appear — which meant deselecting fired this effect and did nothing. The pin is part of the
+  // request, and the pinned answer carries extras the browse answer does not (the `~feed` last-seen
+  // marker), so without a refresh those stayed on the map for up to a poll after the selection they
+  // belonged to had gone: a vehicle drawn twice with nothing selected.
+  const pinSeen = React.useRef(false);
   React.useEffect(() => {
-    if (selectedVehicleId) void updateRef.current?.();
+    // Not on mount — the main effect's own first load already asks with this pin.
+    if (!pinSeen.current) {
+      pinSeen.current = true;
+      return;
+    }
+    void updateRef.current?.();
   }, [selectedVehicleId]);
 
   return vehicles;

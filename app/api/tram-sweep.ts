@@ -35,7 +35,7 @@ import {
   tripWasReplaced,
   type PlanCall,
 } from "@/app/api/tram-boards";
-import { VEHICLES } from "@/app/constants";
+import { TRAMTRACKER_ENABLED, VEHICLES } from "@/app/constants";
 import { getTramFix } from "@/app/api/tram-fixes";
 import { getFleetRoster } from "@/app/lib/fleet";
 import { once } from "@/app/lib/once";
@@ -1120,6 +1120,8 @@ function scheduleRecompute(): void {
  *  A no-op until the first sweep has populated the cache, and cheap either way: arithmetic over ~330
  *  trams, no I/O. */
 export function refreshTramPositions(): void {
+  // Nothing to advance with the source switched off, and this is called on every GTFS-R poll.
+  if (!TRAMTRACKER_ENABLED) return;
   // Refreshed within the floor? Nothing to do — see MIN_RECOMPUTE_GAP_MS. The BEAT is the timer's
   // POSITION_REFRESH_MS; this only decides what an off-beat caller gets.
   if (Date.now() - positionsComputedAt < MIN_RECOMPUTE_GAP_MS) return;
@@ -1161,6 +1163,13 @@ export function refreshTramPositions(): void {
  *
  *  Started from instrumentation.ts at boot, beside the vehicle-position poller it mirrors. */
 export function startSweepPolling(): void {
+  if (!TRAMTRACKER_ENABLED) {
+    console.info(
+      getTimestamp(),
+      "tram sweep: disabled (TRAMTRACKER_ENABLED) — no boards or runs will be fetched.",
+    );
+    return;
+  }
   console.info(
     getTimestamp(),
     `tram sweep: polling every ${SWEEP_TTL_MS}ms so the fleet is known before it is asked for.`,
@@ -1168,8 +1177,27 @@ export function startSweepPolling(): void {
   pollForever("tram sweep", SWEEP_TTL_MS, () => sweepLiveTrams(), 1_000);
 }
 
+/** An answer shaped like a sweep that read nothing. A fresh object each time: callers interpolate
+ *  positions in place, and a shared one would accumulate their writes. `sweptAt` is now rather than
+ *  the epoch, because consumers measure staleness against it and an ancient stamp would read as a
+ *  failed sweep rather than a switched-off one. */
+function emptySweep(): TramSweep {
+  return {
+    durationMs: 0,
+    remembered: [],
+    stopsFailed: 0,
+    stopsPolled: 0,
+    sweptAt: new Date().toISOString(),
+    trams: [],
+    unplaced: [],
+  };
+}
+
 /** Every tram currently running, from a stop-board sweep. Cached for SWEEP_TTL_MS. */
 export async function sweepLiveTrams(): Promise<TramSweep> {
+  // Switched off at the source — see TRAMTRACKER_ENABLED. Returning here rather than at each of the
+  // six call sites is what makes the guarantee checkable: no board is read, no run is fetched.
+  if (!TRAMTRACKER_ENABLED) return emptySweep();
   lastRequestAt = Date.now();
   if (!recomputeTimer) scheduleRecompute();
   const hit = cache.get(SWEEP_KEY) as TramSweep | null;

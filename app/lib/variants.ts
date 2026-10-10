@@ -313,15 +313,69 @@ export function fansOutToVariant(selection: {
   return !!selection.trip;
 }
 
-/** Suffix appended to a route number for a variant. The main route (`isMain`) gets no suffix; a
- *  depot variant keeps "d"; anything else is an alternative and gets "a". Only trams are suffixed;
- *  other modes return "". */
+/**
+ * Is this shape — or any of its variant's reissues — the route's main path?
+ *
+ * THE ONE ANSWER, so the filter rows, the stop board, the services board and the panel header cannot
+ * disagree about the same service. Each of them used to spell it differently, and three of the four
+ * spellings flattened to a boolean:
+ *
+ *     variant.shapeIds.some((id) => mainShapeIds.has(id))     // filters
+ *     !!d.shapeId && !!mainShapeIds?.has(d.shapeId)           // stop/services board
+ *     !!shapeId && mainShapeIds.has(shapeId)                  // panel header
+ *
+ * `mainShapeIds` is derived from `shapeDetails`, which is LAZILY FILLED — it holds the shapes someone
+ * has looked at, not the network's ~12k. So `has()` returning false means either "judged, and not the
+ * main path" or "never fetched", and variantSuffix treats the first as a licence to append "a". A stop
+ * board fetches no shapes at all, which is why every scheduled row on one read "86a", "70a", "35a".
+ *
+ * `shapeDetails` is therefore the presence test and the SET is only consulted for shapes it has judged.
+ * `undefined` means exactly that: nothing has looked, so claim nothing.
+ *
+ * ANY MEMBER COUNTS. A variant is the statement that these shape_ids are one service (PTV reissues a
+ * path per service period), so the answer has to be the same for all of them — which is also why the
+ * filters already spelled it `.some()`.
+ */
+export function isMainShape(
+  shapeIds: string | readonly string[] | null | undefined,
+  shapeDetails: ReadonlyMap<string, unknown> | null | undefined,
+  mainShapeIds: ReadonlySet<string> | null | undefined,
+): boolean | undefined {
+  const ids =
+    typeof shapeIds === "string" ? [shapeIds] : (shapeIds ?? []);
+  const judged = ids.filter((id) => shapeDetails?.has(id));
+  if (judged.length === 0) return undefined;
+  return judged.some((id) => !!mainShapeIds?.has(id));
+}
+
+/**
+ * Suffix appended to a route number for a variant: "d" for a depot run, "a" for any other
+ * alternative, "" for the main route. Only trams are suffixed; other modes return "".
+ *
+ * PLAIN IS THE DEFAULT, AND A SUFFIX NEEDS EVIDENCE. `isMain` is deliberately tri-state and only an
+ * explicit `false` earns one:
+ *
+ *   true       this is the route's main path            → ""
+ *   undefined  nothing has said either way              → ""   ← the default
+ *   false      KNOWN not to be the main path            → "d" / "a"
+ *
+ * It used to suffix on `!isMain`, which collapsed "not main" and "not known" into the same answer and
+ * made "a" the fallback for every uncertainty. That is a bad direction to be wrong in: a tram badged
+ * "86a" asserts a service that does not exist, where a tram badged "86" is at worst less specific.
+ * Route 86 is what found it — four reissues of one path, one flagged main, so three quarters of the
+ * fleet on that route read "86a" (see classifyShapes, where is_main is now decided per pattern).
+ *
+ * `false` still means a suffix, and that is load-bearing rather than a leftover: an ARCHIVED shape is
+ * handed `isMain: false` on purpose, so a variant the current feed has dropped cannot present itself
+ * as the route that replaced it (see gtfs-layers, classifyDropped). Callers that genuinely do not
+ * know must pass `undefined` — NOT `?? false`, which is the same assertion as the archive's.
+ */
 export function variantSuffix(
   kind: VariantKind | undefined,
   routeType: number,
-  isMain: boolean,
+  isMain: boolean | undefined,
 ): string {
   if (routeType !== RouteType.Tram) return "";
-  if (isMain) return "";
+  if (isMain !== false) return "";
   return kind === "depot" ? "d" : "a";
 }

@@ -28,39 +28,9 @@ export type SyncSections = {
    *  only the modes a client is drawing — and "is this route running" has to stay answerable for a
    *  route whose mode is switched off. */
   routes: { gtfsr: RouteId[]; tracker: RouteId[] };
-  /** What every tram the boards know is running — live, unplaced and remembered alike. Here rather
-   *  than on the vehicle record because the search list needs it with the tram mode switched OFF, and
-   *  because two of the three states have no position to hang it on. See TramRun. */
-  trams: TramRun[];
 };
 
 export type SyncSectionName = keyof SyncSections;
-
-/**
- * What TramTracker's boards say one tram is running, stripped to the fields the identity rules read.
- *
- * NOT positions — those are /api/vehicles' business, and a tram with no position (`unplaced`,
- * `remembered`) has none to send. This is the question "what is tram 2055 running", which the search
- * list must answer FOR A MODE THAT IS SWITCHED OFF: that is why it cannot come from /api/vehicles,
- * whose whole contract is that it only sends the slices a client is drawing.
- *
- * The rules that turn these into a destination and a variant letter stay on the client
- * (tramRunIdentity), because their fallback reads the client's own lazily-filled shape details and
- * resolving it here would answer a different question.
- */
-export type TramRun = {
-  destination?: string;
-  /** The last stop time of a STALE run, for `unplaced` only — how out of date the claim is. */
-  endedAt?: string | null;
-  headBoardRouteNo: string;
-  routeId: string | null;
-  routeNo: string;
-  /** Which of TramTracker's three states this came from. `live` is a current sighting; `unplaced` is a
-   *  tram it names but will not place; `remembered` is one the boards have stopped naming. */
-  state: "live" | "remembered" | "unplaced";
-  up?: boolean | null;
-  vehicleNo: string;
-};
 
 /** Which routes joined or left since the client's cursor. Both lists, because a route going quiet is
  *  as much of a change as one starting up. */

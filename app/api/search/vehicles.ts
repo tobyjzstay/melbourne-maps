@@ -3,7 +3,6 @@ import type { Route } from "@/types/route";
 import type { SearchHit } from "@/types/search";
 import { RouteType } from "@/types/gtfs";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
-import { sweepLiveTrams } from "@/app/api/tram-sweep";
 import { shapeVehicleAttributes, tripShapeId } from "@/app/api/util";
 import { getName } from "@/app/filters/format";
 import { melbNow } from "@/app/filters/status";
@@ -93,29 +92,6 @@ export async function liveVehicleEntries(
   const weekday = melbWeekday();
   const entries = new Map<string, VehicleEntry>();
 
-  // ── TramTracker first, because it wins where the two disagree: the headboard states what the tram
-  // is DISPLAYING, which is what a rider reads and what the map marker already shows.
-  const sweep = await sweepLiveTrams().catch(() => null);
-  for (const tram of sweep?.trams ?? []) {
-    const route = tram.routeId ? routeMap.get(tram.routeId) : undefined;
-    if (!route) continue; // a route number with no GTFS route — nothing to attribute it to
-    const fleetNumber = String(tram.vehicleNo);
-    const entry = entryFor(
-      fleetNumber,
-      route,
-      fleetNumber,
-      tram.destination ? getName(route.type, tram.destination) : "",
-      String(tram.headBoardRouteNo ?? "").replace(/^\d+/, ""),
-      // The sweep describes a tram that IS running; it says nothing about a timetable, and a tram on
-      // the road is not evidence of an off-schedule one.
-      true,
-      null,
-    );
-    if (entry) entries.set(fleetNumber, entry);
-  }
-
-  // ── then the feed, for everything it has that the sweep did not place (every mode but trams, and
-  // the trams the sweep missed).
   for (const { vehicle } of getLatestFeed()?.entity ?? []) {
     if (!vehicle) continue;
     const id = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? null;
@@ -131,7 +107,9 @@ export async function liveVehicleEntries(
       route,
       vehicle.vehicle?.id ?? "",
       attribute?.headsign ? getName(route.type, attribute.headsign) : "",
-      variantSuffix(attribute?.kind, route.type, attribute?.isMain ?? false),
+      // `attribute?.isMain`, not `?? false`: an unknown shape has not been judged, and `false` is an
+      // assertion that it is NOT the main path (see variantSuffix).
+      variantSuffix(attribute?.kind, route.type, attribute?.isMain),
       // No pattern at all (a live-only trip the static feed has never heard of) is not evidence of an
       // unscheduled run, so it counts as scheduled — there is nothing to call off-schedule.
       attribute?.days == null || (attribute.days & (1 << weekday)) !== 0,

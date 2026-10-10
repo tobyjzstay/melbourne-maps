@@ -15,7 +15,7 @@ import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { vehicleEvidence } from "../lib/live-evidence";
 import { statusOf } from "../lib/status";
-import { variantSuffix } from "../lib/variants";
+import { isMainShape, variantSuffix } from "../lib/variants";
 import {
   ApproximateVehiclesContext,
   LayoverVehiclesContext,
@@ -84,7 +84,7 @@ export function DepartureRow({
   const meta = d.shapeId ? shapeDetails?.get(d.shapeId) : undefined;
   // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
   // when present, else derive it from the trip's shape.
-  const isMain = !!d.shapeId && !!mainShapeIds?.has(d.shapeId);
+  const isMain = isMainShape(d.shapeId, shapeDetails, mainShapeIds);
   const suffix = route
     ? (d.suffix ?? variantSuffix(meta?.kind, route.type, isMain))
     : "";

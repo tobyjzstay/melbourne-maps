@@ -5,7 +5,7 @@ import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { Tabs } from "../components/Tabs";
 import { getRouteCode } from "../lib/routes";
-import { variantSuffix } from "../lib/variants";
+import { isMainShape, variantSuffix } from "../lib/variants";
 import { SelectedContext } from "../map/maps";
 import { ShapeDetail } from "@/types/shape";
 import { compareIconText } from "./format";
@@ -56,7 +56,7 @@ export function RouteVariants({
         ? shapeDetails?.get(variant.trip.shape_id)?.kind
         : undefined,
       route.type,
-      variant.shapeIds.some((id) => mainShapeIds.has(id)),
+      isMainShape(variant.shapeIds, shapeDetails, mainShapeIds),
     );
 
   const iconText = (variant: Variant) =>

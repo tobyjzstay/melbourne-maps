@@ -1,5 +1,4 @@
 import type { Route } from "@/types/route";
-import type { VehicleMeta } from "@/types/vehicle";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
 import { Direction, Trip } from "@/types/gtfs";
 import maplibregl from "maplibre-gl";
@@ -41,7 +40,6 @@ export function useSelection({
   tripShapeMap,
   setTripShapeMap,
   disruptions,
-  vehicleMetaMap,
 }: {
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
@@ -63,10 +61,6 @@ export function useSelection({
   shapeDetails: Map<string, ShapeDetail>;
   shapesMap: Map<string, ShapePath> | null;
   tripShapeMap: Map<string, string> | null;
-  /** What the server worked out about each live vehicle. Read for a tram's `board.shapeId` — the
-   *  variant the sweep SCORED against that tram's own stops, which beats the one its GTFS trip
-   *  implies. It used to come from the sweep store directly; it rides on the vehicle now. */
-  vehicleMetaMap: Map<string, VehicleMeta>;
 }) {
   // Geometry for live vehicles' actual shapes (often non-"main" variants absent from the main-shapes
   // payload). Kept separate from shapesMap so it never affects route-line rendering — used only for
@@ -208,19 +202,14 @@ export function useSelection({
   const selectedShapeId = React.useMemo(() => {
     const vehicleTripId = selected.vehicle?.trip?.tripId;
     const feedRouteId = selected.vehicle?.trip?.routeId;
-    const fleetNumber = selected.vehicle?.vehicle?.id;
-    const swept = fleetNumber
-      ? vehicleMetaMap.get(String(fleetNumber))?.board?.shapeId
-      : null;
     return (
       selected.trip?.shape_id ??
-      swept ??
       (vehicleTripId ? tripShapeMap?.get(vehicleTripId) : undefined) ??
       (!vehicleTripId && feedRouteId
         ? routeRepShape.get(feedRouteId)
         : undefined)
     );
-  }, [selected, tripShapeMap, routeRepShape, vehicleMetaMap]);
+  }, [selected, tripShapeMap, routeRepShape]);
 
   // A selection that stands for a whole merged VARIANT — a route/variant row, or a live vehicle running
   // it (see fansOutToVariant) — highlights every shape in the group, and each needs its path.
@@ -314,8 +303,24 @@ export function useSelection({
         ? mergeGroupShapeIds(shapeId, shapeDetails)
         : [shapeId];
 
+    // THE VEHICLE'S OWN ROUTE, which arrives WITH the selection — VehicleMeta.routeId, resolved
+    // server-side from the shape its trip runs, not the feed's raw route_id (which for buses is the
+    // route NUMBER). Consulted before shapeDetails because shapeDetails is LAZILY filled: on a vehicle
+    // selection it is empty for the ~380ms its fetch takes, and the geometry is NOT — a main shape is
+    // already resident in vehicleShapesMap, so the line draws immediately. The colour was the only
+    // thing late, and the highlight spent that window drawn in COLORS.unknown: a PTV-red line over a
+    // route of any other colour, on a map whose other route lines had already been hidden.
+    //
+    // Gated on routeMap holding it, so an id we cannot resolve falls through to shapeDetails rather
+    // than pinning the line to the unknown colour for good. Mirrors knownFeedRoute in app/map/stops.tsx,
+    // which is why the stop-circle stroke never had this flash.
+    const vehicleRouteId = selected.vehicle?.trip?.routeId ?? undefined;
     const routeId =
-      selected.trip?.route_id ?? shapeDetails?.get(shapeId)?.routeId;
+      selected.trip?.route_id ??
+      (vehicleRouteId && routeMap?.has(vehicleRouteId)
+        ? vehicleRouteId
+        : undefined) ??
+      shapeDetails?.get(shapeId)?.routeId;
     const route = routeId ? routeMap?.get(routeId) : undefined;
     const color = route ? getRouteColors(route).color : COLORS.unknown.color;
     // A "double line" service (p.166): Stony Point / Flemington Racecourse. Drawn with a white centre

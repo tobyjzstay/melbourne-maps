@@ -26,7 +26,6 @@ const EMPTY_ROUTES: SyncSections["routes"] = { gtfsr: [], tracker: [] };
 type Held = {
   alerts: SyncSections["alerts"];
   routes: SyncSections["routes"];
-  trams: SyncSections["trams"];
 };
 
 /** Apply a route patch to what is held, keeping the sorted order the server sends. */
@@ -62,7 +61,6 @@ export function useSync(): Held {
   const [held, setHeld] = React.useState<Held>({
     alerts: [],
     routes: EMPTY_ROUTES,
-    trams: [],
   });
   // The cursors, as the server spells them. A ref because they are an input to the NEXT request
   // rather than anything rendered — in state they would re-render the tree on every tick.
@@ -91,7 +89,7 @@ export function useSync(): Held {
         since.current = payload.since;
         builtAt.current = payload.timestamp;
         const { sections } = payload;
-        if (!sections.alerts && !sections.routes && !sections.trams) return; // nothing moved
+        if (!sections.alerts && !sections.routes) return; // nothing moved
         setHeld((previous) => ({
           alerts:
             sections.alerts?.incrementality === Incrementality.FULL_DATASET
@@ -104,12 +102,6 @@ export function useSync(): Held {
                   Incrementality.FULL_DATASET
                 ? sections.routes.data
                 : patchRoutes(previous.routes, sections.routes.patch),
-          // No patch shape: the section is small (1.7 KB for the whole fleet) and a tram's run
-          // changes rarely enough that it is sent whole on the ticks it moves at all.
-          trams:
-            sections.trams?.incrementality === Incrementality.FULL_DATASET
-              ? sections.trams.data
-              : previous.trams,
         }));
       } catch (error) {
         console.error("Unable to read sync payload.", error);

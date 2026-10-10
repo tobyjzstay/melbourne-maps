@@ -15,7 +15,6 @@ import {
   getStationDepartures,
   getStopDepartures,
   getStopInfo,
-  getTramTrackerRun,
   getTramTrackerStopNos,
   getTripStopDelays,
 } from "../util";
@@ -426,84 +425,22 @@ const EMPTY_RUN: TramRun = {
   raw: null,
 };
 
+/**
+ * TRAMTRACKER IS SWITCHED OFF — see TRAMTRACKER_ENABLED.
+ *
+ * Always the stable empty run, and no request is made. Every consumer already has a path for
+ * TramTracker not describing a tram: the per-tram endpoint has never answered for a W8 or for a City
+ * Circle tram, so "no run" is a state the panel was built to render — it falls back to the trip's
+ * scheduled pattern with GTFS-R's delays over it, which is now the only thing it ever does.
+ *
+ * The signature is kept so the panel's dozens of `ttRun.*` reads stay put rather than being unpicked
+ * one at a time; what is removed is the DATA, which is what "no TramTracker live" has to mean.
+ */
 export function useTramTrackerRun(
-  tramNo: string | null | undefined,
-  routeId?: string | null,
+  _tramNo: string | null | undefined,
+  _routeId?: string | null,
 ) {
-  // Frozen clock: the run comes out of the snapshot's own sweep rather than from TramTracker's view of
-  // NOW. It is part of the key, so freezing or moving the picker refetches instead of leaving the run
-  // that was already loaded — the case that showed 19:55…20:11 and then tonight's 00:33 in one list.
-  const frozenAt = useFrozenAt();
-  // Keyed by tram number + route (the variant match is route-dependent) — no synchronous reset in the
-  // effect; a missing/changed key renders the stable empty run until the fetch lands.
-  const key = tramNo ? `${tramNo}:${routeId ?? ""}:${frozenAt ?? ""}` : "";
-  const [state, setState] = React.useState<{ key: string; run: TramRun }>({
-    key: "",
-    run: EMPTY_RUN,
-  });
-  React.useEffect(() => {
-    if (!tramNo) return;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const {
-          stops,
-          suffix,
-          routeNo,
-          up,
-          matchedTripId,
-          matchedShapeId,
-          planKnown,
-          lowFloor,
-          airConditioned,
-          destination,
-          hasDisruption,
-          hasSpecialEvent,
-          specialEventMessage,
-          raw,
-        } = await getTramTrackerRun(tramNo, routeId, frozenAt);
-        if (!cancelled)
-          setState({
-            key,
-            run: {
-              byStop: new Map(stops.map((s) => [s.stopId, s.estimated])),
-              stops: stops.length ? stops : EMPTY_TT_STOPS,
-              planKnown: planKnown ?? false,
-              suffix,
-              routeNo,
-              up,
-              matchedTripId,
-              matchedShapeId,
-              lowFloor,
-              airConditioned,
-              destination,
-              hasDisruption,
-              hasSpecialEvent,
-              specialEventMessage,
-              raw,
-            },
-          });
-      } catch {
-        if (!cancelled) setState({ key, run: EMPTY_RUN });
-      }
-    };
-    load();
-    // A past instant's run never changes, so it is fetched once.
-    if (frozenAt != null) return;
-    const id = setInterval(load, 20_000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-    // `key` encodes tramNo + routeId + the frozen instant.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  const run = state.key === key ? state.run : EMPTY_RUN;
-  // Loading = a tram is selected but its TramTracker run hasn't landed for the current key yet (an empty
-  // run once state.key === key means the fetch finished with no data, which is NOT loading). Merged onto
-  // the run — memoised so byStop and the object identity stay stable across renders while it's unchanged.
-  const loading = key !== "" && state.key !== key;
-  return React.useMemo(() => ({ ...run, loading }), [run, loading]);
+  return EMPTY_RUN;
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.

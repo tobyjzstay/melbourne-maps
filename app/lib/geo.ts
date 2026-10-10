@@ -258,3 +258,40 @@ export function alongAcross(
 
 /** Metres per degree of latitude. */
 const METRES_PER_DEGREE = 111_320;
+
+/**
+ * Is a point inside these bounds, grown by `fraction` of each span but never by less than
+ * `minMetres`?
+ *
+ * THE FLOOR IS THE POINT. This is the marker layer's culling test, and a culled marker is unmounted:
+ * when it comes back it is a NEW marker, created at its current position, so it cannot glide — it
+ * appears. A fraction-of-the-viewport margin hides that only while the viewport is big. Zoomed in, 25%
+ * of the span is a few tens of metres, which is less than a vehicle covers between polls, so a vehicle
+ * could be outside the padded box on one poll and well inside the VISIBLE box on the next: it popped
+ * into the middle of the map instead of gliding in from the edge, and vanished the same way leaving.
+ *
+ * The floor is in metres, so it is a claim about how far a vehicle can travel in one poll rather than
+ * about zoom. It only binds when a span is under `minMetres / fraction` across — i.e. zoomed into a
+ * few streets, where whatever extra markers it mounts are few.
+ */
+export function inPaddedBounds(
+  point: Point,
+  bounds: { east: number; north: number; south: number; west: number },
+  { fraction, minMetres }: { fraction: number; minMetres: number },
+): boolean {
+  const { east, north, south, west } = bounds;
+  const padLatMin = minMetres / METRES_PER_DEGREE;
+  // A degree of longitude shrinks with latitude, so the same metres are more degrees further from the
+  // equator. Clamped so a near-polar bound cannot divide by ~0 — irrelevant for Melbourne, but this is
+  // a general helper and an Infinity here would silently mount every marker on the map.
+  const cosLat = Math.cos(toRadians((north + south) / 2));
+  const padLonMin = padLatMin / Math.max(0.01, Math.abs(cosLat));
+  const padLon = Math.max((east - west) * fraction, padLonMin);
+  const padLat = Math.max((north - south) * fraction, padLatMin);
+  return (
+    point.longitude >= west - padLon &&
+    point.longitude <= east + padLon &&
+    point.latitude >= south - padLat &&
+    point.latitude <= north + padLat
+  );
+}

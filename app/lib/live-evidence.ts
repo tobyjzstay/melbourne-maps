@@ -74,10 +74,9 @@ export type EvidenceVehicle = VehicleLiveness & {
  *
  * Two rules beyond isRunning, both of them "what the map already believes":
  *
- *  · A SELECTION'S DUPLICATE (`~feed`) is skipped. For the selected tram the map draws its estimate AND
- *    its reported fix, so the gap between them is visible; it is the same vehicle twice, and the fix is
- *    deliberately not marked approximate, so counting it would let selecting a tram change its own
- *    route's dot.
+ *  · A SELECTION'S DUPLICATE (`~feed`) is skipped. Opening a vehicle draws where it was last seen
+ *    beside where it is; that is the same vehicle twice, and counting the extra would let selecting
+ *    something change its own route's dot.
  *
  *  · A STALE FIX is not live evidence. Past staleSeconds a position says where the vehicle WAS. Where
  *    TramTracker can see the tram it arrives here as approximate — which is the normal case for a tram

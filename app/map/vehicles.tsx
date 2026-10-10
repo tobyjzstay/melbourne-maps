@@ -11,10 +11,10 @@ import { COLORS, VEHICLES } from "../constants";
 import { isReplacementBus } from "../filters/groups";
 import { fleetClassOf } from "../lib/fleet";
 import { easeInOutQuad } from "../lib/ease";
-import { Bearing, Cardinal, toCardinal } from "../lib/geo";
+import { Bearing, Cardinal, inPaddedBounds, toCardinal } from "../lib/geo";
 import { gtfsLocalToUtcIso } from "../lib/gtfs";
 import { MODES } from "../lib/modes";
-import { getRouteCode, getRouteColors } from "../lib/routes";
+import { getRouteColors } from "../lib/routes";
 import { isRunning } from "../lib/live-evidence";
 import { variantKeyOf, variantSuffix } from "../lib/variants";
 import { getZIndex, routeZOrder, ZIndexLayer } from "../lib/z-index";
@@ -94,19 +94,26 @@ type HeadingCacheEntry = {
 // fraction of the viewport on each side so a small pan reveals neighbours without
 // waiting for the next recull (which happens on moveend).
 const VIEWPORT_MARGIN = 0.25;
+/** …but never by less than this, in metres. A vehicle travels up to a few hundred metres between
+ *  polls, and zoomed in VIEWPORT_MARGIN is worth less than that — so the mount boundary has to be at
+ *  least one poll's travel outside the visible area, or markers appear mid-view instead of gliding in
+ *  from the edge. See inPaddedBounds. 500m covers 120 km/h over a 15s poll, and only binds below a
+ *  ~2km-wide viewport, where nothing moves that fast anyway. */
+const VIEWPORT_MARGIN_MIN_METRES = 500;
 function inViewport(
   lon: number,
   lat: number,
   b: maplibregl.LngLatBounds,
 ): boolean {
-  const w = b.getWest();
-  const e = b.getEast();
-  const s = b.getSouth();
-  const n = b.getNorth();
-  const padX = (e - w) * VIEWPORT_MARGIN;
-  const padY = (n - s) * VIEWPORT_MARGIN;
-  return (
-    lon >= w - padX && lon <= e + padX && lat >= s - padY && lat <= n + padY
+  return inPaddedBounds(
+    { latitude: lat, longitude: lon },
+    {
+      east: b.getEast(),
+      north: b.getNorth(),
+      south: b.getSouth(),
+      west: b.getWest(),
+    },
+    { fraction: VIEWPORT_MARGIN, minMetres: VIEWPORT_MARGIN_MIN_METRES },
   );
 }
 
@@ -284,14 +291,12 @@ export const Vehicles = React.memo(function Vehicles({
         // The explicitly-selected vehicle is always shown at its current position — the hide filters
         // below are for decluttering the browse view, so selecting an upcoming departure (whose vehicle
         // the feed may have already assigned to that future trip) must still reveal where it is now.
-        // Selection is about the VEHICLE, not the map key. A tram the feed reports gets a SECOND entry
-        // for the sweep's estimate, keyed "<fleet>~tt" so the layer mounts a separate marker while the
-        // vehicle inside stays the real fleet number — comparing the key would show the reported marker
-        // and silently drop the estimate beside it.
         // WHICH VEHICLE this marker is, for the selection tests below — not which KEY it is drawn
-        // under. The two differ for the extra markers a selection draws (`~feed`, `~tt`, `~sched`, all
-        // the same vehicle as their plain key) and for a schedule ghost, which has no vehicle at all and
-        // is known by its trip. Matches selectedVehicleId in maps.tsx, which falls back the same way.
+        // under. The two differ for the last-seen marker a selection draws (`~feed`/`~tt`, the same
+        // vehicle as its plain key) and for a schedule ghost, which has no vehicle at all and is known
+        // by its trip. Comparing the KEY would show the chosen position and silently drop the
+        // last-seen one beside it. Matches selectedVehicleId in maps.tsx, which falls back the same
+        // way.
         const fleetNumber =
           vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? vehicleId;
         const isSelected =
@@ -307,10 +312,6 @@ export const Vehicles = React.memo(function Vehicles({
         //
         // Hidden from the browse view only: search indexes the vehicle map rather than what the layer
         // drew, so such a vehicle stays findable and selecting it reveals it.
-        // TramTracker's word on this tram, carried ON the vehicle (see TramBoard) rather than
-        // looked up in a side map keyed three ways per tram — which is what let a tram's estimate and
-        // the fix beside it disagree about its own badge.
-        const sweptEntry = vehicleMeta?.board;
         // When this VEHICLE last reported — the thing every "has it gone quiet" test below has to count
         // from. For a marker drawn at an estimate that is not the entry's own timestamp, which is the
         // recompute; the vehicle's own fix is carried alongside instead (see reportedAt).
@@ -327,7 +328,7 @@ export const Vehicles = React.memo(function Vehicles({
             startTime: vehicle.trip?.startTime,
             timestampSec:
               vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-            sweptLive: !!sweptEntry && !sweptEntry.fromMemory,
+            sweptLive: false,
             atLayover: layoverIds?.has(fleetNumber) ?? false,
           })
         )
@@ -402,21 +403,7 @@ export const Vehicles = React.memo(function Vehicles({
         // GTFS-R can still have it on the one it just finished.
         //
         // On a disagreement the marker becomes the headboard's route OUTRIGHT: badge, colour, variant
-        // suffix and mode filtering all move together. Taking the number from one source and the letter
-        // from the other is what produced a route that doesn't exist (tram 5002, feed-tagged route 6 and
-        // headboarded "1d", rendered as "6d"), and the previous fix for that — stay wholly on GTFS —
-        // kept the marker coherent but wrong, showing a plain "6" for a tram displaying "1d" to Holmes &
-        // Moreland Rds. Rare either way: 1 of 261 trams in both sources at the time of writing.
-        //
-        // Only when the headboard's route resolves to a real GTFS route; otherwise there's nothing to
-        // draw it as, and the feed's route stands.
-        const sweptRoute =
-          sweptEntry &&
-          sweptEntry.routeId &&
-          sweptEntry.routeNo !== getRouteCode(feedRoute)
-            ? routeMap.get(sweptEntry.routeId)
-            : undefined;
-        const route = sweptRoute ?? feedRoute;
+        const route = feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.id)) return null;
         // The class filter, when one is set: draw ONLY the classes asked for. A vehicle whose class no
@@ -436,13 +423,10 @@ export const Vehicles = React.memo(function Vehicles({
         // variant hid it, because the isolation test below compares variant keys and a missing shape has
         // none. Route 82 is entirely sweep-only, so selecting any of its variants emptied the map.
         //
-        // Same fallback, same order, as the status-dot evidence in maps.tsx: the trip first so a marker
-        // and its dot agree wherever both can resolve, the sweep's own match second.
         const shapeId =
           (vehicle.trip?.tripId
             ? tripShapeMap.get(vehicle.trip.tripId)
             : undefined) ??
-          sweptEntry?.shapeId ??
           undefined;
         const bearing = vehicle.position?.bearing;
         const cached = headingCache.current.get(vehicleId);
@@ -482,12 +466,10 @@ export const Vehicles = React.memo(function Vehicles({
         const tripId = vehicle.trip?.tripId;
         const shapeResolved =
           !!shapeId || (!!tripId && shapelessTripIds.has(tripId));
-        // `route` is now whichever source won above, so this guard only rejects a headboard we couldn't
-        // redraw the marker as (an unresolvable route number) — never a headboard that simply disagreed.
+        // The headboard half of this is gone with TramTracker: a tram's displayed variant was the one
+        // thing that could state "3a" rather than "3", and GTFS-R states a trip, not a headboard. What
+        // is left is the shape's own answer, the same one every other mode uses.
         const suffix =
-          (sweptEntry && sweptEntry.routeNo === getRouteCode(route)
-            ? sweptEntry.suffix
-            : undefined) ??
           // `isMain` comes with the vehicle (see types/vehicle.ts). It used to be looked up in
           // mainShapeIds, a set derived from the metadata for all ~12k shapes — which meant a tram
           // badge could not be right until that whole payload had landed, and read "<route>a" until it
@@ -571,9 +553,11 @@ export const Vehicles = React.memo(function Vehicles({
             heading={heading}
             key={vehicleId}
             networkColor={networkColor}
-            // Solid only while it stands ALONE for the vehicle. Selecting it draws the reported fix
-            // beside it (`~feed`), and then the estimate goes back to being a ghost so the two can be
-            // told apart — the observation is the solid one of the pair.
+            // GHOSTED, because this position is derived — solid only while it stands ALONE for the
+            // vehicle AND a fresh fix is still behind it (see observedIds: a placement is `observed`
+            // exactly while enough of the fix it was built from survives). Selecting draws that fix
+            // beside it, and then the estimate goes back to being a ghost so the two can be told
+            // apart — the real reported position is the solid one of the pair.
             observed={(observedIds?.has(vehicleId) ?? false) && !isSelected}
             onClick={() => setSelected({ vehicle })}
             route={route}

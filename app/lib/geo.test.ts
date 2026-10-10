@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { zoomToFitSpan } from "./geo";
+import { inPaddedBounds, zoomToFitSpan } from "./geo";
 
 // Melbourne, where every figure below is measured: cos(37.8136°) = 0.79036, so a pixel at zoom 16
 // covers 40075016.686 / 512 * 0.79036 / 2**16 = 0.9438m.
@@ -56,5 +56,56 @@ describe("zoomToFitSpan", () => {
     const needed = zoomToFitSpan(100, 700, MELBOURNE);
     assert.ok(needed > 16, `expected the fit to exceed the cap, got ${needed}`);
     assert.equal(Math.min(16, needed), 16);
+  });
+});
+
+describe("inPaddedBounds", () => {
+  // Roughly the CBD: a ~1.1km span, small enough that 25% of it is worth far less than the metre
+  // floor — which is the case the floor exists for.
+  const tight = { east: 144.975, north: -37.81, south: -37.82, west: 144.955 };
+  const margin = { fraction: 0.25, minMetres: 500 };
+
+  it("inPaddedBounds — a point inside the bounds is inside", () => {
+    assert.equal(
+      inPaddedBounds({ latitude: -37.815, longitude: 144.965 }, tight, margin),
+      true,
+    );
+  });
+
+  it("inPaddedBounds — one poll's travel outside a tight viewport is still inside", () => {
+    // ~300m north of the top edge: beyond 25% of the span, within the 500m floor. Mounted, so it can
+    // glide in rather than appear.
+    assert.equal(
+      inPaddedBounds({ latitude: -37.8073, longitude: 144.965 }, tight, margin),
+      true,
+    );
+  });
+
+  it("inPaddedBounds — a point beyond the floor is outside", () => {
+    // ~1.1km north of the top edge.
+    assert.equal(
+      inPaddedBounds({ latitude: -37.8, longitude: 144.965 }, tight, margin),
+      false,
+    );
+  });
+
+  it("inPaddedBounds — the fraction wins on a wide viewport", () => {
+    // 2deg wide: 25% is ~55km, far beyond the floor.
+    const wide = { east: 146, north: -37, south: -39, west: 144 };
+    assert.equal(
+      inPaddedBounds({ latitude: -36.6, longitude: 145 }, wide, margin),
+      true,
+    );
+  });
+
+  it("inPaddedBounds — the longitude floor widens away from the equator", () => {
+    // At -37.8 a degree of longitude is ~88km, so 500m is MORE degrees than the same distance in
+    // latitude. Treating degrees as square would put this point outside.
+    const metresPerDegreeLongitude = 111_320 * Math.cos((37.8 * Math.PI) / 180);
+    const justEast = tight.east + 450 / metresPerDegreeLongitude;
+    assert.equal(
+      inPaddedBounds({ latitude: -37.815, longitude: justEast }, tight, margin),
+      true,
+    );
   });
 });

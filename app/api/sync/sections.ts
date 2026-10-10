@@ -4,7 +4,6 @@ import { type Held, createCursorStore } from "@/app/api/cursor-store";
 import { getServiceAlerts } from "@/app/api/gtfs/servicealerts/feed";
 import { getPtvDisruptions } from "@/app/api/gtfs/servicealerts/ptv";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
-import { sweepLiveTrams } from "@/app/api/tram-sweep";
 import {
   getAppRoutes,
   shapeVehicleAttributes,
@@ -55,14 +54,7 @@ async function buildRoutes(): Promise<SyncSections["routes"]> {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const attributes = await shapeVehicleAttributes();
   const known = new Set(getAppRoutes().map((route) => String(route.id)));
-  const sweep = await sweepLiveTrams().catch(() => null);
-  // By fleet number, which is what GTFS-R uses as a tram's vehicle id — so the two sources line up on
-  // the same key, exactly as the map's own merge does.
-  const swept = new Map(
-    (sweep?.trams ?? []).map((tram) => [String(tram.vehicleNo), tram]),
-  );
   const vehicles: EvidenceVehicle[] = [];
-  const reported = new Set<string>();
 
   for (const { vehicle } of getLatestFeed()?.entity ?? []) {
     if (!vehicle) continue;
@@ -72,9 +64,7 @@ async function buildRoutes(): Promise<SyncSections["routes"]> {
       (shapeId ? attributes.get(shapeId)?.routeId : undefined) ??
       vehicle.trip?.routeId;
     const fleetNumber = vehicle.vehicle?.id ?? "";
-    if (fleetNumber) reported.add(fleetNumber);
     if (!routeId || !known.has(routeId)) continue;
-    const tram = swept.get(fleetNumber);
     vehicles.push({
       vehicleId: fleetNumber || (tripId ?? ""),
       routeId,
@@ -83,26 +73,6 @@ async function buildRoutes(): Promise<SyncSections["routes"]> {
       startTime: vehicle.trip?.startTime,
       timestampSec:
         vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-      // The sweep's verdict on a tram the feed also reports: parked is parked whichever source saw it.
-      sweptLive: !!tram,
-      atLayover: !!tram && (tram.atLayover || tram.awaitingRun),
-    });
-  }
-
-  // Trams the feed does not carry at all — a third of the fleet, and route 30 entirely. The sweep
-  // PLACED these, so they are `approximate`, which is what makes them tracker evidence rather than
-  // GTFS-R evidence (see vehicleEvidence). Same distinction the map draws between a reported fix and
-  // an estimate.
-  for (const [fleetNumber, tram] of swept) {
-    if (reported.has(fleetNumber)) continue;
-    if (!tram.routeId || !known.has(tram.routeId)) continue;
-    vehicles.push({
-      vehicleId: fleetNumber,
-      routeId: tram.routeId,
-      approximate: true,
-      sweptLive: true,
-      atLayover: tram.atLayover || tram.awaitingRun,
-      timestampSec: nowSeconds,
     });
   }
 
@@ -114,58 +84,9 @@ async function buildRoutes(): Promise<SyncSections["routes"]> {
   };
 }
 
-/**
- * What each tram the boards know is running, across all three of TramTracker's states.
- *
- * The search list is the caller, and it has to answer for a tram WITH THE TRAM MODE OFF — so this
- * cannot ride on the vehicle records, which are filtered to the modes a client is drawing. Two of the
- * three states have no position anyway.
- *
- * Sorted, so an unchanged fleet hashes to an unchanged answer and the cursor stays put: the sweep's
- * own iteration order is not stable across rebuilds, and churn here would re-send the section on every
- * tick for a fleet that had not moved.
- */
-async function buildTrams(): Promise<SyncSections["trams"]> {
-  const sweep = await sweepLiveTrams().catch(() => null);
-  if (!sweep) return [];
-  const out: SyncSections["trams"] = [
-    ...sweep.trams.map((tram) => ({
-      destination: tram.destination,
-      headBoardRouteNo: tram.headBoardRouteNo,
-      routeId: tram.routeId,
-      routeNo: tram.routeNo,
-      state: "live" as const,
-      up: tram.up,
-      vehicleNo: String(tram.vehicleNo),
-    })),
-    ...(sweep.unplaced ?? []).map((tram) => ({
-      endedAt: tram.endedAt,
-      headBoardRouteNo: tram.headBoardRouteNo,
-      routeId: tram.routeId,
-      routeNo: tram.routeNo,
-      state: "unplaced" as const,
-      up: tram.up,
-      vehicleNo: String(tram.vehicleNo),
-    })),
-    ...(sweep.remembered ?? []).map((tram) => ({
-      destination: tram.destination,
-      headBoardRouteNo: tram.headBoardRouteNo,
-      routeId: tram.routeId,
-      routeNo: tram.routeNo,
-      state: "remembered" as const,
-      vehicleNo: String(tram.vehicleNo),
-    })),
-  ];
-  return out.sort(
-    (a, b) =>
-      a.vehicleNo.localeCompare(b.vehicleNo) || a.state.localeCompare(b.state),
-  );
-}
-
 const BUILDERS = {
   alerts: buildAlerts,
   routes: buildRoutes,
-  trams: buildTrams,
 } satisfies { [K in SyncSectionName]: () => Promise<SyncSections[K]> };
 
 export const SECTION_NAMES = Object.keys(BUILDERS) as SyncSectionName[];

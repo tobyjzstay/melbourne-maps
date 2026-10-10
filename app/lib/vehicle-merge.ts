@@ -55,7 +55,10 @@ export type SweptTram = {
 /** One placement from the schedule pass (app/api/scheduled-positions.ts). */
 export type Placement = {
   anchored?: boolean;
-  bearing: number;
+  /** NULL where the geometry could not give a tangent — see ScheduledPosition.bearing. `row` drops a
+   *  null rather than rounding it, so the vehicle reaches the client with no bearing at all and its
+   *  marker draws without an arrow. */
+  bearing: number | null;
   delayMs: number;
   latitude: number;
   longitude: number;
@@ -88,7 +91,9 @@ export type MergeInput = {
   trams: SweptTram[];
 };
 
-/** A merged position, plus the companion a selected vehicle shows beside it. */
+/** A merged position, plus the position it SUPERSEDED. Nothing is drawn from `companion` — it is the
+ *  merge's own record of what each tier beat, which is how the precedence tests read the decision, and
+ *  how the schedule tier recovers the fix's timestamp for `reportedAt`. It stops at the snapshot. */
 export type MergedVehicle = VehicleDynamic & {
   /** The OTHER source's position for this same vehicle — the reported fix under an estimate, or the
    *  estimate under a fix that has disputed it. Drawn only for the selected vehicle, where the whole
@@ -105,7 +110,7 @@ function row(
   id: string,
   source: VehiclePlacementSource,
   at: {
-    bearing?: number;
+    bearing?: number | null;
     latitude: number;
     longitude: number;
     timestamp: number;
@@ -136,7 +141,7 @@ function row(
  * incompressible digits per coordinate and two coordinates per vehicle.
  *
  * In the merge rather than at serialisation because this is the one constructor every row passes
- * through — including a selected vehicle's companion, which is built the same way.
+ * through — including the superseded `companion`, which is built the same way.
  */
 
 /**

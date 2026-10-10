@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { RouteType } from "@/types/gtfs";
 import {
   drawnShapeIds,
   fansOutToVariant,
   mergeGroupShapeIds,
   routeRepScore,
   variantKeyOf,
+  isMainShape,
   variantKeys,
+  variantSuffix,
   type VariantKind,
 } from "./variants";
 
@@ -285,5 +288,85 @@ describe("drawnShapeIds", () => {
 
   test("no shapes, nothing drawn", () => {
     assert.deepEqual(drawnShapeIds([], meta, null), []);
+  });
+
+  // PLAIN IS THE DEFAULT. A suffix asserts a service exists — "86a" on a route with no 86a is a
+  // worse answer than a less specific "86" — so it is only earned by an explicit `isMain: false`.
+  describe("variantSuffix", () => {
+    const tram = RouteType.Tram;
+
+    test("suffixes nothing on the main path", () => {
+      assert.equal(variantSuffix("main", tram, true), "");
+      assert.equal(variantSuffix("other", tram, true), "");
+    });
+
+    test("suffixes nothing when nothing has judged the shape", () => {
+      // The route-86 case: four reissues of one path, is_main set on one of them. Before this, every
+      // shape that had not won the tiebreak read as an alternative that does not exist.
+      assert.equal(variantSuffix("main", tram, undefined), "");
+      assert.equal(variantSuffix("other", tram, undefined), "");
+      assert.equal(variantSuffix(undefined, tram, undefined), "");
+    });
+
+    test("suffixes when the shape is KNOWN not to be the main path", () => {
+      // An archived variant is handed false on purpose, so a dropped path cannot present itself as
+      // the route that replaced it — see classifyDropped.
+      assert.equal(variantSuffix("other", tram, false), "a");
+      assert.equal(variantSuffix("depot", tram, false), "d");
+      assert.equal(variantSuffix("main", tram, false), "a");
+    });
+
+    test("never suffixes anything that is not a tram", () => {
+      for (const type of [RouteType.Bus, RouteType.UrbanRail, RouteType.Rail])
+        assert.equal(variantSuffix("other", type, false), "");
+    });
+  });
+
+  // ONE ANSWER for the filter rows, the stop board, the services board and the panel header. The set
+  // is derived from `shapeDetails`, which is lazily filled, so membership alone cannot tell "judged
+  // and not main" from "never fetched" — and only the first may earn a suffix.
+  describe("isMainShape", () => {
+    const details = new Map<string, unknown>([
+      ["3-86-vpt-6.1.H", {}],
+      ["3-86-vpt-8.3.H", {}],
+      ["3-86-vpt-5.6.H", {}],
+    ]);
+    const main = new Set(["3-86-vpt-6.1.H", "3-86-vpt-8.3.H"]);
+
+    test("says nothing about a shape nothing has looked at", () => {
+      // The stop-board case: it fetches no shapes, so every row used to read as an alternative.
+      assert.equal(isMainShape("3-86-vpt-7.1.H", details, main), undefined);
+      assert.equal(isMainShape("3-86-vpt-6.1.H", new Map(), main), undefined);
+      assert.equal(isMainShape("3-86-vpt-6.1.H", null, main), undefined);
+    });
+
+    test("says nothing when there is no shape at all", () => {
+      assert.equal(isMainShape(null, details, main), undefined);
+      assert.equal(isMainShape(undefined, details, main), undefined);
+      assert.equal(isMainShape([], details, main), undefined);
+    });
+
+    test("judges a shape it has looked at", () => {
+      assert.equal(isMainShape("3-86-vpt-6.1.H", details, main), true);
+      assert.equal(isMainShape("3-86-vpt-5.6.H", details, main), false);
+    });
+
+    test("treats a variant's reissues as one service", () => {
+      // PTV reissues a path per service period; the filters pass the whole group. Any member being
+      // main makes the variant main, so a row cannot disagree with the board beside it.
+      assert.equal(
+        isMainShape(["3-86-vpt-5.6.H", "3-86-vpt-6.1.H"], details, main),
+        true,
+      );
+      assert.equal(isMainShape(["3-86-vpt-5.6.H"], details, main), false);
+    });
+
+    test("ignores members nothing has looked at", () => {
+      // An unfetched sibling must not drag a judged group to false.
+      assert.equal(
+        isMainShape(["3-86-vpt-7.1.H", "3-86-vpt-6.1.H"], details, main),
+        true,
+      );
+    });
   });
 });

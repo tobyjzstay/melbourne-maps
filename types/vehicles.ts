@@ -67,8 +67,8 @@ export type VehicleIdentity = {
   tripId?: string;
 };
 
-/** The half that moves. Split out because the SELECTION's companion is a position with no
- *  identity of its own — see PinnedVehicle. */
+/** The half that moves. Split out because the merge's superseded position has no identity of its own
+ *  — see MergedVehicle.companion, which never leaves the server. */
 export type VehicleDynamic = {
   /** The position was built by carrying the vehicle's OWN last fix forward along its shape, rather
    *  than from the timetable alone. The fix is part of the position, decaying (ANCHOR_HALF_LIFE). */
@@ -149,12 +149,17 @@ export type VehicleRequest = VehicleSlice & {
 export type VehicleRecord = VehicleDynamic & VehicleIdentity;
 
 /**
- * The selected vehicle, with the OTHER source's position for it alongside.
+ * The selected vehicle, with the position the merge SUPERSEDED alongside it.
  *
- * Only the selection carries one. The companion exists so the gap between an observation and the
- * estimate drawn over it is visible rather than described — and the client draws it for the open
- * vehicle alone, so sending it for the fleet would be most of a second position each (549 of them in
- * the snapshot this was measured on) to draw at most one.
+ * Only the selection carries one, and the pair is read in one direction: the record itself is where the
+ * vehicle IS (the estimate, drawn solid), and `companion` is where it was last actually SEEN (the raw
+ * fix, drawn translucent). Browsing shows one marker per vehicle — the better position, which is what
+ * the merge exists to pick. Opening one is what asks the second question, "and where was it reported?",
+ * so that is when the second marker appears.
+ *
+ * The two used to be drawn the other way round, the stale fix solid and the estimate hollowed out, which
+ * said the opposite of what the merge had decided (see the precedence in app/lib/vehicle-merge.ts: the
+ * placement is closer than the raw fix at every quantile).
  */
 export type PinnedVehicle = VehicleRecord & {
   companion?: VehicleDynamic;

@@ -61,7 +61,7 @@ export function ServicesBoard({
   // Everything this board needed out of the TramTracker sweep now rides on the vehicles themselves
   // (see TramBoard): the shape a sweep-only tram was matched to, and TramTracker's estimate for the
   // origin of the trip it is running. So the board no longer subscribes to the sweep at all.
-  const { tripShapeMap, vehicleMetaMap } = React.useContext(MapContext);
+  const { tripShapeMap } = React.useContext(MapContext);
 
   // The app clock, ticked, so "past" and "next" advance without a Date.now() in render.
   const now = useNow(30_000);
@@ -92,9 +92,7 @@ export function ServicesBoard({
       vehicle: transit_realtime.IVehiclePosition,
       tripId: string,
     ) =>
-      tripShapeMap?.get(tripId) ??
-      vehicleMetaMap.get(String(vehicle.vehicle?.id ?? ""))?.board?.shapeId ??
-      undefined;
+      tripShapeMap?.get(tripId) ?? undefined;
     const out: {
       directionId: number | null | undefined;
       fallbackMs: number;
@@ -115,9 +113,7 @@ export function ServicesBoard({
       //
       // Keyed by the map key instead, so the row is still unique per vehicle.
       const fleetNumber = String(v.vehicle?.id ?? key);
-      const sid = tid
-        ? shapeOf(v, tid)
-        : vehicleMetaMap.get(fleetNumber)?.board?.shapeId;
+      const sid = tid ? shapeOf(v, tid) : undefined;
       if (!sid || !shapeSet.has(sid)) return; // not running this variant
       const rowKey = tid ?? `live:${fleetNumber}`;
       if (seen.has(rowKey)) return;
@@ -139,7 +135,7 @@ export function ServicesBoard({
       seen.add(rowKey);
     });
     return out;
-  }, [rows, variantShapeIds, vehicleMap, tripShapeMap, vehicleMetaMap, now]);
+  }, [rows, variantShapeIds, vehicleMap, tripShapeMap, now]);
 
   // Resolve the injected trips' real GTFS origins, keyed by the id set so it refetches only when the set
   // changes — not every poll. The map also carries the true scheduled/unscheduled status per trip.
@@ -235,36 +231,8 @@ export function ServicesBoard({
     //
     // Only the tram's OWN trip qualifies. A scheduled service no tram has been assigned has nothing to
     // estimate from, and inventing one from a nearby vehicle would be a guess.
-    //
-    // The server sends only the ONE prediction that can ever be read here — the one for the trip's own
-    // origin (TramBoard.originEstimate) — instead of the ~9 upcoming stops a tram carries. Measured
-    // over 40 trams, none of their estimate windows reached the origin of the trip they were on, so
-    // the other ~1,430 entries across the fleet were 7.5 KB a beat that nothing could render.
-    const estimateFor = new Map<string, { estimated: string; stopId: string }>();
-    for (const [key, vehicle] of vehicleMap) {
-      const tripId = vehicle.trip?.tripId;
-      const origin = vehicleMetaMap.get(key)?.board?.originEstimate;
-      if (tripId && origin) estimateFor.set(tripId, origin);
-    }
-    if (estimateFor.size === 0) return all;
-    return all.map((row) => {
-      if (row.estimatedTt || !row.tripId || !row.originStopId) return row;
-      const estimate = estimateFor.get(row.tripId);
-      // Still checked against the row's own origin: an injected run need not start where the trip's
-      // schedule says, and the prediction is for the scheduled origin.
-      return estimate && estimate.stopId === row.originStopId
-        ? { ...row, estimatedTt: estimate.estimated }
-        : row;
-    });
-  }, [
-    rows,
-    injectCandidates,
-    originMap,
-    shapeDetails,
-    routeMap,
-    vehicleMap,
-    vehicleMetaMap,
-  ]);
+    return all;
+  }, [rows, injectCandidates, originMap, shapeDetails, routeMap]);
   const listRef = React.useRef<HTMLOListElement | null>(null);
   const nextRef = React.useRef<HTMLLIElement | null>(null);
 

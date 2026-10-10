@@ -11,7 +11,6 @@ import { Select } from "../components/Select";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
-import { tramRunIdentity } from "../lib/tram-run";
 import { MODES } from "../lib/modes";
 import { platformStops, stationCode } from "../lib/rail-stations";
 import { formatStopName, stopDisplayName } from "../lib/stop-name";
@@ -25,7 +24,6 @@ import {
   LayoverVehiclesContext,
   LiveShapesContext,
   MapContext,
-  TramRunsContext,
   SelectedContext,
   TrackerShapesContext,
   VehicleContext,
@@ -104,6 +102,21 @@ const CATEGORY_LABELS: Record<Category, string> = {
 // stations and routes — all matched in-memory against the already-loaded base data (no backend). Routes are
 // grouped: the route is the wrapper, its variants (destinations) nest under it. Picking any row selects +
 // focuses it exactly like clicking it on the map / in the filter list.
+/** Stable empties, so the memos downstream keep their identity across renders. */
+const EMPTY_TRAM_RUNS = new Map<
+  string,
+  { destination: string; routeId: string | null; routeNo: string; suffix: string }
+>();
+const EMPTY_LIVE_FLEET = new Map<
+  string,
+  {
+    destination: string;
+    route: Route | undefined;
+    staleSince: string | null;
+    suffix: string;
+  }
+>();
+
 export function SearchBar({
   focused,
   setFocused,
@@ -138,10 +151,6 @@ export function SearchBar({
   const trackerShapeIds = React.useContext(TrackerShapesContext);
   // Trams the sweep placed rather than the feed — their dot says running, not live (see liveStatus).
   const approximateIds = React.useContext(ApproximateVehiclesContext);
-  // What each tram is running, from /api/sync rather than the sweep. The list has to answer for a tram
-  // WITH THE TRAM MODE OFF — and with it off nothing is sweeping, which is why this cannot come from
-  // the sweep store or from /api/vehicles (whose contract is that it sends only subscribed slices).
-  const liveTramsForIndex = React.useContext(TramRunsContext);
   const layoverIds = React.useContext(LayoverVehiclesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
   const vehicleMap = React.useContext(VehicleContext);
@@ -214,86 +223,19 @@ export function SearchBar({
   // consumed by a LIVE vehicle row: the feed has the tram, and remembered only fills in the variant and
   // destination a trip cannot state. The fleet-dummy map below passes no `placed`, so a tram nothing is
   // placing gets no route from an hour-old sighting.
-  const tramRuns = React.useMemo(() => {
-    const out = new Map<
-      string,
-      {
-        destination: string;
-        routeId: string | null;
-        routeNo: string;
-        suffix: string;
-      }
-    >();
-    const ids = new Set([
-      ...liveTramsForIndex.byFleet.keys(),
-      ...liveTramsForIndex.remembered.keys(),
-    ]);
-    for (const fleetNumber of ids) {
-      const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
-        placed: true,
-        routeMap,
-        shapeDetails,
-      });
-      if (!run) continue;
-      out.set(fleetNumber, {
-        destination: run.destination,
-        suffix: run.suffix,
-        routeNo: run.routeNo,
-        // The GTFS route behind that number, so a row whose FEED route disagrees can be rebuilt as the
-        // route TramTracker says the tram is running, the way the map marker is.
-        routeId:
-          liveTramsForIndex.byFleet.get(fleetNumber)?.routeId ??
-          liveTramsForIndex.remembered.get(fleetNumber)?.routeId ??
-          null,
-      });
-    }
-    return out;
-  }, [liveTramsForIndex, routeMap, shapeDetails]);
+  // EMPTY SINCE TRAMTRACKER WAS SWITCHED OFF. It held the headboard each tram was displaying, which
+  // is the only thing that could say a tram was running "3a" rather than "3" — GTFS-R states a trip,
+  // not a headboard, so there is nothing left to derive it from. A tram row now reads from its live
+  // vehicle like every other mode's.
+  const tramRuns = EMPTY_TRAM_RUNS;
 
   // The same answer resolved to a GTFS route, for the FLEET-dummy row — a tram that reaches the list
   // without a live vehicle behind it (tram mode off, or GTFS-R simply not reporting it). No `placed`, so
   // this is the sweep or nothing: a tram TramTracker has stopped describing reads N/A here and in the
   // panel, rather than carrying a route it was last seen on hours ago.
-  const liveFleet = React.useMemo(() => {
-    const out = new Map<
-      string,
-      {
-        destination: string;
-        route: Route | undefined;
-        /** Set when the identity came from a run the tram has finished — the row shows the age instead
-         *  of a destination, and nothing anywhere places the tram. */
-        staleSince: string | null;
-        suffix: string;
-      }
-    >();
-    if (!routeMap) return out;
-    const tramRoutesByCode = new Map<string, Route>();
-    for (const route of routeMap.values())
-      if (route.type === RouteType.Tram) {
-        const code = getRouteCode(route);
-        if (code) tramRoutesByCode.set(code, route);
-      }
-    // Both maps: a tram the sweep placed, and one TramTracker names but won't place (an empty or stale
-    // run). The resolver tells them apart, so this doesn't have to.
-    const ids = new Set([
-      ...liveTramsForIndex.byFleet.keys(),
-      ...liveTramsForIndex.unplaced.keys(),
-    ]);
-    for (const fleetNumber of ids) {
-      const run = tramRunIdentity(fleetNumber, liveTramsForIndex, {
-        routeMap,
-        shapeDetails,
-      });
-      if (!run) continue;
-      out.set(fleetNumber, {
-        route: tramRoutesByCode.get(run.routeNo),
-        suffix: run.suffix,
-        destination: run.destination,
-        staleSince: run.staleSince,
-      });
-    }
-    return out;
-  }, [liveTramsForIndex, routeMap, shapeDetails]);
+  // Likewise empty: a fleet dummy's route and destination came from the sweep naming a tram the feed
+  // does not report, and nothing names those now.
+  const liveFleet = EMPTY_LIVE_FLEET;
 
   // Defer the scan so fast typing never blocks the input from painting.
   const deferredQuery = React.useDeferredValue(query);

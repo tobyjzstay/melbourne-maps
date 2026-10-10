@@ -887,32 +887,6 @@ function classifyShapes(
   // SRL/MAR feed, where alternative alignments share stops but not headsign).
   futureRouteIds: Set<string>,
 ): { mainIds: Set<string>; meta: Map<string, ShapeMeta> } {
-  // Trip count per (route_id, direction, shape_id) → the main shape per route+dir.
-  const counts = db
-    .prepare(
-      `SELECT route_id, COALESCE(direction_id, 0) AS dir, shape_id, COUNT(*) AS c FROM trips
-       WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY route_id, dir, shape_id`,
-    )
-    .all() as Array<{
-    c: number;
-    dir: number;
-    route_id: string;
-    shape_id: string;
-  }>;
-  const bestByRouteDir = new Map<string, { c: number; shape_id: string }>();
-  for (const row of counts) {
-    const key = `${row.route_id}:${row.dir}`;
-    const cur = bestByRouteDir.get(key);
-    if (!cur || row.c > cur.c)
-      bestByRouteDir.set(key, { shape_id: row.shape_id, c: row.c });
-  }
-  const mainIds = new Set<string>();
-  const mainByRouteDir = new Map<string, string>();
-  for (const [key, v] of bestByRouteDir) {
-    mainIds.add(v.shape_id);
-    mainByRouteDir.set(key, v.shape_id);
-  }
-
   // Representative trip per shape (any trip is fine — stops along a shape match).
   const reps = db
     .prepare(
@@ -963,6 +937,81 @@ function classifyShapes(
     return id;
   };
 
+  /**
+   * THE MAIN VARIANT IS A PATTERN, NOT A SHAPE_ID.
+   *
+   * PTV reissues a route's path under a new shape_id for every service period, so one physical
+   * variant arrives as several shapes that stop at the same places in the same order. Route 86's
+   * direction 0 is four of them — 5.3.H, 6.1.H, 7.1.H and 8.3.H — each carrying all 1315 trips.
+   *
+   * This used to take the single busiest SHAPE per route+direction, with a strictly-greater test, so
+   * exactly one of those four won and the ordering of a GROUP BY decided which. The other three were
+   * `is_main = 0`, which for a tram means variantSuffix appends "a": every 86 on three quarters of
+   * the reissues was badged "86a", on a route that has no 86a.
+   *
+   * Counting by pattern instead flags ALL the shapes of the winning variant, which is what the flag
+   * has always meant. The pattern ids are interned just above and already collapse reissues — the
+   * knowledge was here, it just was not used for this.
+   */
+  const patternByShape = new Map<string, number>();
+  for (const r of reps)
+    patternByShape.set(
+      r.shape_id,
+      patternOf(
+        r.shape_id,
+        r.trip_id,
+        futureRouteIds.has(r.route_id) ? (r.headsign ?? "") : null,
+      ),
+    );
+
+  const tripsPerShape = new Map<string, number>();
+  for (const row of db
+    .prepare(
+      `SELECT shape_id, COUNT(*) AS c FROM trips
+       WHERE shape_id IS NOT NULL AND shape_id != '' GROUP BY shape_id`,
+    )
+    .all() as Array<{ c: number; shape_id: string }>)
+    tripsPerShape.set(row.shape_id, row.c);
+
+  // Trips summed ACROSS the shapes that share a pattern, per route+direction.
+  const byRouteDir = new Map<string, Map<number, number>>();
+  for (const r of reps) {
+    const key = `${r.route_id}:${r.dir}`;
+    const pattern = patternByShape.get(r.shape_id);
+    if (pattern == null) continue;
+    let perPattern = byRouteDir.get(key);
+    if (!perPattern) byRouteDir.set(key, (perPattern = new Map()));
+    perPattern.set(
+      pattern,
+      (perPattern.get(pattern) ?? 0) + (tripsPerShape.get(r.shape_id) ?? 0),
+    );
+  }
+  const mainPatternByRouteDir = new Map<string, number>();
+  for (const [key, perPattern] of byRouteDir) {
+    let best: number | null = null;
+    let bestTrips = -1;
+    for (const [pattern, trips] of perPattern)
+      // Strictly greater still, but the ties it used to split are now summed into one entry, so a
+      // tie here is between genuinely different stopping patterns — where picking either is fine.
+      if (trips > bestTrips) {
+        best = pattern;
+        bestTrips = trips;
+      }
+    if (best != null) mainPatternByRouteDir.set(key, best);
+  }
+
+  const mainIds = new Set<string>();
+  /** One shape of the main pattern per route+direction, for the tail test below. Any of them will
+   *  do: shapes sharing a pattern stop at the same places in the same order, by construction. */
+  const mainByRouteDir = new Map<string, string>();
+  for (const r of reps) {
+    const key = `${r.route_id}:${r.dir}`;
+    if (patternByShape.get(r.shape_id) !== mainPatternByRouteDir.get(key))
+      continue;
+    mainIds.add(r.shape_id);
+    if (!mainByRouteDir.has(key)) mainByRouteDir.set(key, r.shape_id);
+  }
+
   // Resolved once: the depot list is kept as TramTracker StopNos and crosses the bridge here.
   const depotStops = depotStopIds();
   const meta = new Map<string, ShapeMeta>();
@@ -971,7 +1020,7 @@ function classifyShapes(
     const stops = shapeStops[r.shape_id] ?? [];
     const lastStop = stops[stops.length - 1];
     let kind: ShapeKind;
-    if (r.shape_id === mainShapeId) kind = "main";
+    if (mainIds.has(r.shape_id)) kind = "main";
     else if (lastStop && depotStops.has(lastStop)) kind = "depot";
     else if (mainShapeId)
       kind = isTail(stops, shapeStops[mainShapeId] ?? []) ? "main" : "other";
@@ -982,11 +1031,7 @@ function classifyShapes(
       headsign: r.headsign ?? "",
       direction: r.dir,
       kind,
-      pattern: patternOf(
-        r.shape_id,
-        r.trip_id,
-        futureRouteIds.has(r.route_id) ? (r.headsign ?? "") : null,
-      ),
+      pattern: patternByShape.get(r.shape_id) ?? 0,
       patternTrips: 0, // filled below once every shape's pattern is known
       patternDays: 0,
     });

@@ -20,12 +20,11 @@ import { getName } from "../filters/format";
 import { cn } from "../lib/cn";
 import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
-import { findTramRun, tramRunIdentity } from "../lib/tram-run";
+import { findTramRun } from "../lib/tram-run";
 import {
   MapContext,
   Selected,
   SelectedContext,
-  TramRunsContext,
 } from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { getFitPadding } from "../hooks/useLayoutMode";
@@ -72,25 +71,6 @@ export function FleetInformation({
   // tram can hand off instantly instead of waiting on a per-tram call. Fall back to that call when the
   // sweep hasn't landed, doesn't have it, or saw it only at a stop serving both directions (`up` null),
   // since a guessed direction picks the wrong way's stopping pattern.
-  //
-  // From /api/sync rather than the sweep: this panel opens from a SEARCH ROW, which can be reached with
-  // the tram mode switched off — and with it off nothing is sweeping. It also used to be a second
-  // poller, starting ~300 upstream board calls merely by mounting.
-  const liveTrams = React.useContext(TramRunsContext);
-  // The shared resolver, so this panel and the search row it was opened from cannot disagree about what
-  // the tram is running (see tramRunIdentity). No `placed`: nothing else has this tram on the map yet —
-  // locating it is what this panel is for — so a remembered sighting must not answer for it.
-  //
-  // Still gated on a stated direction, which is this panel's own requirement rather than the resolver's:
-  // the handoff below picks a stopping pattern by direction, and a guess picks the wrong way's.
-  const identity = tramRunIdentity(vehicleId, liveTrams, {
-    routeMap,
-    shapeDetails,
-  });
-  const fromSweep =
-    identity && identity.from !== "unplaced" && identity.up != null
-      ? identity
-      : undefined;
   // A tram whose only answer is an out-of-sync run hands off like any other, so it gets the full panel:
   // its route's representative pattern as a stop timeline, and the line on the map.
   //
@@ -99,14 +79,8 @@ export function FleetInformation({
   // null, so every scheduled cell is blank (see index.tsx). Its TramTracker estimates are absent for the
   // same reason the run was rejected. The pattern is shown, a timetable is not claimed — the same rule a
   // tram with no matched trip already follows.
-  //
-  // Nor does it get a POSITION: a marker comes from the sweep's tram list or the GTFS-R feed, and this
-  // tram is in neither.
-  const unplacedRun =
-    identity?.from === "unplaced" && identity.up != null ? identity : null;
   React.useEffect(() => {
-    // Nothing to ask: either the sweep has it, or its answer is the stale run we already hold.
-    if (!isTram || fromSweep || unplacedRun) return;
+    if (!isTram) return;
     let cancelled = false;
     getTramTrackerRun(vehicleId)
       .then((run) => !cancelled && setState({ key: vehicleId, run }))
@@ -114,17 +88,12 @@ export function FleetInformation({
     return () => {
       cancelled = true;
     };
-    // unplacedRun is a fresh object each render, but only ever read as a gate — when it is set the effect
-    // returns at once, and when it isn't it is a stable null. So listing it costs nothing.
-  }, [vehicleId, isTram, fromSweep, unplacedRun]);
-  // Located once EITHER source has an answer: the sweep, or this number's own lookup landing.
-  const resolved = !!fromSweep || !!unplacedRun || state.key === vehicleId;
+  }, [vehicleId, isTram]);
+  // Located once this number's own lookup lands — the only source left.
+  const resolved = state.key === vehicleId;
   const run = state.key === vehicleId ? state.run : null;
-  const routeNo =
-    fromSweep?.routeNo ?? unplacedRun?.routeNo ?? run?.routeNo ?? "";
-  const up =
-    (fromSweep ?? unplacedRun)?.up === true ||
-    (!fromSweep && !unplacedRun && !!run?.up);
+  const routeNo = run?.routeNo ?? "";
+  const up = !!run?.up;
 
   // Located: hand off to the full panel. Build the tram's current run as a synthetic departure (carrying the
   // fleet number so the header/fleet + TramTracker overlay resolve) plus its representative trip, then fit

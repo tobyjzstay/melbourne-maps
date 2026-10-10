@@ -4,7 +4,6 @@
 import type { Route, RouteSchedule } from "@/types/route";
 
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
-import type { TramRun } from "@/types/sync";
 import type { VehicleMeta } from "@/types/vehicle";
 import { StopDeparture } from "@/types/departures";
 import { RouteType, Trip } from "@/types/gtfs";
@@ -202,20 +201,14 @@ export const ApproximateVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
 
-/**
- * What TramTracker's boards say each tram is running, in the three maps the identity rules expect.
- *
- * ITS OWN CONTEXT, not a MapContext field: this changes whenever any tram in the fleet changes run,
- * and MapContext has many consumers that care about none of it. Same reason the vehicle map has one.
- *
- * Sourced from /api/sync rather than from the sweep, because the search list must answer "what is
- * tram 2055 running" WITH THE TRAM MODE OFF — and with it off, nothing is sweeping.
- */
-export const TramRunsContext = React.createContext<{
-  byFleet: Map<string, TramRun>;
-  remembered: Map<string, TramRun>;
-  unplaced: Map<string, TramRun>;
-}>({ byFleet: new Map(), remembered: new Map(), unplaced: new Map() });
+/** Fleet number → the second the vehicle behind its marker last actually REPORTED, where that differs
+ *  from the position's own timestamp (see VehicleDynamic.reportedAt). A vehicle the merge is placing
+ *  from the timetable carries the PLACEMENT's freshness as its timestamp, so that number cannot answer
+ *  "how long since this thing was really seen" — this one can, and it is what the last-updated chip
+ *  reads now that the reported fix is no longer drawn beside the estimate. */
+export const ReportedAtContext = React.createContext<Map<string, number>>(
+  new Map(),
+);
 
 export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
@@ -290,21 +283,6 @@ function Maps() {
   // One poll for everything the app keeps current — alerts, and which routes are running.
   const sync = useSync();
   const disruptions = useDisruptions(sync.alerts);
-  // Split into the three states the identity rules read (see tramRunIdentity). Done once here rather
-  // than in each consumer, so the maps keep a stable identity between ticks that changed nothing.
-  const tramRuns = React.useMemo(() => {
-    const byFleet = new Map<string, TramRun>();
-    const remembered = new Map<string, TramRun>();
-    const unplaced = new Map<string, TramRun>();
-    for (const run of sync.trams)
-      (run.state === "live"
-        ? byFleet
-        : run.state === "unplaced"
-          ? unplaced
-          : remembered
-      ).set(run.vehicleNo, run);
-    return { byFleet, remembered, unplaced };
-  }, [sync.trams]);
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
     if (!mapContainer.current) return;
@@ -661,7 +639,6 @@ function Maps() {
     tripShapeMap,
     setTripShapeMap,
     disruptions,
-    vehicleMetaMap,
   });
 
 
@@ -727,7 +704,6 @@ function Maps() {
     const { gtfsr, tracker, routes } = shapeEvidence(
       [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
         const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
-        const swept = vehicleMetaMap.get(vehicleId)?.board;
         const tripId = vehicle.trip?.tripId;
         return {
           vehicleId,
@@ -736,15 +712,10 @@ function Maps() {
           startTime: vehicle.trip?.startTime,
           timestampSec:
             vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-          sweptLive: !!swept && !swept.fromMemory,
+          sweptLive: false,
           atLayover: layoverIds.has(fleetNumber),
           approximate: sweptIds.has(vehicleId),
-          // The marker's own resolution first, so a dot and its marker land on the same variant; the
-          // sweep's matched shape second, which is the only one a sweep-only tram has. Route 30 is
-          // entirely sweep-only — the GTFS-R tram feed does not carry it — so without the fallback its
-          // trams contributed no evidence at all and the route showed no running dot.
-          shapeId:
-            (tripId ? tripShapeMap?.get(tripId) : undefined) ?? swept?.shapeId,
+          shapeId: tripId ? tripShapeMap?.get(tripId) : undefined,
           // The poll's own answer for the route, which needs no shape — a filter row has to know
           // whether anything is running it before its variants (and so its shapes) are fetched.
           routeId: vehicleMetaMap.get(vehicleId)?.routeId,
@@ -917,13 +888,13 @@ function Maps() {
                   <TrackerShapesContext.Provider value={trackerShapeIds}>
                     <LiveRoutesContext.Provider value={liveRoutes}>
                       <LayoverVehiclesContext.Provider value={layoverIds}>
-                        <TramRunsContext.Provider value={tramRuns}>
                         <ApproximateVehiclesContext.Provider value={sweptIds}>
-                          <VehicleContext.Provider value={vehicleMapWithTrams}>
-                            <ResponsiveLayout selected={selected} />
-                          </VehicleContext.Provider>
+                          <ReportedAtContext.Provider value={reportedAt}>
+                            <VehicleContext.Provider value={vehicleMapWithTrams}>
+                              <ResponsiveLayout selected={selected} />
+                            </VehicleContext.Provider>
+                          </ReportedAtContext.Provider>
                         </ApproximateVehiclesContext.Provider>
-                        </TramRunsContext.Provider>
                       </LayoverVehiclesContext.Provider>
                     </LiveRoutesContext.Provider>
                   </TrackerShapesContext.Provider>

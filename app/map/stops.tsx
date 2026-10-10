@@ -1105,7 +1105,14 @@ export function Stops() {
   // routes-line, so toggling a route hides its ticks. The layer's MAP.zoom.tick minzoom still caps zoom.
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    if (renderIds) {
+    // `token` alone is enough: the moment something is selected the ticks belong to the SELECTION,
+    // and `selectedGeoms` is empty until shapeDetails resolves, so this draws none of them. That is the
+    // point. Holding the browse ticks through the gap (what the old `else if (token) return` did, to
+    // avoid a flash) left ~380ms of ticks for routes whose LINES had already been hidden in the same
+    // frame the selection was made — ticks tracing nothing, which read as stray marks on the map rather
+    // than as a layer mid-update. The stop CIRCLES still hold, deliberately: an empty stop layer is
+    // worse than a stale one, and they are not tied to a line the way a tick is.
+    if (renderIds || token) {
       // Match every polyline the selection draws, by GEOMETRY id (not shape_id): a variant fans out to
       // its parent-group's geometries, an individual trip (vehicle/service) is its one geometry. Matching
       // by geom (not shape_id) means a reissued shape — different shape_id, same physical path — still
@@ -1124,10 +1131,6 @@ export function Stops() {
           onShape,
           ["==", ["get", "terminus"], true],
         ] as Filter);
-    } else if (token) {
-      // A selection is active but its stops haven't resolved yet — keep the current filter rather than
-      // flashing every tick back on during the switch (mirrors the stop-circle sync).
-      return;
     } else {
       const browse: Filter[] = [
         ["==", ["get", "main_line"], true],

@@ -20,6 +20,7 @@ import {
   roundCoord,
 } from "@/app/lib/geo";
 import { MAX_FIX_OFFSET_METRES, nextWrongLeg } from "@/app/lib/tram-progress";
+import { VEHICLES } from "@/app/constants";
 import { getTimestamp } from "@/app/lib/timestamp";
 import type { VehicleMeta } from "@/types/vehicle";
 import { resolveVehicles } from "./resolve";
@@ -39,7 +40,23 @@ import zlib from "node:zlib";
  *  stale, so polling at 5s re-downloaded a feed that had not meaningfully changed. Metro and bus update
  *  more often than trams, but not per-second either. `PTV_GTFSR_POLL_MS` still overrides it. */
 const CACHE_MS = 15_000;
-const FORGET_MS = 60 * 60_000;
+/**
+ * How long a vehicle stays in the snapshot after its last report.
+ *
+ * TIED TO THE APP'S OWN STALENESS RULE, not picked. Past VEHICLES.staleSeconds every surface already
+ * treats a fix as no longer current — the map's hide gates, the live-evidence verdict, the status
+ * dots — so retaining one past that serves a position nothing downstream is willing to believe.
+ *
+ * It was ONE HOUR, which made this endpoint something other than a feed mirror: measured against
+ * upstream it carried 133 vehicles to upstream's 101, and the 32 extra had a median age of 985 s and
+ * a maximum of 2456 s — vehicles that stopped reporting forty minutes earlier, still served at their
+ * last position. The merge's `fix` tier reads the same snapshot, so those were drawn on the map too.
+ *
+ * Applies only to vehicles the current poll did NOT carry — see merge. One upstream is still sending
+ * is served whatever its age, because this endpoint mirrors the feed; the window is about how long a
+ * vehicle that has gone quiet keeps its last position. At CACHE_MS = 15 s that is twelve polls' grace.
+ */
+const FORGET_MS = VEHICLES.staleSeconds * 1000;
 const POLL_MS = Number(process.env.PTV_GTFSR_POLL_MS) || CACHE_MS;
 
 // Minimum travel between polls (metres) before we trust the displacement as a real
@@ -51,19 +68,49 @@ const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
   header: { gtfsRealtimeVersion: "2.0", timestamp: 0 },
 };
 
-let lastMerged: transit_realtime.IFeedMessage | null = null;
-let lastBody: string | null = null;
-let lastFetchedAt = 0;
-let pending: Promise<string> | null = null;
-// The gzip of lastBody, memoised per snapshot (keyed by lastFetchedAt) so we compress the shared body
-// ONCE per 5s refresh rather than once per client request — the win over Next's per-response compression.
-let lastGzip: Uint8Array<ArrayBuffer> | null = null;
-let lastGzipAt = -1;
-// ETag of lastBody, memoised per snapshot. Content-derived (not lastFetchedAt, which advances every 5s
-// refresh even when the data is unchanged) so it stays stable while the body does — letting the client's
-// conditional poll get a 304 whenever upstream hasn't moved.
-let lastEtag: string | null = null;
-let lastEtagAt = -1;
+/**
+ * THE SNAPSHOT LIVES ON `globalThis`, NOT IN MODULE SCOPE.
+ *
+ * This file gets more than one instance. `vehiclepositions/route.ts` imports it as "./feed" while
+ * everything else uses the "@/app/..." alias, and `instrumentation.ts` is bundled apart from route
+ * handlers whichever specifier it uses — so the bundler produces several copies, each with its own
+ * `let`s. Only a copy whose own getBody() is called by HTTP ever fills in: the feed route's copy did,
+ * so /api/gtfs/vehiclepositions looked healthy at 1169 entities while /api/vehicles' copy read
+ * `getLatestFeed() === null` and drew nothing. A restart never helped, because this is structural and
+ * not stale state.
+ *
+ * `startPolling` already guarded itself with `globalThis.__vpPolling` for exactly this reason. The
+ * guard was shared; the data it guards was not. One store, so every copy sees one feed.
+ */
+type FeedState = {
+  lastBody: string | null;
+  lastEtag: string | null;
+  lastEtagAt: number;
+  lastFetchedAt: number;
+  /** The gzip of lastBody, memoised per snapshot (keyed by lastFetchedAt) so the shared body is
+   *  compressed ONCE per refresh rather than once per client request. */
+  lastGzip: Uint8Array<ArrayBuffer> | null;
+  lastGzipAt: number;
+  lastMerged: transit_realtime.IFeedMessage | null;
+  pending: Promise<string> | null;
+  tramMatchPending: boolean;
+};
+
+const feedGlobal = globalThis as typeof globalThis & { __vpFeed?: FeedState };
+/** `??=`, so a second instance ADOPTS the first's snapshot rather than resetting it. */
+const state: FeedState = (feedGlobal.__vpFeed ??= {
+  lastBody: null,
+  // Content-derived (not lastFetchedAt, which advances on every refresh even when the data has not
+  // moved) so it stays stable while the body does — letting a conditional poll get a 304.
+  lastEtag: null,
+  lastEtagAt: -1,
+  lastFetchedAt: 0,
+  lastGzip: null,
+  lastGzipAt: -1,
+  lastMerged: null,
+  pending: null,
+  tramMatchPending: false,
+});
 
 interface FeedConfig {
   key: string | undefined;
@@ -191,16 +238,16 @@ async function fetchAndMerge(method: string): Promise<string> {
       entity: results.flatMap((f) => f.entity ?? []),
     };
 
-    lastMerged = merge(combined);
+    state.lastMerged = merge(combined);
     // After merge, so it reads the trip ids that will actually be published (rematched V/Line, sweep-
     // assigned trams, reversed-leg claims already dropped) — resolving before any of that would
     // attribute vehicles to runs the snapshot goes on to disown.
     const body = serializeForClient(
-      lastMerged,
-      await resolveVehicles(lastMerged),
+      state.lastMerged,
+      await resolveVehicles(state.lastMerged),
     );
-    lastBody = body;
-    lastFetchedAt = Date.now();
+    state.lastBody = body;
+    state.lastFetchedAt = Date.now();
     return body;
   } catch (error) {
     console.error(getTimestamp(), "Failed to read GTFS-R feeds.", error);
@@ -213,16 +260,16 @@ async function fetchAndMerge(method: string): Promise<string> {
  * return the JSON body. Concurrent callers coalesce onto a single upstream fetch.
  */
 export function refresh(method = "GET"): Promise<string> {
-  pending ??= fetchAndMerge(method).finally(() => {
-    pending = null;
+  state.pending ??= fetchAndMerge(method).finally(() => {
+    state.pending = null;
   });
-  return pending;
+  return state.pending;
 }
 
 /** Serve the merged feed as a JSON body, refreshing only if the snapshot is stale. */
 export function getBody(method = "GET"): Promise<string> {
-  if (lastBody && Date.now() - lastFetchedAt < CACHE_MS)
-    return Promise.resolve(lastBody);
+  if (state.lastBody && Date.now() - state.lastFetchedAt < CACHE_MS)
+    return Promise.resolve(state.lastBody);
   return refresh(method);
 }
 
@@ -236,12 +283,12 @@ export async function getGzipBody(
   method = "GET",
 ): Promise<Uint8Array<ArrayBuffer>> {
   const body = await getBody(method);
-  if (lastGzip && lastGzipAt === lastFetchedAt) return lastGzip;
+  if (state.lastGzip && state.lastGzipAt === state.lastFetchedAt) return state.lastGzip;
   // Copy into a fresh ArrayBuffer-backed Uint8Array — a valid Response BodyInit (Buffer, and views over
   // node's pooled ArrayBufferLike, aren't). One ~50KB copy per snapshot, not per request.
-  lastGzip = new Uint8Array(zlib.gzipSync(body));
-  lastGzipAt = lastFetchedAt;
-  return lastGzip;
+  state.lastGzip = new Uint8Array(zlib.gzipSync(body));
+  state.lastGzipAt = state.lastFetchedAt;
+  return state.lastGzip;
 }
 
 /**
@@ -251,15 +298,15 @@ export async function getGzipBody(
  */
 export async function getEtag(method = "GET"): Promise<string> {
   const body = await getBody(method);
-  if (lastEtag && lastEtagAt === lastFetchedAt) return lastEtag;
-  lastEtag = `"${createHash("sha1").update(body).digest("base64")}"`;
-  lastEtagAt = lastFetchedAt;
-  return lastEtag;
+  if (state.lastEtag && state.lastEtagAt === state.lastFetchedAt) return state.lastEtag;
+  state.lastEtag = `"${createHash("sha1").update(body).digest("base64")}"`;
+  state.lastEtagAt = state.lastFetchedAt;
+  return state.lastEtag;
 }
 
 /** The latest merged feed message, for in-process consumers (e.g. transforms). */
 export function getLatestFeed(): transit_realtime.IFeedMessage | null {
-  return lastMerged;
+  return state.lastMerged;
 }
 
 /**
@@ -484,7 +531,7 @@ function merge(
   const nowSec = Math.floor(Date.now() / 1000);
 
   const prevById = new Map<string, transit_realtime.IFeedEntity>();
-  for (const entity of lastMerged?.entity ?? []) {
+  for (const entity of state.lastMerged?.entity ?? []) {
     const { vehicle } = entity;
     const vehicleId = vehicle ? getVehicleId(vehicle) : "";
     if (vehicleId) prevById.set(vehicleId, entity);
@@ -493,7 +540,7 @@ function merge(
 
   const byVehicleId = new Map<string, transit_realtime.IFeedEntity>();
   for (const entity of [
-    ...(lastMerged?.entity ?? []),
+    ...(state.lastMerged?.entity ?? []),
     ...(feedMessage.entity ?? []),
   ]) {
     const { vehicle } = entity;
@@ -509,7 +556,19 @@ function merge(
     }
   }
 
+  // The window applies ONLY to vehicles this poll did not carry. Anything upstream is actively
+  // sending passes through however old its own timestamp is — that is what makes this a mirror of the
+  // feed rather than an opinion about it, and judging staleness is the map's job, which it already
+  // does (VEHICLES.staleSeconds, the hide gates, live-evidence). Applying the window to everything
+  // dropped 14 vehicles upstream was still publishing.
+  const carried = new Set(
+    (feedMessage.entity ?? []).flatMap(({ vehicle }) => {
+      const id = vehicle ? getVehicleId(vehicle) : "";
+      return id ? [id] : [];
+    }),
+  );
   for (const [key, entity] of byVehicleId) {
+    if (carried.has(key)) continue;
     if (nowSec - num(entity.vehicle?.timestamp) > FORGET_MS / 1000)
       byVehicleId.delete(key);
   }
@@ -546,7 +605,7 @@ function merge(
 
   const timestamp = Math.max(
     num(feedMessage.header?.timestamp),
-    num(lastMerged?.header?.timestamp),
+    num(state.lastMerged?.header?.timestamp),
   );
 
   return {
@@ -601,7 +660,6 @@ function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
 // staleness and retries a failed/absent match. A cached `null` means "checked, no match" (skip re-work).
 const TRAM_MATCH_TTL_MS = 2 * 60_000;
 const tramMatchCache = new Map<string, { at: number; trip: string | null }>();
-let tramMatchPending = false;
 
 // Rewrite absent-trip trams to their matched scheduled trip using only the cache (synchronous).
 function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
@@ -776,7 +834,7 @@ export function nearestTo(
 async function refreshTramMatches(
   entities: transit_realtime.IFeedEntity[],
 ): Promise<void> {
-  if (tramMatchPending) return; // one refresh in flight at a time
+  if (state.tramMatchPending) return; // one refresh in flight at a time
   const now = Date.now();
   const todo: { key: string; routeId: string; tramNo: string }[] = [];
   try {
@@ -800,7 +858,7 @@ async function refreshTramMatches(
     return; // DB not ready — try again next poll
   }
   if (todo.length === 0) return;
-  tramMatchPending = true;
+  state.tramMatchPending = true;
   try {
     await Promise.allSettled(
       todo.map(async ({ key, tramNo, routeId }) => {
@@ -816,7 +874,7 @@ async function refreshTramMatches(
       }),
     );
   } finally {
-    tramMatchPending = false;
+    state.tramMatchPending = false;
     if (tramMatchCache.size > 5000) tramMatchCache.clear();
   }
 }

@@ -1,16 +1,11 @@
 import type { RouteId } from "@/generated/route-ids";
 import type { Feed } from "@/types/feed";
-import type { TramBoard, VehicleMeta } from "@/types/vehicle";
+import type { VehicleMeta } from "@/types/vehicle";
 import type { PinnedVehicle, VehicleRecord } from "@/types/vehicles";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { resolveVehicles } from "@/app/api/gtfs/vehiclepositions/resolve";
 import { getScheduledPositions } from "@/app/api/scheduled-positions";
-import { sweepLiveTrams } from "@/app/api/tram-sweep";
-import {
-  getAppRoutes,
-  getTripSchedule,
-  shapeVehicleAttributes,
-} from "@/app/api/util";
+import { getAppRoutes, shapeVehicleAttributes } from "@/app/api/util";
 import { type MergedVehicle, mergeVehicles } from "@/app/lib/vehicle-merge";
 
 /**
@@ -49,27 +44,6 @@ let building: Promise<Snapshot> | null = null;
 const sec = (iso?: string | null) =>
   iso ? Math.floor(Date.parse(iso) / 1000) : undefined;
 
-/**
- * TramTracker's prediction for the first stop of the trip a tram is assigned, if it has one.
- *
- * Absent for a tram already under way — its origin is behind it, so there is nothing to predict —
- * which is most of the fleet. That is the point: the services board can only ever show a prediction
- * against a trip's first-stop departure, so this is the single reachable entry out of the ~9 stops a
- * tram's estimates cover.
- */
-function originEstimateOf(
-  tripId: string | null | undefined,
-  estimates: ReadonlyArray<{ estimated: string; stopId: string }> | undefined,
-): Pick<TramBoard, "originEstimate"> {
-  if (!tripId || !estimates?.length) return {};
-  const origin = getTripSchedule(tripId)?.stops[0]?.stop_id;
-  if (!origin) return {};
-  const estimate = estimates.find((entry) => entry.stopId === origin);
-  return estimate
-    ? { originEstimate: { estimated: estimate.estimated, stopId: origin } }
-    : {};
-}
-
 /** The identity half of a vehicle the GTFS-R feed does not carry — a tram only TramTracker can see,
  *  or a trip with nothing running it. Both name their own shape, which is all the attributes need. */
 async function metaForShape(shapeId: string | null | undefined) {
@@ -93,11 +67,10 @@ async function build(): Promise<Snapshot> {
   // Settled, not all: TramTracker goes down (29 Sep 2026 it was out for the day) and the schedule
   // pass is the heavier of the two. One source being unavailable must cost its own tier and nothing
   // else — that is the whole reason the merge has tiers.
-  const [resolved, sweep, scheduled] = await Promise.all([
+  const [resolved, scheduled] = await Promise.all([
     feed
       ? resolveVehicles(feed)
       : Promise.resolve({} as Record<string, VehicleMeta>),
-    sweepLiveTrams().catch(() => null),
     getScheduledPositions().catch(() => null),
   ]);
 
@@ -132,62 +105,49 @@ async function build(): Promise<Snapshot> {
     scheduleEnded: scheduled?.ended ?? [],
     scheduleParked: scheduled?.layover ?? [],
     scheduleUnschedulable: scheduled?.unschedulable ?? [],
-    sweptAt: sec(sweep?.positionsAt ?? sweep?.sweptAt),
-    trams: (sweep?.trams ?? []).map((tram) => ({
-      bearing: tram.bearing ?? undefined,
-      disputed: tram.disputed,
-      fixTrusted: tram.fixTrusted,
-      fleetNumber: String(tram.vehicleNo),
-      latitude: tram.lat ?? undefined,
-      longitude: tram.lon ?? undefined,
-      parked: tram.atLayover || tram.awaitingRun,
-      routeId: tram.routeId,
-      tripId: tram.tripId ?? undefined,
-    })),
+    // TRAMTRACKER IS NOT A SOURCE AT ALL — see TRAMTRACKER_ENABLED. Its positions were predictions
+    // (a board sighting advanced along a stop plan by a clock), and a tram the GTFS-R feed does not
+    // carry is now placed from the timetable by the schedule tier instead of from a board.
+    trams: [],
   });
 
-  // The shape a sweep-only tram was matched to, so a tram the feed cannot see still resolves to a
-  // route and a variant like any other vehicle.
-  const tramShapes = new Map<string, string | null>(
-    (sweep?.trams ?? []).map((tram) => [String(tram.vehicleNo), tram.shapeId]),
-  );
+  // THE TRIP DESCRIPTOR'S START, kept off the fix it arrived on. VehicleIdentity has always declared
+  // startDate/startTime and nothing ever filled them, so every record left here undated — and the info
+  // panel dates a vehicle's run from exactly this (see vehicleServiceDate in app/information/index.tsx).
+  // Undated, a selected tram opens on a stop list with no times in it, while the SAME run clicked out
+  // of the Services board shows them, because that selection carries its own date. The old client read
+  // this straight off /api/gtfs/vehiclepositions; folding the three endpoints into one dropped it.
+  const starts = new Map<string, { startDate?: string; startTime?: string }>();
+  for (const { vehicle } of feed?.entity ?? []) {
+    const trip = vehicle?.trip;
+    if (!trip?.startDate && !trip?.startTime) continue;
+    const start = {
+      ...(trip.startDate ? { startDate: trip.startDate } : {}),
+      ...(trip.startTime ? { startTime: trip.startTime } : {}),
+    };
+    // Under BOTH names the merge may key this vehicle by, same as the fixes adapter above.
+    const id = vehicle?.vehicle?.id ?? trip.tripId;
+    if (id) starts.set(id, start);
+    if (trip.tripId) starts.set(trip.tripId, start);
+  }
+
+  // The shape each placement was matched to, so a vehicle whose trip the GTFS-R feed does not resolve
+  // still gets a route and a variant.
   const placementShapes = new Map<string, string | null>(
     (scheduled?.vehicles ?? []).map((row) => [row.tripId, row.shapeId]),
   );
-  // The route each source names DIRECTLY, for a vehicle whose shape does not resolve to one. Worth
-  // 135 of 1074 vehicles measured live: without it they fall into no slice and are browsable under
-  // no mode at all. The same fallback buildRoutes applies, and for the same reason.
+  // The route each placement names DIRECTLY, for a vehicle whose shape does not resolve to one. The
+  // same fallback buildRoutes applies, and for the same reason.
   const namedRoutes = new Map<string, RouteId>();
-  for (const tram of sweep?.trams ?? [])
-    if (tram.routeId) namedRoutes.set(String(tram.vehicleNo), tram.routeId as RouteId);
   for (const row of scheduled?.vehicles ?? [])
     if (row.routeId) namedRoutes.set(row.tripId, row.routeId as RouteId);
 
-  // WHAT THE BOARDS SAY EACH TRAM IS RUNNING. The live sweep first, then the remembered set — set
-  // second and never over a live entry, so a tram in THIS sweep always wins over a memory of it.
-  //
-  // A tram the sweep named but could not place, and that GTFS-R does not report either, is in no
-  // snapshot and gets no entry; it had a side-map entry before and no marker to put it on.
-  const boards = new Map<string, TramBoard>();
-  for (const tram of sweep?.trams ?? [])
-    boards.set(String(tram.vehicleNo), {
-      ...originEstimateOf(tram.tripId, tram.estimates),
-      routeId: tram.routeId,
-      routeNo: tram.routeNo,
-      shapeId: tram.shapeId,
-      suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
-    });
-  for (const tram of sweep?.remembered ?? []) {
-    const fleetNumber = String(tram.vehicleNo);
-    if (boards.has(fleetNumber)) continue;
-    boards.set(fleetNumber, {
-      fromMemory: true,
-      routeId: tram.routeId,
-      routeNo: tram.routeNo,
-      shapeId: null,
-      suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
-    });
-  }
+  // The service day each trip was PLACED against — see ScheduledPosition.serviceDate. The fallback for
+  // a vehicle the GTFS-R feed carries no entity for, which is every ghost: `starts` below is built from
+  // feed entities, so a ghost can never appear in it, and an undated run opens on an untimed stop list.
+  const placementDates = new Map<string, string>();
+  for (const row of scheduled?.vehicles ?? [])
+    if (row.serviceDate) placementDates.set(row.tripId, row.serviceDate);
 
   const feedOf = new Map<RouteId, Feed>();
   for (const route of getAppRoutes())
@@ -206,21 +166,27 @@ async function build(): Promise<Snapshot> {
     const resolvedMeta =
       resolved[vehicle.id] ??
       (await metaForShape(
-        tramShapes.get(vehicle.id) ??
-          (vehicle.tripId ? placementShapes.get(vehicle.tripId) : null),
+        vehicle.tripId ? placementShapes.get(vehicle.tripId) : null,
       ));
-    const named =
-      namedRoutes.get(vehicle.id) ??
-      (vehicle.tripId ? namedRoutes.get(vehicle.tripId) : undefined);
-    const board = boards.get(vehicle.id);
-    const meta = {
-      ...resolvedMeta,
-      ...(resolvedMeta.routeId || !named ? {} : { routeId: named }),
-      ...(board ? { board } : {}),
-    };
+    const named = vehicle.tripId
+      ? namedRoutes.get(vehicle.tripId)
+      : undefined;
+    const meta =
+      resolvedMeta.routeId || !named
+        ? resolvedMeta
+        : { ...resolvedMeta, routeId: named };
+    const start =
+      starts.get(vehicle.id) ??
+      (vehicle.tripId ? starts.get(vehicle.tripId) : undefined) ??
+      // The feed knew nothing about this one — date it from the plan it was placed on. No startTime:
+      // the descriptor's start_time is a claim about THIS run, and the plan does not make that claim.
+      (vehicle.tripId && placementDates.has(vehicle.tripId)
+        ? { startDate: placementDates.get(vehicle.tripId) }
+        : undefined);
     const record: VehicleRecord = {
       ...dynamic,
       meta,
+      ...start,
       ...(vehicle.tripId ? { tripId: vehicle.tripId } : {}),
     };
     // THE COMPANION IS ONLY EVER DRAWN FOR THE SELECTION, so it is held here and sent only in

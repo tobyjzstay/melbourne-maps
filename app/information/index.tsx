@@ -62,6 +62,7 @@ import {
   drawnShapeIds,
   fansOutToVariant,
   mergeGroupShapeIds,
+  isMainShape,
   variantSuffix,
 } from "../lib/variants";
 import {
@@ -71,7 +72,6 @@ import {
   Selected,
   SelectedContext,
   TrackerShapesContext,
-  TramRunsContext,
 } from "../map/maps";
 import { SheetContext } from "../SheetContext";
 import {
@@ -204,12 +204,7 @@ export const Information = React.memo(function Information({
     tripShapeMap,
     mainShapeIds,
     shapelessTripIds,
-    vehicleMetaMap,
   } = React.useContext(MapContext);
-  // What each tram the boards know is running, from /api/sync. Replaces three reads of the sweep that
-  // had nothing to do with per-stop detail: the headboard below, and whether TramTracker is answering
-  // at all. Available with the tram mode OFF, which the sweep is not.
-  const tramRuns = React.useContext(TramRunsContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const disruptions = React.useContext(DisruptionsContext);
   // Shapes with a live vehicle right now. Reference-stable across position-only polls (see
@@ -255,13 +250,7 @@ export const Information = React.memo(function Information({
     departure?.vehicleRef ??
     (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
 
-  // Same order as the map's selectedShapeId, and for the same reason: the sweep has already scored this
-  // tram's variants against its own stops, so its shape beats the one the GTFS trip implies. Taking the
-  // trip's first meant the panel derived its variant letter, stop list and route line from the
-  // full-length pattern until the per-tram run endpoint answered, then re-derived them.
-  const sweptShapeId = _vehicle?.id
-    ? vehicleMetaMap.get(String(_vehicle.id))?.board?.shapeId
-    : null;
+  const sweptShapeId = null;
   const shapeId =
     _shapeId ||
     sweptShapeId ||
@@ -1252,18 +1241,9 @@ export const Information = React.memo(function Information({
   // other way as soon as the run matched again. Remembered sightings second and never over a live one,
   // exactly as the map orders them.
   //
-  // A VEHICLE selection only. A clicked DEPARTURE is a specific future service, and the tram's headboard
-  // today describes the run it is on now: tram 6038, out as "86", opened its 23:24 run as "86d" when this
-  // was read for a departure — which is why `departure.suffix`, the board row that produced that row,
-  // still comes first below.
-  const sweptHeadboard =
-    vehicleId && vehicle && !departure
-      ? (tramRuns.byFleet.get(vehicleId) ?? tramRuns.remembered.get(vehicleId))
-      : undefined;
-  const sweptSuffix =
-    sweptHeadboard && route && sweptHeadboard.routeNo === getRouteCode(route)
-      ? sweptHeadboard.headBoardRouteNo.replace(/^\d+/, "")
-      : undefined;
+  // NO HEADBOARD. This was the tram's displayed route from the sweep, which is the only thing that
+  // could state a running variant ("3a" rather than "3"); GTFS-R states a trip, not a headboard.
+  const sweptSuffix = undefined;
   // A TramTracker run that resolved is AUTHORITATIVE, including when it reports no suffix: its headboard
   // states the running variant, so an empty answer means "main route", not "unknown". Falling through to
   // the guess below would brand every swept tram a variant (they never resolve a shape). Matches the map,
@@ -1298,7 +1278,7 @@ export const Information = React.memo(function Information({
         ? variantSuffix(
             selectedKind,
             route ? route.type : RouteType.Bus,
-            !!shapeId && mainShapeIds.has(shapeId),
+            isMainShape(shapeId, shapeDetails, mainShapeIds),
           )
         : ""));
 
@@ -1316,7 +1296,7 @@ export const Information = React.memo(function Information({
           ? variantSuffix(
               selectedKind,
               route.type,
-              !!shapeId && mainShapeIds.has(shapeId),
+              isMainShape(shapeId, shapeDetails, mainShapeIds),
             )
           : ""
       }`
@@ -1529,7 +1509,8 @@ export const Information = React.memo(function Information({
     // TramTracker is the SOURCE for trams whenever it is answering, so GTFS-R must not fill its
     // silences — see tramTrackerDriving. Asked of the sweep as a whole, not of this tram: a tram it has
     // not placed, on a section it reports nothing from, is TramTracker saying nothing runs there.
-    tramTrackerDriving: isTram && tramRuns.byFleet.size > 0,
+    // TramTracker is switched off, so it is never the source for trams and never silences GTFS-R.
+    tramTrackerDriving: false,
     tramTrackerStops,
     tramTrackerFromStart,
     // With no estimates behind the tram, the leg it has already run is drawn from the pattern the
@@ -1587,10 +1568,8 @@ export const Information = React.memo(function Information({
   }, [tramPatternToken, timelineStops]);
 
   const timelineLoading = patternLoading || gtfsLoading;
-  // The Stops source badge also spins while TramTracker is still responding for a selected tram — its live
-  // source, which timelineLoading doesn't cover (we skip the run pattern for trams). Kept out of
-  // timelineLoading itself so the timeline shows the schedule rather than blanking to a full spinner.
-  const stopsBadgeLoading = timelineLoading || ttRun.loading;
+  // Nothing live to wait on for a tram any more — the timeline is the schedule either way.
+  const stopsBadgeLoading = timelineLoading;
 
   // Stops (primary) and Services (secondary) share the panel body with a draggable divider. Stops
   // fills; Services is capped but grows past the cap into space Stops doesn't need, until the user

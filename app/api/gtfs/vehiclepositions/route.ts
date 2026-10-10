@@ -1,4 +1,8 @@
-import { getBody, getEtag, getGzipBody } from "./feed";
+import {
+  getBody,
+  getEtag,
+  getGzipBody,
+} from "@/app/api/gtfs/vehiclepositions/feed";
 
 export async function GET(request: Request) {
   const etag = await getEtag(request.method);

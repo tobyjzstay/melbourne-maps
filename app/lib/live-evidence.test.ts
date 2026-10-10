@@ -126,14 +126,13 @@ describe("shapeEvidence", () => {
     );
   });
 
-  // The bug: selecting a tram whose fix is distrusted adds its stale reported position as a SECOND
-  // marker under `~feed`, which is deliberately not flagged approximate. Counting it flipped the
-  // route's dot from RUNNING to LIVE purely because the user clicked it.
+  // The bug: opening a vehicle draws where it was last seen as a SECOND marker under `~feed`.
+  // Counting it flipped the route's dot from RUNNING to LIVE purely because the user clicked.
   test("selecting a distrusted tram does not change its evidence", () => {
     const unselected = [{ ...base, approximate: true, timestampSec: NOW - 5 }];
     const selected = [
       ...unselected,
-      // The duplicate the selection adds: same tram, the old reported fix, not approximate.
+      // The last-seen marker the selection adds: same tram, the old reported fix.
       { ...base, vehicleId: "292~feed", timestampSec: NOW - 400 },
     ];
     const before = evidence(unselected);
@@ -143,8 +142,7 @@ describe("shapeEvidence", () => {
     assert.equal(after.gtfsr.size, 0, "still RUNNING, not LIVE");
   });
 
-  // Even a FRESH duplicate must not count — a distrusted fix can be recent but diverged or on the
-  // wrong leg, which staleness alone would not catch.
+  // Even a FRESH duplicate must not count — it is the same vehicle a second time either way.
   test("the selection duplicate is skipped even when fresh", () => {
     const { gtfsr } = evidence([
       { ...base, approximate: true },
@@ -153,10 +151,8 @@ describe("shapeEvidence", () => {
     assert.equal(gtfsr.size, 0);
   });
 
-  test("the selection's `~tt` estimate is tracker evidence, not GTFS-R", () => {
-    const { gtfsr, tracker } = evidence([
-      { ...base, vehicleId: "292~tt", approximate: true },
-    ]);
+  test("an approximate position is tracker evidence, not GTFS-R", () => {
+    const { gtfsr, tracker } = evidence([{ ...base, approximate: true }]);
     assert.equal(gtfsr.size, 0);
     assert.equal(tracker.size, 1);
   });
