@@ -197,6 +197,34 @@ export const Vehicles = React.memo(function Vehicles({
   } = React.useContext(MapSettingsContext);
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
+  // ─── Bearing arrows follow the map's rotation ────────────────────────────────
+  // Each arrow is a DOM child of its marker, so it is drawn in SCREEN space while the heading it shows
+  // is a compass bearing — see screenAngle. Turning the map therefore has to re-place every arrow.
+  //
+  // Done imperatively, off the markers themselves, rather than by threading the bearing through props:
+  // a rotation is a per-frame event and there are several hundred markers, so re-rendering them all for
+  // it would cost ~400 React updates a frame to move one child element each. The heading each arrow
+  // needs is already on the element (dataset.heading).
+  //
+  // Keyed off `move` rather than `rotate` so every path that can change the bearing is covered —
+  // dragging, keyboard, and a programmatic easeTo/jumpTo alike — with the comparison below making it a
+  // no-op for the pans and zooms that leave the bearing alone.
+  const lastArrowBearing = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!map) return;
+    const sync = () => {
+      const bearing = map.getBearing();
+      if (bearing === lastArrowBearing.current) return;
+      lastArrowBearing.current = bearing;
+      reorientBearingArrows(bearing);
+    };
+    sync();
+    map.on("move", sync);
+    return () => {
+      map.off("move", sync);
+    };
+  }, [map]);
+
   // Recomputed on moveend so we only render markers inside the current viewport.
   const [viewport, setViewport] =
     React.useState<maplibregl.LngLatBounds | null>(null);
@@ -737,7 +765,7 @@ function Marker({
     markerContent.style.zIndex = String(zIndex);
 
     renderMarkerColor(markerContent, effectiveColor, effectiveTextColor);
-    renderBearingArrow(markerContent, heading, effectiveColor);
+    renderBearingArrow(markerContent, heading, effectiveColor, map.getBearing());
     renderVehicleType(markerContent, pictogram);
     renderLastUpdated(
       markerContent,
@@ -1033,10 +1061,57 @@ function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   }
 }
 
+/**
+ * Where a compass heading points ON SCREEN, once the map's own rotation is taken out.
+ *
+ * The arrow is a DOM child of the marker, so it lives in the SCREEN frame — but `heading` is a true
+ * compass bearing. The two agree only while the map is north-up. Rotate the map and every arrow was
+ * off by exactly the rotation: turn the map 90° and a tram heading north pointed east. The route lines
+ * underneath turn with the map (they are map-space geometry), so the arrow visibly disagreed with the
+ * line its own vehicle was travelling along.
+ */
+const screenAngle = (heading: number, mapBearing: number) =>
+  (((heading - mapBearing) % 360) + 360) % 360;
+
+/** Put the arrow on the edge the travel direction points at, and spin it to match. Split out of
+ *  renderBearingArrow so a map rotation can re-place an EXISTING arrow without React re-rendering the
+ *  marker — see reorientBearingArrows. */
+function placeBearingArrow(div: HTMLDivElement, screenHeading: number) {
+  const h = arrowBase();
+  const cardinal = toCardinal(screenHeading);
+  const { x, y } = arrowOffset(cardinal);
+  // Place the square element's centre exactly on the edge midpoint (top/left is its
+  // top-left corner, hence the -h/2). No percentage transforms, so the wrapper's own
+  // height/width can't shift the arrow.
+  div.style.left = `${x - h / 2}px`;
+  div.style.top = `${y - h / 2}px`;
+  const svg = div.querySelector("svg");
+  if (svg) svg.style.transform = `rotate(${ARROW_ROTATION[cardinal]}deg)`;
+}
+
+/** Re-place EVERY mounted arrow for a new map rotation, each from the heading stashed on its own
+ *  element.
+ *
+ *  Driven off the DOM rather than the markers ref. That ref is a registration — a marker is in it only
+ *  once its own effect has run and filed it — and walking it missed markers that are plainly on screen:
+ *  measured, the selection's reported-fix arrow turned with the map while the PREDICTION's stayed where
+ *  the previous rotation had left it, so the one the camera is pointed by was the one pointing wrong.
+ *  The arrows are the thing being moved, so they are what this asks for. */
+export function reorientBearingArrows(mapBearing: number) {
+  for (const div of document.querySelectorAll<HTMLDivElement>(
+    ".vehicle-bearing",
+  )) {
+    const heading = div.dataset.heading;
+    if (heading == null) continue;
+    placeBearingArrow(div, screenAngle(Number(heading), mapBearing));
+  }
+}
+
 function renderBearingArrow(
   markerContent: HTMLElement,
   heading: number | null,
   color: string,
+  mapBearing: number,
 ) {
   let div = markerContent.querySelector(
     ".vehicle-bearing",
@@ -1057,15 +1132,10 @@ function renderBearingArrow(
     markerContent.appendChild(div);
   }
 
-  const cardinal = toCardinal(heading);
-  const { x, y } = arrowOffset(cardinal);
-  // Place the square element's centre exactly on the edge midpoint (top/left is its
-  // top-left corner, hence the -h/2). No percentage transforms, so the wrapper's own
-  // height/width can't shift the arrow.
-  div.style.left = `${x - h / 2}px`;
-  div.style.top = `${y - h / 2}px`;
-  const svg = div.querySelector("svg");
-  if (svg) svg.style.transform = `rotate(${ARROW_ROTATION[cardinal]}deg)`;
-  const shape = svg?.firstElementChild;
+  // The COMPASS heading, kept on the element so a rotation can re-derive the screen angle without this
+  // component re-rendering — see reorientBearingArrows.
+  div.dataset.heading = String(heading);
+  placeBearingArrow(div, screenAngle(heading, mapBearing));
+  const shape = div.querySelector("svg")?.firstElementChild;
   if (shape) shape.setAttribute("fill", color);
 }

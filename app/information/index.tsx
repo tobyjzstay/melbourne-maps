@@ -147,14 +147,22 @@ function FocusButton({
   hasPosition: boolean;
   isVehicle: boolean;
 }) {
-  const { autoFocus, setAutoFocus, refocus } =
+  const { autoFocus, setAutoFocus, refocus, vehicleThreeD, setVehicleThreeD } =
     React.useContext(SelectedContext);
   const onClick = () => {
     if (isVehicle) {
-      setAutoFocus((v) => {
-        if (!v) refocus(); // turning follow back on re-scrolls the timeline too
-        return !v;
-      });
+      // FIRST PRESS FOLLOWS, SECOND TILTS. Mirrors the locate button: once the camera is already on the
+      // thing, a second press has nothing left to centre and can mean something else — here, tilting the
+      // map to look along the vehicle's own direction of travel.
+      //
+      // So this no longer un-follows. Panning away still does (useVehicleFollow drops autoFocus on a
+      // user camera move), which is the same way the locate button is released.
+      if (autoFocus) setVehicleThreeD((on) => !on);
+      else {
+        setVehicleThreeD(false); // a fresh follow starts flat
+        setAutoFocus(true);
+        refocus(); // turning follow back on re-scrolls the timeline too
+      }
     } else if (hasPosition) {
       focusPosition();
     } else {
@@ -167,7 +175,9 @@ function FocusButton({
       label={
         isVehicle
           ? autoFocus
-            ? "Following vehicle"
+            ? vehicleThreeD
+              ? "Flatten the map"
+              : "Tilt the map along the vehicle's direction"
             : "Follow vehicle"
           : "Focus"
       }

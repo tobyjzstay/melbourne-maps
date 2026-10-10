@@ -7,6 +7,7 @@ import { haversine, zoomToFitSpan } from "../lib/geo";
 import { useUserCameraMove } from "./useUserCameraMove";
 import type { Selected } from "../map/maps";
 import { useLocation } from "./useGeolocation";
+import { ghostKey } from "./useVehicles";
 import {
   focusZoom,
   getFitOffset,
@@ -41,12 +42,16 @@ export function useVehicleFollow({
   selected,
   autoFocus,
   setAutoFocus,
+  threeD,
   vehicleMap,
 }: {
   autoFocus: boolean;
   map: maplibregl.Map | null;
   selected: Selected;
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
+  /** Tilt the camera and look along the vehicle's own direction of travel — the Focus button's second
+   *  press. See SelectedContext.vehicleThreeD. */
+  threeD: boolean;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }) {
   // Which selection we're following, whether this session has already zoomed in, and the zoom it settled
@@ -56,6 +61,9 @@ export function useVehicleFollow({
     /** `performance.now()` the opening zoom-in is due to finish. Re-centres are held off until then —
      *  see `settling`. */
     focusUntil: number;
+    /** Whether the command last issued was tilted — so leaving 3D can level the map once, rather than
+     *  forcing north on every per-poll re-centre and fighting a rotation the user set by hand. */
+    threeD: boolean;
     /** The camera command this session last ISSUED. A re-run that would repeat it exactly is a
      *  redundant focus and must not touch the camera — see `commanded` below. */
     last: { lat: number; lon: number; zoom: number } | null;
@@ -66,6 +74,7 @@ export function useVehicleFollow({
     focused: false,
     focusUntil: 0,
     last: null,
+    threeD: false,
     zoom: 0,
   });
 
@@ -92,9 +101,15 @@ export function useVehicleFollow({
    *  is the "double zoom" — not two gestures, one gesture interrupted and replaced.
    *
    *  A real position update still re-centres: different numbers, so this returns false. */
-  const commanded = (lat: number, lon: number, zoom: number) => {
+  const commanded = (lat: number, lon: number, zoom: number, threeD: boolean) => {
     const last = session.current.last;
-    return !!last && last.lat === lat && last.lon === lon && last.zoom === zoom;
+    return (
+      !!last &&
+      last.lat === lat &&
+      last.lon === lon &&
+      last.zoom === zoom &&
+      session.current.threeD === threeD
+    );
   };
 
   // The sheet's CURRENT settled snap height — re-centre (below) when it changes (the sheet settles to a
@@ -116,7 +131,14 @@ export function useVehicleFollow({
     }
     const v = selected.vehicle;
     const id = v.vehicle?.id ?? v.trip?.tripId ?? "";
-    const pos = (vehicleMap.get(id) ?? v).position;
+    // A GHOST IS KEYED UNDER ghostKey, NOT ITS BARE TRIP ID. It has no fleet number, so `id` above
+    // falls through to the trip id — which is not what useVehicles filed it under, so this lookup
+    // missed for every ghost and fell back to `v`: the selection as it was at the moment it was
+    // CLICKED. The camera then followed a frozen position for the rest of the session, and with it a
+    // frozen bearing, so tilting looked along where the vehicle had been rather than where it is.
+    // Ghosts are most of the tram fleet at a quiet hour, which is how this hid.
+    const live = vehicleMap.get(id) ?? vehicleMap.get(ghostKey(id));
+    const pos = (live ?? v).position;
     if (pos?.latitude == null || pos?.longitude == null) return;
     // Zoom in when the session starts (new selection or just re-armed); otherwise just re-centre.
     const zoomIn = session.current.sel !== selected || !session.current.focused;
@@ -171,12 +193,19 @@ export function useVehicleFollow({
       if (!zoomIn && !hasMapRoom()) return;
       // Nothing has moved — see `commanded`. Checked before the session is written so the guard still
       // holds the command that is actually on screen.
-      if (!zoomIn && commanded(centre.latitude, centre.longitude, zoom)) return;
-      // The opening gesture is still running — see `settling`.
-      if (!zoomIn && settling()) return;
+      if (!zoomIn && commanded(centre.latitude, centre.longitude, zoom, threeD))
+        return;
+      // The opening gesture is still running — see `settling`. A tilt CHANGE is exempt: it is an
+      // explicit press, and swallowing it would leave the button pressed and the map flat.
+      if (!zoomIn && session.current.threeD === threeD && settling()) return;
       session.current = {
         sel: selected,
         focused: true,
+        // Recorded but NOT applied on this path: framing the user and the vehicle together is a
+        // two-point fit, and tilting it (or pointing it along one of the two) is the wrong camera for
+        // that question. Kept in step so the transition back to the single-vehicle path still knows
+        // whether it is leaving 3D.
+        threeD,
         focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
         zoom,
         last: { lat: centre.latitude, lon: centre.longitude, zoom },
@@ -202,17 +231,34 @@ export function useVehicleFollow({
     void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
     // Nothing has moved — see `commanded`. Never skips the session-opening zoom-in, which must run even
     // when the camera happens to be sitting where it is going.
-    if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom)) {
+    if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom, threeD)) {
       session.current = { ...session.current, sel: selected, focused: true, zoom: targetZoom };
       return;
     }
     // The opening gesture is still running — see `settling`. The session is left untouched so the next
     // re-centre still measures itself against the command that is actually on screen.
-    if (!zoomIn && settling()) return;
+    // A tilt CHANGE is exempt — see the pair path above.
+    if (!zoomIn && session.current.threeD === threeD && settling()) return;
+    // ALONG THE VEHICLE'S OWN TRACK. `pos.bearing` is the heading already resolved for this vehicle —
+    // reported for trains and buses, derived from displacement for trams (see deriveBearings) — so
+    // looking along it is looking the way the thing is actually going. Left alone when the vehicle has
+    // no heading at all, rather than snapped north.
+    //
+    // Levelling on the way out is a TRANSITION, not a per-pass default: forcing bearing 0 every poll
+    // would undo any rotation the user set by hand while following.
+    const leavingThreeD = !threeD && session.current.threeD;
+    const facing = threeD
+      ? pos.bearing != null
+        ? { bearing: pos.bearing }
+        : {}
+      : leavingThreeD
+        ? { bearing: 0 }
+        : {};
     session.current = {
       sel: selected,
       focused: true,
       focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
+      threeD,
       zoom: targetZoom,
       last: { lat: pos.latitude, lon: pos.longitude, zoom: targetZoom },
     };
@@ -228,11 +274,13 @@ export function useVehicleFollow({
     map.easeTo({
       center: [pos.longitude, pos.latitude],
       zoom: targetZoom,
+      pitch: threeD ? VEHICLES.threeDPitch : 0,
+      ...facing,
       offset: getFitOffset(),
       duration,
       easing: easeInOutQuad,
     });
-  }, [map, selected, autoFocus, vehicleMap, sheetHeight, fix, following]);
+  }, [map, selected, autoFocus, vehicleMap, sheetHeight, fix, following, threeD]);
 
   // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
   // panning it shouldn't stop its list auto-scroll). Our own camera moves are not user moves, so

@@ -1,4 +1,5 @@
 import React from "react";
+import { startHeading, stopHeading } from "./useDeviceHeading";
 
 /** WHERE THE DEVICE IS — one geolocation session for the whole app.
  *
@@ -40,11 +41,23 @@ export type LocationState = {
    *  is what renders it. */
   following: boolean;
   status: LocationStatus;
+  /** HEADING-UP: the camera is tilted and turned to face the way the device is pointed.
+   *
+   *  It lives beside `following` rather than in the button because it is a property of the CAMERA, and
+   *  because the same control renders both. Deliberately NOT cleared by a pan: `following` says whether
+   *  the camera is on the dot, this says what shape the camera is in, and panning away changes only the
+   *  first. Clearing it would leave the button offering to "enter 3D" on a map that is already tilted. */
+  threeD: boolean;
 };
 
 // Also the server snapshot, which must be a STABLE reference for useSyncExternalStore — so it is this
 // same object rather than a fresh literal per call.
-const OFF: LocationState = { fix: null, following: false, status: "off" };
+const OFF: LocationState = {
+  fix: null,
+  following: false,
+  status: "off",
+  threeD: false,
+};
 
 let state: LocationState = OFF;
 let watchId: number | null = null;
@@ -104,7 +117,21 @@ export function startLocating() {
  *  has no way to withdraw, so the button cycles back to here rather than only ever escalating. */
 export function stopLocating() {
   clearWatch();
+  stopHeading();
   publish(OFF);
+}
+
+/** Flip the camera between flat and heading-up. The compass press, and the only thing that changes it:
+ *  a pan leaves it alone (see LocationState.threeD).
+ *
+ *  Arms the compass on the way in and drops it on the way out, so the magnetometer is only running
+ *  while something is actually pointed by it. Called straight from the button's click handler because
+ *  iOS only grants the orientation permission to a user gesture. */
+export function toggleThreeD() {
+  const next = !state.threeD;
+  if (next) void startHeading();
+  else stopHeading();
+  publish({ threeD: next });
 }
 
 /** Stop the camera following, keeping the fix and the watch. What a user pan means: they want to look

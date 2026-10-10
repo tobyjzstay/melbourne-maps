@@ -2,6 +2,7 @@ import { CalendarArrowUp } from "lucide-react";
 import React from "react";
 import { Chip } from "../components/Chip";
 import { num } from "../lib/num";
+import { ghostKey } from "../hooks/useVehicles";
 import { ReportedAtContext, Selected, VehicleContext } from "../map/maps";
 import { useNow } from "../hooks/useClock";
 
@@ -24,7 +25,10 @@ export function LastUpdated({
 }) {
   const vehicleMap = React.useContext(VehicleContext);
   const reportedAt = React.useContext(ReportedAtContext);
-  const key = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? "";
+  const bare = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? "";
+  // Ghosts are filed under ghostKey, and a ghost has no fleet number to key by — see useVehicleFollow,
+  // where the same mismatch froze the camera.
+  const key = vehicleMap.has(bare) ? bare : ghostKey(bare);
   const drawn = vehicleMap.get(key) ?? vehicle;
   // Present only where the position's own timestamp is NOT a vehicle report; where the two agree the
   // marker's timestamp is the report.

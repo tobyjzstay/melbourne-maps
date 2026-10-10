@@ -56,7 +56,7 @@ export type Vehicles = {
 /** A ghost's map key. Prefixed so it cannot collide with a fleet number, and because everything
  *  downstream reads a bare id as rolling stock — a trip id in that slot sent the info panel looking
  *  for the vehicle behind a service that has none. */
-const ghostKey = (id: string) => `sched:${id}`;
+export const ghostKey = (id: string) => `sched:${id}`;
 
 /** The merged record as the marker layer still wants it. The layer speaks GTFS-R, and rewriting it to
  *  speak VehicleRecord is a separate change from moving the merge. */
@@ -213,6 +213,31 @@ export function useVehicles({
         // so the layer mounts a second marker; the id inside stays the real one so a click still
         // resolves it.
         const pinned = payload.pinned;
+        // THE PINNED VEHICLE ITSELF, when the slices asked for did not carry it. That is the whole
+        // reason `pin` exists — a selected vehicle stays drawn with its own mode switched off — but it
+        // was only ever mounted when it also happened to be in `vehicles`. Without this its marker is
+        // missing from the map, and everything that reads the live entry by id (the camera follow, the
+        // last-updated chip) silently falls back to the copy captured when it was clicked, so the
+        // selection freezes where it was rather than tracking.
+        if (pinned && !vehicleMap.has(pinned.id)) {
+          const ghost = pinned.placement.source === "trip";
+          const key = ghost ? ghostKey(pinned.id) : pinned.id;
+          if (!vehicleMap.has(key)) {
+            vehicleMap.set(key, toPosition(pinned));
+            vehicleMetaMap.set(key, pinned.meta);
+            if (pinned.placement.source !== "fix") {
+              approximateIds.add(key);
+              if (ghost) approximateIds.add(pinned.id);
+            }
+            if (pinned.observed) observedIds.add(key);
+            if (pinned.placement.parked) layoverIds.add(key);
+            if (pinned.placement.ended) endedIds.add(key);
+            if (pinned.placement.unschedulable) unschedulableIds.add(key);
+            if (pinned.reportedAt != null) reportedAt.set(key, pinned.reportedAt);
+            if (pinned.tripId && pinned.meta.shapeId)
+              pairs.push([pinned.tripId, pinned.meta.shapeId]);
+          }
+        }
         if (pinned?.companion) {
           const companion = pinned.companion;
           const key = `${pinned.id}${

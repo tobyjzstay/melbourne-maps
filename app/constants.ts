@@ -142,6 +142,10 @@ export const VEHICLES = {
   staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
+  /** Degrees of tilt for a 3D view. Enough to read as 3D and to stand the extruded buildings up, short
+   *  of the grazing angles where the horizon fills the screen. Shared by the two ways in — the locate
+   *  button's heading-up and the Focus button's along-the-vehicle view — so they land identically. */
+  threeDPitch: 60,
   // How far a reported heading may differ from the direction a tram's matched stop pattern has it going
   // before the feed entry is taken to describe the OPPOSITE leg (see the distrust rules in maps.tsx).
   // Live, 227 trams reported both headings: the median disagreement is 3° and 28 exceed 120°, with only

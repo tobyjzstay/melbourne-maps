@@ -57,6 +57,14 @@ const CIRCLE_TRANSITIONS = {
   "circle-stroke-width-transition": NO_TRANSITION,
 };
 
+/** A stop is painted ON THE GROUND — a dot at a kerb — so it lies in the map plane and leans away with
+ *  everything else when the view is pitched. MapLibre defaults `circle-pitch-alignment` to "viewport",
+ *  which stands every stop up to face the camera: in a 3D view they floated as flat discs over a tilted
+ *  street, and disagreed with their own direction ticks, which are symbols already drawn map-aligned.
+ *  (`circle-pitch-scale` is "map" by default, so the perspective SIZING was already right — it was only
+ *  the plane that was wrong.) */
+const PITCH_WITH_MAP = { "circle-pitch-alignment": "map" } as const;
+
 // Label placement per stop (PTV MSG p.162): the name sits on the side of the stop AWAY from the route
 // line — the far side from its direction tick — snapped to a cardinal (`dir` prop, from /api/route-ticks;
 // "S" default = below, matching the old fixed placement). N → above, S → below (centred); E → to the
@@ -479,6 +487,7 @@ export function Stops() {
           "circle-radius": MAP.stroke.stop.compact.radius,
           "circle-stroke-width": MAP.stroke.stop.compact.ring,
           ...CIRCLE_TRANSITIONS,
+          ...PITCH_WITH_MAP,
           "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
@@ -500,6 +509,7 @@ export function Stops() {
           "circle-radius": MAP.stroke.stop.compact.radius,
           "circle-stroke-width": MAP.stroke.stop.compact.ring,
           ...CIRCLE_TRANSITIONS,
+          ...PITCH_WITH_MAP,
           "circle-stroke-color": STROKE_COLOR_EXPR,
         },
         filter: HIDDEN,
