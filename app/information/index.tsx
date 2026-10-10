@@ -106,6 +106,7 @@ import { StopTimeline } from "./StopTimeline";
 import { LatLng } from "./types";
 import { useResizableSecondary } from "./useResizableSecondary";
 import { useTimelineStops } from "./useTimelineStops";
+import { ghostKey } from "../hooks/useVehicles";
 
 // Stable empty overlay so suppressing TramTracker predictions doesn't churn the timeline memo.
 const EMPTY_TT_STOPS: { estimated: string; stopId: string }[] = [];
@@ -214,6 +215,7 @@ export const Information = React.memo(function Information({
     tripShapeMap,
     mainShapeIds,
     shapelessTripIds,
+    vehicleMetaMap,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
   const disruptions = React.useContext(DisruptionsContext);
@@ -1281,6 +1283,24 @@ export const Information = React.memo(function Information({
     departure && (!departure.routeId || departure.routeId === routeId)
       ? departure.suffix
       : undefined;
+  // WHAT THE MARKER IS READING. The server states `isMain` per shape and sends it with the vehicle
+  // (VehicleMeta.isMain); the map badge has used that since it stopped waiting on the ~12k-shape
+  // metadata payload. This panel was still deriving its own answer from `shapeDetails`, which is
+  // LAZILY filled — so for a shape whose detail had not landed the lookup returned "not judged", the
+  // suffix was withheld, and the panel printed a bare "109" beside a marker already reading "109a".
+  // One vehicle, two sources, two answers.
+  //
+  // Only where it is an answer about the SAME shape. A merged-variant row or a departure can be showing
+  // a shape the vehicle is not running, and the vehicle's verdict says nothing about that one — those
+  // still ask shapeDetails.
+  const liveKey = _vehicle?.id ?? _vehicleTrip?.tripId;
+  const liveMeta = liveKey
+    ? (vehicleMetaMap?.get(liveKey) ?? vehicleMetaMap?.get(ghostKey(liveKey)))
+    : undefined;
+  const selectedIsMain =
+    (liveMeta?.shapeId === shapeId ? liveMeta?.isMain : undefined) ??
+    isMainShape(shapeId, shapeDetails, mainShapeIds);
+
   const iconSuffix = knownTramVariant
     ? (sweptSuffix ?? tramTrackerSuffix)
     : (departureSuffix ??
@@ -1288,7 +1308,7 @@ export const Information = React.memo(function Information({
         ? variantSuffix(
             selectedKind,
             route ? route.type : RouteType.Bus,
-            isMainShape(shapeId, shapeDetails, mainShapeIds),
+            selectedIsMain,
           )
         : ""));
 
@@ -1303,11 +1323,7 @@ export const Information = React.memo(function Information({
   const gtfsRouteLabel = route
     ? `${route.shortName ?? route.id}${
         shapeResolved
-          ? variantSuffix(
-              selectedKind,
-              route.type,
-              isMainShape(shapeId, shapeDetails, mainShapeIds),
-            )
+          ? variantSuffix(selectedKind, route.type, selectedIsMain)
           : ""
       }`
     : null;
