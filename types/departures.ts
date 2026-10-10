@@ -1,3 +1,4 @@
+import type { VariantKind } from "@/app/lib/variants";
 // Next arriving services at a stop (TramTracker-style board). Assembled from the
 // GTFS static schedule and, when available, overlaid with PTV Timetable API
 // real-time estimates. Times are ISO UTC strings so the client renders one
@@ -60,6 +61,16 @@ export type StopDeparture = {
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
    *  client falls back to deriving it from the shape otherwise. */
   suffix?: string;
+  /** THE SERVER'S OWN VERDICT ON `shapeId` — the same pair a vehicle carries (VehicleMeta.isMain /
+   *  .kind), from the same `shapeVehicleAttributes` table, so a board row, a map marker and a filter's
+   *  variant row cannot disagree about whether a run is the main one.
+   *
+   *  The client used to derive this itself from `shapeDetails`, which is LAZILY filled: on a stop whose
+   *  shapes had not been fetched the answer came back "not judged", the suffix was withheld, and an
+   *  arrival on a side variant read as the plain route. Absent only where the row has no shape at all
+   *  (a TramTracker prediction), and there `suffix` speaks for it. */
+  isMain?: boolean;
+  variantKind?: VariantKind;
   tripId: string;
   /** This row is a live vehicle running a trip that ISN'T in today's schedule (an added/off-schedule
    *  run surfaced from the vehicle feed). Its status dot shows UNSCHEDULED, not LIVE — a live position

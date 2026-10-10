@@ -243,6 +243,20 @@ export function useRunPattern(
 // building in the background — much sooner than the routine 20s refresh.
 const PENDING_RETRY_MS = 2_000;
 
+/** AN EMPTY FIRST ANSWER IS NOT AN ANSWER YET.
+ *
+ *  The board is built schedule-first: the server replies with whatever it holds and flags `pending`
+ *  while it finishes. A cold stop can therefore answer with nothing in hand — and the board, seeing a
+ *  settled-looking reply with no rows, said "No upcoming services" and then took it back a moment
+ *  later when the real one arrived. Telling someone their stop is dead is worth one more beat before
+ *  saying it.
+ *
+ *  So the FIRST empty reply re-asks once, and the spinner is held across it. One extra attempt, not a
+ *  loop: if the second reply is empty too, the stop really has nothing and the board says so. A stop
+ *  with genuinely no services costs PENDING_RETRY_MS more before it is told. */
+const retriesEmptyFirstAnswer = (attempt: number, rows: number) =>
+  attempt === 0 && rows === 0;
+
 // Poll the next-departures board for a selected stop, refreshing estimates every
 // 20s while the panel is open (matches the server-side PTV cache TTL).
 export function useStopDepartures(stopId: string, stopNo?: number) {
@@ -255,28 +269,38 @@ export function useStopDepartures(stopId: string, stopNo?: number) {
   React.useEffect(() => {
     let cancelled = false;
     let pendingRetry: ReturnType<typeof setTimeout> | undefined;
-    const load = async (initial: boolean) => {
-      if (initial) {
-        setData(null);
-        setLoading(true);
-      }
+    // SYNCHRONOUSLY, not inside the deferred load below: the first load is queued as a microtask, so
+    // raising these there left one render where the stop had already changed but `loading` was still
+    // the previous stop's `false` — long enough to paint the old board, or an empty one.
+    setData(null);
+    setLoading(true);
+    const load = async (attempt: number) => {
       try {
         const d = await getStopDepartures(stopId, frozenAt, stopNo);
         if (cancelled) return;
         setData(d);
-        // Schedule-first: the server returned the schedule while it builds the live board. Re-poll soon.
         clearTimeout(pendingRetry);
-        if (d?.pending)
-          pendingRetry = setTimeout(() => load(false), PENDING_RETRY_MS);
+        const rows = d?.departures?.length ?? 0;
+        // Re-poll soon while the answer is provisional (schedule-first), and once more when the first
+        // one came back empty — see retriesEmptyFirstAnswer.
+        const reask = !!d?.pending || retriesEmptyFirstAnswer(attempt, rows);
+        if (reask)
+          pendingRetry = setTimeout(() => load(attempt + 1), PENDING_RETRY_MS);
+        // Hold the spinner only while we are re-asking AND have nothing to show. Rows that have
+        // arrived render straight away even when the board is still provisional.
+        if (!(reask && rows === 0)) setLoading(false);
       } catch {
-        if (!cancelled) setData(null);
-      } finally {
-        if (initial && !cancelled) setLoading(false);
+        if (!cancelled) {
+          setData(null);
+          setLoading(false);
+        }
       }
     };
-    queueMicrotask(() => load(true));
+    queueMicrotask(() => load(0));
     if (frozenAt != null) return () => void (cancelled = true);
-    const id = setInterval(() => load(false), 20_000);
+    // The 20s poll is never a first attempt: a later empty answer must not reopen the spinner over a
+    // board the user is already reading.
+    const id = setInterval(() => load(1), 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);
@@ -302,27 +326,31 @@ export function useStationDepartures(stopIds: string[]) {
     if (!key) return;
     let cancelled = false;
     let pendingRetry: ReturnType<typeof setTimeout> | undefined;
-    const load = async (initial: boolean) => {
-      if (initial) {
-        setData(null);
-        setLoading(true);
-      }
+    // Synchronously, for the reason given in useStopDepartures above.
+    setData(null);
+    setLoading(true);
+    const load = async (attempt: number) => {
       try {
         const d = await getStationDepartures(key.split(","), frozenAt);
         if (cancelled) return;
         setData(d);
         clearTimeout(pendingRetry);
-        if (d?.pending)
-          pendingRetry = setTimeout(() => load(false), PENDING_RETRY_MS);
+        const rows = d?.departures?.length ?? 0;
+        const reask = !!d?.pending || retriesEmptyFirstAnswer(attempt, rows);
+        if (reask)
+          pendingRetry = setTimeout(() => load(attempt + 1), PENDING_RETRY_MS);
+        if (!(reask && rows === 0)) setLoading(false);
       } catch {
-        if (!cancelled) setData(null);
-      } finally {
-        if (initial && !cancelled) setLoading(false);
+        if (!cancelled) {
+          setData(null);
+          setLoading(false);
+        }
       }
     };
-    queueMicrotask(() => load(true));
+    queueMicrotask(() => load(0));
     if (frozenAt != null) return () => void (cancelled = true);
-    const id = setInterval(() => load(false), 20_000);
+    // See useStopDepartures: a poll is never a first attempt.
+    const id = setInterval(() => load(1), 20_000);
     return () => {
       cancelled = true;
       clearInterval(id);

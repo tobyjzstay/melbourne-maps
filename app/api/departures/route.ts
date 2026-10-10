@@ -9,6 +9,7 @@ import {
   getStopPtvId,
   getTramRouteIdByNumber,
   matchTramServiceTrip,
+  withVariantVerdict,
 } from "@/app/api/util";
 import { BOARD_TTL_MS } from "@/app/api/tram-boards";
 import {
@@ -781,7 +782,7 @@ export async function GET(request: Request) {
         stopId: stopIdParam ?? "",
         live: rows.length > 0,
         source: rows.length ? "tramtracker" : "schedule",
-        departures: rows.slice(0, limit),
+        departures: await withVariantVerdict(rows.slice(0, limit)),
       } satisfies StopDeparturesResponse),
     );
   }
@@ -791,5 +792,12 @@ export async function GET(request: Request) {
     return json(JSON.stringify({ error: "stop_id is required" }), 400);
 
   const result = await buildStopDepartures(stopId, { windowMin, limit });
-  return json(JSON.stringify(result));
+  // Stamped here rather than inside the builder: `result` can come straight from the board cache, and
+  // the verdict is a cheap map lookup, so a copy at the boundary beats mutating a cached body.
+  return json(
+    JSON.stringify({
+      ...result,
+      departures: await withVariantVerdict(result.departures),
+    }),
+  );
 }

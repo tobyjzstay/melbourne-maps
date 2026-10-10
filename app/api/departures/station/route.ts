@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { StationDeparturesResponse } from "@/types/departures";
+import { withVariantVerdict } from "@/app/api/util";
 import { buildStationUnion, getBoard, stationScheduleRows } from "../route";
 
 const json = (body: string, status = 200) =>
@@ -59,5 +60,11 @@ export async function GET(request: Request) {
     }),
   );
 
-  return json(JSON.stringify(result));
+  // See the stop board: stamped at the boundary, off a cached body.
+  return json(
+    JSON.stringify({
+      ...result,
+      departures: await withVariantVerdict(result.departures),
+    }),
+  );
 }

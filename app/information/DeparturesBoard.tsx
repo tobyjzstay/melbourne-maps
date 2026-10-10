@@ -82,11 +82,17 @@ export function DepartureRow({
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
   const meta = d.shapeId ? shapeDetails?.get(d.shapeId) : undefined;
-  // Variant suffix (e.g. tram "a"/"d"): use the source's explicit suffix (TramTracker RouteNo)
-  // when present, else derive it from the trip's shape.
-  const isMain = isMainShape(d.shapeId, shapeDetails, mainShapeIds);
+  // Variant suffix (e.g. tram "a"/"d"): the source's explicit suffix first (a TramTracker RouteNo
+  // states the running variant outright), then the SERVER's verdict on the row's shape, and only then
+  // the local shapeDetails lookup.
+  //
+  // The server's answer is the one the map markers and the filter's variant rows use. Deriving it here
+  // instead meant asking `shapeDetails`, which is lazily filled — so an arrival whose shape had not
+  // been fetched came back "not judged" and rendered as the bare route: stop 1022's route-67 arrivals
+  // read "67" against a "67a" everywhere else, on a shape the server calls isMain: false.
+  const isMain = d.isMain ?? isMainShape(d.shapeId, shapeDetails, mainShapeIds);
   const suffix = route
-    ? (d.suffix ?? variantSuffix(meta?.kind, route.type, isMain))
+    ? (d.suffix ?? variantSuffix(d.variantKind ?? meta?.kind, route.type, isMain))
     : "";
   // The vehicle key a click resolves: the row's own assigned vehicle (vehicleRef/number).
   const vehicleKey =
@@ -302,6 +308,18 @@ function DeparturesView({
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
   // Either kind of in-flight state spins the section headings — see the `pending` note above.
   const busy = loading || !!pending;
+
+  /** Keep the placeholder spinning until the answer is SETTLED, rather than calling an unfinished board
+   *  empty.
+   *
+   *  `loading` covers only the first request. The server also answers schedule-first — `pending: true`
+   *  with whatever it has while it builds the live board — and the client re-polls 2s later. So a cold
+   *  stop whose provisional answer carries no rows yet went spinner → "No upcoming services" → the list,
+   *  announcing that nothing runs here and taking it back two seconds later.
+   *
+   *  Rows that HAVE arrived still show immediately while pending; that is the point of schedule-first.
+   *  This only governs the empty case, which is the one a provisional answer cannot speak for. */
+  const unsettled = loading || (!!pending && rows.length === 0);
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
@@ -403,7 +421,7 @@ function DeparturesView({
       data-snap="sections"
       ref={bodyRef}
     >
-      {loading ? (
+      {unsettled ? (
         <div className="flex list-placeholder items-center justify-center">
           <Loader2 className="animate-spin" />
         </div>

@@ -1135,6 +1135,23 @@ export async function shapeVehicleAttributes(): Promise<
   return attributes;
 }
 
+/** Stamp departure rows with the server's verdict on their shape — see StopDeparture.isMain.
+ *
+ *  Rows without a shape pass through untouched: there is nothing to judge, and the TramTracker rows
+ *  that lack one carry an explicit `suffix` instead. The attributes table is memoised for the service
+ *  day, so this is a map lookup per row rather than a second pass over the feed. */
+export async function withVariantVerdict<
+  T extends { isMain?: boolean; shapeId: string | null; variantKind?: VariantKind },
+>(rows: T[]): Promise<T[]> {
+  if (!rows.some((row) => row.shapeId)) return rows;
+  const attributes = await shapeVehicleAttributes();
+  return rows.map((row) => {
+    const attribute = row.shapeId ? attributes.get(row.shapeId) : undefined;
+    if (!attribute) return row;
+    return { ...row, isMain: attribute.isMain, variantKind: attribute.kind };
+  });
+}
+
 export type ShapeVehicleAttributes = {
   /** All-time weekday footprint of the shape's pattern (bit0=Mon … bit6=Sun). */
   days?: number;
