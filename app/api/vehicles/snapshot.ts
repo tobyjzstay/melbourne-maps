@@ -29,6 +29,16 @@ export type Snapshot = {
    *  the reason a selected vehicle survives its mode being switched off. */
   byId: Map<string, PinnedVehicle>;
   byRoute: Map<RouteId, VehicleRecord[]>;
+  /** TRIP → the vehicle running it, for vehicles that have one. How a selection SURVIVES a trip being
+   *  taken over: a ghost's id IS its tripId (there is no vehicle to name it after), so the moment
+   *  something starts reporting that trip the ghost stops being emitted and the client's pin — the
+   *  tripId — no longer answers to anything in `byId`. The user was left watching a vehicle that had
+   *  just become real. Ghosts are excluded: they are already in byId under the same key, and the whole
+   *  point here is to answer with what SUPERSEDED them.
+   *
+   *  First writer wins on a collision. Two vehicles claiming one trip is the V/Line mislabel (realtime
+   *  tagging a vehicle with an expired trip_id), where neither answer is more true than the other. */
+  byTrip: Map<string, PinnedVehicle>;
   /** Which mode every route belongs to. From the ROUTE TABLE, not from what is running: a route with
    *  nothing on it right now is still inside its feed, and resolving this from the current vehicles
    *  would let an idle route's key look uncovered and then collide with its feed's the moment
@@ -157,6 +167,7 @@ async function build(): Promise<Snapshot> {
     timestamp: Date.now(),
     byFeed: new Map(),
     byId: new Map(),
+    byTrip: new Map(),
     byRoute: new Map(),
     feedOf,
   };
@@ -192,10 +203,16 @@ async function build(): Promise<Snapshot> {
     // THE COMPANION IS ONLY EVER DRAWN FOR THE SELECTION, so it is held here and sent only in
     // `pinned`. 549 of them existed in the snapshot this was measured on and the client draws at
     // most one; shipping the rest would be most of a second position per vehicle for nothing.
-    snapshot.byId.set(
-      vehicle.id,
-      companion ? { ...record, companion } : record,
-    );
+    const pinnable = companion ? { ...record, companion } : record;
+    snapshot.byId.set(vehicle.id, pinnable);
+    // See byTrip. A ghost's id is its own tripId, so `!==` is what distinguishes a vehicle holding a
+    // trip from the placeholder standing in for one.
+    if (
+      vehicle.tripId &&
+      vehicle.tripId !== vehicle.id &&
+      !snapshot.byTrip.has(vehicle.tripId)
+    )
+      snapshot.byTrip.set(vehicle.tripId, pinnable);
 
     const routeId = meta.routeId;
     if (!routeId) continue;

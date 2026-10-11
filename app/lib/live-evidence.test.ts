@@ -119,6 +119,44 @@ describe("shapeEvidence", () => {
     assert.equal(tracker.size, 0);
   });
 
+  // Routes 30 and 5: nothing reports their trams, so every service is a GHOST — a trip with no vehicle
+  // on it. That is a timetable claim however confident the stop predictions, so it is no evidence at
+  // all and the row falls back to its schedule.
+  test("a ghost is not evidence", () => {
+    const { gtfsr, tracker, unplaced } = evidence([
+      { ...base, ghost: true, approximate: true, timestampSec: NOW },
+    ]);
+    assert.equal(gtfsr.size, 0);
+    assert.equal(tracker.size, 0, "a prediction is not a TramTracker sighting");
+    assert.equal(unplaced.size, 0, "there is no vehicle to call running");
+  });
+
+  // The state that IS Status.RUNNING: a named vehicle the merge placed from the timetable, with no
+  // sighting left behind it. We know which tram is on the trip; we cannot say where it is.
+  test("a named vehicle we cannot place is unplaced", () => {
+    const { gtfsr, tracker, unplaced } = evidence([
+      { ...base, predicted: true, approximate: true, timestampSec: NOW },
+    ]);
+    assert.equal(gtfsr.size, 0);
+    assert.equal(tracker.size, 0);
+    assert.equal(unplaced.size, 1);
+  });
+
+  // Plenty of predictions are dead-reckoned from a fix that is still mostly there, and the map draws
+  // those SOLID. The dot has to split where the marker does.
+  test("a prediction a real fix still stands behind is live", () => {
+    const { gtfsr } = evidence([
+      {
+        ...base,
+        predicted: true,
+        approximate: true,
+        observed: true,
+        timestampSec: NOW,
+      },
+    ]);
+    assert.equal(gtfsr.size, 1, "solid marker, live dot");
+  });
+
   test("a fix exactly at the stale boundary still counts", () => {
     assert.equal(
       evidence([{ ...base, timestampSec: NOW - STALE }]).gtfsr.size,
@@ -203,6 +241,49 @@ describe("shapeEvidence — a tram only TramTracker can see", () => {
     );
     assert.equal(gtfsr.size, 0);
     assert.equal(tracker.size, 0);
+  });
+
+  // Route 30's trams are rarely reported, so its variants ran on ghosts — and a ghost arrives flagged
+  // approximate (that is what draws it translucent), which used to be read as a TramTracker sighting.
+  // The filter dot went green for a service nothing could see, while the Services list under it, which
+  // wants a real vehicle, showed nothing.
+  test("route 30: a ghost is not a TramTracker sighting", () => {
+    const { gtfsr, tracker } = shapeEvidence(
+      [
+        {
+          vehicleId: "sched:03-30--7-T3-146816652",
+          tripId: "03-30--7-T3-146816652",
+          timestampSec: NOW,
+          shapeId: "3-30-vpt-7.2.H",
+          approximate: true,
+          predicted: true,
+        },
+      ],
+      NOW,
+      180,
+    );
+    assert.equal(gtfsr.size, 0);
+    assert.equal(tracker.size, 0);
+  });
+
+  test("a ghost gives its route the same answer", () => {
+    const { routes } = shapeEvidence(
+      [
+        {
+          vehicleId: "sched:03-30--7-T3-146816652",
+          tripId: "03-30--7-T3-146816652",
+          routeId: "aus:vic:vic-03-30:",
+          timestampSec: NOW,
+          shapeId: "3-30-vpt-7.2.H",
+          approximate: true,
+          predicted: true,
+        },
+      ],
+      NOW,
+      180,
+    );
+    assert.equal(routes.gtfsr.size, 0);
+    assert.equal(routes.tracker.size, 0);
   });
 
   test("still excludes it at a layover", () => {

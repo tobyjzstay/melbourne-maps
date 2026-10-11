@@ -143,7 +143,10 @@ export function vehicleResult(
   context: {
     approximateIds?: Set<string>;
     at?: number | null;
+    ghostIds?: Set<string>;
     layoverIds?: Set<string>;
+    observedIds?: Set<string>;
+    predictedIds?: Set<string>;
     routeMap: Map<string, Route> | null;
     /** What the sweep says each tram is running — the headboard, which states what the tram is
      *  DISPLAYING. Still consulted for a tram the feed gives no destination for. */
@@ -168,6 +171,10 @@ export function vehicleResult(
       sweptLive: !!context.tramRuns?.get(vehicleId),
       atLayover: context.layoverIds?.has(vehicleId) ?? false,
       approximate: context.approximateIds?.has(hit.id) ?? false,
+      // See the note in DeparturesBoard: approximateIds alone cannot tell a prediction from a sighting.
+      predicted: context.predictedIds?.has(hit.id) ?? false,
+      ghost: context.ghostIds?.has(hit.id) ?? false,
+      observed: context.observedIds?.has(hit.id) ?? false,
     },
     Math.floor(now / 1000),
     VEHICLES.staleSeconds,

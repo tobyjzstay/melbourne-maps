@@ -37,8 +37,11 @@ type RouteRowProps = {
    *  The coarse half of the same answer `liveShapeIds` gives once the variants exist. */
   scheduleLive?: boolean;
   scheduleTracked?: boolean;
+  /** Same resolution, for a vehicle we can name but not place — see StatusEvidence.unplaced. */
+  scheduleUnplaced?: boolean;
   shapeDetails: Map<string, ShapeDetail> | null;
   trackerShapeIds: Set<string>;
+  unplacedShapeIds: Set<string>;
   variants: Variant[];
 };
 
@@ -46,12 +49,14 @@ export function RouteRow({
   route,
   schedule,
   scheduleLive = false,
+  scheduleUnplaced = false,
   scheduleTracked = false,
   checked,
   loaded,
   expanded,
   variants,
   liveShapeIds,
+  unplacedShapeIds,
   trackerShapeIds,
   now,
   disruptions,
@@ -148,12 +153,14 @@ export function RouteRow({
                           variants,
                           liveShapeIds,
                           trackerShapeIds,
+                          unplacedShapeIds,
                           now,
                         )
                       : routeScheduleStatus(
                           schedule,
                           scheduleLive,
                           scheduleTracked,
+                          scheduleUnplaced,
                           now,
                         )
                   }
@@ -187,6 +194,7 @@ export function RouteRow({
             route={route}
             shapeDetails={shapeDetails}
             trackerShapeIds={trackerShapeIds}
+            unplacedShapeIds={unplacedShapeIds}
             variants={variants}
           />
         </div>

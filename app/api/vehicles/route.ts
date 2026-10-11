@@ -47,7 +47,14 @@ export async function GET(request: Request) {
   // The pin bypasses the filter — a selected vehicle is drawn with its own mode switched off, and
   // selecting a search hit for a mode you are not showing has to keep working. It carries the
   // companion nothing else does, so it is sent beside the list rather than folded into it.
-  const pinned = pin ? snapshot.byId.get(pin) : undefined;
+  // BY ID FIRST, THEN BY TRIP. The fallback is the handover: a ghost is pinned by its tripId, and when
+  // a real vehicle starts reporting that trip the ghost is no longer emitted, so the id lookup misses
+  // and the client was left holding a selection nothing answered to. Answering with the vehicle that
+  // took the trip over hands the selection on instead of dropping it — and since the reply carries that
+  // vehicle's own id, the client re-pins to it and stops asking about the trip. See snapshot.byTrip.
+  const pinned = pin
+    ? (snapshot.byId.get(pin) ?? snapshot.byTrip.get(pin))
+    : undefined;
 
   console.info(
     getTimestamp(),

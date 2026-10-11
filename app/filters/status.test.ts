@@ -37,7 +37,7 @@ const LIVE_SHAPE = new Set(["s1"]);
 describe("variantStatus", () => {
   test("a GTFS-R vehicle on a scheduled variant is LIVE", () => {
     assert.equal(
-      variantStatus(variant(), LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(variant(), LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
@@ -46,7 +46,7 @@ describe("variantStatus", () => {
   // 334 trams were in exactly this state when this was written, and they lit no dot at all before.
   test("a TramTracker-only vehicle on a scheduled variant is LIVE", () => {
     assert.equal(
-      variantStatus(variant(), NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      variantStatus(variant(), NONE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
@@ -55,30 +55,47 @@ describe("variantStatus", () => {
   // now, and the estimate is the more accurate of the two on position (see status.ts).
   test("either live source alone gives a variant the same dot", () => {
     assert.equal(
-      variantStatus(variant(), LIVE_SHAPE, LIVE_SHAPE, WEDNESDAY_10AM),
+      variantStatus(variant(), LIVE_SHAPE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
     assert.equal(
-      variantStatus(variant(), LIVE_SHAPE, NONE, WEDNESDAY_10AM),
-      variantStatus(variant(), NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      variantStatus(variant(), LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
+      variantStatus(variant(), NONE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
     );
   });
 
   test("a live vehicle on a variant with no service today is UNSCHEDULED", () => {
     const notToday = variant({ schedules: [schedule(week(WED, []))], days: 0 });
     assert.equal(
-      variantStatus(notToday, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(notToday, LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.UNSCHEDULED,
     );
     assert.equal(
-      variantStatus(notToday, NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      variantStatus(notToday, NONE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
       Status.UNSCHEDULED,
+    );
+  });
+
+  // A NAMED vehicle placed from a prediction with nothing corroborating it: we know what is running
+  // and not where. A ghost — a trip with no vehicle at all — is deliberately NOT this; it contributes
+  // no shape to any of these sets and falls through to the timetable.
+  test("a vehicle we can name but not place is RUNNING", () => {
+    assert.equal(
+      variantStatus(variant(), NONE, NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      Status.RUNNING,
+    );
+  });
+
+  test("a sighting outranks one we cannot place", () => {
+    assert.equal(
+      variantStatus(variant(), LIVE_SHAPE, NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      Status.LIVE,
     );
   });
 
   test("no vehicle but mid-run on the timetable is SCHEDULED", () => {
     assert.equal(
-      variantStatus(variant(), NONE, NONE, WEDNESDAY_10AM),
+      variantStatus(variant(), NONE, NONE, NONE, WEDNESDAY_10AM),
       Status.SCHEDULED,
     );
   });
@@ -86,12 +103,12 @@ describe("variantStatus", () => {
   // "Don't show upcoming services as an upcoming status dot."
   test("a service departing later today gets no dot", () => {
     const later = variant({ schedules: [schedule(week(WED, [MINUTE + 120]))] });
-    assert.equal(variantStatus(later, NONE, NONE, WEDNESDAY_10AM), null);
+    assert.equal(variantStatus(later, NONE, NONE, NONE, WEDNESDAY_10AM), null);
   });
 
   test("a variant with nothing today gets no dot", () => {
     const idle = variant({ schedules: [schedule(week(WED, []))], days: 0 });
-    assert.equal(variantStatus(idle, NONE, NONE, WEDNESDAY_10AM), null);
+    assert.equal(variantStatus(idle, NONE, NONE, NONE, WEDNESDAY_10AM), null);
   });
 
   // A trip that spilled past midnight is still a scheduled service, not an off-schedule extra.
@@ -100,7 +117,7 @@ describe("variantStatus", () => {
       schedules: [schedule(week(WED - 1, [1440 + MINUTE - 10]))],
     });
     assert.equal(
-      variantStatus(overnight, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(overnight, LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
@@ -116,7 +133,7 @@ describe("variantStatus", () => {
         schedule(week(WED, [MINUTE + 180]), 60), // this evening, nowhere near running
       ],
     });
-    assert.equal(variantStatus(merged, NONE, NONE, WEDNESDAY_10AM), null);
+    assert.equal(variantStatus(merged, NONE, NONE, NONE, WEDNESDAY_10AM), null);
   });
 
   test("each pattern is still judged on its own window", () => {
@@ -127,7 +144,7 @@ describe("variantStatus", () => {
       ],
     });
     assert.equal(
-      variantStatus(merged, NONE, NONE, WEDNESDAY_10AM),
+      variantStatus(merged, NONE, NONE, NONE, WEDNESDAY_10AM),
       Status.SCHEDULED,
     );
   });
@@ -138,9 +155,12 @@ describe("variantStatus", () => {
     const untimed = variant({
       schedules: [schedule(week(WED, [MINUTE - 10]), 0)],
     });
-    assert.equal(variantStatus(untimed, NONE, NONE, WEDNESDAY_10AM), null);
     assert.equal(
-      variantStatus(untimed, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(untimed, NONE, NONE, NONE, WEDNESDAY_10AM),
+      null,
+    );
+    assert.equal(
+      variantStatus(untimed, LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
@@ -150,12 +170,12 @@ describe("variantStatus", () => {
   test("a variant with no loaded timetable needs a vehicle to get a dot", () => {
     const patternless = variant({ hasSchedule: false });
     assert.equal(
-      variantStatus(patternless, NONE, NONE, WEDNESDAY_10AM),
+      variantStatus(patternless, NONE, NONE, NONE, WEDNESDAY_10AM),
       null,
       "no vehicle, no dot",
     );
     assert.equal(
-      variantStatus(patternless, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      variantStatus(patternless, LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
@@ -166,7 +186,7 @@ describe("routeStatus", () => {
     const tracked = variant({ shapeIds: ["s1"] });
     const untracked = variant({ shapeIds: ["s2"] });
     assert.equal(
-      routeStatus([untracked, tracked], LIVE_SHAPE, NONE, WEDNESDAY_10AM),
+      routeStatus([untracked, tracked], LIVE_SHAPE, NONE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
       "one live variant makes the route live",
     );
@@ -174,14 +194,14 @@ describe("routeStatus", () => {
 
   test("a route with only TramTracker evidence is LIVE", () => {
     assert.equal(
-      routeStatus([variant()], NONE, LIVE_SHAPE, WEDNESDAY_10AM),
+      routeStatus([variant()], NONE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
       Status.LIVE,
     );
   });
 
   test("a route with nothing running gets no dot", () => {
     const idle = variant({ schedules: [schedule(week(WED, []))], days: 0 });
-    assert.equal(routeStatus([idle], NONE, NONE, WEDNESDAY_10AM), null);
-    assert.equal(routeStatus([], NONE, NONE, WEDNESDAY_10AM), null);
+    assert.equal(routeStatus([idle], NONE, NONE, NONE, WEDNESDAY_10AM), null);
+    assert.equal(routeStatus([], NONE, NONE, NONE, WEDNESDAY_10AM), null);
   });
 });

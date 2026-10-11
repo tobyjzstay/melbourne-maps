@@ -17,6 +17,7 @@ import {
   MapContext,
   SelectedContext,
   TrackerShapesContext,
+  UnplacedShapesContext,
 } from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
@@ -86,6 +87,7 @@ export function Filters({
   // Which ROUTES are running, for the rows whose shapes have not been fetched (see LiveRoutesContext).
   const liveRoutes = React.useContext(LiveRoutesContext);
   const trackerShapeIds = React.useContext(TrackerShapesContext);
+  const unplacedShapeIds = React.useContext(UnplacedShapesContext);
   const disruptions = React.useContext(DisruptionsContext);
   const { networkModes, tramTrack, update, toggle } =
     React.useContext(MapSettingsContext);
@@ -380,8 +382,12 @@ export function Filters({
       schedule={mergeRouteSchedules(group.memberIds, routeSchedules)}
       scheduleLive={group.memberIds.some((id) => liveRoutes.gtfsr.has(id))}
       scheduleTracked={group.memberIds.some((id) => liveRoutes.tracker.has(id))}
+      scheduleUnplaced={group.memberIds.some((id) =>
+        liveRoutes.unplaced.has(id),
+      )}
       shapeDetails={shapeDetails}
       trackerShapeIds={trackerShapeIds}
+      unplacedShapeIds={unplacedShapeIds}
       variants={displayVariantsByGroup.get(group.key) ?? []}
     />
   );
@@ -445,6 +451,7 @@ export function Filters({
           route={drilledGroup.route}
           shapeDetails={shapeDetails}
           trackerShapeIds={trackerShapeIds}
+          unplacedShapeIds={unplacedShapeIds}
           variants={displayVariantsByGroup.get(drilledGroup.key) ?? []}
         />
       </div>

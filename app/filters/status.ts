@@ -88,21 +88,24 @@ export function variantStatus(
   variant: Variant,
   liveShapeIds: Set<string>,
   trackerShapeIds: Set<string>,
+  unplacedShapeIds: Set<string>,
   now: number,
 ): Status | null {
   const gtfsr = variant.shapeIds.some((id) => liveShapeIds.has(id));
   const tracker = variant.shapeIds.some((id) => trackerShapeIds.has(id));
+  const unplaced = variant.shapeIds.some((id) => unplacedShapeIds.has(id));
   const { weekday, minute } = melbNow(now);
 
   if (!variant.hasSchedule) {
     const runsToday = (variant.days & (1 << weekday)) !== 0;
-    return statusOf({ gtfsr, tracker, scheduled: runsToday });
+    return statusOf({ gtfsr, tracker, unplaced, scheduled: runsToday });
   }
 
   const running = runningNow(variant.schedules, weekday, minute);
   return statusOf({
     gtfsr,
     tracker,
+    unplaced,
     scheduled: running || ranToday(variant, now),
     runningNow: running,
   });
@@ -180,12 +183,13 @@ export function routeScheduleStatus(
   schedule: { duration: number; first: number[]; last: number[] } | undefined,
   gtfsr: boolean,
   tracker: boolean,
+  unplaced: boolean,
   now: number,
 ): Status | null {
   // Nothing known about when it runs — the same answer variantStatus gives a patternless variant:
   // only ever claim to be running when a vehicle is actually on it.
   if (!schedule)
-    return statusOf({ gtfsr, tracker, scheduled: gtfsr || tracker });
+    return statusOf({ gtfsr, tracker, unplaced, scheduled: gtfsr || tracker });
   const { weekday, minute } = melbNow(now);
   const frames = [
     { day: weekday, offset: minute },
@@ -201,7 +205,13 @@ export function routeScheduleStatus(
     if (offset >= first && offset < last + Math.max(1, schedule.duration))
       running = true;
   }
-  return statusOf({ gtfsr, tracker, scheduled: ranToday, runningNow: running });
+  return statusOf({
+    gtfsr,
+    tracker,
+    unplaced,
+    scheduled: ranToday,
+    runningNow: running,
+  });
 }
 
 /** The parent row's dot: the highest-priority status among its variants, or none. */
@@ -209,11 +219,18 @@ export function routeStatus(
   variants: Variant[],
   liveShapeIds: Set<string>,
   trackerShapeIds: Set<string>,
+  unplacedShapeIds: Set<string>,
   now: number,
 ): Status | null {
   return bestStatus(
     variants.map((variant) =>
-      variantStatus(variant, liveShapeIds, trackerShapeIds, now),
+      variantStatus(
+        variant,
+        liveShapeIds,
+        trackerShapeIds,
+        unplacedShapeIds,
+        now,
+      ),
     ),
   );
 }

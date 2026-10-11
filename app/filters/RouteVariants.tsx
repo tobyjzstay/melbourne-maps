@@ -25,6 +25,7 @@ export function RouteVariants({
   variants,
   liveShapeIds,
   trackerShapeIds,
+  unplacedShapeIds,
   now,
   shapeDetails,
   mainShapeIds,
@@ -39,6 +40,7 @@ export function RouteVariants({
   route: Route;
   shapeDetails: Map<string, ShapeDetail> | null;
   trackerShapeIds: Set<string>;
+  unplacedShapeIds: Set<string>;
   variants: Variant[];
 }) {
   // Which variant (if any) is the current selection. Matched against the variant's whole shapeIds set,
@@ -87,7 +89,13 @@ export function RouteVariants({
       onSelect={() => onSelectVariant(variant)}
       route={route}
       selected={isSelected(variant)}
-      status={variantStatus(variant, liveShapeIds, trackerShapeIds, now)}
+      status={variantStatus(
+        variant,
+        liveShapeIds,
+        trackerShapeIds,
+        unplacedShapeIds,
+        now,
+      )}
       suffix={suffixOf(variant)}
       variant={variant}
     />

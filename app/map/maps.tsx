@@ -109,7 +109,8 @@ export const SelectedContext = React.createContext<{
 export const LiveRoutesContext = React.createContext<{
   gtfsr: Set<string>;
   tracker: Set<string>;
-}>({ gtfsr: new Set(), tracker: new Set() });
+  unplaced: Set<string>;
+}>({ gtfsr: new Set(), tracker: new Set(), unplaced: new Set() });
 
 export const MapContext = React.createContext<{
   // Feeds with ≥1 visible route (derived from hiddenIds) — gates stop/vehicle
@@ -186,6 +187,13 @@ export const VehicleContext = React.createContext<
 export const LiveShapesContext = React.createContext<Set<string>>(new Set());
 /** Shapes TramTracker currently places a tram on, layovers excluded — see trackerShapeIds. */
 export const TrackerShapesContext = React.createContext<Set<string>>(new Set());
+
+/** Shapes a NAMED vehicle is running with no current position — see StatusEvidence.unplaced. The third
+ *  resolution of the same question the two contexts above answer: we know what is on it, not where. */
+export const UnplacedShapesContext = React.createContext<Set<string>>(
+  new Set(),
+);
+
 /** Fleet numbers that are parked rather than running — TramTracker's own layover flag, or a run that
  *  hasn't started (see layoverIds). Their markers are hidden, so nothing may count them as live evidence
  *  either. */
@@ -197,6 +205,17 @@ export const LayoverVehiclesContext = React.createContext<Set<string>>(
 // is really running, but where it is was interpolated between two stops, not measured (see Vehicles'
 // approximateIds, which draws them translucent). Anything that says "live" about a vehicle needs this to
 // tell a reported position from an inferred one.
+/** Positions derived from a PREDICTION, and those a live sighting still stands behind. The pair every
+ *  caller of vehicleEvidence needs alongside ApproximateVehiclesContext, which cannot tell a timetable
+ *  placement from a TramTracker estimate — see vehicleEvidence. */
+export const PredictedVehiclesContext = React.createContext<Set<string>>(
+  new Set(),
+);
+export const GhostVehiclesContext = React.createContext<Set<string>>(new Set());
+export const ObservedVehiclesContext = React.createContext<Set<string>>(
+  new Set(),
+);
+
 export const ApproximateVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
@@ -602,8 +621,23 @@ function Maps() {
   // precedence between a TramTracker estimate, a schedule placement and a reported fix now runs once
   // on the server against ONE snapshot, so which marker a tram gets no longer depends on which timer
   // fired last. See app/lib/vehicle-merge.ts and app/hooks/useVehicles.ts.
+
+  /** A ghost we were following has become a real vehicle — see useVehicles' onPinTakenOver.
+   *
+   *  Only the vehicle is replaced. Everything else in the selection (the trip, the shape ids a search
+   *  hit supplied) describes the SERVICE, which has not changed — it is the same run, now with
+   *  something reporting it. */
+  const adoptTakenOverVehicle = React.useCallback(
+    (vehicle: transit_realtime.IVehiclePosition) => {
+      setSelected((prev) => (prev.vehicle ? { ...prev, vehicle } : prev));
+    },
+    [],
+  );
+
   const {
     approximateIds: sweptIds,
+    ghostIds,
+    predictedIds,
     timestamp: snapshotAt,
     endedIds,
     layoverIds,
@@ -616,8 +650,17 @@ function Maps() {
     vehicleMetaMap,
   } = useVehicles({
     activeFeeds,
+    onPinTakenOver: adoptTakenOverVehicle,
     routeMap,
-    selectedVehicleId: selected.vehicle?.vehicle?.id ?? null,
+    // A GHOST IS NAMED BY ITS TRIP. toPosition gives it no `vehicle` at all ("nothing is reporting this
+    // trip, so there is no vehicle to name"), so reading only `vehicle.id` left a selected ghost
+    // sending NO pin — and the pin is the whole mechanism by which a selection survives: without one
+    // the server is never asked about it, so when something starts reporting the trip and the ghost
+    // stops being emitted, the marker simply vanishes and the panel freezes on the copy captured at
+    // click time. The trip id is also exactly the key snapshot.byTrip answers to, which is what turns
+    // that disappearance into a hand-over.
+    selectedVehicleId:
+      selected.vehicle?.vehicle?.id ?? selected.vehicle?.trip?.tripId ?? null,
     setTripShapeMap,
   });
   // The icon suffix's tri-state has collapsed: every vehicle the server keys ships its own shapeId,
@@ -641,14 +684,11 @@ function Maps() {
     disruptions,
   });
 
-
   // THE MAP DOES NOT TOUCH THE SWEEP AT ALL. A tram's headboard rides on the vehicle (TramBoard), its
   // position comes from the server-side merge, and what each tram is RUNNING — including the ones
   // TramTracker has stopped naming — is a section of /api/sync. Nothing here starts ~300 upstream board
   // calls any more; the only caller that still does is the information panel, and only for the one tram
   // it has open.
-
-
 
   // Trams that are not going anywhere yet — sitting at the origin of a run they haven't started. The
   // boards name them, so the sweep places them, but a marker for a stationary tram is clutter: ~8% of
@@ -700,43 +740,56 @@ function Maps() {
   // notions of "now". The response states it outright for all of them.
   const nowSeconds = Math.floor(snapshotAt / 1000);
 
-  const { gtfsrShapeIds, trackerShapeIds, liveRoutes } = React.useMemo(() => {
-    const { gtfsr, tracker, routes } = shapeEvidence(
-      [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
-        const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
-        const tripId = vehicle.trip?.tripId;
-        return {
-          vehicleId,
-          tripId,
-          startDate: vehicle.trip?.startDate,
-          startTime: vehicle.trip?.startTime,
-          timestampSec:
-            vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-          sweptLive: false,
-          atLayover: layoverIds.has(fleetNumber),
-          approximate: sweptIds.has(vehicleId),
-          shapeId: tripId ? tripShapeMap?.get(tripId) : undefined,
-          // The poll's own answer for the route, which needs no shape — a filter row has to know
-          // whether anything is running it before its variants (and so its shapes) are fetched.
-          routeId: vehicleMetaMap.get(vehicleId)?.routeId,
-        };
-      }),
+  const { gtfsrShapeIds, trackerShapeIds, unplacedShapeIds, liveRoutes } =
+    React.useMemo(() => {
+      const { gtfsr, tracker, unplaced, routes } = shapeEvidence(
+        [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
+          const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
+          const tripId = vehicle.trip?.tripId;
+          return {
+            vehicleId,
+            tripId,
+            startDate: vehicle.trip?.startDate,
+            startTime: vehicle.trip?.startTime,
+            timestampSec:
+              vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
+            sweptLive: false,
+            atLayover: layoverIds.has(fleetNumber),
+            approximate: sweptIds.has(vehicleId),
+            // A timetable-derived position is flagged approximate too (that is what draws it
+            // translucent), so it has to be named separately or it reads as a TramTracker sighting —
+            // opposite claims. `observed` then says whether a real fix still stands behind the
+            // prediction, which is the same question the marker asks to draw itself solid, and `ghost`
+            // separates a trip with NO vehicle on it, which is a timetable claim. See vehicleEvidence.
+            observed: observedIds.has(vehicleId),
+            predicted: predictedIds.has(vehicleId),
+            ghost: ghostIds.has(vehicleId),
+            shapeId: tripId ? tripShapeMap?.get(tripId) : undefined,
+            // The poll's own answer for the route, which needs no shape — a filter row has to know
+            // whether anything is running it before its variants (and so its shapes) are fetched.
+            routeId: vehicleMetaMap.get(vehicleId)?.routeId,
+          };
+        }),
+        nowSeconds,
+        VEHICLES.staleSeconds,
+      );
+      return {
+        gtfsrShapeIds: gtfsr,
+        trackerShapeIds: tracker,
+        unplacedShapeIds: unplaced,
+        liveRoutes: routes,
+      };
+    }, [
+      vehicleMapWithTrams,
+      vehicleMetaMap,
+      sweptIds,
+      predictedIds,
+      ghostIds,
+      observedIds,
+      layoverIds,
+      tripShapeMap,
       nowSeconds,
-      VEHICLES.staleSeconds,
-    );
-    return {
-      gtfsrShapeIds: gtfsr,
-      trackerShapeIds: tracker,
-      liveRoutes: routes,
-    };
-  }, [
-    vehicleMapWithTrams,
-    vehicleMetaMap,
-    sweptIds,
-    layoverIds,
-    tripShapeMap,
-    nowSeconds,
-  ]);
+    ]);
 
   // Follow the selected vehicle on the map while autoFocus is on (re-centres each poll).
   useVehicleFollow({
@@ -886,17 +939,33 @@ function Maps() {
               <DisruptionsContext.Provider value={disruptions}>
                 <LiveShapesContext.Provider value={gtfsrShapeIds}>
                   <TrackerShapesContext.Provider value={trackerShapeIds}>
-                    <LiveRoutesContext.Provider value={liveRoutes}>
-                      <LayoverVehiclesContext.Provider value={layoverIds}>
-                        <ApproximateVehiclesContext.Provider value={sweptIds}>
-                          <ReportedAtContext.Provider value={reportedAt}>
-                            <VehicleContext.Provider value={vehicleMapWithTrams}>
-                              <ResponsiveLayout selected={selected} />
-                            </VehicleContext.Provider>
-                          </ReportedAtContext.Provider>
-                        </ApproximateVehiclesContext.Provider>
-                      </LayoverVehiclesContext.Provider>
-                    </LiveRoutesContext.Provider>
+                    <UnplacedShapesContext.Provider value={unplacedShapeIds}>
+                      <LiveRoutesContext.Provider value={liveRoutes}>
+                        <LayoverVehiclesContext.Provider value={layoverIds}>
+                          <ApproximateVehiclesContext.Provider value={sweptIds}>
+                            <PredictedVehiclesContext.Provider
+                              value={predictedIds}
+                            >
+                              <GhostVehiclesContext.Provider value={ghostIds}>
+                                <ObservedVehiclesContext.Provider
+                                  value={observedIds}
+                                >
+                                  <ReportedAtContext.Provider
+                                    value={reportedAt}
+                                  >
+                                    <VehicleContext.Provider
+                                      value={vehicleMapWithTrams}
+                                    >
+                                      <ResponsiveLayout selected={selected} />
+                                    </VehicleContext.Provider>
+                                  </ReportedAtContext.Provider>
+                                </ObservedVehiclesContext.Provider>
+                              </GhostVehiclesContext.Provider>
+                            </PredictedVehiclesContext.Provider>
+                          </ApproximateVehiclesContext.Provider>
+                        </LayoverVehiclesContext.Provider>
+                      </LiveRoutesContext.Provider>
+                    </UnplacedShapesContext.Provider>
                   </TrackerShapesContext.Provider>
                 </LiveShapesContext.Provider>
               </DisruptionsContext.Provider>

@@ -14,11 +14,15 @@ import { VEHICLES } from "../constants";
 import { getName } from "../filters/format";
 import { getFleet } from "../lib/fleet";
 import { vehicleEvidence } from "../lib/live-evidence";
+import { ghostKey } from "../hooks/useVehicles";
 import { statusOf } from "../lib/status";
 import { isMainShape, variantSuffix } from "../lib/variants";
 import {
   ApproximateVehiclesContext,
+  GhostVehiclesContext,
   LayoverVehiclesContext,
+  ObservedVehiclesContext,
+  PredictedVehiclesContext,
   VehicleContext,
 } from "../map/maps";
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
@@ -78,6 +82,9 @@ export function DepartureRow({
   // between the stop they left and the one they're predicted at, never reported. See below.
   const approximateIds = React.useContext(ApproximateVehiclesContext);
   const layoverIds = React.useContext(LayoverVehiclesContext);
+  const predictedIds = React.useContext(PredictedVehiclesContext);
+  const ghostIds = React.useContext(GhostVehiclesContext);
+  const observedIds = React.useContext(ObservedVehiclesContext);
   const route = routeMap?.get(d.routeId);
   // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
   const iconSize = useRowIconSize();
@@ -92,7 +99,8 @@ export function DepartureRow({
   // read "67" against a "67a" everywhere else, on a shape the server calls isMain: false.
   const isMain = d.isMain ?? isMainShape(d.shapeId, shapeDetails, mainShapeIds);
   const suffix = route
-    ? (d.suffix ?? variantSuffix(d.variantKind ?? meta?.kind, route.type, isMain))
+    ? (d.suffix ??
+      variantSuffix(d.variantKind ?? meta?.kind, route.type, isMain))
     : "";
   // The vehicle key a click resolves: the row's own assigned vehicle (vehicleRef/number).
   const vehicleKey =
@@ -120,12 +128,33 @@ export function DepartureRow({
   // to no dot at all when it has no schedule to be mid-journey against. Matches the translucent marker the
   // map draws and the running ring the vehicle search rows show.
   const tripVehicle = d.tripId != null ? tripVehicleId?.get(d.tripId) : null;
+  /** The key this id is actually held under on the map, or null if it is not there at all.
+   *
+   *  GHOSTS ARE KEYED BY TRIP, not by fleet number — `sched:<tripId>`, see ghostKey — because there is
+   *  no vehicle to name them after. An id that looks absent may simply be wearing its ghost key, and
+   *  route 30 is the case that shows it: nothing reports its trams, so every one of its services is a
+   *  ghost and this lookup missed all of them. The row then had NO evidence at all and fell back to
+   *  its timetable, showing the grey Scheduled dot while the filter row — which reads the same
+   *  vehicle through the map's own keys — showed Running for the same service.
+   *
+   *  It also tightens `tripVehicle`, which was never checked against the map: a trip whose vehicle had
+   *  gone produced a key that resolved to nothing, with the same silent fallback. */
+  const onMap = (id: string | null | undefined) =>
+    id == null
+      ? null
+      : vehicleMap?.has(id)
+        ? id
+        : vehicleMap?.has(ghostKey(id))
+          ? ghostKey(id)
+          : null;
   // The live vehicle behind this row, by either route into it: the departure's own vehicle id, or the
   // one currently running its trip.
-  const liveKey =
-    (vehicleKey != null && vehicleMap?.has(vehicleKey) ? vehicleKey : null) ??
-    tripVehicle ??
-    null;
+  // The trip itself is the third way in, and the only one a GHOST answers to: toPosition gives a ghost
+  // no `vehicle` at all ("nothing is reporting this trip, so there is no vehicle to name"), so
+  // tripVehicleId — which keys off vehicle.id — skips every one of them. Route 5's four predicted
+  // trips were invisible to this row for exactly that reason, while the filter panel, which works from
+  // shape ids rather than vehicle ids, could see them.
+  const liveKey = onMap(vehicleKey) ?? onMap(tripVehicle) ?? onMap(d.tripId);
   // What that vehicle is evidence of, by the same classifier the map's dots and the search rows use — so
   // a service row cannot call a vehicle live after the route row has discounted its fix as stale.
   //
@@ -149,6 +178,12 @@ export function DepartureRow({
             sweptLive: approximateIds.has(liveKey),
             atLayover: layoverIds.has(liveKey),
             approximate: approximateIds.has(liveKey),
+            // approximateIds holds BOTH a timetable placement and a TramTracker estimate, and those are
+            // opposite claims — see vehicleEvidence. Without these two a predicted position read as a
+            // sighting here while the filter panel, which has them, called it Status.RUNNING.
+            predicted: predictedIds.has(liveKey),
+            ghost: ghostIds.has(liveKey),
+            observed: observedIds.has(liveKey),
           },
           Math.floor(now / 1000),
           VEHICLES.staleSeconds,
@@ -178,8 +213,9 @@ export function DepartureRow({
   const dotStatus = !statusDot
     ? null
     : statusOf({
-        gtfsr: seen?.gtfsr,
-        tracker: seen?.tracker,
+        // SPREAD, not field by field: naming them meant `unplaced` was silently dropped when it was
+        // added, and this row showed a different dot from the filter row for the same service.
+        ...seen,
         scheduled: !d.unscheduled,
         runningNow: ongoing,
       });

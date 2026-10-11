@@ -11,7 +11,6 @@ import React from "react";
 import { VEHICLES } from "../constants";
 import { refreshFromVehicleBatch } from "../lib/live-trams";
 
-
 /**
  * EVERY VEHICLE THE MAP DRAWS, already merged.
  *
@@ -33,6 +32,9 @@ export type Vehicles = {
   approximateIds: Set<string>;
   /** The run is over. A hide gate, like the two below. */
   endedIds: Set<string>;
+  /** A GHOST: a trip GTFS-R predicts with NO vehicle reporting it at all. Nothing is known beyond the
+   *  timetable, so it lights no live dot — see vehicleEvidence. */
+  ghostIds: Set<string>;
   /** Sitting at a layover — unioned across sources by the server (see VehiclePlacement.parked). */
   layoverIds: Set<string>;
   markersMapRef: React.RefObject<Map<string, maplibregl.Marker[]>>;
@@ -41,6 +43,11 @@ export type Vehicles = {
   /** Trams TramTracker can place right now. Its ABSENCE is what the layer needs — a tram in neither
    *  this set nor a fresh fix is one nothing can locate. */
   placedTramIds: Set<string>;
+  /** A NAMED vehicle placed from a prediction rather than from its own fix. The vehicle is known; only
+   *  the position is derived. Status.RUNNING when nothing currently corroborates it, LIVE when
+   *  something does (`observedIds`). The one evidence class `approximateIds` cannot be told apart from
+   *  a TramTracker estimate, which holds both. */
+  predictedIds: Set<string>;
   /** When the vehicle behind an estimate last actually reported, for the gates that ask whether it
    *  has gone quiet. */
   reportedAt: Map<string, number>;
@@ -90,11 +97,16 @@ function toPosition(
 
 export function useVehicles({
   activeFeeds,
+  onPinTakenOver,
   routeMap,
   selectedVehicleId,
   setTripShapeMap,
 }: {
   activeFeeds: Set<string>;
+  /** The pin came back as a DIFFERENT vehicle — something started reporting the trip a ghost stood for,
+   *  so the selection has to move with it or the user is left watching an id nothing answers to. See
+   *  the call below, and snapshot.byTrip for why the server can answer at all. */
+  onPinTakenOver: (vehicle: transit_realtime.IVehiclePosition) => void;
   routeMap: Map<string, Route> | null;
   /** Sent as `pin`: a selected vehicle is drawn with its own mode switched off, and selecting a
    *  search hit for a mode you are not showing has to keep working. */
@@ -110,7 +122,9 @@ export function useVehicles({
     layoverIds: new Set(),
     markersMapRef: { current: new Map() },
     observedIds: new Set(),
+    ghostIds: new Set(),
     placedTramIds: new Set(),
+    predictedIds: new Set(),
     reportedAt: new Map(),
     unschedulableIds: new Set(),
     vehicleMap: new Map(),
@@ -131,11 +145,13 @@ export function useVehicles({
   const activeFeedsRef = React.useRef(activeFeeds);
   const routeMapRef = React.useRef(routeMap);
   const selectedRef = React.useRef(selectedVehicleId);
+  const takenOverRef = React.useRef(onPinTakenOver);
   React.useEffect(() => {
     activeFeedsRef.current = activeFeeds;
     routeMapRef.current = routeMap;
     selectedRef.current = selectedVehicleId;
-  }, [activeFeeds, routeMap, selectedVehicleId]);
+    takenOverRef.current = onPinTakenOver;
+  }, [activeFeeds, onPinTakenOver, routeMap, selectedVehicleId]);
 
   const updateRef = React.useRef<(() => Promise<void>) | null>(null);
 
@@ -179,6 +195,8 @@ export function useVehicles({
         const endedIds = new Set<string>();
         const unschedulableIds = new Set<string>();
         const placedTramIds = new Set<string>();
+        const predictedIds = new Set<string>();
+        const ghostIds = new Set<string>();
         const reportedAt = new Map<string, number>();
         const pairs: [string, string][] = [];
 
@@ -194,6 +212,11 @@ export function useVehicles({
             approximateIds.add(key);
             if (ghost) approximateIds.add(record.id);
           }
+          // Derived from the TIMETABLE specifically, which `approximateIds` cannot say: it also holds
+          // the TramTracker estimates, and those are a sighting. Ghosts are kept separate because the
+          // question they answer is different — see ghostIds.
+          if (ghost) ghostIds.add(key);
+          else if (record.placement.source === "schedule") predictedIds.add(key);
           if (record.observed) observedIds.add(key);
           if (record.placement.parked) layoverIds.add(key);
           if (record.placement.ended) endedIds.add(key);
@@ -213,6 +236,14 @@ export function useVehicles({
         // so the layer mounts a second marker; the id inside stays the real one so a click still
         // resolves it.
         const pinned = payload.pinned;
+        // THE TRIP HAS BEEN TAKEN OVER. We asked about a ghost by its tripId and were answered with the
+        // vehicle now running it (see the pin fallback in app/api/vehicles/route.ts). Moving the
+        // selection onto it is the whole point: the ghost will never be emitted again, so leaving the
+        // selection on the trip id would freeze the panel on the copy captured at click time and leave
+        // the map with no marker for it. Re-pointing also re-pins — the next request asks by the
+        // VEHICLE's id, so a later trip change on that vehicle cannot drag the selection somewhere else.
+        if (pinned && pin && pinned.id !== pin)
+          takenOverRef.current(toPosition(pinned));
         // THE PINNED VEHICLE ITSELF, when the slices asked for did not carry it. That is the whole
         // reason `pin` exists — a selected vehicle stays drawn with its own mode switched off — but it
         // was only ever mounted when it also happened to be in `vehicles`. Without this its marker is
@@ -229,11 +260,15 @@ export function useVehicles({
               approximateIds.add(key);
               if (ghost) approximateIds.add(pinned.id);
             }
+            if (ghost) ghostIds.add(key);
+            else if (pinned.placement.source === "schedule")
+              predictedIds.add(key);
             if (pinned.observed) observedIds.add(key);
             if (pinned.placement.parked) layoverIds.add(key);
             if (pinned.placement.ended) endedIds.add(key);
             if (pinned.placement.unschedulable) unschedulableIds.add(key);
-            if (pinned.reportedAt != null) reportedAt.set(key, pinned.reportedAt);
+            if (pinned.reportedAt != null)
+              reportedAt.set(key, pinned.reportedAt);
             if (pinned.tripId && pinned.meta.shapeId)
               pairs.push([pinned.tripId, pinned.meta.shapeId]);
           }
@@ -281,7 +316,9 @@ export function useVehicles({
           layoverIds,
           markersMapRef,
           observedIds,
+          ghostIds,
           placedTramIds,
+          predictedIds,
           reportedAt,
           unschedulableIds,
           vehicleMap,

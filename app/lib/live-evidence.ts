@@ -58,6 +58,14 @@ export function isPhantom(vehicle: VehicleLiveness): boolean {
 export type EvidenceVehicle = VehicleLiveness & {
   /** The map placed it from a TramTracker estimate rather than its own reported fix. */
   approximate?: boolean;
+  /** A trip GTFS-R predicts with NO vehicle reporting it. See vehicleEvidence. */
+  ghost?: boolean;
+  /** A live observation stands behind the position — what the map draws SOLID. For a predicted
+   *  placement this is the whole question: see vehicleEvidence. */
+  observed?: boolean;
+  /** A NAMED vehicle whose position came from a prediction rather than from its own fix. See
+   *  vehicleEvidence. */
+  predicted?: boolean;
   /** The route it is running, from the poll's own resolution (VehicleMeta.routeId).
    *
    *  Carried alongside the shape because a ROUTE row has to answer "is anything running me" before
@@ -78,24 +86,55 @@ export type EvidenceVehicle = VehicleLiveness & {
  *    beside where it is; that is the same vehicle twice, and counting the extra would let selecting
  *    something change its own route's dot.
  *
- *  · A STALE FIX is not live evidence. Past staleSeconds a position says where the vehicle WAS. Where
- *    TramTracker can see the tram it arrives here as approximate — which is the normal case for a tram
- *    now, since the estimate is the default marker (see the merge in maps.tsx) — and where nothing can,
- *    it contributes nothing and the row falls back to its timetable.
+ *  · A GHOST is no evidence. GTFS-R predicts the trip's stops and NOTHING reports running it — there
+ *    is no vehicle to name, only a trip — so there is nothing known beyond the timetable and the row
+ *    falls back to it. Routes 5 and 30 are the cases: every one of their services is a ghost, and the
+ *    Services list under a variant, which wants a real vehicle, rightly shows grey for all of them.
+ *
+ *  · A NAMED VEHICLE'S PREDICTION SPLITS ON `observed`, which is the same question the MARKER asks: is
+ *    there a live sighting behind this, or is it timetable? A prediction anchored to a recent fix still
+ *    holds most of that fix (see ANCHOR_HALF_LIFE in scheduled-positions), and a tram the sweep
+ *    corroborates is being seen right now — both are drawn solid, and both are LIVE. Once the anchor
+ *    has decayed, or the sweep has lost the tram, we still know WHICH vehicle is on the trip and can no
+ *    longer say where: that is `unplaced`, and Status.RUNNING.
+ *
+ *    Both are tested BEFORE `approximate`, because the client flags every non-fix placement approximate
+ *    (it is what draws the marker translucent) and a prediction would otherwise read as a TramTracker
+ *    estimate — opposite claims, one a stop board seeing the tram and the other nobody seeing
+ *    anything. Route 30 was the reliable way to find it: a route whose trams the feed rarely reports,
+ *    so its variants lit the full live dot while the Services list under them showed none.
+ *
+ *  · A STALE FIX is not evidence. Past staleSeconds a position says where the vehicle WAS. Where
+ *    TramTracker can see the tram it never reaches here, arriving as approximate instead — the normal
+ *    case for a tram now, since the estimate is the default marker (see the merge in maps.tsx) — and
+ *    where the schedule can place it, it arrives as `predicted`. Reaching here means neither could,
+ *    so nothing current is known and the row falls back to its timetable.
  */
 export function vehicleEvidence(
   vehicle: EvidenceVehicle,
   nowSeconds: number,
   staleSeconds: number,
-): { gtfsr: boolean; tracker: boolean } | null {
+): { gtfsr: boolean; tracker: boolean; unplaced: boolean } | null {
   if (vehicle.vehicleId.endsWith("~feed")) return null;
   if (!isRunning(vehicle)) return null;
-  if (vehicle.approximate) return { gtfsr: false, tracker: true };
+  // Running — GTFS-R is predicting its stops — but nothing can say where. Same answer as a stale fix:
+  // no live dot, and the row falls back to its timetable.
+  // A trip with nobody on it is a timetable claim — see above.
+  if (vehicle.ghost)
+    return { gtfsr: false, tracker: false, unplaced: false };
+  // A named vehicle, placed from a prediction: `observed` says whether a sighting still stands behind
+  // it. Without one we know WHAT is running and not where — Status.RUNNING.
+  if (vehicle.predicted)
+    return vehicle.observed
+      ? { gtfsr: true, tracker: false, unplaced: false }
+      : { gtfsr: false, tracker: false, unplaced: true };
+  if (vehicle.approximate)
+    return { gtfsr: false, tracker: true, unplaced: false };
   const fixAge = nowSeconds - (vehicle.timestampSec ?? 0);
-  // Stale and unseen by TramTracker: it is running, but nothing can currently say where. No live dot,
-  // and the row falls back to whatever its timetable says.
-  if (fixAge > staleSeconds) return { gtfsr: false, tracker: false };
-  return { gtfsr: true, tracker: false };
+  // Stale, and neither the sweep nor the schedule could place it: nothing current is known.
+  if (fixAge > staleSeconds)
+    return { gtfsr: false, tracker: false, unplaced: false };
+  return { gtfsr: true, tracker: false, unplaced: false };
 }
 
 /** The same rule over a whole vehicle map, collected by the shape each one is on. */
@@ -108,22 +147,31 @@ export function shapeEvidence(
   /** The same evidence grouped by ROUTE. One walk, because the two answer the same question at
    *  different resolutions and a second pass would be a second chance to classify a vehicle
    *  differently. Empty for a caller whose vehicles carry no routeId. */
-  routes: { gtfsr: Set<string>; tracker: Set<string> };
+  routes: { gtfsr: Set<string>; tracker: Set<string>; unplaced: Set<string> };
   tracker: Set<string>;
+  /** A named vehicle is on this and nothing can currently say where — see vehicleEvidence. */
+  unplaced: Set<string>;
 } {
   const gtfsr = new Set<string>();
   const tracker = new Set<string>();
-  const routes = { gtfsr: new Set<string>(), tracker: new Set<string>() };
+  const unplaced = new Set<string>();
+  const routes = {
+    gtfsr: new Set<string>(),
+    tracker: new Set<string>(),
+    unplaced: new Set<string>(),
+  };
   for (const vehicle of vehicles) {
     const seen = vehicleEvidence(vehicle, nowSeconds, staleSeconds);
     if (!seen) continue;
     if (vehicle.routeId) {
       if (seen.tracker) routes.tracker.add(vehicle.routeId);
       else if (seen.gtfsr) routes.gtfsr.add(vehicle.routeId);
+      else if (seen.unplaced) routes.unplaced.add(vehicle.routeId);
     }
     if (!vehicle.shapeId) continue;
     if (seen.tracker) tracker.add(vehicle.shapeId);
     else if (seen.gtfsr) gtfsr.add(vehicle.shapeId);
+    else if (seen.unplaced) unplaced.add(vehicle.shapeId);
   }
-  return { gtfsr, tracker, routes };
+  return { gtfsr, tracker, unplaced, routes };
 }

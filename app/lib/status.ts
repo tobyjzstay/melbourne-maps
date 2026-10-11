@@ -26,9 +26,16 @@ import { Status } from "../components/StatusDot";
 // Below them the timetable alone is grey: believed, not seen. And a service that has not started yet gets
 // nothing, because a dot is a statement about now.
 //
-// Status.RUNNING is consequently unproduced today. The vocabulary stays — StatusDot still draws it, and
-// bestStatus still ranks it — because "running, position unknown" is a real state we may yet need a dot
-// for (a tram TramTracker names but will not place, say).
+// Status.RUNNING is the one in between, and it is produced: a NAMED vehicle whose position came from a
+// prediction with no sighting behind it. We know which vehicle is on the trip and cannot say where it
+// is, which is more than the timetable alone and less than seeing it. It takes the live colour without
+// the pulse — the colour is the claim "this is running", the movement the claim "this is where it is".
+//
+// A GHOST is not this, and the distinction is the whole of it: a trip GTFS-R predicts with NO vehicle
+// reporting it has nothing to name, so it is a timetable claim however confident the stop predictions,
+// and it gets SCHEDULED like any other. See vehicleEvidence. Live word that it is running, no sighting of
+// where. It takes the live colour without the pulse, because the colour is the claim "this is running"
+// and the movement is the claim "this is where it is".
 
 /**
  * What is actually known about one thing — a variant, a route, a departure, a vehicle — at this instant.
@@ -47,6 +54,11 @@ export type StatusEvidence = {
   scheduled?: boolean;
   /** TramTracker estimates put a vehicle here now, and it is not at a layover. */
   tracker?: boolean;
+  /** A NAMED vehicle is running this and nothing can currently say where it is: its position was
+   *  predicted and no sighting stands behind it. Weaker than the two above (nobody can see it) and
+   *  stronger than `runningNow` (the timetable with no vehicle at all, which is what a ghost is), and
+   *  that gap is what Status.RUNNING fills. */
+  unplaced?: boolean;
 };
 
 /** The dot for this evidence, or null for no dot at all. */
@@ -55,6 +67,8 @@ export function statusOf(evidence: StatusEvidence): Status | null {
   // is not the weaker claim.
   if (evidence.gtfsr || evidence.tracker)
     return evidence.scheduled ? Status.LIVE : Status.UNSCHEDULED;
+  // Known to be running, but unplaceable — see StatusEvidence.unplaced.
+  if (evidence.unplaced) return Status.RUNNING;
   if (evidence.runningNow) return Status.SCHEDULED;
   return null;
 }

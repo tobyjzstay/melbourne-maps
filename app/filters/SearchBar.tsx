@@ -21,11 +21,15 @@ import { useSearchHits } from "../hooks/useSearchHits";
 import { getName } from "./format";
 import {
   ApproximateVehiclesContext,
+  GhostVehiclesContext,
+  ObservedVehiclesContext,
+  PredictedVehiclesContext,
   LayoverVehiclesContext,
   LiveShapesContext,
   MapContext,
   SelectedContext,
   TrackerShapesContext,
+  UnplacedShapesContext,
   VehicleContext,
 } from "../map/maps";
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
@@ -105,7 +109,12 @@ const CATEGORY_LABELS: Record<Category, string> = {
 /** Stable empties, so the memos downstream keep their identity across renders. */
 const EMPTY_TRAM_RUNS = new Map<
   string,
-  { destination: string; routeId: string | null; routeNo: string; suffix: string }
+  {
+    destination: string;
+    routeId: string | null;
+    routeNo: string;
+    suffix: string;
+  }
 >();
 const EMPTY_LIVE_FLEET = new Map<
   string,
@@ -149,8 +158,12 @@ export function SearchBar({
   // Shapes with a live vehicle right now — drives each route/variant status dot (see variantStatus).
   const liveShapeIds = React.useContext(LiveShapesContext);
   const trackerShapeIds = React.useContext(TrackerShapesContext);
+  const unplacedShapeIds = React.useContext(UnplacedShapesContext);
   // Trams the sweep placed rather than the feed — their dot says running, not live (see liveStatus).
   const approximateIds = React.useContext(ApproximateVehiclesContext);
+  const predictedIds = React.useContext(PredictedVehiclesContext);
+  const ghostIds = React.useContext(GhostVehiclesContext);
+  const observedIds = React.useContext(ObservedVehiclesContext);
   const layoverIds = React.useContext(LayoverVehiclesContext);
   // Live vehicle positions — refreshed every poll; the vehicle index below is rebuilt from it.
   const vehicleMap = React.useContext(VehicleContext);
@@ -289,6 +302,9 @@ export function SearchBar({
         // feed since the search answered simply isn't a row.
         const row = vehicleResult(hit, {
           approximateIds,
+          predictedIds,
+          ghostIds,
+          observedIds,
           at: frozenAt,
           layoverIds,
           routeMap,
@@ -332,6 +348,9 @@ export function SearchBar({
     vehicleMap,
     tramRuns,
     approximateIds,
+    predictedIds,
+    ghostIds,
+    observedIds,
     layoverIds,
     frozenAt,
   ]);
@@ -648,6 +667,7 @@ export function SearchBar({
           onToggle={() => toggleCollapse(row.route.key)}
           route={row.route}
           trackerShapeIds={trackerShapeIds}
+          unplacedShapeIds={unplacedShapeIds}
         />
       );
     let stationExpanded: boolean | undefined;
@@ -672,6 +692,7 @@ export function SearchBar({
         onToggle={stationToggle}
         row={row}
         trackerShapeIds={trackerShapeIds}
+        unplacedShapeIds={unplacedShapeIds}
       />
     );
   };
@@ -860,6 +881,7 @@ function RouteHeaderRow({
   onToggle,
   liveShapeIds,
   trackerShapeIds,
+  unplacedShapeIds,
   now,
 }: {
   active: boolean;
@@ -872,6 +894,7 @@ function RouteHeaderRow({
   onToggle: () => void;
   route: RouteResult;
   trackerShapeIds: Set<string>;
+  unplacedShapeIds: Set<string>;
 }) {
   // Steps with the row's own text — same rule as the Filters RouteRow this mirrors.
   const iconSize = useRowIconSize();
@@ -915,6 +938,7 @@ function RouteHeaderRow({
           route.variants.map((v) => v.variant),
           liveShapeIds,
           trackerShapeIds,
+          unplacedShapeIds,
           now,
         )}
       />
@@ -934,6 +958,7 @@ function RowButton({
   onToggle,
   liveShapeIds,
   trackerShapeIds,
+  unplacedShapeIds,
   now,
   liveFleet,
 }: {
@@ -962,6 +987,7 @@ function RowButton({
   onToggle?: () => void;
   row: Exclude<Row, { kind: "routeHeader" | "separator" }>;
   trackerShapeIds: Set<string>;
+  unplacedShapeIds: Set<string>;
 }) {
   // Child rows are indented (pl-8) under their parent header — route variants under a route, platform rows
   // under a station — mirroring the Filters panel's route→variant indent (RouteVariants' pl-8). Top-level
@@ -991,6 +1017,7 @@ function RowButton({
           row.v.variant,
           liveShapeIds,
           trackerShapeIds,
+          unplacedShapeIds,
           now,
         )}
       />

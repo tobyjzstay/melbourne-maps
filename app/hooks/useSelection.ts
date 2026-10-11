@@ -23,6 +23,31 @@ import { getTrips } from "../util";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 
+/** The layers whose click selects a STOP, filtered to the ones actually on the map.
+ *
+ *  THE ORDER OF PRECEDENCE IS stop, then route-code chip, then line, and it has to be enforced by hand:
+ *  every handler whose layer is under the cursor fires for the same click, so the one that runs last
+ *  wins unless the others stand down. Each handler therefore yields to everything more specific than
+ *  itself, and this list is what "more specific than a route" means.
+ *
+ *  It is shared because it drifted. The LINE handler stood down for stops from the beginning; the CHIP
+ *  handler never did, so a stop drawn over a labelled corridor — which is most of them, the chips sit
+ *  ON the line and the stops sit on it too — selected the ROUTE instead of the stop the user clicked. */
+const stopHitLayers = (map: maplibregl.Map) =>
+  [
+    LAYERS.stops.circle,
+    LAYERS.stops.selectedCircle,
+    // The names and platform markers select their stop as well, so they are stop hits too.
+    LAYERS.stops.label,
+    LAYERS.stops.selectedLabel,
+    LAYERS.stops.platform,
+    LAYERS.stops.selectedPlatform,
+    // The TramTracker overlay's circles are stop circles too (debug mode) — and they sit ON the line
+    // their trams run along, so without this a click on one selected the stop AND fitted the whole
+    // route into view.
+    LAYERS.tramTrackerStops.circle,
+  ].filter((id) => map.getLayer(id));
+
 // Everything driven by the current `selected`: the highlighted-route polyline (+ debug vertices), the
 // on-demand loading of a selected shape's geometry (into liveShapeGeom, kept out of shapesMap so the
 // base routes source never rebuilds for a variant it doesn't draw), the fit-to-selection panning, and
@@ -525,6 +550,13 @@ export function useSelection({
     const leave = () => void (map.getCanvas().style.cursor = "");
     const handler = (e: maplibregl.MapLayerMouseEvent) => {
       const feature = e.features?.[0];
+      // A stop under the cursor outranks the chip — see stopHitLayers. Checked before anything is
+      // parsed, because the only right answer here is to do nothing and let the stop's own handler run.
+      if (
+        map.queryRenderedFeatures(e.point, { layers: stopHitLayers(map) })
+          .length > 0
+      )
+        return;
       if (!feature?.properties) return;
       let routeIds: string[];
       try {
@@ -600,15 +632,9 @@ export function useSelection({
       // first. Clicking the "70" chip and landing on route 75 is not a coin toss worth having — the
       // label handler knows which chip was hit, so it wins outright. This is the reason the chips are
       // clickable in the first place.
-      const preferred = [
-        LAYERS.stops.circle,
-        LAYERS.stops.selectedCircle,
-        // The TramTracker overlay's circles are stop circles too (debug mode) — and they sit ON the line
-        // their trams run along, so without this a click on one selected the stop AND fitted the whole
-        // route into view.
-        LAYERS.tramTrackerStops.circle,
-        LAYERS.routeLabels.code,
-      ].filter((id) => map.getLayer(id));
+      const preferred = [...stopHitLayers(map), LAYERS.routeLabels.code].filter(
+        (id) => map.getLayer(id),
+      );
       if (
         preferred.length > 0 &&
         map.queryRenderedFeatures(e.point, { layers: preferred }).length > 0
