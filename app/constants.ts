@@ -125,7 +125,7 @@ export const MAP = {
     // to 17. Split it again when something actually needs to differ.
     focus: {
       compact: 16,
-      roomy: 14,
+      roomy: 15,
     },
     stop: 14,
     stopLabel: 18,
@@ -142,10 +142,18 @@ export const VEHICLES = {
   staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
-  /** Degrees of tilt for a 3D view. Enough to read as 3D and to stand the extruded buildings up, short
-   *  of the grazing angles where the horizon fills the screen. Shared by the two ways in — the locate
-   *  button's heading-up and the Focus button's along-the-vehicle view — so they land identically. */
-  threeDPitch: 60,
+  /** Degrees of tilt for a 3D view, measured from straight down — the same convention Google's `tilt`
+   *  uses, so the numbers are comparable.
+   *
+   *  47.5 because that is where Google's own vector-map examples sit, and their 3D Maps samples cap a
+   *  restricted camera at 55. 60 (the previous value, and MapLibre's classic ceiling) is steeper than
+   *  either: enough that the horizon starts to crowd the frame and the stops nearest the camera bunch
+   *  together. Google's real limit is zoom-dependent and clamped rather than a fixed number, so this is
+   *  a house choice anchored to their published values, not a constraint.
+   *
+   *  Shared by the two ways in — the locate button's heading-up and the Focus button's
+   *  along-the-vehicle view — so they land identically. */
+  threeDPitch: 47.5,
   // How far a reported heading may differ from the direction a tram's matched stop pattern has it going
   // before the feed entry is taken to describe the OPPOSITE leg (see the distrust rules in maps.tsx).
   // Live, 227 trams reported both headings: the median disagreement is 3° and 28 exceed 120°, with only

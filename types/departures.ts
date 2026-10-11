@@ -27,6 +27,15 @@ export type StopDeparture = {
    *  a different trip — so it must not read as LIVE, which otherwise follows from the row naming a
    *  vehicle that's on the map. See the dot rules in DeparturesBoard. */
   future?: boolean;
+  /** THE SERVER'S OWN VERDICT ON `shapeId` — the same pair a vehicle carries (VehicleMeta.isMain /
+   *  .kind), from the same `shapeVehicleAttributes` table, so a board row, a map marker and a filter's
+   *  variant row cannot disagree about whether a run is the main one.
+   *
+   *  The client used to derive this itself from `shapeDetails`, which is LAZILY filled: on a stop whose
+   *  shapes had not been fetched the answer came back "not judged", the suffix was withheld, and an
+   *  arrival on a side variant read as the plain route. Absent only where the row has no shape at all
+   *  (a TramTracker prediction), and there `suffix` speaks for it. */
+  isMain?: boolean;
   /** The trip's origin (first-stop) departure, ISO UTC. With the trip's duration it bounds the
    *  running window [origin, origin+duration], so the board shows the SCHEDULED dot only while the
    *  service is actually en route — matching the Services board (there a row's `scheduled` IS the
@@ -61,21 +70,12 @@ export type StopDeparture = {
   /** Explicit route-variant suffix (e.g. tram "a") when known from the source; the
    *  client falls back to deriving it from the shape otherwise. */
   suffix?: string;
-  /** THE SERVER'S OWN VERDICT ON `shapeId` — the same pair a vehicle carries (VehicleMeta.isMain /
-   *  .kind), from the same `shapeVehicleAttributes` table, so a board row, a map marker and a filter's
-   *  variant row cannot disagree about whether a run is the main one.
-   *
-   *  The client used to derive this itself from `shapeDetails`, which is LAZILY filled: on a stop whose
-   *  shapes had not been fetched the answer came back "not judged", the suffix was withheld, and an
-   *  arrival on a side variant read as the plain route. Absent only where the row has no shape at all
-   *  (a TramTracker prediction), and there `suffix` speaks for it. */
-  isMain?: boolean;
-  variantKind?: VariantKind;
   tripId: string;
   /** This row is a live vehicle running a trip that ISN'T in today's schedule (an added/off-schedule
    *  run surfaced from the vehicle feed). Its status dot shows UNSCHEDULED, not LIVE — a live position
    *  alone isn't "live" unless the trip is also scheduled. */
   unscheduled?: boolean;
+  variantKind?: VariantKind;
   /** Physical tram fleet number (TramTracker rows) — lets a row locate the live tram. */
   vehicleNo?: number | null;
   /** Raw vehicle/fleet identifier from the source (numeric tram number, or a train

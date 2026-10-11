@@ -272,6 +272,9 @@ export function useStopDepartures(stopId: string, stopNo?: number) {
     // SYNCHRONOUSLY, not inside the deferred load below: the first load is queued as a microtask, so
     // raising these there left one render where the stop had already changed but `loading` was still
     // the previous stop's `false` — long enough to paint the old board, or an empty one.
+    // Deferring these to a microtask is exactly the bug this fixes, and the extra render the rule warns
+    // about is the one that is wanted.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(null);
     setLoading(true);
     const load = async (attempt: number) => {
@@ -327,6 +330,9 @@ export function useStationDepartures(stopIds: string[]) {
     let cancelled = false;
     let pendingRetry: ReturnType<typeof setTimeout> | undefined;
     // Synchronously, for the reason given in useStopDepartures above.
+    // Deferring these to a microtask is exactly the bug this fixes, and the extra render the rule warns
+    // about is the one that is wanted.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setData(null);
     setLoading(true);
     const load = async (attempt: number) => {

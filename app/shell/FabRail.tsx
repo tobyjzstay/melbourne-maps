@@ -1,11 +1,14 @@
 import React from "react";
 import { PANEL_GAP } from "../hooks/useLayoutMode";
+import { CompassFab } from "./CompassFab";
 import { LocateFab } from "./LocateFab";
 import { MapAttribution } from "./MapAttribution";
 
-// The rail's height, which is its tallest button (the locate FAB's `size-12`) — used to work out
-// whether the bottom-right corner still has room. A constant rather than a measurement because it is
-// OUR css, one file away.
+// A FLOOR for the rail's height — one `size-12` button — used to work out whether the bottom-right
+// corner still has room. It used to BE the height, as a constant rather than a measurement "because it
+// is OUR css, one file away", and that held while the rail was one button. It is two now (the compass
+// sits above the locate button), so `place` measures the rail itself and falls back to this only before
+// the first layout.
 const RAIL_HEIGHT = 48;
 
 // Write a height onto an element we did not render, or clear it with "". A module-level helper because
@@ -26,7 +29,12 @@ export function FabRail() {
     // or the sheet's), so they line up along that edge rather than through their middles.
     <div className="flex items-end gap-2">
       <MapAttribution />
-      <LocateFab />
+      {/* Stacked, with the compass ABOVE: the locate button is the primary action and keeps the bottom
+          of the column, nearest a thumb. */}
+      <div className="flex flex-col items-end gap-2">
+        <CompassFab />
+        <LocateFab />
+      </div>
     </div>
   );
 }
@@ -88,8 +96,10 @@ export function FloatingFabRail({
     setHeight(card, "");
     // Room in the corner only if the panel stops a full gap clear of where the rail's top would be.
     const panelBottom = panel?.getBoundingClientRect().bottom ?? 0;
+    // Measured, not assumed — the compass makes the rail two buttons tall while the map is turned.
+    const railHeight = box.offsetHeight || RAIL_HEIGHT;
     const shifted =
-      panelBottom + PANEL_GAP > window.innerHeight - PANEL_GAP - RAIL_HEIGHT;
+      panelBottom + PANEL_GAP > window.innerHeight - PANEL_GAP - railHeight;
     if (shifted && panel && card) {
       // The rail has given up the corner, so the panel takes it. Written here rather than through a
       // `fill` prop because the answer is only known after layout: routing it back through React would

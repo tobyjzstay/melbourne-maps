@@ -57,15 +57,6 @@ export type ScheduledPosition = {
   /** The lateness applied, in ms — carried so the placement can be measured against the reported fix
    *  without re-deriving it. Positive is late. */
   delayMs: number;
-  /** THE SERVICE DAY THIS PLACEMENT WAS COMPUTED AGAINST (YYYYMMDD) — the same one tripPlan read the
-   *  timetable for, so it is already load-bearing: the position on screen came out of that day's plan.
-   *
-   *  Carried because a GHOST has no other way to be dated. The info panel resolves a run's service day
-   *  to decide whether its stop list may be timed, and until now it could only read the GTFS-R trip
-   *  descriptor's start_date — which a ghost, by definition, has no feed entity to carry. So every trip
-   *  nothing is reporting opened on a full stop list with no times in it, which at a quiet hour is most
-   *  of the fleet. */
-  serviceDate: string;
   latitude: number;
   longitude: number;
   /** True when a live observation stands behind this placement, which is what the map draws SOLID.
@@ -88,6 +79,15 @@ export type ScheduledPosition = {
   /** The route the trip belongs to — what the map needs to colour a marker for a trip no vehicle is
    *  reporting. Null when the schedule doesn't name one. */
   routeId: string | null;
+  /** THE SERVICE DAY THIS PLACEMENT WAS COMPUTED AGAINST (YYYYMMDD) — the same one tripPlan read the
+   *  timetable for, so it is already load-bearing: the position on screen came out of that day's plan.
+   *
+   *  Carried because a GHOST has no other way to be dated. The info panel resolves a run's service day
+   *  to decide whether its stop list may be timed, and until now it could only read the GTFS-R trip
+   *  descriptor's start_date — which a ghost, by definition, has no feed entity to carry. So every trip
+   *  nothing is reporting opened on a full stop list with no times in it, which at a quiet hour is most
+   *  of the fleet. */
+  serviceDate: string;
   /** The shape the trip runs, so the map can tell which VARIANT this belongs to: a selected route shows
    *  the vehicles on its variant, and that test is a shape comparison. Without it a trip-sourced marker
    *  vanishes the moment any route is selected. */

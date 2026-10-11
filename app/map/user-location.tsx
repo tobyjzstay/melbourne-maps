@@ -85,7 +85,7 @@ function accuracyRing(fix: LocationFix, steps = 64) {
  *  centred under your own thumb. */
 export function UserLocation() {
   const { map } = React.useContext(MapContext);
-  const { fix, following, threeD } = useLocation();
+  const { fix, following, headingUp } = useLocation();
   const { heading } = useDeviceHeading();
   // Whether the vehicle follow has the camera. When a vehicle is selected AND being followed it frames
   // the pair of us together (see useVehicleFollow), so this stands down rather than fighting it for the
@@ -192,13 +192,16 @@ export function UserLocation() {
   // vehicle); every later fix just pans, so walking down the street slides the map rather than restaging
   // it. Re-arming after a pan (the button pressed again) counts as a new session and zooms again.
   const session = React.useRef(false);
-  /** The last camera command this follow ISSUED, and whether it was tilted when it did.
+  /** The last camera command this follow ISSUED, and whether it was heading-up when it did.
    *
    *  Both guard against re-commanding a camera that is already going where it is told, which an easeTo
    *  does NOT do harmlessly: it cancels the animation in flight and starts another. The effect re-runs
    *  on every compass reading, and a phone in a hand produces those several times a second — each one
    *  restarting a 1000ms ease, which is the wobble. */
-  const issued = React.useRef<{ camera: string; threeD: boolean } | null>(null);
+  const issued = React.useRef<{
+    camera: string;
+    headingUp: boolean;
+  } | null>(null);
   React.useEffect(() => {
     if (!map || !fix || !following) {
       session.current = false;
@@ -216,42 +219,41 @@ export function UserLocation() {
     // exception: the user has explicitly asked to go there and can drag the sheet down to look.
     if (!focusing && !hasMapRoom()) return;
 
-    // Entering 3D turns the map to face the device, but only once the compass has actually read
-    // something: until then `bearing` is left alone rather than snapped, so arming 3D on a device with
-    // no magnetometer tilts the map and leaves the rotation where it was.
+    // ROTATION ONLY — the pitch is not this follow's to set. Tilting belongs to CompassFab, which owns
+    // it for the whole map, so a user who tilted before pressing locate stays tilted, and one who did
+    // not is not tilted for them. This effect re-runs on every compass reading; commanding a pitch here
+    // as well would have each of those fight whatever the tilt toggle had last asked for.
     //
-    // LEAVING 3D LEVELS IT, ON THE TRANSITION ONLY. Flat-and-still-rotated is a state the user has no
-    // control for — the compass is the only thing here that turns the map, so putting it away has to put
-    // the rotation away too. But only as it goes: forcing north on every ordinary follow pass would snap
-    // the map back each time a fix arrived, so a user who turned it by hand could not keep it turned.
-    const leavingThreeD = !threeD && issued.current?.threeD === true;
-    const bearing = threeD
+    // Heading-up turns the map to face the device, but only once the compass has actually read
+    // something: until then `bearing` is left alone rather than snapped, so arming it on a device with
+    // no magnetometer simply leaves the rotation where it was.
+    //
+    // PUTTING IT AWAY FACES NORTH, ON THE TRANSITION ONLY. Still-rotated-but-not-following-the-compass is
+    // a state the user has no control for — this is the only thing here that turns the map, so putting
+    // it away has to put the rotation away too. But only as it goes: forcing north on every ordinary
+    // follow pass would snap the map back each time a fix arrived, so a user who turned it by hand could
+    // not keep it turned.
+    const leavingHeadingUp = !headingUp && issued.current?.headingUp === true;
+    const bearing = headingUp
       ? heading != null
         ? { bearing: heading }
         : {}
-      : leavingThreeD
+      : leavingHeadingUp
         ? { bearing: 0 }
         : {};
 
     // Same camera as last time → the animation already running is going there. Re-issuing would cancel
     // and restart it. `focusing` is exempt: an explicit press re-centres even from a standstill.
-    const camera = JSON.stringify([
-      fix.lon,
-      fix.lat,
-      threeD ? VEHICLES.threeDPitch : 0,
-      bearing,
-    ]);
+    const camera = JSON.stringify([fix.lon, fix.lat, bearing]);
     if (!focusing && issued.current?.camera === camera) return;
-    issued.current = { camera, threeD };
+    issued.current = { camera, headingUp };
 
     map.easeTo({
       center: [fix.lon, fix.lat],
       ...(focusing ? { zoom: Math.max(map.getZoom(), focusZoom()) } : {}),
       // HEADING-UP. Folded into the follow rather than given a camera of its own: two easeTo callers on
       // the same map cancel each other mid-flight, which is the stutter useVehicleFollow was just taught
-      // to avoid. The pitch is set on every pass (cheap when unchanged) so leaving 3D levels the map on
-      // the next fix as well as on the press.
-      pitch: threeD ? VEHICLES.threeDPitch : 0,
+      // to avoid. No `pitch` key at all, so an easeTo that only re-centres leaves the tilt untouched.
       ...bearing,
       offset: getFitOffset(),
       // Per-fix pans run for exactly as long as the dot's glide, with the same curve, so the camera and
@@ -261,7 +263,7 @@ export function UserLocation() {
       duration: focusing ? 700 : VEHICLES.animationMs,
       easing: easeInOutQuad,
     });
-  }, [map, fix, following, sheetHeight, vehicleOwnsCamera, threeD, heading]);
+  }, [map, fix, following, sheetHeight, vehicleOwnsCamera, headingUp, heading]);
 
   // Moving the camera by hand drops the follow, so it never fights the user; the button re-arms it.
   // Our own easeTo above is not a user move, so following never cancels itself.

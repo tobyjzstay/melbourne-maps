@@ -40,14 +40,15 @@ export type LocationState = {
    *  either. It lives here, rather than in the button, because the map is what cancels it and the button
    *  is what renders it. */
   following: boolean;
-  status: LocationStatus;
-  /** HEADING-UP: the camera is tilted and turned to face the way the device is pointed.
+  /** HEADING-UP: the camera is turned to face the way the device is pointed. Rotation only — the tilt
+   *  is CompassFab's (see useCameraIntent), and the two are independent.
    *
    *  It lives beside `following` rather than in the button because it is a property of the CAMERA, and
    *  because the same control renders both. Deliberately NOT cleared by a pan: `following` says whether
-   *  the camera is on the dot, this says what shape the camera is in, and panning away changes only the
-   *  first. Clearing it would leave the button offering to "enter 3D" on a map that is already tilted. */
-  threeD: boolean;
+   *  the camera is on the dot, this says which way the camera is pointed, and panning away changes only
+   *  the first. Clearing it would leave the button offering to turn a map it is already turning. */
+  headingUp: boolean;
+  status: LocationStatus;
 };
 
 // Also the server snapshot, which must be a STABLE reference for useSyncExternalStore — so it is this
@@ -56,7 +57,7 @@ const OFF: LocationState = {
   fix: null,
   following: false,
   status: "off",
-  threeD: false,
+  headingUp: false,
 };
 
 let state: LocationState = OFF;
@@ -121,23 +122,38 @@ export function stopLocating() {
   publish(OFF);
 }
 
-/** Flip the camera between flat and heading-up. The compass press, and the only thing that changes it:
- *  a pan leaves it alone (see LocationState.threeD).
+/** Turn the map to face the way the device is pointed, and back to north-up. The compass press, and the
+ *  only thing that changes it: a pan leaves it alone (see LocationState.headingUp).
+ *
+ *  ROTATION ONLY. This used to tilt as well, so the compass was a second way into 3D; the tilt is now
+ *  the FAB above it (CompassFab), which owns pitch for the whole map. The two are independent — you can
+ *  face your heading flat, or tilt a north-up map — and neither press disturbs the other's angle.
  *
  *  Arms the compass on the way in and drops it on the way out, so the magnetometer is only running
  *  while something is actually pointed by it. Called straight from the button's click handler because
  *  iOS only grants the orientation permission to a user gesture. */
-export function toggleThreeD() {
-  const next = !state.threeD;
+export function toggleHeadingUp() {
+  const next = !state.headingUp;
   if (next) void startHeading();
   else stopHeading();
-  publish({ threeD: next });
+  publish({ headingUp: next });
 }
 
 /** Stop the camera following, keeping the fix and the watch. What a user pan means: they want to look
- *  somewhere else, not to turn the GPS off. */
+ *  somewhere else, not to turn the GPS off. Leaves `headingUp` alone deliberately — see LocationState. */
 export function stopFollowing() {
   if (state.following) publish({ following: false });
+}
+
+/** Let the camera go, compass and all — the last step of the locate button's cycle.
+ *
+ *  Distinct from stopFollowing, which a PAN calls: panning away says "let me look elsewhere for a
+ *  moment" and the compass should still be armed when you come back, whereas pressing the button here is
+ *  an explicit "I'm done", so the magnetometer stops with it. The GPS watch and the dot both survive
+ *  either way; stopLocating is the only thing that tears those down. */
+export function releaseLocation() {
+  stopHeading();
+  publish({ following: false, headingUp: false });
 }
 
 function subscribe(notify: () => void) {

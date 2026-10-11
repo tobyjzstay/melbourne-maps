@@ -148,19 +148,15 @@ function FocusButton({
   hasPosition: boolean;
   isVehicle: boolean;
 }) {
-  const { autoFocus, setAutoFocus, refocus, vehicleThreeD, setVehicleThreeD } =
-    React.useContext(SelectedContext);
+  const { autoFocus, setAutoFocus, refocus } = React.useContext(SelectedContext);
   const onClick = () => {
     if (isVehicle) {
-      // FIRST PRESS FOLLOWS, SECOND TILTS. Mirrors the locate button: once the camera is already on the
-      // thing, a second press has nothing left to centre and can mean something else — here, tilting the
-      // map to look along the vehicle's own direction of travel.
-      //
-      // So this no longer un-follows. Panning away still does (useVehicleFollow drops autoFocus on a
-      // user camera move), which is the same way the locate button is released.
-      if (autoFocus) setVehicleThreeD((on) => !on);
+      // FOLLOW, AND NOTHING ELSE. This briefly also tilted on a second press, which made it the second
+      // control for an angle the compass FAB already owns — two buttons for one camera property, each
+      // able to undo the other. Tilting is now that toggle's alone, and a tilted map still looks along
+      // the vehicle's direction of travel (see useVehicleFollow) however it got tilted.
+      if (autoFocus) setAutoFocus(false);
       else {
-        setVehicleThreeD(false); // a fresh follow starts flat
         setAutoFocus(true);
         refocus(); // turning follow back on re-scrolls the timeline too
       }
@@ -176,9 +172,7 @@ function FocusButton({
       label={
         isVehicle
           ? autoFocus
-            ? vehicleThreeD
-              ? "Flatten the map"
-              : "Tilt the map along the vehicle's direction"
+            ? "Stop following"
             : "Follow vehicle"
           : "Focus"
       }

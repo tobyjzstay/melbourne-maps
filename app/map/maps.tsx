@@ -99,11 +99,6 @@ export const SelectedContext = React.createContext<{
   selected: Selected;
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  /** The followed vehicle's camera is tilted and turned to face the way the VEHICLE is travelling.
-   *  Armed by a second press of the Focus button — see FocusButton and useVehicleFollow. The sibling of
-   *  LocationState.threeD, pointed by the vehicle's own heading instead of the device's compass. */
-  vehicleThreeD: boolean;
-  setVehicleThreeD: React.Dispatch<React.SetStateAction<boolean>>;
 }>(Object.create(null));
 
 /** Which ROUTES something is running right now, by the same evidence rules as the shape sets above.
@@ -230,7 +225,6 @@ function Maps() {
   // Follow mode (see SelectedContext). A new selection re-arms it (render-time, no extra pass); the
   // Focus button and each new selection also bump focusNonce to re-scroll the lists.
   const [autoFocus, setAutoFocus] = React.useState(true);
-  const [vehicleThreeD, setVehicleThreeD] = React.useState(false);
   const [focusNonce, setFocusNonce] = React.useState(0);
   const refocus = React.useCallback(() => setFocusNonce((n) => n + 1), []);
   const [prevSelected, setPrevSelected] = React.useState(selected);
@@ -750,7 +744,6 @@ function Maps() {
     selected,
     autoFocus,
     setAutoFocus,
-    threeD: vehicleThreeD,
     vehicleMap: vehicleMapWithTrams,
   });
 
@@ -788,11 +781,9 @@ function Maps() {
       setAutoFocus,
       focusNonce,
       refocus,
-      vehicleThreeD,
-      setVehicleThreeD,
     }),
-    // setSelected/setAutoFocus/setVehicleThreeD/refocus are stable; the rest are the real deps.
-    [selected, autoFocus, focusNonce, refocus, vehicleThreeD],
+    // setSelected/setAutoFocus/refocus are stable; the rest are the real deps.
+    [selected, autoFocus, focusNonce, refocus],
   );
 
   const mapContextValue = React.useMemo(

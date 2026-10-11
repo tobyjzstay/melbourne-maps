@@ -7,6 +7,7 @@ import { haversine, zoomToFitSpan } from "../lib/geo";
 import { useUserCameraMove } from "./useUserCameraMove";
 import type { Selected } from "../map/maps";
 import { useLocation } from "./useGeolocation";
+import { setFacingVehicle, useCameraIntent } from "./useCameraIntent";
 import { ghostKey } from "./useVehicles";
 import {
   focusZoom,
@@ -42,39 +43,50 @@ export function useVehicleFollow({
   selected,
   autoFocus,
   setAutoFocus,
-  threeD,
   vehicleMap,
 }: {
   autoFocus: boolean;
   map: maplibregl.Map | null;
   selected: Selected;
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
-  /** Tilt the camera and look along the vehicle's own direction of travel — the Focus button's second
-   *  press. See SelectedContext.vehicleThreeD. */
-  threeD: boolean;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }) {
+  /** WHETHER THE MAP IS TILTED, which this hook reads but never decides. CompassFab is the only control
+   *  (the Focus button used to be a second one, and two controls for one angle meant each could undo the
+   *  other). What it buys the follow is the vehicle's HEADING: a tilted camera looks along the vehicle's
+   *  own direction of travel, which only makes sense once there is an angle to look along.
+   *
+   *  The pitch is still passed on every command. Not to set it — the toggle has already asked for it —
+   *  but because an easeTo that omits `pitch` holds the camera's current one, and the per-poll
+   *  re-centres would otherwise freeze the map half-tilted at whatever angle the toggle's own animation
+   *  had reached when this cancelled it. Both callers aim at the same target, so whichever lands wins
+   *  the same camera. */
+  const { facingVehicle, tilted } = useCameraIntent();
   // Which selection we're following, whether this session has already zoomed in, and the zoom it settled
   // on (re-used by every re-centre so one can't undo the zoom-in — see below).
   const session = React.useRef<{
+    /** Whether the command last issued turned the PAIR frame along the vehicle — same transition-only
+     *  rule as `tilted`, for the rotation the toggle does while paired. See the pair branch. */
+    facing: boolean;
     focused: boolean;
     /** `performance.now()` the opening zoom-in is due to finish. Re-centres are held off until then —
      *  see `settling`. */
     focusUntil: number;
-    /** Whether the command last issued was tilted — so leaving 3D can level the map once, rather than
-     *  forcing north on every per-poll re-centre and fighting a rotation the user set by hand. */
-    threeD: boolean;
     /** The camera command this session last ISSUED. A re-run that would repeat it exactly is a
      *  redundant focus and must not touch the camera — see `commanded` below. */
     last: { lat: number; lon: number; zoom: number } | null;
     sel: Selected | null;
+    /** Whether the command last issued was tilted — so going flat can level the map once, rather than
+     *  forcing north on every per-poll re-centre and fighting a rotation the user set by hand. */
+    tilted: boolean;
     zoom: number;
   }>({
     sel: null,
     focused: false,
     focusUntil: 0,
     last: null,
-    threeD: false,
+    tilted: false,
+    facing: false,
     zoom: 0,
   });
 
@@ -101,14 +113,19 @@ export function useVehicleFollow({
    *  is the "double zoom" — not two gestures, one gesture interrupted and replaced.
    *
    *  A real position update still re-centres: different numbers, so this returns false. */
-  const commanded = (lat: number, lon: number, zoom: number, threeD: boolean) => {
+  const commanded = (
+    lat: number,
+    lon: number,
+    zoom: number,
+    tilted: boolean,
+  ) => {
     const last = session.current.last;
     return (
       !!last &&
       last.lat === lat &&
       last.lon === lon &&
       last.zoom === zoom &&
-      session.current.threeD === threeD
+      session.current.tilted === tilted
     );
   };
 
@@ -127,6 +144,12 @@ export function useVehicleFollow({
       session.current.focused = false;
       session.current.focusUntil = 0;
       session.current.last = null;
+      // The pair's rotation goes, because the pairing has: it is the one intent here that belongs to a
+      // selection rather than to the map. The TILT stays — it is the map's, and outlives any selection
+      // (see useCameraIntent) — and so does the camera, because moving it on the way out is the map
+      // rearranging itself in response to a close, which is not what closing a panel asks for.
+      if (facingVehicle) setFacingVehicle(false);
+      session.current.facing = false;
       return;
     }
     const v = selected.vehicle;
@@ -193,26 +216,50 @@ export function useVehicleFollow({
       if (!zoomIn && !hasMapRoom()) return;
       // Nothing has moved — see `commanded`. Checked before the session is written so the guard still
       // holds the command that is actually on screen.
-      if (!zoomIn && commanded(centre.latitude, centre.longitude, zoom, threeD))
+      if (
+        !zoomIn &&
+        commanded(centre.latitude, centre.longitude, zoom, tilted) &&
+        session.current.facing === facingVehicle
+      )
         return;
-      // The opening gesture is still running — see `settling`. A tilt CHANGE is exempt: it is an
-      // explicit press, and swallowing it would leave the button pressed and the map flat.
-      if (!zoomIn && session.current.threeD === threeD && settling()) return;
+      // The opening gesture is still running — see `settling`. A press is exempt, either kind: swallowing
+      // it would leave the button pressed and the camera unmoved.
+      if (
+        !zoomIn &&
+        session.current.tilted === tilted &&
+        session.current.facing === facingVehicle &&
+        settling()
+      )
+        return;
+      // THE PAIR FRAME TURNS BUT DOES NOT TILT. Pitching a two-point fit is meaningless — the question
+      // is "where are these two relative to each other", and an angle only foreshortens the answer — so
+      // the toggle spends itself on rotation here instead, between north-up and along the vehicle's own
+      // heading. Levelling is a transition, as everywhere else, so a hand-turn survives a poll.
+      const pairFacing = facingVehicle
+        ? pos.bearing != null
+          ? { bearing: pos.bearing }
+          : {}
+        : session.current.facing
+          ? { bearing: 0 }
+          : {};
       session.current = {
         sel: selected,
         focused: true,
-        // Recorded but NOT applied on this path: framing the user and the vehicle together is a
-        // two-point fit, and tilting it (or pointing it along one of the two) is the wrong camera for
-        // that question. Kept in step so the transition back to the single-vehicle path still knows
-        // whether it is leaving 3D.
-        threeD,
-        focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
+        // Recorded but NOT applied on this path: tilting a two-point fit is the wrong camera for the
+        // question. Kept in step so the transition back to the single-vehicle path still knows whether
+        // it is going flat.
+        tilted,
+        facing: facingVehicle,
+        focusUntil: zoomIn
+          ? performance.now() + duration
+          : session.current.focusUntil,
         zoom,
         last: { lat: centre.latitude, lon: centre.longitude, zoom },
       };
       map.easeTo({
         center: [centre.longitude, centre.latitude],
         zoom,
+        ...pairFacing,
         offset: getFitOffset(),
         duration,
         easing: easeInOutQuad,
@@ -231,14 +278,19 @@ export function useVehicleFollow({
     void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
     // Nothing has moved — see `commanded`. Never skips the session-opening zoom-in, which must run even
     // when the camera happens to be sitting where it is going.
-    if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom, threeD)) {
-      session.current = { ...session.current, sel: selected, focused: true, zoom: targetZoom };
+    if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom, tilted)) {
+      session.current = {
+        ...session.current,
+        sel: selected,
+        focused: true,
+        zoom: targetZoom,
+      };
       return;
     }
     // The opening gesture is still running — see `settling`. The session is left untouched so the next
     // re-centre still measures itself against the command that is actually on screen.
     // A tilt CHANGE is exempt — see the pair path above.
-    if (!zoomIn && session.current.threeD === threeD && settling()) return;
+    if (!zoomIn && session.current.tilted === tilted && settling()) return;
     // ALONG THE VEHICLE'S OWN TRACK. `pos.bearing` is the heading already resolved for this vehicle —
     // reported for trains and buses, derived from displacement for trams (see deriveBearings) — so
     // looking along it is looking the way the thing is actually going. Left alone when the vehicle has
@@ -246,19 +298,26 @@ export function useVehicleFollow({
     //
     // Levelling on the way out is a TRANSITION, not a per-pass default: forcing bearing 0 every poll
     // would undo any rotation the user set by hand while following.
-    const leavingThreeD = !threeD && session.current.threeD;
-    const facing = threeD
+    // NOT PAIRED ANY MORE, so the pair's rotation is not a live question: the heading here comes with
+    // the tilt instead. Cleared rather than left set, or re-joining would open already turned with the
+    // toggle offering to turn it back.
+    if (facingVehicle) setFacingVehicle(false);
+    const goingFlat = !tilted && session.current.tilted;
+    const facing = tilted
       ? pos.bearing != null
         ? { bearing: pos.bearing }
         : {}
-      : leavingThreeD
+      : goingFlat
         ? { bearing: 0 }
         : {};
     session.current = {
       sel: selected,
       focused: true,
-      focusUntil: zoomIn ? performance.now() + duration : session.current.focusUntil,
-      threeD,
+      focusUntil: zoomIn
+        ? performance.now() + duration
+        : session.current.focusUntil,
+      tilted,
+      facing: false,
       zoom: targetZoom,
       last: { lat: pos.latitude, lon: pos.longitude, zoom: targetZoom },
     };
@@ -274,13 +333,23 @@ export function useVehicleFollow({
     map.easeTo({
       center: [pos.longitude, pos.latitude],
       zoom: targetZoom,
-      pitch: threeD ? VEHICLES.threeDPitch : 0,
+      pitch: tilted ? VEHICLES.threeDPitch : 0,
       ...facing,
       offset: getFitOffset(),
       duration,
       easing: easeInOutQuad,
     });
-  }, [map, selected, autoFocus, vehicleMap, sheetHeight, fix, following, threeD]);
+  }, [
+    map,
+    selected,
+    autoFocus,
+    vehicleMap,
+    sheetHeight,
+    fix,
+    following,
+    tilted,
+    facingVehicle,
+  ]);
 
   // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
   // panning it shouldn't stop its list auto-scroll). Our own camera moves are not user moves, so
