@@ -71,63 +71,6 @@ describe("mergeVehicles", () => {
     assert.equal(out.size, 0);
   });
 
-  test("prefers a tram estimate over that tram's own reported fix", () => {
-    const out = merge({ fixes: [fix("6025")], trams: [tram("6025")] });
-    const merged = out.get("6025");
-    assert.equal(merged?.placement.source, "tracker");
-    assert.equal(merged?.latitude, -37.81);
-    // The fix is kept beside it, for the selected tram to draw against.
-    assert.equal(merged?.companion?.placement.source, "fix");
-    assert.equal(merged?.companion?.latitude, -37.8);
-  });
-
-  test("gives a tram estimate the sweep's recompute stamp, not the fix's", () => {
-    // A marker stamped with the board read sat visibly moving while its badge aged past half a minute.
-    const out = merge({
-      fixes: [fix("6025", { timestamp: 1_000 })],
-      sweptAt: 2_000,
-      trams: [tram("6025")],
-    });
-    assert.equal(out.get("6025")?.timestamp, 2_000);
-  });
-
-  test("draws a tram estimate solid only when the fix behind it is trusted", () => {
-    const trusted = merge({
-      fixes: [fix("1")],
-      trams: [tram("1", { fixTrusted: true })],
-    });
-    assert.equal(trusted.get("1")?.observed, true);
-    const untrusted = merge({
-      fixes: [fix("1")],
-      trams: [tram("1", { fixTrusted: false })],
-    });
-    assert.equal(untrusted.get("1")?.observed, undefined);
-  });
-
-  test("keeps a tram the feed cannot see at all as a ghost", () => {
-    // fixTrusted is meaningless with no fix to trust — over a hundred trams are in this state.
-    const out = merge({ trams: [tram("9", { fixTrusted: true })] });
-    assert.equal(out.get("9")?.placement.source, "tracker");
-    assert.equal(out.get("9")?.observed, undefined);
-    assert.equal(out.get("9")?.companion, undefined);
-  });
-
-  test("lets a disputed fix take the marker back off the estimate", () => {
-    const out = merge({
-      fixes: [fix("30a")],
-      trams: [tram("30a", { disputed: true, fixTrusted: true })],
-    });
-    const merged = out.get("30a");
-    // The roles swap: an honestly-late position beats a confident fabrication.
-    assert.equal(merged?.placement.source, "fix");
-    assert.equal(merged?.companion?.placement.source, "tracker");
-  });
-
-  test("ignores a dispute when there is no fix left to demote to", () => {
-    const out = merge({ trams: [tram("30a", { disputed: true })] });
-    assert.equal(out.get("30a")?.placement.source, "tracker");
-  });
-
   test("skips a tram the sweep could not place", () => {
     const out = merge({
       fixes: [fix("7")],
@@ -165,18 +108,70 @@ describe("mergeVehicles", () => {
     assert.equal(out.get("T100")?.reportedAt, 1_234);
   });
 
-  test("never lets a schedule placement displace a tram estimate", () => {
-    const out = merge({
-      fixes: [fix("6025")],
-      placements: [placement("6025")],
-      trams: [tram("6025")],
-    });
-    assert.equal(out.get("6025")?.placement.source, "tracker");
-  });
-
   test("drops a schedule placement for a vehicle the feed never reported", () => {
     // There is nothing to attach it to — the vehicle is absent, not merely mispositioned.
     const out = merge({ placements: [placement("gone")] });
+    assert.equal(out.size, 0);
+  });
+
+  // THE SWEEP NAMES, IT DOES NOT PLACE — see TRAMTRACKER_ENABLED. TramTracker's positions are a board
+  // sighting advanced along a plan by a clock, and a wrong plan is wrong by hundreds of metres with
+  // nothing to correct it. Its fleet number is the part worth having: it turns a trip nobody reports
+  // from a timetable claim into a vehicle we can name and cannot place.
+  test("names a ghost after the tram the sweep matched to its trip", () => {
+    const out = merge({
+      placements: [
+        placement("", { source: "trip", tripId: "t-1", vehicleId: undefined }),
+      ],
+      trams: [tram("6025", { tripId: "t-1" })],
+    });
+    assert.equal(out.has("t-1"), false, "no longer keyed by the trip");
+    const named = out.get("6025");
+    assert.equal(named?.placement.source, "schedule");
+    assert.equal(named?.tripId, "t-1");
+    // The TIMETABLE's position, not the board's — the sweep's coordinates never reach the merge.
+    assert.equal(named?.latitude, -37.82);
+  });
+
+  test("leaves a trip the sweep cannot name as a ghost", () => {
+    const out = merge({
+      placements: [
+        placement("", { source: "trip", tripId: "t-1", vehicleId: undefined }),
+      ],
+      trams: [tram("6025", { tripId: "t-2" })],
+    });
+    assert.equal(out.get("t-1")?.placement.source, "trip");
+  });
+
+  // A parked tram's marker is hidden, so naming a trip after one would resurrect it as a vehicle the
+  // map does not draw.
+  test("a parked tram names nothing", () => {
+    const out = merge({
+      placements: [
+        placement("", { source: "trip", tripId: "t-1", vehicleId: undefined }),
+      ],
+      trams: [tram("6025", { parked: true, tripId: "t-1" })],
+    });
+    assert.equal(out.get("t-1")?.placement.source, "trip");
+    assert.equal(out.has("6025"), false);
+  });
+
+  // The feed may be reporting that tram on a different run; re-keying the placement onto it would
+  // overwrite a measured position with a timetabled one.
+  test("naming never displaces a position already held for that tram", () => {
+    const out = merge({
+      fixes: [fix("6025")],
+      placements: [
+        placement("", { source: "trip", tripId: "t-1", vehicleId: undefined }),
+      ],
+      trams: [tram("6025", { tripId: "t-1" })],
+    });
+    assert.equal(out.get("6025")?.placement.source, "fix");
+    assert.equal(out.get("t-1")?.placement.source, "trip");
+  });
+
+  test("a sighting on its own draws nothing", () => {
+    const out = merge({ trams: [tram("6025", { tripId: "t-1" })] });
     assert.equal(out.size, 0);
   });
 
@@ -193,17 +188,6 @@ describe("mergeVehicles", () => {
     assert.equal(ghost?.observed, undefined);
   });
 
-  test("suppresses a ghost for a trip a placed tram is already running", () => {
-    const out = merge({
-      placements: [
-        placement("", { source: "trip", tripId: "t-1", vehicleId: undefined }),
-      ],
-      trams: [tram("6025", { tripId: "t-1" })],
-    });
-    assert.equal(out.size, 1);
-    assert.equal(out.get("6025")?.placement.source, "tracker");
-  });
-
   test("flags parked from either source, under whichever one placed it", () => {
     const out = merge({
       fixes: [fix("T1")],
@@ -213,15 +197,22 @@ describe("mergeVehicles", () => {
     });
     // Schedule-placed, flagged by the schedule pass.
     assert.equal(out.get("T1")?.placement.parked, true);
-    // Tracker-placed, flagged by TramTracker.
-    assert.equal(out.get("6025")?.placement.parked, true);
+    // TramTracker's own flag still enters the set, but the sweep places nothing, so a tram that is only
+    // in the sweep has no row to carry it. The sibling test below covers the case where it does.
+    assert.equal(out.has("6025"), false);
   });
 
   test("flags a parked tram the sweep could not place", () => {
     // The position is unknown but the state is not, and the status dots read this.
     const out = merge({
       fixes: [fix("6025")],
-      trams: [tram("6025", { latitude: undefined, longitude: undefined, parked: true })],
+      trams: [
+        tram("6025", {
+          latitude: undefined,
+          longitude: undefined,
+          parked: true,
+        }),
+      ],
     });
     assert.equal(out.get("6025")?.placement.parked, true);
   });
@@ -274,10 +265,7 @@ describe("mergeVehicles", () => {
           fix("869M-870M", { timestamp: 5_000 }),
         ],
         placedAt: 9_000,
-        placements: [
-          placement("869M-870M-871M-872M"),
-          placement("869M-870M"),
-        ],
+        placements: [placement("869M-870M-871M-872M"), placement("869M-870M")],
       });
       // The smaller consist wins despite being smaller: its own fix is four seconds newer.
       assert.deepEqual([...out.keys()], ["869M-870M"]);
@@ -302,7 +290,10 @@ describe("mergeVehicles", () => {
     test("rounds coordinates to COORD_DP", () => {
       const out = merge({
         fixes: [
-          fix("1", { latitude: -37.79920902974896, longitude: 144.9642393325476 }),
+          fix("1", {
+            latitude: -37.79920902974896,
+            longitude: 144.9642393325476,
+          }),
         ],
       });
       assert.equal(out.get("1")?.latitude, -37.799209);
@@ -325,11 +316,17 @@ describe("mergeVehicles", () => {
 
     test("rounds every source, not just reported fixes", () => {
       const out = merge({
-        trams: [
-          tram("9", { latitude: -37.123456789, longitude: 144.987654321, bearing: 12.7 }),
+        fixes: [fix("9")],
+        placements: [
+          placement("9", {
+            latitude: -37.123456789,
+            longitude: 144.987654321,
+            bearing: 12.7,
+          }),
         ],
       });
       const merged = out.get("9");
+      assert.equal(merged?.placement.source, "schedule");
       assert.equal(merged?.latitude, -37.123457);
       assert.equal(merged?.longitude, 144.987654);
       assert.equal(merged?.bearing, 13);
@@ -337,8 +334,13 @@ describe("mergeVehicles", () => {
 
     test("rounds the companion a selected vehicle is drawn against", () => {
       const out = merge({
-        fixes: [fix("6025", { latitude: -37.80643112345, longitude: 144.96284598765 })],
-        trams: [tram("6025")],
+        fixes: [
+          fix("6025", {
+            latitude: -37.80643112345,
+            longitude: 144.96284598765,
+          }),
+        ],
+        placements: [placement("6025")],
       });
       assert.equal(out.get("6025")?.companion?.latitude, -37.806431);
       assert.equal(out.get("6025")?.companion?.longitude, 144.962846);

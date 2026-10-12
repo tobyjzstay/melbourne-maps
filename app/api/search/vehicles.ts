@@ -3,7 +3,8 @@ import type { Route } from "@/types/route";
 import type { SearchHit } from "@/types/search";
 import { RouteType } from "@/types/gtfs";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
-import { shapeVehicleAttributes, tripShapeId } from "@/app/api/util";
+import { shapeVehicleAttributes } from "@/app/api/util";
+import { vehicleSnapshot } from "@/app/api/vehicles/snapshot";
 import { getName } from "@/app/filters/format";
 import { melbNow } from "@/app/filters/status";
 import { getFleet } from "@/app/lib/fleet";
@@ -13,12 +14,17 @@ import { fleetClassTokens, lower, T, Term } from "@/app/lib/search/terms";
 import { variantSuffix } from "@/app/lib/variants";
 
 /**
- * The vehicles running right now — ONE list, from both sources.
+ * The vehicles running right now — ONE list, from the MERGED SNAPSHOT.
  *
- * GTFS-R and the TramTracker sweep are not alternatives: the tram feed is patchy enough that a third
- * of the running fleet only ever appears in the sweep (measured live: 174 trams in GTFS-R against 363
- * swept, with no G-class tram in the feed at all). A caller asking "what is running" should not have
- * to know that, so this unifies them and the split stops at this file.
+ * GTFS-R and the TramTracker sweep are not alternatives: the tram feed is patchy enough that much of
+ * the running fleet only ever appears through the sweep. A caller asking "what is running" should not
+ * have to know that.
+ *
+ * It used to walk the raw feed, which quietly made that promise false: a tram only the sweep can name
+ * is drawn on the map and reachable from every board, and searching its fleet number found nothing
+ * (measured: 0 of 8 sweep-named trams were hits, against 8 of 8 feed-reported ones). Reading the
+ * snapshot instead means search enumerates exactly what the map draws, by construction rather than by
+ * two code paths agreeing — which is the same reason the status dots were moved onto one rule.
  *
  * What is NOT here is the fleet roster. Those 1,660 vehicles are static, compiled into the client
  * already, and a question about them is a question about liveness — which only the merged view can
@@ -92,20 +98,30 @@ export async function liveVehicleEntries(
   const weekday = melbWeekday();
   const entries = new Map<string, VehicleEntry>();
 
+  // THE LABEL is the one thing only the raw feed carries — VehicleIdentity has no room for it — so it
+  // is looked up rather than iterated. Everything else comes from the snapshot, which has already done
+  // the route attribution this used to redo through tripShapeId.
+  const labels = new Map<string, string>();
   for (const { vehicle } of getLatestFeed()?.entity ?? []) {
-    if (!vehicle) continue;
-    const id = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? null;
-    if (!id || entries.has(id)) continue;
-    const tripId = vehicle.trip?.tripId;
-    const shapeId = tripId ? tripShapeId(tripId) : null;
-    const attribute = shapeId ? attributes.get(shapeId) : undefined;
-    const routeId = attribute?.routeId ?? vehicle.trip?.routeId ?? undefined;
+    const id = vehicle?.vehicle?.id;
+    if (id && vehicle?.vehicle?.label) labels.set(id, vehicle.vehicle.label);
+  }
+
+  for (const [id, record] of (await vehicleSnapshot()).byId) {
+    if (entries.has(id)) continue;
+    const routeId = record.meta.routeId;
     const route = routeId ? routeMap.get(routeId) : undefined;
     if (!route) continue; // need a route for the badge and the route-based fields
+    const attribute = record.meta.shapeId
+      ? attributes.get(record.meta.shapeId)
+      : undefined;
     const entry = entryFor(
       id,
       route,
-      vehicle.vehicle?.id ?? "",
+      // A GHOST is a trip with no rolling stock on it — its id IS the trip id — so there is no fleet
+      // number to match on, and passing the trip id as one would mint fleet terms for a tram that does
+      // not exist. It still matches on its route and destination.
+      record.placement.source === "trip" ? "" : id,
       attribute?.headsign ? getName(route.type, attribute.headsign) : "",
       // `attribute?.isMain`, not `?? false`: an unknown shape has not been judged, and `false` is an
       // assertion that it is NOT the main path (see variantSuffix).
@@ -113,7 +129,7 @@ export async function liveVehicleEntries(
       // No pattern at all (a live-only trip the static feed has never heard of) is not evidence of an
       // unscheduled run, so it counts as scheduled — there is nothing to call off-schedule.
       attribute?.days == null || (attribute.days & (1 << weekday)) !== 0,
-      vehicle.vehicle?.label,
+      labels.get(id),
     );
     if (entry) entries.set(id, entry);
   }

@@ -157,7 +157,6 @@ export function mergeVehicles({
   scheduleEnded,
   scheduleParked,
   scheduleUnschedulable,
-  sweptAt,
 }: MergeInput): MergedVehicle[] {
   const parked = new Set<string>(scheduleParked ?? []);
   const ended = new Set<string>(scheduleEnded ?? []);
@@ -187,47 +186,22 @@ export function mergeVehicles({
     );
   }
 
-  // 1. THE SWEEP. The estimate is the default marker for a tram it has placed, even when the feed
-  // reports that same tram: over 1365 (tram, instant) pairs the estimate sat a median 125m from the
-  // truth and the drawn fix 318m, the estimate closer in 82% of cases. The cause is structural — the
-  // tram feed never delivers a fix fresher than 76s, which at Melbourne's ~16km/h is ~370m of travel.
-  /** Trips a placed tram is already running, so the ghost pass doesn't draw a second, driverless
-   *  marker for a service that is on the map with a tram on it. */
-  const heldTrips = new Set<string>();
+  // 1. THE SWEEP, FOR IDENTITY ONLY. TramTracker is asked WHICH tram is on a trip and never WHERE it
+  // is: a board sighting advanced along a stop plan by a clock is a prediction, and when the plan is
+  // wrong the marker is wrong by hundreds of metres with nothing to correct it (9% of trams were being
+  // interpolated along a leg their own matched trip does not contain). Positions stay with the tiers
+  // that have something measured or timetabled behind them.
+  //
+  // WHAT THE NAME BUYS is the difference between a trip and a tram. A trip nothing reports is a ghost:
+  // a timetable claim with nobody on it, and it reads as SCHEDULED. The same trip with a fleet number
+  // against it is a vehicle we can name and cannot place — Status.RUNNING — which is a stronger and
+  // truer claim, and it is most of the tram fleet, the GTFS-R tram feed carrying only a fraction of it.
+  const tramByTrip = new Map<string, string>();
   for (const tram of trams) {
     if (tram.parked) parked.add(tram.fleetNumber);
-    if (!tram.routeId || tram.latitude == null || tram.longitude == null)
-      continue;
-    if (tram.tripId) heldTrips.add(tram.tripId);
-    const fix = fixById.get(tram.fleetNumber);
-    const reported = fix && placed(fix) ? merged.get(tram.fleetNumber) : undefined;
-    const estimate = row(
-      tram.fleetNumber,
-      "tracker",
-      {
-        bearing: tram.bearing,
-        latitude: tram.latitude,
-        longitude: tram.longitude,
-        timestamp: sweptAt ?? 0,
-      },
-      {
-        // SOLID only while the feed's position for this tram is trusted — and a tram the feed cannot
-        // see at all, over a hundred of them, has nothing to show, so it stays a ghost.
-        ...(reported && tram.fixTrusted ? { observed: true } : {}),
-        ...(tram.tripId ? { tripId: tram.tripId } : {}),
-      },
-    );
-    if (reported && tram.disputed) {
-      // The estimate is the better marker in general; it is not the better marker when an observation
-      // keeps insisting the tram is somewhere else entirely. An honestly-late position beats a
-      // confident fabrication, so the two swap roles and the fix keeps the primary row.
-      merged.set(tram.fleetNumber, { ...reported, companion: estimate });
-      continue;
-    }
-    merged.set(
-      tram.fleetNumber,
-      reported ? { ...estimate, companion: reported } : estimate,
-    );
+    // A parked tram is between runs: its marker is hidden, so naming a trip after it would resurrect it.
+    if (tram.parked || !tram.tripId) continue;
+    tramByTrip.set(tram.tripId, tram.fleetNumber);
   }
 
   // 2. THE SCHEDULE, for everything the sweep does not speak for. A vehicle placement REPLACES a
@@ -274,13 +248,20 @@ export function mergeVehicles({
   // giving it a fabricated fleet number sent everything downstream looking for rolling stock.
   for (const placement of placements) {
     if (placement.source !== "trip") continue;
-    if (heldTrips.has(placement.tripId)) continue;
     if (merged.has(placement.tripId)) continue;
+    // NAMED BY THE SWEEP where it can. Only when that fleet number is not already a row: the feed may
+    // be reporting the same tram on a different trip, and re-keying this placement onto it would
+    // overwrite a measured position with a timetabled one.
+    const named = tramByTrip.get(placement.tripId);
+    const id = named && !merged.has(named) ? named : placement.tripId;
+    // `trip` is the ghost — nobody on it. `schedule` is a named vehicle the timetable placed, which is
+    // what the sweep's identity upgrades it to. See vehicleEvidence for what each one claims.
+    const anonymous = id === placement.tripId;
     merged.set(
-      placement.tripId,
+      id,
       row(
-        placement.tripId,
-        "trip",
+        id,
+        anonymous ? "trip" : "schedule",
         {
           bearing: placement.bearing,
           latitude: placement.latitude,

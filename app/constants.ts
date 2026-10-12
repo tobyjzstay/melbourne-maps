@@ -273,22 +273,27 @@ export const SYNC = {
 };
 
 /**
- * TRAMTRACKER IS SWITCHED OFF AS A DATA SOURCE.
+ * TRAMTRACKER IS AN IDENTITY SOURCE, NOT A POSITION ONE.
  *
- * Its positions are predictions, not observations: a stop-board sighting advanced along a plan by a
- * clock. In aggregate they measure closer than the reported fix (p50 125 m against 318 m), but when
- * the plan behind one is wrong the marker is wrong by hundreds of metres with nothing to correct it —
- * the dispute mechanism needs a fix within MAX_FIX_OFFSET_METRES of our own estimate, and one further
- * out is discarded as "another street" AND clears the strike count, so the worse the estimate the
- * more certainly it is protected. Measured on one snapshot: 9% of trams were being interpolated along
- * a leg their own matched trip does not contain.
+ * It was switched off entirely, and the reason stands for POSITIONS: those are predictions, not
+ * observations — a stop-board sighting advanced along a plan by a clock. In aggregate they measure
+ * closer than the reported fix (p50 125 m against 318 m), but when the plan behind one is wrong the
+ * marker is wrong by hundreds of metres with nothing to correct it — the dispute mechanism needs a fix
+ * within MAX_FIX_OFFSET_METRES of our own estimate, and one further out is discarded as "another
+ * street" AND clears the strike count, so the worse the estimate the more certainly it is protected.
+ * Measured on one snapshot: 9% of trams were being interpolated along a leg their own matched trip does
+ * not contain. The merge therefore takes the fleet number and the matched trip from a sighting and
+ * DROPS its coordinates (see app/api/vehicles/snapshot.ts, where the stripping happens).
  *
- * With this false, no board is read and no run is fetched: `sweepLiveTrams` answers an empty sweep
- * without touching the upstream, and the background poller never starts. Everything downstream is
- * already written for TramTracker being unavailable — it went down for a day on 29 Sep 2026 — so the
- * tram panel, the search rows and /api/sync's `trams` section degrade rather than break.
+ * WHAT THAT BUYS is the difference between a trip and a tram. The GTFS-R tram feed carries a fraction
+ * of the fleet, so most running trams reach the merge only as a timetable placement for a trip nobody
+ * is reporting — a ghost, which claims no more than the timetable and draws the SCHEDULED dot. Naming
+ * the tram on it makes it a vehicle we can identify and cannot place, which is Status.RUNNING: a
+ * stronger claim, and a true one.
  *
- * The COST is coverage: the GTFS-R tram feed carries a fraction of the fleet, and `scheduled-positions`
- * defers trams to TramTracker rather than placing them itself, so those trams are simply not drawn.
+ * THE COST is upstream load. A sweep reads the boards (SWEEP_TTL_MS) whether or not anything asks, so
+ * this is a standing poll against TramTracker rather than the per-stop calls the departures board
+ * already makes. Everything downstream still degrades rather than breaks when it is unavailable — it
+ * went down for a day on 29 Sep 2026 — because the sweep is caught like any other tier.
  */
-export const TRAMTRACKER_ENABLED = false;
+export const TRAMTRACKER_ENABLED = true;

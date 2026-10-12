@@ -432,10 +432,7 @@ export const Information = React.memo(function Information({
   // TramTracker predictions key off the physical tram (fleet number = vehicleId), so fetch them for
   // any selected tram that has one — a live vehicle OR an untracked "dummy" departure — giving the
   // timeline its estimated per-stop times either way.
-  const ttRun = useTramTrackerRun(
-    isTram && vehicleId ? vehicleId : null,
-    routeId,
-  );
+  const ttRun = useTramTrackerRun(isTram && vehicleId ? vehicleId : null);
   const direction_id =
     trip?.direction_id ?? (vehicleMeta?.direction as Direction);
   // The trip whose static stop_times drive the timeline for a NON-merged selection: an explicit

@@ -5,6 +5,7 @@ import type { PinnedVehicle, VehicleRecord } from "@/types/vehicles";
 import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
 import { resolveVehicles } from "@/app/api/gtfs/vehiclepositions/resolve";
 import { getScheduledPositions } from "@/app/api/scheduled-positions";
+import { sweepLiveTrams } from "@/app/api/tram-sweep";
 import { getAppRoutes, shapeVehicleAttributes } from "@/app/api/util";
 import { type MergedVehicle, mergeVehicles } from "@/app/lib/vehicle-merge";
 
@@ -77,11 +78,14 @@ async function build(): Promise<Snapshot> {
   // Settled, not all: TramTracker goes down (29 Sep 2026 it was out for the day) and the schedule
   // pass is the heavier of the two. One source being unavailable must cost its own tier and nothing
   // else — that is the whole reason the merge has tiers.
-  const [resolved, scheduled] = await Promise.all([
+  const [resolved, scheduled, sweep] = await Promise.all([
     feed
       ? resolveVehicles(feed)
       : Promise.resolve({} as Record<string, VehicleMeta>),
     getScheduledPositions().catch(() => null),
+    // Identity only — see the merge's first tier, and TRAMTRACKER_ENABLED. Caught like the schedule:
+    // TramTracker going down must cost its own tier and nothing else.
+    sweepLiveTrams().catch(() => null),
   ]);
 
   const merged = mergeVehicles({
@@ -115,10 +119,16 @@ async function build(): Promise<Snapshot> {
     scheduleEnded: scheduled?.ended ?? [],
     scheduleParked: scheduled?.layover ?? [],
     scheduleUnschedulable: scheduled?.unschedulable ?? [],
-    // TRAMTRACKER IS NOT A SOURCE AT ALL — see TRAMTRACKER_ENABLED. Its positions were predictions
-    // (a board sighting advanced along a stop plan by a clock), and a tram the GTFS-R feed does not
-    // carry is now placed from the timetable by the schedule tier instead of from a board.
-    trams: [],
+    // IDENTITY, NOT PLACEMENT — see TRAMTRACKER_ENABLED and the merge's first tier. The coordinates
+    // are dropped here rather than ignored downstream, so "TramTracker never places a vehicle" is a
+    // property of the data the merge receives and not a rule it has to keep remembering.
+    trams: (sweep?.trams ?? []).map((tram) => ({
+      fleetNumber: String(tram.vehicleNo),
+      // Both of TramTracker's standing-still states — see TramSighting.atLayover / awaitingRun. The map
+      // hides either, so neither may name a trip.
+      ...(tram.atLayover || tram.awaitingRun ? { parked: true } : {}),
+      ...(tram.tripId ? { tripId: tram.tripId } : {}),
+    })),
   });
 
   // THE TRIP DESCRIPTOR'S START, kept off the fix it arrived on. VehicleIdentity has always declared

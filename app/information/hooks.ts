@@ -8,6 +8,7 @@ import { StopDetail } from "@/types/stop";
 import { StopInfo } from "@/types/tramtracker";
 import React from "react";
 import { useFrozenAt } from "../hooks/useClock";
+import { useLiveTrams } from "../lib/live-trams";
 import {
   getVehicleServices,
   getTrips,
@@ -460,21 +461,62 @@ const EMPTY_RUN: TramRun = {
 };
 
 /**
- * TRAMTRACKER IS SWITCHED OFF — see TRAMTRACKER_ENABLED.
+ * One tram's own per-stop times, from the sweep.
  *
- * Always the stable empty run, and no request is made. Every consumer already has a path for
- * TramTracker not describing a tram: the per-tram endpoint has never answered for a W8 or for a City
- * Circle tram, so "no run" is a state the panel was built to render — it falls back to the trip's
- * scheduled pattern with GTFS-R's delays over it, which is now the only thing it ever does.
+ * Read off the shared store rather than fetched here. `?detail=<fleetNumber>` is the whole point of the
+ * call — the sweep holds several stops per tram and the endpoint strips them for every tram except the
+ * one named (see app/api/tramtracker/live/route.ts) — and the panel already asks for exactly this tram's
+ * detail through useLiveTrams, so a fetch of its own was the same URL on a second timer.
  *
- * The signature is kept so the panel's dozens of `ttRun.*` reads stay put rather than being unpicked
- * one at a time; what is removed is the DATA, which is what "no TramTracker live" has to mean.
+ * THESE ARE BOARD SIGHTINGS, not a captured plan. The per-tram run endpoint lives on ws3, whose token
+ * mint is answering 500; the sweep's stop boards go through the token-free .ashx handlers and carry the
+ * same thing — "a real TramTracker prediction for this tram at that stop" (see currentRunSightings in
+ * the sweep). `planKnown` is what says which of the two it is, and it governs whether the timeline may
+ * trim the pattern down to these stops: a sparse sample must not be mistaken for the whole run.
+ *
+ * Every consumer already has a path for TramTracker not describing a tram — the per-tram endpoint has
+ * never answered for a W8 or a City Circle tram — so an empty run stays a state the panel renders,
+ * falling back to the trip's scheduled pattern with GTFS-R's delays over it.
  */
-export function useTramTrackerRun(
-  _tramNo: string | null | undefined,
-  _routeId?: string | null,
-) {
-  return EMPTY_RUN;
+export function useTramTrackerRun(tramNo: string | null | undefined): TramRun {
+  const tram = useLiveTrams(!!tramNo, tramNo ?? null).byFleet.get(tramNo ?? "");
+  return React.useMemo(() => {
+    // TramTracker can see no such tram right now. That is an ANSWER, not a failure: the panel renders
+    // an empty run by falling back to the schedule.
+    if (!tram) return EMPTY_RUN;
+    const stops = tram.estimates ?? [];
+    return {
+      airConditioned: tram.airConditioned ?? null,
+      byStop: new Map(stops.map((stop) => [stop.stopId, stop.estimated])),
+      destination: tram.destination || null,
+      hasDisruption: !!tram.hasDisruption,
+      hasSpecialEvent: !!tram.hasSpecialEvent,
+      lowFloor: tram.lowFloor ?? null,
+      matchedShapeId: tram.shapeId ?? null,
+      matchedTripId: tram.tripId ?? null,
+      planKnown: !!tram.planKnown,
+      raw: null,
+      routeNo: tram.routeNo ?? "",
+      specialEventMessage: tram.specialEventMessage ?? null,
+      stops: stops.length ? stops : EMPTY_TT_STOPS,
+      suffix: suffixOfHeadboard(tram.routeNo, tram.headBoardRouteNo),
+      up: tram.up ?? null,
+    };
+  }, [tram]);
+}
+
+/** The variant letter the bare route number drops — "3" + "3a" → "a".
+ *
+ *  Only when the headboard genuinely extends the route number with letters. HeadBoardRouteNo is known
+ *  to come back as junk (a flat "69" for route 6a), and a suffix is a label on screen: a wrong one is
+ *  worse than none. */
+function suffixOfHeadboard(
+  routeNo: string | undefined,
+  headboard: string | undefined,
+): string {
+  if (!routeNo || !headboard || !headboard.startsWith(routeNo)) return "";
+  const rest = headboard.slice(routeNo.length);
+  return /^[a-z]+$/i.test(rest) ? rest : "";
 }
 
 // The TramTracker StopNo(s) for a GTFS stop_id — resolved on demand for the debug panel.
