@@ -35,6 +35,7 @@
     "migrate:skips": "tsx scripts/build-skips.ts",
     "migrate:stop-fields": "tsx scripts/build-stop-fields.ts",
     "fix:rail-stops": "tsx scripts/fix-rail-stops.ts",
+    "fix:replacement-bus-modes": "tsx scripts/fix-replacement-bus-modes.ts",
     "fix:stop-coords": "tsx scripts/fix-stop-coords.ts",
     "fix:stop-platforms": "tsx scripts/fix-stop-platforms.ts",
     "index:trams": "tsx scripts/index-trams.ts",

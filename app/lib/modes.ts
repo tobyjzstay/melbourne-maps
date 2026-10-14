@@ -43,8 +43,6 @@ export const MODES: Mode[] = [
   {
     color: COLORS.mode.replacementBus,
     feed: Feed.ReplacementBus,
-    // The bus roundel in the alert orange — the pictograms carry their own fill (they are drawn, not
-    // masked), so a mode with its own colour needs its own file. Same glyph as the bus, since it is one.
     image: "replacement-bus",
     label: "Replacement Bus",
   },
@@ -80,9 +78,21 @@ export const MODES: Mode[] = [
   },
 ];
 
-// Mode (feed) → its single overlay colour, for the "service network" view. Keyed by string (not
-// Feed) — lookups come from runtime feed tags (route.feed, route_type strings) whose values are
-// feeds but whose static type is string.
-export const MODE_COLORS = new Map<string, string>(
-  MODES.map((m) => [m.feed, m.color]),
+// Mode (feed) → its single overlay colour, for the "service network" view. Keyed by string, NOT Feed:
+// every lookup but StopIcon's comes from a runtime feed tag (route.feed, a route_type string, a member
+// of activeFeeds) whose value is a feed but whose static type is string.
+export const MODE_COLORS = new Map<string, ModeColor>(
+  MODES.map((mode) => [mode.feed, mode.color]),
 );
+
+/**
+ * The one feed to represent a stop by — the first of its modes in MODES order.
+ *
+ * A stop can serve several (466 do): an interchange platform is metro + regional, a bus stop on a
+ * coach route is both. MODES order is the same priority the map stacks stops by (MODE_RANK) and the
+ * same one StopIcon's MODES.find() used before the stop lookup moved out here, so colours are
+ * unchanged. Taking modes[0] instead would NOT be equivalent — ingest sorts modes lexically, which
+ * recolours 302 stops (Southern Cross reads '102' before '2', so it would turn interstate black).
+ */
+export const primaryFeed = (modes: string[] | undefined): Feed | undefined =>
+  MODES.find((mode) => modes?.includes(mode.feed))?.feed;

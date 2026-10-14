@@ -23,7 +23,8 @@ const stationNameFrom = (name: string | undefined) =>
 // Group boardable rail/regional platforms by parent_station, keeping multi-platform stations. Shared
 // by the station hull (app/stations.tsx) and the stop layer (app/map/stops.tsx, to label station
 // platforms as "Platform X" instead of repeating the station name). Rail-replacement bus stops are
-// excluded so they never widen a hull or count as platforms.
+// excluded by the mode test below — they carry the Replacement Bus mode, never a rail one — so they
+// never widen a hull or count as platforms.
 export function buildRailStations(
   stopMap: Map<string, Stop> | null | undefined,
 ): RailStation[] {
@@ -32,7 +33,6 @@ export function buildRailStations(
   stopMap.forEach((s) => {
     if (Number(s.locationType ?? 0) !== 0) return; // boardable stops only
     if (!s.parentStation || s.lat == null || s.lon == null) return;
-    if (isRailReplacementStop(s)) return;
     if (!(s.modes ?? []).some((m) => RAIL_MODES.has(m))) return;
     const list = groups.get(s.parentStation);
     if (list) list.push(s);

@@ -34,9 +34,12 @@ const PLATFORM_PATCH: Record<string, string> = {
   "22191": "12", // Frankston via City Loop
   "22192": "13", // Werribee, Williamstown, Sandringham (direct)
   "22193": "14", // Werribee, Williamstown, Craigieburn (direct)
-  // Southern Cross's rail-replacement bus stop — the only replacement stop the feed leaves without the
-  // sentinel platform_code, which isRailReplacementStop matches on.
-  "26282": REPLACEMENT_BUS_PLATFORM_CODE,
+  // The two rail-replacement bus stops the feed leaves without the sentinel platform_code that marks
+  // one (fixReplacementBusModes keys the Replacement Bus mode off it, so an unstamped stop is painted
+  // as the train it is parented to). Both are named "… Rail Replacement Bus Stop" and parented to a
+  // rail station; ANZAC is simply newer than the feed's own data (it opened with the Metro Tunnel).
+  "26282": REPLACEMENT_BUS_PLATFORM_CODE, // Southern Cross (vic:rail:SSS)
+  "26325": REPLACEMENT_BUS_PLATFORM_CODE, // ANZAC (vic:rail:AZC)
 };
 
 export function fixStopPlatforms(db: DatabaseSync): { patched: number } {

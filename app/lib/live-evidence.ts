@@ -1,3 +1,4 @@
+import type { VehicleRecord } from "@/types/vehicles";
 import { gtfsLocalToUtcIso } from "./gtfs";
 
 // Whether a vehicle is actually running something right now.
@@ -76,6 +77,37 @@ export type EvidenceVehicle = VehicleLiveness & {
   /** The key it is held under in the vehicle map — suffixed for the extra markers a selection draws. */
   vehicleId: string;
 };
+
+/**
+ * One snapshot row as the evidence pass sees it.
+ *
+ * THE SINGLE MAPPING, deliberately. The map builds its dots from the vehicle poll and the server
+ * builds /api/sync's route summary from the same merged snapshot, and the two must not be able to
+ * disagree about what a row MEANS — a row the map reads as a ghost and the server reads as a live fix
+ * is the route-30 bug again, from the other end. Both call this.
+ *
+ * `sweptLive` is deliberately absent: a sighting on its own places nothing, so every row here came
+ * from the merge and carries its own placement. See VehiclePlacement.
+ */
+export function evidenceOf(record: VehicleRecord): EvidenceVehicle {
+  const ghost = record.placement.source === "trip";
+  return {
+    // Everything no fix placed — the translucent markers. Holds both a TramTracker estimate and a
+    // timetable prediction, which is why the two below have to be named separately.
+    approximate: record.placement.source !== "fix",
+    atLayover: !!record.placement.parked,
+    ghost,
+    observed: !!record.observed,
+    predicted: !ghost && record.placement.source === "schedule",
+    routeId: record.meta.routeId,
+    shapeId: record.meta.shapeId,
+    startDate: record.startDate,
+    startTime: record.startTime,
+    timestampSec: record.timestamp,
+    tripId: record.tripId,
+    vehicleId: record.id,
+  };
+}
 
 /**
  * What kind of evidence one vehicle provides, or null when it provides none at all.

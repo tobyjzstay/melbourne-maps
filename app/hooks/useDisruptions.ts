@@ -1,89 +1,76 @@
 import React from "react";
 import { Disruption } from "@/types/disruptions";
-import { compareDisruptions } from "../lib/disruptions";
+import { tryFetch } from "../util";
 
-// Active disruptions plus lookups by the GTFS ids we render on, so a route row / stop / panel can ask
-// "is this affected?" in O(1). Built from the `alerts` section of /api/sync, which unions the GTFS-R
-// service alerts with the PTV Timetable API's disruptions (see app/api/sync/sections.ts).
-export type DisruptionIndex = {
-  all: Disruption[];
-  byRouteId: Map<string, Disruption[]>;
-  byRouteType: Map<number, Disruption[]>;
-  byStopId: Map<string, Disruption[]>;
-};
+/**
+ * Disruptions, in the two shapes the app actually asks for them.
+ *
+ *  · WHICH ROUTES HAVE ONE — a Set of route ids from /api/sync, for the badge on a filter row and the
+ *    hatch on a selected line. Active only; see SyncSections.disruptions.
+ *  · WHAT THEY SAY — fetched per selection from /api/disruptions when a panel opens.
+ *
+ * It used to be one thing: the whole 211 KB of alert text on everyone's sync poll, indexed on the
+ * client by route, stop and route type. Two of those three indexes answered a boolean and the third
+ * had no readers at all.
+ */
 
-const EMPTY: DisruptionIndex = {
-  all: [],
-  byRouteId: new Map(),
-  byStopId: new Map(),
-  byRouteType: new Map(),
-};
+/** Route ids with an ACTIVE disruption. Provided from the sync poll — see useSync. */
+export const DisruptedRoutesContext = React.createContext<Set<string>>(
+  new Set(),
+);
 
-export const DisruptionsContext = React.createContext<DisruptionIndex>(EMPTY);
-
-// Shared empty list so undisrupted selections all get the same reference.
+/** Shared empty list so undisrupted selections all get the same reference. */
 export const NO_DISRUPTIONS: Disruption[] = [];
 
-// Active disruptions informing a route and/or any of the given stops, deduped (an alert can name several).
-// `stopIds` should include a platform's `parent_station` as well as its own id — rail alerts name the
-// parent station (location_type=1), not the platform. Shared by the info panel + station panel.
-export function collectDisruptions(
-  index: DisruptionIndex,
-  routeId: string | undefined,
+/**
+ * The disruptions informing one selection — route, stops, or both.
+ *
+ * `stopIds` should include a platform's `parent_station` as well as its own id: rail alerts name the
+ * parent station (location_type=1), not the platform. Only the caller knows which stops its selection
+ * stands for, which is why this does not try to work it out.
+ *
+ * Keyed by the request itself, so a stale answer can never be read against a new selection — the same
+ * guard the departure and run hooks use. A changed key renders the empty list until the fetch lands,
+ * rather than briefly showing the previous selection's alerts.
+ */
+export function useSelectionDisruptions(
+  routeId: string | null | undefined,
   stopIds: (string | undefined)[],
 ): Disruption[] {
-  const seen = new Set<string>();
-  const out: Disruption[] = [];
-  const push = (list: Disruption[] | undefined) => {
-    for (const d of list ?? [])
-      if (!seen.has(d.id)) {
-        seen.add(d.id);
-        out.push(d);
-      }
-  };
-  if (routeId) push(index.byRouteId.get(routeId));
-  for (const s of stopIds) if (s) push(index.byStopId.get(s));
-  return out.length ? out : NO_DISRUPTIONS;
-}
+  // Deduped and sorted, so the same stops arriving in a different order are the same request — the
+  // callers build these lists inline (a platform plus its parent station), so the array identity
+  // changes every render while the question does not. The KEY is what everything below depends on.
+  const stops = [...new Set(stopIds.filter((id): id is string => !!id))].sort();
+  const key =
+    routeId || stops.length ? `${routeId ?? ""}|${stops.join(",")}` : "";
+  const [state, setState] = React.useState<{
+    disruptions: Disruption[];
+    key: string;
+  }>({ key: "", disruptions: NO_DISRUPTIONS });
 
-// A disruption is still relevant if it has no active window, or any window that hasn't ended yet — i.e.
-// current OR upcoming (planned works are shown in advance). Only fully-past alerts are dropped.
-// PTV's own `status` outranks its dates: about a tenth of the disruptions it calls "Current" carry a
-// `to_date` that has already passed (an extended closure whose end date was never revised), and going by
-// the window alone would drop them while PTV is still advertising them as live.
-function isRelevant(d: Disruption, nowSec: number): boolean {
-  if (d.status === "Current") return true;
-  if (d.activePeriods.length === 0) return true;
-  return d.activePeriods.some((p) => p.end == null || nowSec <= p.end);
-}
+  React.useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    const load = async () => {
+      const query = new URLSearchParams();
+      if (routeId) query.set("route_id", routeId);
+      if (stops.length) query.set("stop_ids", stops.join(","));
+      const response = await tryFetch(`/api/disruptions?${query}`);
+      if (cancelled || !response?.ok) return;
+      const payload = (await response.json()) as { disruptions?: Disruption[] };
+      if (cancelled) return;
+      const disruptions = payload.disruptions ?? [];
+      setState({ key, disruptions: disruptions.length ? disruptions : NO_DISRUPTIONS });
+    };
+    void load().catch(() => {
+      if (!cancelled) setState({ key, disruptions: NO_DISRUPTIONS });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // `key` encodes the route and the stops.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 
-function buildIndex(disruptions: Disruption[]): DisruptionIndex {
-  const nowSec = Math.floor(Date.now() / 1000);
-  // Keep current + upcoming, in display order — active first, newest first within each group. Every
-  // per-route/per-stop list below is pushed in this order, so it carries through to the panel.
-  const all = disruptions
-    .filter((d) => isRelevant(d, nowSec))
-    .sort((a, b) => compareDisruptions(a, b, nowSec));
-  const byRouteId = new Map<string, Disruption[]>();
-  const byStopId = new Map<string, Disruption[]>();
-  const byRouteType = new Map<number, Disruption[]>();
-  const push = <K>(m: Map<K, Disruption[]>, k: K, d: Disruption) => {
-    const arr = m.get(k);
-    if (arr) arr.push(d);
-    else m.set(k, [d]);
-  };
-  for (const d of all) {
-    for (const r of d.routeIds) push(byRouteId, r, d);
-    for (const s of d.stopIds) push(byStopId, s, d);
-    for (const t of d.routeTypes) push(byRouteType, t, d);
-  }
-  return { all, byRouteId, byStopId, byRouteType };
-}
-
-// Index the disruptions for lookup by route and stop. The fetching is NOT here: alerts are one
-// section of /api/sync (see useSync), which holds them until the server says they moved — this used
-// to poll the whole 211 KB feed every sixty seconds for data that changes a few times a day. The
-// array identity is the signal, so an unchanged tick rebuilds nothing.
-export function useDisruptions(disruptions: Disruption[]): DisruptionIndex {
-  return React.useMemo(() => buildIndex(disruptions), [disruptions]);
+  return state.key === key ? state.disruptions : NO_DISRUPTIONS;
 }

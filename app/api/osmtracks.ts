@@ -2,9 +2,9 @@ import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
 import cache from "memory-cache";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
+import { getTimestamp } from "../lib/timestamp";
 import { TRAM_TRACK_PATH } from "./gtfs-data";
 import { getTrackBlob } from "./track-blob";
-import { getTimestamp } from "../lib/timestamp";
 
 export type { TrackLayout };
 
@@ -87,7 +87,6 @@ async function queryOverpass(
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "melbourne-maps/0.1 (tram track routing)",
       },
       body: `data=${encodeURIComponent(QUERY)}`,
       cache: "no-store",

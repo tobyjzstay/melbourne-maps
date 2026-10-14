@@ -1,16 +1,10 @@
 import { cn } from "../lib/cn";
+import { Status } from "../lib/status";
 
 type StatusDotProps = {
   className?: string;
   title: string;
 };
-
-export enum Status {
-  UNSCHEDULED,
-  LIVE,
-  RUNNING,
-  SCHEDULED,
-}
 
 export function StatusDot({
   status,
@@ -51,9 +45,6 @@ function getStatusClassName(status: Status): StatusDotProps {
   switch (status) {
     case Status.LIVE:
       return { className: "bg-live", title: "Live" };
-    // THE LIVE COLOUR WITHOUT THE MOVEMENT. `live` is false for this status, so no ping and no pulse:
-    // the green says the service is running, and the animation is reserved for knowing where it is.
-    // It was a hollow ring, which read as "less than scheduled" rather than "more".
     case Status.RUNNING:
       return { className: "bg-live", title: "Running" };
     case Status.SCHEDULED:

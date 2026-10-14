@@ -37,10 +37,7 @@ import { Summary } from "../components/Summary";
 import { Tabs } from "../components/Tabs";
 import { COLORS } from "../constants";
 import { getName } from "../filters/format";
-import {
-  collectDisruptions,
-  DisruptionsContext,
-} from "../hooks/useDisruptions";
+import { useSelectionDisruptions } from "../hooks/useDisruptions";
 import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { cn } from "../lib/cn";
@@ -49,6 +46,7 @@ import { getFleet } from "../lib/fleet";
 import { shapeBounds } from "../lib/geo";
 import { useLiveTrams } from "../lib/live-trams";
 import { getRouteCode } from "../lib/routes";
+import { primaryFeed } from "../lib/modes";
 import {
   busStopNumber,
   formatStopName,
@@ -212,7 +210,6 @@ export const Information = React.memo(function Information({
     vehicleMetaMap,
   } = React.useContext(MapContext);
   const { debugMode } = React.useContext(MapSettingsContext);
-  const disruptions = React.useContext(DisruptionsContext);
   // Shapes with a live vehicle right now. Reference-stable across position-only polls (see
   // useVehicles), so reading it here only re-renders when a variant gains/loses a vehicle — used
   // to decide whether an unscheduled variant (no static services) still has a live service to show.
@@ -269,9 +266,13 @@ export const Information = React.memo(function Information({
     _vehicleTrip?.routeId ??
     departure?.routeId;
   const route = routeId ? routeMap?.get(routeId) : null;
-  // Active disruptions for this selection: those informing the selected route and/or stop, deduped (an
-  // alert can name both). Route-level alerts show for any route selection; stop-level for a stop.
-  const panelDisruptions = collectDisruptions(disruptions, routeId, [
+  // The disruptions for this selection: those informing the selected route and/or stop (an alert can
+  // name both). Route-level alerts show for any route selection; stop-level for a stop.
+  //
+  // FETCHED WHEN THE PANEL OPENS. This used to be a lookup into the whole network's alerts, which
+  // every client polled whether or not anything was open — 211 KB of text to render this one banner.
+  // The parent station goes in beside the platform because rail alerts name the station.
+  const panelDisruptions = useSelectionDisruptions(routeId, [
     stopId,
     stop?.parentStation,
   ]);
@@ -1738,7 +1739,12 @@ export const Information = React.memo(function Information({
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
           {route && <RouteIcon route={route} size="xl" suffix={iconSuffix} />}
-          {stop && <StopIcon className="size-6 shrink-0" stop={stop} />}
+          {stop && (
+            <StopIcon
+              className="size-6 shrink-0"
+              feed={primaryFeed(stop.modes)}
+            />
+          )}
           {/* A TramTracker-only stop has no GTFS stop to read a mode off, but it is a tram stop by
               definition — TramTracker serves nothing else. */}
           {!stop && ttStopNo != null && (

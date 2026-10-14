@@ -1,11 +1,8 @@
-import type { RoutesPatch, SyncResponse, SyncSections } from "@/types/sync";
-import type { RouteId } from "@/generated/route-ids";
+import type { SyncResponse } from "@/types/sync";
+import type { Status } from "../lib/status";
 import React from "react";
-import { transit_realtime } from "gtfs-realtime-bindings";
 import { SYNC } from "../constants";
 import { tryFetch } from "../util";
-
-const { Incrementality } = transit_realtime.FeedHeader;
 
 /**
  * How long past a batch's expiry to ask, rather than exactly on it.
@@ -21,29 +18,48 @@ const MARGIN_MS = 2_000;
  *  batch's own cadence anyway, so the store still has a beat. */
 const WATCHDOG_MS = SYNC.batchMs;
 
-const EMPTY_ROUTES: SyncSections["routes"] = { gtfsr: [], tracker: [] };
-
-type Held = {
-  alerts: SyncSections["alerts"];
-  routes: SyncSections["routes"];
+/** Lookups, not lists: every consumer asks about one route id at a time — a filter row for each of
+ *  its member routes, the selection for the one it is on. Built once per change rather than per
+ *  render, and the collection identity is the signal that something moved. */
+export type SyncState = {
+  disruptions: Set<string>;
+  /** route id → the dot the server decided, for the routes it has evidence for. A route that is
+   *  absent is one to fall back to the timetable for — see SyncSections.routes. */
+  routeStatus: Map<string, Status>;
+  /** Per-shape evidence for the routes `setOpenRoutes` named — the per-variant dots' input. Empty
+   *  until a row is expanded. See SyncShapes. */
+  shapes: { gtfsr: Set<string>; tracker: Set<string>; unplaced: Set<string> };
 };
 
-/** Apply a route patch to what is held, keeping the sorted order the server sends. */
-function patchRoutes(
-  held: SyncSections["routes"],
-  patch: RoutesPatch,
-): SyncSections["routes"] {
-  const apply = (current: RouteId[], change: RoutesPatch["gtfsr"]) => {
-    const removed = new Set<string>(change.removed);
-    return [
-      ...current.filter((id) => !removed.has(id)),
-      ...change.added,
-    ].sort();
-  };
-  return {
-    gtfsr: apply(held.gtfsr, patch.gtfsr),
-    tracker: apply(held.tracker, patch.tracker),
-  };
+const NO_SHAPES = {
+  gtfsr: new Set<string>(),
+  tracker: new Set<string>(),
+  unplaced: new Set<string>(),
+};
+
+const EMPTY: SyncState = {
+  disruptions: new Set(),
+  routeStatus: new Map(),
+  shapes: NO_SHAPES,
+};
+
+// The routes a row is open on. Module-level like the tram sweep's `detailFleet`, and for the same
+// reason: the poll is a singleton and the thing that knows what is expanded is a filter row several
+// levels away, so the alternative is threading a setter through the tree. Last writer wins — the
+// filter panel opens one group at a time.
+let openRoutes: string[] = [];
+let refreshNow: (() => void) | null = null;
+
+/** Name the routes whose per-shape evidence the poll should carry, and ask again at once.
+ *
+ *  Called when a route row expands, beside the shapes fetch: the dots for the variants that are about
+ *  to appear ride the NEXT sync response rather than a request of their own. */
+export function setOpenRoutes(routeIds: string[]): void {
+  const next = [...new Set(routeIds)].sort();
+  if (next.join(",") === openRoutes.join(",")) return;
+  openRoutes = next;
+  // The row is on screen now; waiting out the rest of the batch window would show it undotted.
+  refreshNow?.();
 }
 
 /**
@@ -52,19 +68,12 @@ function patchRoutes(
  * Call once and share through context — every section has exactly one consumer tree, and a second
  * caller would be a second poll of the same thing.
  *
- * The client states its cursor and the server answers from that alone, so a lost response costs
- * nothing: the cursor is unchanged, and the next tick asks the identical question. That is also why
- * only ONE request is ever in flight — two overlapping ones can land out of order, and the older
- * answer would walk the cursor backwards and force a needless full re-send.
+ * STATELESS: each response is the whole picture, so a lost one costs nothing — the next tick asks the
+ * identical question and gets a complete answer. Only ONE request is ever in flight, so two
+ * overlapping ones cannot land out of order and leave the older picture standing.
  */
-export function useSync(): Held {
-  const [held, setHeld] = React.useState<Held>({
-    alerts: [],
-    routes: EMPTY_ROUTES,
-  });
-  // The cursors, as the server spells them. A ref because they are an input to the NEXT request
-  // rather than anything rendered — in state they would re-render the tree on every tick.
-  const since = React.useRef<Record<string, number>>({});
+export function useSync(): SyncState {
+  const [held, setHeld] = React.useState<SyncState>(EMPTY);
   const inFlight = React.useRef(false);
   /** When the server last BUILT the batch we hold, so the next request can be scheduled against its
    *  expiry rather than a fixed beat of our own. */
@@ -76,33 +85,34 @@ export function useSync(): Held {
       if (inFlight.current) return;
       inFlight.current = true;
       try {
-        const cursor = Object.entries(since.current)
-          .map(([name, at]) => `${name}:${at}`)
-          .join(",");
         const response = await tryFetch(
-          `/api/sync?incrementality=${Incrementality.DIFFERENTIAL}${
-            cursor ? `&have=${encodeURIComponent(cursor)}` : ""
-          }`,
+          `/api/sync${openRoutes.length ? `?routes=${encodeURIComponent(openRoutes.join(","))}` : ""}`,
         );
         if (cancelled || !response?.ok) return;
         const payload = (await response.json()) as SyncResponse;
-        since.current = payload.since;
         builtAt.current = payload.timestamp;
-        const { sections } = payload;
-        if (!sections.alerts && !sections.routes) return; // nothing moved
-        setHeld((previous) => ({
-          alerts:
-            sections.alerts?.incrementality === Incrementality.FULL_DATASET
-              ? sections.alerts.data
-              : previous.alerts,
-          routes:
-            sections.routes == null
-              ? previous.routes
-              : sections.routes.incrementality ===
-                  Incrementality.FULL_DATASET
-                ? sections.routes.data
-                : patchRoutes(previous.routes, sections.routes.patch),
-        }));
+        // REPLACED WHOLE, never merged. The response is the complete answer, so there is nothing to
+        // reconcile and no way to drift from what the server holds — including `shapes`, whose
+        // absence is how a closed row stops contributing.
+        setHeld({
+          disruptions: new Set(payload.disruptions),
+          // Buckets in, lookup out: the wire groups route ids under a Status because that is compact,
+          // and every reader wants the opposite direction.
+          routeStatus: new Map(
+            Object.entries(payload.routes).flatMap(([status, routeIds]) =>
+              (routeIds ?? []).map(
+                (routeId) => [routeId, Number(status) as Status] as const,
+              ),
+            ),
+          ),
+          shapes: payload.shapes
+            ? {
+                gtfsr: new Set(payload.shapes.gtfsr),
+                tracker: new Set(payload.shapes.tracker),
+                unplaced: new Set(payload.shapes.unplaced),
+              }
+            : NO_SHAPES,
+        });
       } catch (error) {
         console.error("Unable to read sync payload.", error);
       } finally {
@@ -125,9 +135,15 @@ export function useSync(): Held {
           : Math.max(250, SYNC.batchMs - age + MARGIN_MS);
       timer = setTimeout(() => void tick(), wait);
     };
+    // So setOpenRoutes can bring the next poll forward instead of waiting out the window.
+    refreshNow = () => {
+      if (timer) clearTimeout(timer);
+      void tick();
+    };
     void tick();
     return () => {
       cancelled = true;
+      refreshNow = null;
       if (timer) clearTimeout(timer);
     };
   }, []);

@@ -1,5 +1,4 @@
 import { ChevronDown } from "lucide-react";
-import React from "react";
 import { cn } from "../lib/cn";
 import {
   DropdownField,
@@ -10,11 +9,6 @@ import {
 
 export type SelectOption = { label: string; value: string };
 
-/** A dropdown that picks ONE value.
- *
- *  It was a native `<select>`, which looked right on its own but not beside the multi-select added next
- *  to it — and that one cannot be native (see ./dropdown). Both are built from the same field and panel
- *  now, so they differ only in what a row does: this one picks and closes, the other checks and stays. */
 export function Select({
   className = "",
   disabled = false,
@@ -25,7 +19,6 @@ export function Select({
 }: {
   className?: string;
   disabled?: boolean;
-  /** Accessible name for the control (the field is a button, not a native select). */
   label: string;
   onChange: (value: string) => void;
   options: SelectOption[];
@@ -43,7 +36,6 @@ export function Select({
         fieldRef={fieldRef}
         label={label}
         onClick={() => setOpen((o) => !o)}
-        // Wide enough for any of them, so picking a longer value doesn't shove the row beside it.
         sizers={options.map((option) => option.label)}
         summary={current?.label ?? value}
       />

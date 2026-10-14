@@ -1,4 +1,28 @@
-import { Status } from "../components/StatusDot";
+/**
+ * What a status dot can say.
+ *
+ * THE NUMBERS ARE THE WIRE FORMAT — /api/sync keys its route lists by them (see SyncSections.routes)
+ * — so the order of these members is a contract, not a detail. Adding one goes on the end;
+ * renumbering silently reassigns every route in a payload.
+ *
+ * Ordered by HOW COMMON each one is, so the buckets a payload almost always carries get the short
+ * keys and the rare one is last: a measured night had 95 routes LIVE, 9 RUNNING and none at all
+ * UNSCHEDULED, which only happens when a vehicle is running a route its timetable says is finished
+ * for the day.
+ *
+ * NOT ordered by importance — that is `PRIORITY` below, which is an explicit list precisely because
+ * the two disagree: UNSCHEDULED is the rarest on the wire and the FIRST thing worth surfacing when a
+ * row stands for several services. Nothing may rank statuses by their numeric value.
+ *
+ * Lives here rather than beside the component that paints it because the rule below is what defines
+ * them, and both the client and the server answer with them.
+ */
+export enum Status {
+  LIVE,
+  RUNNING,
+  SCHEDULED,
+  UNSCHEDULED,
+}
 
 // The one rule that turns what we know about a service into a status dot.
 //
@@ -77,9 +101,11 @@ export function statusOf(evidence: StatusEvidence): Status | null {
 // its departures. UNSCHEDULED outranks LIVE deliberately: a route running an off-schedule service is
 // worth surfacing at a glance, and it is rarer than a route simply running.
 //
-// An explicit list rather than the enum's numeric order, which used to carry this implicitly and got it
-// wrong: the comment on Status claimed "LIVE=0 … INACTIVE=4" while UNSCHEDULED was actually 0, so the
-// Math.min that aggregated a route's variants was ranking by an order nobody had checked.
+// AN EXPLICIT LIST, NOT THE ENUM'S NUMERIC ORDER. This ranks by importance and the enum numbers by how
+// common each status is (they are the wire format — see Status), so the two are deliberately different
+// and UNSCHEDULED sits at opposite ends of each. Ranking implicitly is what broke this before: the
+// comment on Status claimed "LIVE=0 … INACTIVE=4" while UNSCHEDULED was actually 0, so the Math.min
+// that aggregated a route's variants was ranking by an order nobody had checked.
 const PRIORITY: readonly Status[] = [
   Status.UNSCHEDULED,
   Status.LIVE,

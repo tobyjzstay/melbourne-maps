@@ -1,5 +1,4 @@
-import type { Route, RouteSchedule } from "@/types/route";
-import { Disruption } from "@/types/disruptions";
+import type { Route } from "@/types/route";
 import { ChevronRight, CircleAlert } from "lucide-react";
 import React from "react";
 import { Checkbox } from "../components/Checkbox";
@@ -7,17 +6,19 @@ import { Icon } from "../components/Icon";
 import { Marquee } from "../components/Marquee";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
-import { countActiveDisruptions } from "../lib/disruptions";
 import { RouteIcon, useRowIconSize } from "../components/RouteIcon";
 import { ShapeDetail } from "@/types/shape";
 import { getName } from "./format";
 import { RouteVariants } from "./RouteVariants";
-import { routeScheduleStatus, routeStatus } from "./status";
+import { Status } from "../lib/status";
+import { routeStatus } from "./status";
 import { Variant } from "./types";
 
 type RouteRowProps = {
   checked: boolean;
-  disruptions: Disruption[]; // alerts affecting this route group, active or planned (empty when none)
+  /** The route group has an ACTIVE alert — see SyncSections.disruptions, which applies that test
+   *  server-side so this row and the panel it opens cannot disagree. */
+  disrupted?: boolean;
   // Desktop/tablet: whether the route's variants show inline (single-open). Always false on mobile, where
   // the row drills into a route-variants page instead of expanding.
   expanded: boolean;
@@ -30,16 +31,10 @@ type RouteRowProps = {
   onToggle: () => void;
   onToggleExpanded: () => void;
   route: Route;
-  /** When this route runs, merged across the group's members — the dot's source before the group's
-   *  shapes have been fetched. Undefined until the summary lands, or for a route it has nothing on. */
-  schedule?: RouteSchedule;
-  /** Something is running this route right now, by route rather than by shape (see LiveRoutesContext).
-   *  The coarse half of the same answer `liveShapeIds` gives once the variants exist. */
-  scheduleLive?: boolean;
-  scheduleTracked?: boolean;
-  /** Same resolution, for a vehicle we can name but not place — see StatusEvidence.unplaced. */
-  scheduleUnplaced?: boolean;
   shapeDetails: Map<string, ShapeDetail> | null;
+  /** The dot the SERVER decided for this route group — evidence and timetable both, so there is
+   *  nothing for the row to combine. Null is no dot. See RouteStatusContext. */
+  syncStatus?: Status | null;
   trackerShapeIds: Set<string>;
   unplacedShapeIds: Set<string>;
   variants: Variant[];
@@ -47,10 +42,7 @@ type RouteRowProps = {
 
 export function RouteRow({
   route,
-  schedule,
-  scheduleLive = false,
-  scheduleUnplaced = false,
-  scheduleTracked = false,
+  syncStatus = null,
   checked,
   loaded,
   expanded,
@@ -59,7 +51,7 @@ export function RouteRow({
   unplacedShapeIds,
   trackerShapeIds,
   now,
-  disruptions,
+  disrupted = false,
   shapeDetails,
   mainShapeIds,
   onToggle,
@@ -135,17 +127,18 @@ export function RouteRow({
                 stays unmarked — the disruption is still there in its info panel, but flagging every route
                 with a car-park closure booked for next March would mark most of the network and make the
                 icon meaningless. */}
-            {countActiveDisruptions(disruptions) > 0 && (
+            {disrupted && (
               <Icon className="text-alert-disruption" icon={CircleAlert} />
             )}
             {hasVariants && (
               <span className="flex items-center gap-1">
                 {/* The variants when they are held — they carry the full timetable, so the dot is
-                    exact — and the route's schedule summary until then. That is what the row shows
-                    for as long as it has never been opened, which for most of the list is forever;
-                    before the summary existed it showed no dot at all, which read as "nothing is
-                    running" across the whole network. The two can disagree only where a route's
-                    service has a gap; see RouteSchedule. */}
+                    per-variant exact — and the server's answer for the route until then, which is
+                    what the row shows for as long as it has never been opened (for most of the list,
+                    forever). The route-level dot is NOT computed here any more: the evidence and the
+                    timetable are both the server's, and it sends the Status (see
+                    SyncSections.routes). The two can disagree only where a route's service has a
+                    gap; see RouteSchedule. */}
                 <StatusDot
                   status={
                     variants.length > 0
@@ -156,13 +149,7 @@ export function RouteRow({
                           unplacedShapeIds,
                           now,
                         )
-                      : routeScheduleStatus(
-                          schedule,
-                          scheduleLive,
-                          scheduleTracked,
-                          scheduleUnplaced,
-                          now,
-                        )
+                      : syncStatus
                   }
                 />
                 <Icon

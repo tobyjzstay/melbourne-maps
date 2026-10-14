@@ -1,3 +1,6 @@
+import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
+import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
+import { assignedTramTrip } from "@/app/api/tram-sweep";
 import {
   ashxAllRoutes,
   ashxNextPredictionsForStop,
@@ -6,13 +9,17 @@ import {
   asWs3RouteSummaries,
   asWs3StopRoutes,
 } from "@/app/api/tramtracker/ashx";
-import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
-import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
+import { getRouteIdByNumber, matchVariantByTramRun } from "@/app/api/util";
+import {
+  TRAMTRACKER_ENABLED,
+  TRAMTRACKER_TIMEOUT_MS,
+} from "@/app/constants";
 import { stationKey, TT_STOP_PREFIX } from "@/app/lib/stop-name";
 import { getTimestamp } from "@/app/lib/timestamp";
-import { TRAIN_STATION_IDS, TRAIN_STATION_ROUTES } from "@/generated/stations";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { RouteId } from "@/generated/route-ids";
 import { StationId } from "@/generated/station-ids";
+import { TRAIN_STATION_IDS, TRAIN_STATION_ROUTES } from "@/generated/stations";
 import { RouteType } from "@/types/gtfs";
 import {
   StopInfo,
@@ -31,9 +38,6 @@ import {
 } from "@/types/tramtracker";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
-import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
-import { getRouteIdByNumber, matchVariantByTramRun } from "@/app/api/util";
-import { assignedTramTrip } from "@/app/api/tram-sweep";
 import { ashxStopInformation, ashxStopToTtStop } from "./ashx";
 
 // ─── TramTracker (Yarra Trams) client (server-only) ────────────────────────────
@@ -92,11 +96,26 @@ const tokenState = (tokenStore.__ttToken ??= {
   pending: null,
 });
 
+/** THE SWITCH, AT THE WIRE. Every TramTracker request in the app goes through this file's two fetches
+ *  or ashx.ts's one, so refusing here is what makes TRAMTRACKER_ENABLED mean "no TramTracker calls"
+ *  rather than "no sweep".
+ *
+ *  It THROWS rather than returning empty, because that is the shape every caller already handles: the
+ *  sweep catches per tier, `orAshx` falls through to the ashx twin (which refuses the same way), and
+ *  getTramTrackerStopBoard catches and returns null. So a disabled source reaches the UI as "no
+ *  TramTracker data", which is a state every surface already renders, in microseconds instead of the
+ *  23-26s an unreachable host costs. */
+function offUnlessEnabled(path: string): void {
+  if (!TRAMTRACKER_ENABLED)
+    throw new Error(`TramTracker disabled (TRAMTRACKER_ENABLED): ${path}`);
+}
+
 async function fetchToken(): Promise<string> {
-  const res = await fetch(
-    `${BASE}/GetDeviceToken/?aid=${AID}&devInfo=melbourne-maps`,
-    { cache: "no-store" },
-  );
+  offUnlessEnabled("GetDeviceToken");
+  const res = await fetch(`${BASE}/GetDeviceToken/?aid=${AID}`, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(TRAMTRACKER_TIMEOUT_MS),
+  });
   console.info(getTimestamp(), "GET", res.status, `${BASE}/GetDeviceToken`);
   if (!res.ok) throw new Error(`TramTracker GetDeviceToken ${res.status}`);
   const data = (await res.json()) as TtEnvelope<{ DeviceToken: string }[]>;
@@ -179,9 +198,13 @@ export async function tramTrackerReachable(): Promise<
 // token provided") we re-mint once and retry — otherwise the call would fall back to
 // PTV even though TramTracker is available.
 async function ttGet<T>(path: string): Promise<T> {
+  offUnlessEnabled(path);
   const call = async (token: string) => {
     const url = `${BASE}/${path}/?aid=${AID}&cid=${CID}&tkn=${token}`;
-    const res = await fetch(url, { cache: "no-store" });
+    const res = await fetch(url, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(TRAMTRACKER_TIMEOUT_MS),
+    });
     // Log without the token query so calls are visible (like the PTV client) but the
     // device token isn't written to logs.
     console.info(getTimestamp(), "GET", res.status, `${BASE}/${path}`);

@@ -1,16 +1,14 @@
 import type { RouteId } from "@/generated/route-ids";
-import type { SyncSectionName, SyncSections } from "@/types/sync";
-import { type Held, createCursorStore } from "@/app/api/cursor-store";
+import type { SyncSectionName, SyncSections, SyncShapes } from "@/types/sync";
 import { getServiceAlerts } from "@/app/api/gtfs/servicealerts/feed";
 import { getPtvDisruptions } from "@/app/api/gtfs/servicealerts/ptv";
-import { getLatestFeed } from "@/app/api/gtfs/vehiclepositions/feed";
-import {
-  getAppRoutes,
-  shapeVehicleAttributes,
-  tripShapeId,
-} from "@/app/api/util";
+import { vehicleSnapshot } from "@/app/api/vehicles/snapshot";
+import { getAppRoutes, getRouteSchedules } from "@/app/api/util";
 import { SYNC, VEHICLES } from "@/app/constants";
-import { type EvidenceVehicle, shapeEvidence } from "@/app/lib/live-evidence";
+import { isDisruptionActive } from "@/app/lib/disruptions";
+import { routeScheduleStatus } from "@/app/filters/status";
+import { evidenceOf, shapeEvidence } from "@/app/lib/live-evidence";
+import { Status } from "@/app/lib/status";
 
 /**
  * The sections /api/sync can serve, and how to build each.
@@ -23,117 +21,144 @@ import { type EvidenceVehicle, shapeEvidence } from "@/app/lib/live-evidence";
  * what makes bundling safe rather than a way for one slow API to stall the rest.
  */
 
-/** A section's data, when it last CHANGED, and the hash that decided that. The store owns all three
- *  — see app/api/cursor-store.ts, which /api/vehicles uses for the same job under a different idea of
- *  what a key is. */
-export type Built<K extends SyncSectionName> = Held<SyncSections[K]>;
-
-/** Disruptions from both sources: the GTFS-R Service Alerts feed (tram and metro only — the bus and
- *  V/Line feeds 403 for our key) and the PTV Timetable API, which covers every mode.
+/** Which routes have something worth saying about them right now.
  *
- *  Unioned, not deduped: they share no identifier and are not one-to-one, and each item carries a
- *  `source` so the UI can say which feed it came from. This was /api/gtfs/servicealerts, which was
- *  misfiled — that namespace is GTFS table dumps and feed mirrors, and this is neither: the feed's
- *  own shape does not survive the parse, and half the content never came from GTFS at all. */
-async function buildAlerts(): Promise<SyncSections["alerts"]> {
+ *  Both sources: the GTFS-R Service Alerts feed (tram and metro only — the bus and V/Line feeds 403
+ *  for our key) and the PTV Timetable API, which covers every mode. Unioned, not deduped: they share
+ *  no identifier and are not one-to-one.
+ *
+ *  JUST THE ROUTE IDS. The text is /api/disruptions' job, asked for when a panel opens — this section
+ *  used to carry the whole 211 KB of it on everyone's poll to render a banner on one route.
+ *
+ *  Mode-wide alerts ("all trains", which name a route_type and no route_id) light nothing here, which
+ *  is what they already did: every consumer looked them up by route id, and the by-route_type index
+ *  the old client built had no readers at all.
+ */
+async function buildDisruptions(): Promise<SyncSections["disruptions"]> {
   const [alerts, ptv] = await Promise.all([
     getServiceAlerts(),
     getPtvDisruptions(),
   ]);
-  return [...alerts, ...ptv];
+  const known = new Set(getAppRoutes().map((route) => String(route.id)));
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const disruptions = new Set<string>();
+  for (const disruption of [...alerts, ...ptv]) {
+    // ACTIVE only — see SyncSections.disruptions. Planned works are the majority of the PTV source and
+    // marking their routes lit almost the whole app.
+    if (!isDisruptionActive(disruption, nowSeconds)) continue;
+    for (const routeId of disruption.routeIds)
+      if (known.has(routeId)) disruptions.add(routeId);
+  }
+  // Sorted for legibility and so two builds of the same answer are byte-identical.
+  return [...disruptions].sort() as RouteId[];
 }
 
 /**
- * Which routes something is running, from both live sources.
+ * THE STATUS DOT FOR EVERY ROUTE IN THE APP, bucketed by Status.
  *
- * The same evidence rules the map applies to decide whether a vehicle counts as running at all —
- * stale fixes, trams parked at a layover — so a route's dot cannot claim something the map has
- * already discounted.
+ * All four buckets, SCHEDULED included: the whole computation is here, and a client renders what it is
+ * told. It used to be split — the server said what was running and the client paired that with the
+ * timetable summaries it had downloaded — which meant two copies of the rule and 1,112 routes' worth
+ * of schedule data shipped so the client could redo the arithmetic. The lists cost 17 KB raw / 2.9 KB
+ * gzipped, and the cursor means an unchanged answer costs nothing at all.
+ *
+ * THE EVIDENCE COMES FROM THE MERGED SNAPSHOT the map is drawn from, not the raw GTFS-R feed, which is
+ * what this read originally and why it could never agree with the dots: the feed knows nothing about a
+ * tram only TramTracker can name, a trip placed from the timetable, or a ghost. Those are exactly the
+ * classes the dots distinguish, and they exist only after the merge (see evidenceOf).
+ *
+ * COMPUTED FOR THE SERVER'S "NOW". A client with its clock frozen on a past instant is served today's
+ * dots — the route lists are a statement about the live network, and nothing here reads the archive.
  */
 async function buildRoutes(): Promise<SyncSections["routes"]> {
-  const nowSeconds = Math.floor(Date.now() / 1000);
-  const attributes = await shapeVehicleAttributes();
-  const known = new Set(getAppRoutes().map((route) => String(route.id)));
-  const vehicles: EvidenceVehicle[] = [];
-
-  for (const { vehicle } of getLatestFeed()?.entity ?? []) {
-    if (!vehicle) continue;
-    const tripId = vehicle.trip?.tripId;
-    const shapeId = tripId ? tripShapeId(tripId) : null;
-    const routeId =
-      (shapeId ? attributes.get(shapeId)?.routeId : undefined) ??
-      vehicle.trip?.routeId;
-    const fleetNumber = vehicle.vehicle?.id ?? "";
-    if (!routeId || !known.has(routeId)) continue;
-    vehicles.push({
-      vehicleId: fleetNumber || (tripId ?? ""),
-      routeId,
-      tripId,
-      startDate: vehicle.trip?.startDate,
-      startTime: vehicle.trip?.startTime,
-      timestampSec:
-        vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-    });
+  const now = Date.now();
+  const nowSeconds = Math.floor(now / 1000);
+  const routes = getAppRoutes();
+  const known = new Set(routes.map((route) => String(route.id)));
+  const [snapshot, schedules] = await Promise.all([
+    vehicleSnapshot(),
+    getRouteSchedules(),
+  ]);
+  const vehicles = [];
+  for (const [routeId, records] of snapshot.byRoute) {
+    if (!known.has(routeId)) continue;
+    for (const record of records) vehicles.push(evidenceOf(record));
   }
-
-  const { routes } = shapeEvidence(vehicles, nowSeconds, VEHICLES.staleSeconds);
-  // Sorted, so an unchanged answer hashes to an unchanged version.
-  return {
-    gtfsr: [...routes.gtfsr].sort() as RouteId[],
-    tracker: [...routes.tracker].sort() as RouteId[],
-  };
+  const evidence = shapeEvidence(vehicles, nowSeconds, VEHICLES.staleSeconds);
+  // GTFS-R and TramTracker collapse into one claim: statusOf only ever asked whether either had the
+  // route, and nothing downstream has ever read them apart.
+  const running = new Set([
+    ...evidence.routes.gtfsr,
+    ...evidence.routes.tracker,
+  ]);
+  const buckets: Partial<Record<Status, RouteId[]>> = {};
+  for (const route of routes) {
+    const routeId = String(route.id);
+    const status = routeScheduleStatus(
+      schedules[routeId],
+      running.has(routeId),
+      evidence.routes.unplaced.has(routeId),
+      now,
+    );
+    // Null is "no dot at all" — a route with no evidence and no service today. Leaving it out of every
+    // bucket is how that reaches the client.
+    if (status == null) continue;
+    const bucket = buckets[status];
+    if (bucket) bucket.push(route.id as RouteId);
+    else buckets[status] = [route.id as RouteId];
+  }
+  // Sorted for legibility and so two builds of the same answer are byte-identical.
+  for (const bucket of Object.values(buckets)) bucket.sort();
+  return buckets;
 }
 
 const BUILDERS = {
-  alerts: buildAlerts,
+  disruptions: buildDisruptions,
   routes: buildRoutes,
 } satisfies { [K in SyncSectionName]: () => Promise<SyncSections[K]> };
 
 export const SECTION_NAMES = Object.keys(BUILDERS) as SyncSectionName[];
 
 /**
- * How many past states of a patchable section are kept, so a client's cursor can be answered with a
- * patch rather than the whole thing. At the batch's own cadence this is about six minutes of history
- * — see createCursorStore for why being bounded is the correct behaviour and not a limit.
+ * The last build of each section, and when it happened.
+ *
+ * A CACHE, NOT A CURSOR. It holds only the CURRENT answer — there is no window of past states and
+ * nothing a client can name, because /api/sync is stateless: every response is the whole picture and
+ * the server remembers nothing about who asked. This exists for one reason, below.
  */
-const HISTORY = 24;
-
-// Heterogeneous by section: `alerts` holds Disruption[] and `routes` a pair of id lists. The store is
-// typed on the union and each section casts at its own boundary, which is the same price route.ts pays
-// for a registry whose entries have different shapes. The cast is safe for the reason it is there:
-// the key and the value come from the same BUILDERS entry.
-const store = createCursorStore<SyncSections[SyncSectionName]>({
-  history: HISTORY,
-});
+const built = new Map<
+  SyncSectionName,
+  { builtAt: number; data: SyncSections[SyncSectionName] }
+>();
 
 /**
  * One section, rebuilt only if its OWN source could have moved since it was last built.
  *
  * The batch window is the minimum across the sources, so a section whose source is slower than that
- * is reached several times per interval of its own. Rebuilding it then can only re-hash an answer
- * nothing has changed — and for `alerts` that is 211 KB to assemble and hash, four times a minute,
- * for a feed that caches for sixty seconds.
+ * is reached several times per interval of its own. Rebuilding it then can only reassemble an answer
+ * nothing has changed — and for `disruptions` that is both alert feeds walked and filtered, four times
+ * a minute, for sources that cache for sixty seconds.
  *
- * This changes nothing a client can observe: the cursor moves only when the DATA does, so a section
- * that skips a rebuild and one that rebuilds to the same bytes are the same answer either way.
+ * Invisible to a client: it gets the same bytes either way.
  */
 async function sectionOf<K extends SyncSectionName>(
   name: K,
   now: number,
-): Promise<Built<K>> {
-  const recordedAt = store.recordedAt(name);
-  const current = store.current(name);
-  if (current && recordedAt != null && now - recordedAt < SYNC.sourceMs[name])
-    return current as Built<K>;
+): Promise<SyncSections[K]> {
+  const held = built.get(name);
+  if (held && now - held.builtAt < SYNC.sourceMs[name])
+    return held.data as SyncSections[K];
   const data = (await BUILDERS[name]()) as SyncSections[K];
-  return store.record(name, data, now) as Built<K>;
+  built.set(name, { builtAt: now, data });
+  return data;
 }
 
 /** Every section as of one instant, with the instant. */
 export type SyncBatch = {
-  sections: Array<readonly [SyncSectionName, Built<SyncSectionName>]>;
-  /** Server clock, ms — when this batch was BUILT. Not a cursor: the cursors are per-section and
-   *  move only when their data does. This says how old the answer is, which is what lets a client
+  /** EVERY section — syncBatch builds the whole registry, so a caller never has to ask which ones
+   *  are present. */
+  sections: SyncSections;
+  /** Server clock, ms — when this batch was BUILT. How old the answer is, which is what lets a client
    *  ask again exactly when it expires instead of on a fixed beat of its own. */
   timestamp: number;
 };
@@ -155,12 +180,18 @@ export async function syncBatch(): Promise<SyncBatch> {
   if (building) return building;
   building = (async () => {
     // In parallel: they share no state, and one being slow should not hold up the others.
-    const sections = await Promise.all(
+    const entries = await Promise.all(
       SECTION_NAMES.map(
         async (name) => [name, await sectionOf(name, now)] as const,
       ),
     );
-    batch = { sections, timestamp: now };
+    batch = {
+      // The cast is the price of a heterogeneous registry: each builder's type is checked where it
+      // is declared (see BUILDERS), and the key and value here come from the same entry. It is
+      // complete because SECTION_NAMES is the registry's own key list.
+      sections: Object.fromEntries(entries) as SyncSections,
+      timestamp: now,
+    };
     return batch;
   })().finally(() => {
     building = null;
@@ -169,14 +200,34 @@ export async function syncBatch(): Promise<SyncBatch> {
 }
 
 /**
- * The state a client's cursor names, if it is still held.
+ * Which shapes of the named routes have something on them — the input the per-variant dots need.
  *
- * `undefined` means the cursor is older than the window (or from a previous process), and the caller
- * must send the section whole.
+ * Asked for when a client EXPANDS a route, because that is when it has variants to draw dots for. Its
+ * own answer rather than a section: the question is "these routes", so there is no network-wide state
+ * for a cursor to name. It rides the same poll (see useSync), so an open row's dots advance with
+ * everything else rather than on a timer of their own.
+ *
+ * Scoped to the routes asked about, not filtered from a network-wide pass: the snapshot is indexed by
+ * route, so this reads only what was asked for.
  */
-export function stateAt<K extends SyncSectionName>(
-  name: K,
-  since: number,
-): Built<K> | undefined {
-  return store.stateAt(name, since) as Built<K> | undefined;
+export async function shapeEvidenceFor(routeIds: string[]): Promise<SyncShapes> {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const wanted = new Set(routeIds);
+  const snapshot = await vehicleSnapshot();
+  const vehicles = [];
+  // Indexed by route, so an unknown id simply has nothing — the caller's list is a client's claim about
+  // what it has open and is not validated against the route table.
+  for (const [routeId, records] of snapshot.byRoute)
+    if (wanted.has(routeId))
+      for (const record of records) vehicles.push(evidenceOf(record));
+  const { gtfsr, tracker, unplaced } = shapeEvidence(
+    vehicles,
+    nowSeconds,
+    VEHICLES.staleSeconds,
+  );
+  return {
+    gtfsr: [...gtfsr].sort(),
+    tracker: [...tracker].sort(),
+    unplaced: [...unplaced].sort(),
+  };
 }

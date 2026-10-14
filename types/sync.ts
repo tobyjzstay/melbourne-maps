@@ -1,92 +1,105 @@
 import type { RouteId } from "@/generated/route-ids";
-import type { Disruption } from "@/types/disruptions";
-import { transit_realtime } from "gtfs-realtime-bindings";
+import type { Status } from "@/app/lib/status";
 
 /**
  * The metadata the app keeps current on a timer, in one request.
  *
- * ONE ENDPOINT, A CURSOR PER SECTION. The alternative — an endpoint each — is what the app did, and
- * it meant re-downloading everything on every tick whether or not it had changed: service alerts
- * alone were 211 KB a minute, 12.7 MB an hour, for data that changes a few times a day.
+ * ONE ENDPOINT, ONE WHOLE ANSWER. Every request gets the complete picture; the server remembers
+ * nothing about who asked and the client sends nothing about what it holds.
  *
- * THE CLIENT STATES WHAT IT HAS, and the server answers from that alone. The alternative — the server
- * remembering what it last sent each client — fails exactly where this has to work: a response that
- * never arrives leaves the server believing the client is current, so that data is never sent again,
- * and recovering needs acknowledgements, which is TCP rebuilt one layer up. Here a lost response
- * changes nothing. The next tick asks the identical question and gets the identical answer.
+ * STATELESS BY CHOICE, and it costs something: a quiet poll used to be ~100 bytes and is now the full
+ * payload, around 5.6 KB. What that buys is a protocol with no shared state to get wrong — no
+ * cursors a client can hold against a restarted server, no window of past states, no "already
+ * current" path that is only exercised when nothing is happening. The whole answer is small enough to
+ * send: it is lists of route ids.
+ *
+ * EVERY SECTION IS A SUMMARY, never a payload. That is what makes sending it whole affordable, and it
+ * is the thing this endpoint got wrong twice:
+ *
+ *  · THE DISRUPTION TEXT. 211 KB of it, polled by every client forever, to render a banner on the one
+ *    route someone had open. Now `disruptions` says WHICH routes have something to say and
+ *    /api/disruptions is asked for the text when a panel actually opens.
+ *  · DIFFERENTIAL UPDATES, then per-section cursors. A patch shape, a window of past states, and an
+ *    incrementality negotiation — machinery whose entire purpose was to avoid resending a payload
+ *    that should not have been on this endpoint at all. With the text gone, the thing being
+ *    economised was already a few KB.
  *
  * VEHICLE POSITIONS ARE NOT HERE. They change on every snapshot, so they would be sent every time and
- * would set the cadence for everything else; they are also about to be narrowed to the modes a client
- * is actually showing, which is a different question from "what is true about the network".
+ * would set the cadence for everything else; they are also narrowed to the modes a client is showing,
+ * which is a different question from "what is true about the network".
  */
 export type SyncSections = {
-  /** Disruptions across all modes, from both sources — see buildAlerts. Changes rarely. */
-  alerts: Disruption[];
-  /** Which routes something is running right now, by the same evidence rules the map's dots use.
+  /** Route ids with an ACTIVE disruption right now — what lights the badge on a filter row and
+   *  hatches a selected line. The ROUTES, not the alerts: the text is /api/disruptions' answer.
    *
-   *  Here rather than derived from the vehicle poll because that poll is becoming a FILTERED view —
-   *  only the modes a client is drawing — and "is this route running" has to stay answerable for a
-   *  route whose mode is switched off. */
-  routes: { gtfsr: RouteId[]; tracker: RouteId[] };
+   *  ACTIVE, not "has an entry": the PTV source lists planned works against ~200 routes, most of them
+   *  car-park closures months out, and counting those marked almost every route in the app. The
+   *  server applies the same isDisruptionActive the panel does, so a row and the banner it opens
+   *  cannot disagree. */
+  disruptions: RouteId[];
+  /**
+   * THE DOTS THEMSELVES — route ids bucketed by the Status each one should show.
+   *
+   *   { "0": [...LIVE], "1": [...RUNNING], "3": [...UNSCHEDULED] }
+   *
+   * Keyed by the enum's numeric value, so a bucket is two bytes on the wire and the client does no
+   * mapping: it reads a Status straight out. Status is the contract here — see the note on the enum
+   * about why its member order cannot be rearranged.
+   *
+   * THE SERVER DECIDES, through the same routeScheduleStatus the filter row calls, over the same
+   * evidence rules the map's markers use (evidenceOf) and the same timetable summaries the client
+   * holds (getRouteSchedules). One function, one answer, two callers — a dot from here cannot
+   * disagree with a dot the client derived.
+   *
+   * SCHEDULED (2) IS DELIBERATELY ABSENT. It is the no-evidence case — "the timetable says it runs
+   * and nothing is reporting" — which is most of 1,110 routes, and the client already holds the
+   * schedules that produce it. Sending it would be ~16 KB of something the client can answer itself.
+   * A route absent from every bucket here is a route to fall back to the timetable for.
+   *
+   * Here rather than derived from the vehicle poll alone because that poll is a FILTERED view — only
+   * the modes a client is drawing — and "is this route running" has to stay answerable for a route
+   * whose mode is switched off. The client takes the stronger of the two per route (bestStatus): the
+   * poll is fresher for a mode it is already drawing, and this answers for the rest.
+   */
+  routes: Partial<Record<Status, RouteId[]>>;
 };
 
 export type SyncSectionName = keyof SyncSections;
 
-/** Which routes joined or left since the client's cursor. Both lists, because a route going quiet is
- *  as much of a change as one starting up. */
-export type RoutesPatch = {
-  gtfsr: { added: RouteId[]; removed: RouteId[] };
-  tracker: { added: RouteId[]; removed: RouteId[] };
-};
-
-/** What a section can be patched with. A section with no entry here is only ever sent whole. */
-export type SyncPatches = {
-  routes: RoutesPatch;
-};
-
-/**
- * What the client would PREFER, borrowed from GTFS-R's own FeedHeader.incrementality.
- *
- * A preference, not an instruction: the server answers DIFFERENTIAL only when it still holds the state the
- * client's cursor names — it keeps a bounded window — and otherwise sends the section whole. So a
- * client that has been away, or that reconnects to a restarted server, is corrected rather than left
- * applying a patch to something that is not there. Read the incrementality of the ANSWER.
- */
-export type SyncIncrementality = transit_realtime.FeedHeader.Incrementality;
-
-/** One section that has moved on. FULL_DATASET replaces what the client holds; DIFFERENTIAL is
- *  applied to it. Discriminated on the enum MEMBER, so narrowing on `incrementality` gives the right
- *  half of the union — that is what makes `patch` unreachable on a full update. */
-export type SyncSectionUpdate<K extends SyncSectionName> =
-  | {
-      data: SyncSections[K];
-      incrementality: transit_realtime.FeedHeader.Incrementality.FULL_DATASET;
-    }
-  | {
-      incrementality: transit_realtime.FeedHeader.Incrementality.DIFFERENTIAL;
-      patch: K extends keyof SyncPatches ? SyncPatches[K] : never;
-    };
-
 /**
  * What GET /api/sync answers with.
  *
- * `since` names every section the server has, always — it is the cursor the client sends back next
- * time. `sections` carries only the ones that moved, so an unchanged poll is the cursors alone.
+/**
+ * Per-SHAPE evidence for the routes a client has open, which is what the per-variant dots need.
  *
- * The cursor is the instant the data last CHANGED, not when it was last built: the sources are
- * rebuilt on their own schedules and usually produce the same answer, and a build stamp would make
- * every rebuild look like news.
+ * NOT a Status, deliberately. A variant is several shapes merged by geometry (buildVariants, which is
+ * the client's own), and variantStatus ORs the evidence across them and ORs their schedules before
+ * deciding ONCE. Deciding per shape and picking the strongest afterwards is a different answer: a
+ * variant with the vehicle on one shape (UNSCHEDULED on its own) and a running pattern on another
+ * (SCHEDULED on its own) is LIVE, while bestStatus over those two is UNSCHEDULED. So the server sends
+ * what it alone knows — which shapes have something on them — and the client combines.
+ *
+ * REQUEST-SCOPED, so it is not a section: it answers the `routes` the caller named, and is absent
+ * from a response that named none.
  */
-export type SyncResponse = {
-  sections: Partial<{
-    [K in SyncSectionName]: SyncSectionUpdate<K>;
-  }>;
-  since: Record<SyncSectionName, number>;
-  /** Server clock, ms — when the BATCH behind this response was built.
-   *
-   *  Not a cursor, and deliberately beside them rather than among them: the cursors say when each
-   *  section's data last CHANGED, which for alerts can be hours ago, while this says how old the
-   *  answer is. It is what lets a client ask again exactly when the batch expires (SYNC.batchMs)
-   *  instead of guessing with a fixed interval — the same thing the sweep's `positionsAt` does. */
+export type SyncShapes = {
+  gtfsr: string[];
+  tracker: string[];
+  unplaced: string[];
+};
+
+/**
+ * What GET /api/sync answers with: every section, whole, every time.
+ *
+ * The sections are spread in rather than nested under a `sections` key — with nothing ever partial
+ * there is no subset to distinguish from the envelope.
+ */
+export type SyncResponse = SyncSections & {
+  /** Present only when the request named `routes` — see SyncShapes. */
+  shapes?: SyncShapes;
+  /** Server clock, ms — when the batch behind this response was built. Not part of the answer: it is
+   *  how OLD the answer is, which is what lets a client ask again exactly when the batch expires
+   *  (SYNC.batchMs) instead of guessing with a fixed interval — the same thing the sweep's
+   *  `positionsAt` does. */
   timestamp: number;
 };

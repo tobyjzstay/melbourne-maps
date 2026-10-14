@@ -1,4 +1,3 @@
-import { Disruption } from "@/types/disruptions";
 import { Feed } from "@/types/feed";
 import { RouteType } from "@/types/gtfs";
 import { ChevronLeft } from "lucide-react";
@@ -12,16 +11,19 @@ import { shapeBounds } from "../lib/geo";
 import { MODES } from "../lib/modes";
 import { getRouteCode } from "../lib/routes";
 import {
-  LiveRoutesContext,
   LiveShapesContext,
+  RouteStatusContext,
   MapContext,
   SelectedContext,
   TrackerShapesContext,
+  SyncShapesContext,
   UnplacedShapesContext,
 } from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import { DisruptionsContext } from "../hooks/useDisruptions";
+import { DisruptedRoutesContext } from "../hooks/useDisruptions";
+import { setOpenRoutes } from "../hooks/useSync";
+import { bestStatus } from "../lib/status";
 import { getFitPadding } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { FilterHeader } from "./FilterHeader";
@@ -32,7 +34,6 @@ import { Mode } from "./Mode";
 import { RouteRow } from "./RouteRow";
 import { RouteVariants } from "./RouteVariants";
 import { RouteGroup, Variant } from "./types";
-import { mergeRouteSchedules } from "./status";
 import { buildVariants } from "./variants";
 import type { ShapeDetail } from "@/types/shape";
 import { useNow } from "../hooks/useClock";
@@ -44,9 +45,6 @@ import { useNow } from "../hooks/useClock";
 // variants — as full drill pages with a back arrow, instead of expanding inline. Set for mobile, and for
 // any panel too SHORT to expand into: ten collapsed headers are 480px, so below the vertical breakpoint an
 // inline expansion has almost nothing left to show (see STACK_MIN_HEIGHT in useLayoutMode).
-// Shared empty list so undisrupted rows all get the same reference (most rows).
-const NO_DISRUPTIONS: Disruption[] = [];
-
 export function Filters({
   bare = false,
   drillIn = false,
@@ -74,7 +72,6 @@ export function Filters({
     map,
     routeMap,
     shapeDetails,
-    routeSchedules,
     ensureRouteShapes,
     shapesMap,
     hiddenIds,
@@ -83,12 +80,33 @@ export function Filters({
   } = React.useContext(MapContext);
   // Which shapes are live now — its own context, since it changes as vehicles come and go and only the
   // status dots below care (see LiveShapesContext).
-  const liveShapeIds = React.useContext(LiveShapesContext);
-  // Which ROUTES are running, for the rows whose shapes have not been fetched (see LiveRoutesContext).
-  const liveRoutes = React.useContext(LiveRoutesContext);
-  const trackerShapeIds = React.useContext(TrackerShapesContext);
-  const unplacedShapeIds = React.useContext(UnplacedShapesContext);
-  const disruptions = React.useContext(DisruptionsContext);
+  const polledLiveShapeIds = React.useContext(LiveShapesContext);
+  const routeStatus = React.useContext(RouteStatusContext);
+  const polledTrackerShapeIds = React.useContext(TrackerShapesContext);
+  const polledUnplacedShapeIds = React.useContext(UnplacedShapesContext);
+  // The poll covers the modes being drawn; sync covers whatever route is open. A variant dot wants
+  // both, so the sets are unioned once here rather than at every row.
+  const syncShapes = React.useContext(SyncShapesContext);
+  const { liveShapeIds, trackerShapeIds, unplacedShapeIds } = React.useMemo(
+    () => ({
+      liveShapeIds: new Set([...polledLiveShapeIds, ...syncShapes.gtfsr]),
+      trackerShapeIds: new Set([
+        ...polledTrackerShapeIds,
+        ...syncShapes.tracker,
+      ]),
+      unplacedShapeIds: new Set([
+        ...polledUnplacedShapeIds,
+        ...syncShapes.unplaced,
+      ]),
+    }),
+    [
+      polledLiveShapeIds,
+      polledTrackerShapeIds,
+      polledUnplacedShapeIds,
+      syncShapes,
+    ],
+  );
+  const disruptedRoutes = React.useContext(DisruptedRoutesContext);
   const { networkModes, tramTrack, update, toggle } =
     React.useContext(MapSettingsContext);
   const { setSelected } = React.useContext(SelectedContext);
@@ -237,8 +255,16 @@ export function Filters({
   }, [shapeDetails, routeToGroup]);
 
   // Fetch a route's shapes when its row is opened — the whole of what the list needs about it.
+  //
+  // And name those routes to the sync poll in the same breath. The variants about to appear are drawn
+  // per SHAPE, which the poll only covers for the modes being shown; naming them here is what gets a
+  // dot onto a variant of a mode that is switched off. It rides the next sync response rather than a
+  // request of its own — see setOpenRoutes.
   React.useEffect(() => {
-    if (!openRoute) return;
+    if (!openRoute) {
+      setOpenRoutes([]);
+      return;
+    }
     const group = routeToGroup.get(openRoute);
     const members = group
       ? (groupsByFeed
@@ -247,6 +273,7 @@ export function Filters({
           openRoute,
         ])
       : [openRoute];
+    setOpenRoutes(members);
     void ensureRouteShapes(members);
   }, [openRoute, routeToGroup, groupsByFeed, routeMap, ensureRouteShapes]);
 
@@ -346,26 +373,20 @@ export function Filters({
   };
 
   // Same rich rows for every mode: route icon, variants, group toggle, click.
-  // Active disruptions affecting a route group — deduped across its member route_ids.
-  const groupDisruptions = (group: RouteGroup): Disruption[] => {
-    if (disruptions.byRouteId.size === 0) return NO_DISRUPTIONS;
-    const seen = new Set<string>();
-    const out: Disruption[] = [];
-    for (const id of group.memberIds)
-      for (const d of disruptions.byRouteId.get(id) ?? [])
-        if (!seen.has(d.id)) {
-          seen.add(d.id);
-          out.push(d);
-        }
-    return out.length ? out : NO_DISRUPTIONS;
-  };
+  //
+  // A BOOLEAN, not the alerts themselves. The row only ever rendered a badge from
+  // countActiveDisruptions(...) > 0, so the text it used to be handed — the whole network's worth, on
+  // everyone's poll — was never read here. /api/sync states which route ids have an active one and the
+  // words are fetched when a panel opens (see useSelectionDisruptions).
+  const groupDisrupted = (group: RouteGroup): boolean =>
+    group.memberIds.some((id) => disruptedRoutes.has(id));
 
   // One row per RouteGroup — its checkbox drives every collapsed member route_id.
   // Rows render whether or not the route has variants.
   const renderRow = (group: RouteGroup) => (
     <RouteRow
       checked={group.memberIds.every((id) => !hiddenIds.has(id))}
-      disruptions={groupDisruptions(group)}
+      disrupted={groupDisrupted(group)}
       // Mobile drills into the route-variants page (never inline); desktop/tablet expand inline, single-open.
       expanded={drillIn ? false : openGroupKey === group.key}
       key={group.key}
@@ -377,15 +398,14 @@ export function Filters({
       onToggle={() => toggleGroup(group.memberIds)}
       onToggleExpanded={() => toggleExpanded(group)}
       route={group.route}
-      // What the dot falls back to before this group's shapes have been fetched — which, for every
-      // row the user has not opened, is always.
-      schedule={mergeRouteSchedules(group.memberIds, routeSchedules)}
-      scheduleLive={group.memberIds.some((id) => liveRoutes.gtfsr.has(id))}
-      scheduleTracked={group.memberIds.some((id) => liveRoutes.tracker.has(id))}
-      scheduleUnplaced={group.memberIds.some((id) =>
-        liveRoutes.unplaced.has(id),
-      )}
       shapeDetails={shapeDetails}
+      // The dot for this group, straight from the server — the strongest of what it decided for each
+      // member route. Nothing is combined here any more: the evidence and the timetable are both
+      // resolved server-side (see SyncSections.routes), which is what the row shows until the group's
+      // shapes arrive and the per-variant dots take over.
+      syncStatus={bestStatus(
+        group.memberIds.map((id) => routeStatus.get(id) ?? null),
+      )}
       trackerShapeIds={trackerShapeIds}
       unplacedShapeIds={unplacedShapeIds}
       variants={displayVariantsByGroup.get(group.key) ?? []}

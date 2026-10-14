@@ -1,6 +1,5 @@
-import type { RouteSchedule } from "@/types/route";
-import { Status } from "../components/StatusDot";
-import { bestStatus, statusOf } from "../lib/status";
+
+import { bestStatus, Status, statusOf } from "../lib/status";
 import { Variant, VariantSchedule } from "./types";
 
 const WEEKDAY_INDEX: Record<string, number> = {
@@ -129,42 +128,6 @@ function ranToday(variant: Variant, now: number): boolean {
   );
 }
 
-/**
- * One route group's schedule, merged from its members'.
- *
- * The server states a fact per route_id and says nothing about grouping, so the collapse is the
- * client's: earliest first, latest last, longest run. A group with nothing known is undefined, which
- * routeScheduleStatus reads as "no timetable" rather than "no service".
- */
-export function mergeRouteSchedules(
-  routeIds: readonly string[],
-  schedules: Record<string, RouteSchedule> | null,
-): RouteSchedule | undefined {
-  if (!schedules) return undefined;
-  let merged: RouteSchedule | undefined;
-  for (const routeId of routeIds) {
-    const schedule = schedules[routeId];
-    if (!schedule) continue;
-    if (!merged) {
-      merged = {
-        duration: schedule.duration,
-        first: [...schedule.first],
-        last: [...schedule.last],
-      };
-      continue;
-    }
-    merged.duration = Math.max(merged.duration, schedule.duration);
-    for (let day = 0; day < 7; day++) {
-      const first = schedule.first[day] ?? -1;
-      const last = schedule.last[day] ?? -1;
-      if (first >= 0)
-        merged.first[day] =
-          merged.first[day] < 0 ? first : Math.min(merged.first[day], first);
-      if (last >= 0) merged.last[day] = Math.max(merged.last[day], last);
-    }
-  }
-  return merged;
-}
 
 /**
  * A route's dot from its SCHEDULE SUMMARY rather than its variants — what a row shows before its
@@ -181,21 +144,22 @@ export function mergeRouteSchedules(
  */
 export function routeScheduleStatus(
   schedule: { duration: number; first: number[]; last: number[] } | undefined,
-  gtfsr: boolean,
-  tracker: boolean,
+  /** Something is running it and can be placed — GTFS-R or TramTracker, which statusOf never told
+   *  apart (see SyncSections.routes). */
+  running: boolean,
   unplaced: boolean,
   now: number,
 ): Status | null {
   // Nothing known about when it runs — the same answer variantStatus gives a patternless variant:
   // only ever claim to be running when a vehicle is actually on it.
   if (!schedule)
-    return statusOf({ gtfsr, tracker, unplaced, scheduled: gtfsr || tracker });
+    return statusOf({ gtfsr: running, unplaced, scheduled: running });
   const { weekday, minute } = melbNow(now);
   const frames = [
     { day: weekday, offset: minute },
     { day: (weekday + 6) % 7, offset: minute + MINUTES_PER_DAY },
   ];
-  let running = false;
+  let runsNow = false;
   let ranToday = false;
   for (const { day, offset } of frames) {
     const first = schedule.first[day] ?? -1;
@@ -203,14 +167,13 @@ export function routeScheduleStatus(
     if (first < 0) continue;
     ranToday = true;
     if (offset >= first && offset < last + Math.max(1, schedule.duration))
-      running = true;
+      runsNow = true;
   }
   return statusOf({
-    gtfsr,
-    tracker,
+    gtfsr: running,
     unplaced,
     scheduled: ranToday,
-    runningNow: running,
+    runningNow: runsNow,
   });
 }
 

@@ -4,7 +4,7 @@ import type { FleetEntry } from "../lib/search/fleet";
 import { Direction, RouteType, Trip } from "@/types/gtfs";
 import { Stop } from "@/types/stop";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
-import { Status } from "../components/StatusDot";
+import { Status } from "../lib/status";
 import { VEHICLES } from "../constants";
 import { appNow } from "../hooks/useClock";
 import { Fleet, getFleet } from "../lib/fleet";

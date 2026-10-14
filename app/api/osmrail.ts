@@ -89,7 +89,6 @@ async function queryOverpass(
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "melbourne-maps/0.1 (rail network rendering)",
       },
       body: `data=${encodeURIComponent(QUERY)}`,
       cache: "no-store",

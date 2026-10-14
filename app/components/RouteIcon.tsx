@@ -1,12 +1,14 @@
-import type { Route } from "@/types/route";
 import { NIGHT_ROUTE_IDS } from "@/app/lib/night-routes";
-import { useCompact } from "../hooks/useLayoutMode";
 import { RouteType } from "@/types/gtfs";
+import type { Route } from "@/types/route";
 import { transit_realtime } from "gtfs-realtime-bindings";
+import { useCompact } from "../hooks/useLayoutMode";
 import { getFleet } from "../lib/fleet";
 import { getRouteCode, getRouteColors } from "../lib/routes";
 
-export type IconSize = "sm" | "md" | "lg" | "xl";
+const SIZE_ORDER = ["sm", "md", "lg", "xl"] as const;
+
+export type IconSize = (typeof SIZE_ORDER)[number];
 
 export const BOX = { width: 35, height: 19 } as const;
 export const SIZES = {
@@ -14,33 +16,17 @@ export const SIZES = {
   md: 1,
   lg: 1.1,
   xl: 1.4,
-} as const;
+} as const satisfies Record<IconSize, number>;
 
 const DEFAULT_SIZE: IconSize = "md";
 const FALLBACK_NAME = "N/A";
 
-// One step up the ladder. xl is the top — nothing grows past the panel headers.
-const ROOMIER: Record<IconSize, IconSize> = {
-  sm: "md",
-  md: "lg",
-  lg: "xl",
-  xl: "xl",
-};
-
-/** Sizes a badge that sits beside a list row's TEXT, so the two step together.
- *
- *  A row is 32px tall with 14px text for a finger and 24px with 12px text for a mouse (the `compact:`
- *  variant — see globals.css), and the badge was a fixed size through both: right against the small row,
- *  undersized against the big one. It can't ride the variant itself, because its box and font size are
- *  computed here in JS from the text it has to fit (see calculateFontSize).
- *
- *  `compactSize` is the size to KEEP when the row is compact; a roomy row gets the next one up. Passing
- *  it preserves whatever relationship a caller already had — the nested variant rows stay one step under
- *  the route rows they hang below, at both densities, instead of each site hard-coding two sizes.
- *
- *  A hook and not a read, because nothing else re-renders a row when the pointer changes. */
 export function useRowIconSize(compactSize: IconSize = DEFAULT_SIZE): IconSize {
-  return useCompact() ? compactSize : ROOMIER[compactSize];
+  return useCompact()
+    ? compactSize
+    : SIZE_ORDER[
+        Math.min(SIZE_ORDER.indexOf(compactSize) + 1, SIZE_ORDER.length - 1)
+      ];
 }
 
 export function iconBox(size: IconSize = DEFAULT_SIZE) {
@@ -60,10 +46,7 @@ export function RouteIcon({
   routeType,
   code,
 }: {
-  // Overrides the badge text — e.g. a station code ("MCE") when there's no route.
   code?: string;
-  // Optional: with no route (e.g. a not-live "dummy" fleet vehicle, or a station) the badge takes the mode's
-  // colour — pass `routeType` so it knows which mode (else it falls back to the unknown-route colour).
   route?: Route;
   routeType?: RouteType;
   showNightRoute?: boolean;
@@ -85,11 +68,6 @@ export function RouteIcon({
 
   const routeCode = code ?? (route ? getRouteCode(route) : FALLBACK_NAME);
   let name = routeCode + suffix;
-  // Asked of the TOGGLE, not of the vehicle. A marker with nothing behind it to name — a trip GTFS-R
-  // predicts the stops of while no vehicle reports running it, which is most of the tram fleet whenever
-  // TramTracker is down — has no id and no class, and gating on `vehicle` left it showing its ROUTE
-  // instead: flip "IDs" on and 95 of 166 markers went on reading 78, 11, 86 as though those were fleet
-  // numbers. The badge answers the question it was asked, and N/A is the answer for these.
   if (showVehicleId || showVehicleLabel) {
     const { ids: units, label } = getFleet(type, vehicleId ?? "") ?? {};
     name = showVehicleId

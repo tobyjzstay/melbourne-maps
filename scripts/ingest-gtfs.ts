@@ -64,6 +64,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import { fixStopCoords } from "./fix-stop-coords";
+import { fixReplacementBusModes } from "./fix-replacement-bus-modes";
 import { fixStopPlatforms } from "./fix-stop-platforms";
 import { fixRailStopModes } from "./fix-rail-stops";
 import { buildStopFields } from "./build-stop-fields";
@@ -696,6 +697,13 @@ async function ingest(archivePath: string) {
   log("Patching missing stop platform codes…");
   const pp = fixStopPlatforms(db);
   log(`  platform codes patched=${pp.patched}`);
+
+  // Rail-replacement bus stops lose their folder mode to the pass above and have no rail service to put
+  // one back, so stamp the Replacement Bus mode from the sentinel platform_code — which the platform
+  // pass has only just finished minting. See scripts/fix-replacement-bus-modes.ts.
+  log("Stamping rail-replacement bus stop modes…");
+  const rb = fixReplacementBusModes(db);
+  log(`  replacement-bus stops stamped=${rb.stamped}`);
 
   // Put the handful of stops the feed publishes on the wrong side of the road back on their own track —
   // see scripts/fix-stop-coords.ts. Applied only while the feed still carries the coordinate each entry

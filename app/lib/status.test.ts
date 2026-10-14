@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { Status } from "../components/StatusDot";
+import { Status } from "./status";
 import { bestStatus, statusOf } from "./status";
 
 describe("statusOf", () => {
@@ -115,5 +115,44 @@ describe("bestStatus", () => {
     ];
     assert.equal(bestStatus(all), Status.UNSCHEDULED);
     assert.equal(bestStatus([...all].reverse()), Status.UNSCHEDULED);
+  });
+});
+
+// The numbers are the wire format: /api/sync groups route ids under them (SyncSections.routes), so a
+// client holding one payload and a server building the next must agree on what "1" means. Renumbering
+// is silent — every dot in a response becomes a different dot — which is what this is here to catch.
+describe("Status as a wire format", () => {
+  test("keys each status to the number /api/sync sends", () => {
+    assert.deepEqual(
+      {
+        LIVE: Status.LIVE,
+        RUNNING: Status.RUNNING,
+        SCHEDULED: Status.SCHEDULED,
+        UNSCHEDULED: Status.UNSCHEDULED,
+      },
+      { LIVE: 0, RUNNING: 1, SCHEDULED: 2, UNSCHEDULED: 3 },
+    );
+  });
+
+  // The two orders are independent on purpose, and a renumbering that quietly aligned them would make
+  // bestStatus rank by the wire format instead of by importance.
+  test("ranks by importance rather than by the wire numbers", () => {
+    assert.equal(
+      bestStatus([Status.LIVE, Status.UNSCHEDULED]),
+      Status.UNSCHEDULED,
+    );
+    // Which is the opposite end of the enum from where LIVE sits.
+    assert.ok(Status.UNSCHEDULED > Status.LIVE);
+  });
+
+  test("round-trips a bucket key back to its status", () => {
+    // What useSync does to turn the payload's buckets into a route → Status lookup.
+    for (const status of [
+      Status.LIVE,
+      Status.RUNNING,
+      Status.SCHEDULED,
+      Status.UNSCHEDULED,
+    ])
+      assert.equal(Number(String(status)) as Status, status);
   });
 });

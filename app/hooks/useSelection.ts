@@ -16,8 +16,6 @@ import {
 } from "../lib/variants";
 import { BOX } from "../components/RouteIcon";
 import type { Selected } from "../map/maps";
-import { countActiveDisruptions } from "../lib/disruptions";
-import type { DisruptionIndex } from "./useDisruptions";
 import { getFitPadding, useSheetHalfHeight } from "./useLayoutMode";
 import { getTrips } from "../util";
 
@@ -64,11 +62,12 @@ export function useSelection({
   ensureRouteShapes,
   tripShapeMap,
   setTripShapeMap,
-  disruptions,
+  disruptedRoutes,
 }: {
   // Service alerts, indexed by route/stop. Drives the hatched selected-route highlight (a selected
   // trip/vehicle whose route has ≥1 disruption is drawn hatched).
-  disruptions: DisruptionIndex;
+  /** Route ids with an active disruption — see SyncSections.disruptions. */
+  disruptedRoutes: Set<string>;
   /** Load every shape of these routes — for a vehicle whose own trip resolves to none, so its route's
    *  representative line can be drawn. */
   ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
@@ -294,13 +293,12 @@ export function useSelection({
     ensureShapeDetails,
     ensureRouteShapes,
   ]);
-  // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the line.
-  // Merely "has an entry in byRouteId" would hatch almost every selection — the PTV source lists planned
-  // disruptions against ~200 routes, most of them car-park closures months out.
-  const hasDisruption =
-    countActiveDisruptions(
-      (selectedRouteId && disruptions.byRouteId.get(selectedRouteId)) || [],
-    ) > 0;
+  // ACTIVE only, matching the filter rows and the hatch banner: planned works alone don't mark the
+  // line. Merely "has an alert" would hatch almost every selection — the PTV source lists planned
+  // disruptions against ~200 routes, most of them car-park closures months out. The server applies
+  // that same test when it builds the set, so there is nothing to re-check here (see
+  // SyncSections.disruptions).
+  const hasDisruption = !!selectedRouteId && disruptedRoutes.has(selectedRouteId);
 
   // Draw the selected-route highlight — the selected trip's exact shape. A selected
   // vehicle carries no trip object, so resolve its shape via the vehicle's trip_id

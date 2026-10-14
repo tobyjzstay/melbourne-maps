@@ -1,7 +1,7 @@
 // @refresh reset
 "use client";
 
-import type { Route, RouteSchedule } from "@/types/route";
+import type { Route } from "@/types/route";
 
 import type { ShapeDetail, ShapePath, ShapeRender } from "@/types/shape";
 import type { VehicleMeta } from "@/types/vehicle";
@@ -32,7 +32,8 @@ import { UserLocation } from "./user-location";
 import { Stops } from "./stops";
 import { TramTrack } from "./tram-track";
 import { TramSweepRings, TramTrackerStops } from "./tt-stops";
-import { DisruptionsContext, useDisruptions } from "../hooks/useDisruptions";
+import { DisruptedRoutesContext } from "../hooks/useDisruptions";
+import type { Status } from "../lib/status";
 import { useSync } from "../hooks/useSync";
 import { useLayerVisibility } from "../hooks/useLayerVisibility";
 import { useMapData } from "../hooks/useMapData";
@@ -101,12 +102,25 @@ export const SelectedContext = React.createContext<{
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }>(Object.create(null));
 
-/** Which ROUTES something is running right now, by the same evidence rules as the shape sets above.
+/** The dot for a route — route id → Status, decided by /api/sync.
  *
- *  Coarser on purpose: a filter row has to show whether its route is running before its variants — and
- *  so its shapes — have been fetched, which for most of the list is always. The poll states each
- *  vehicle's route_id (VehicleMeta.routeId), so this needs nothing the client does not already hold. */
-export const LiveRoutesContext = React.createContext<{
+ *  THE WHOLE ROUTE-LEVEL ANSWER, evidence and timetable both. The poll used to supply the evidence
+ *  half by route (its own set, beside the shape sets above) and the client paired it with downloaded
+ *  schedule summaries; there were two copies of the rule and the schedules were shipped for no other
+ *  reason. A row renders what it is told and combines nothing.
+ *
+ *  The shape sets above are still the client's own: they are per-SHAPE, which is what the per-variant
+ *  dots need once a row is expanded and its shapes have been fetched. */
+export const RouteStatusContext = React.createContext<Map<string, Status>>(
+  new Map(),
+);
+
+/** Per-shape evidence for the routes a row has OPEN, from /api/sync — see SyncShapes.
+ *
+ *  The shape sets above cover the modes this client is drawing. This covers the route someone just
+ *  expanded, whichever mode it belongs to, which is the case they cannot answer: the poll is narrowed
+ *  to visible feeds, so a variant of a hidden mode had no dot at all. Unioned, not substituted. */
+export const SyncShapesContext = React.createContext<{
   gtfsr: Set<string>;
   tracker: Set<string>;
   unplaced: Set<string>;
@@ -142,7 +156,6 @@ export const MapContext = React.createContext<{
   routeMap: Map<string, Route> | null;
   /** When each route runs, per route_id — what a row's status dot is drawn from before its shapes
    *  have been fetched. Null until it lands; the dots are simply absent until then. */
-  routeSchedules: Record<string, RouteSchedule> | null;
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Shape detail for whatever has been asked for so far — a selection, or an expanded filter row.
    *  Lazily filled: a shape that is not in here has simply not been looked at yet. */
@@ -301,7 +314,6 @@ function Maps() {
   // context to the filter and info panels.
   // One poll for everything the app keeps current — alerts, and which routes are running.
   const sync = useSync();
-  const disruptions = useDisruptions(sync.alerts);
   // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
     if (!mapContainer.current) return;
@@ -360,7 +372,6 @@ function Maps() {
     shapeDetails: liveShapeDetails,
     ensureShapeDetails,
     ensureRouteShapes,
-    routeSchedules,
   } = useMapData();
   // Persisted alongside the display settings (see filterPersist). Lazy-init from storage (client-only, so
   // no hydration concern). A stored id for a route that no longer exists is harmless — it simply matches
@@ -681,7 +692,7 @@ function Maps() {
     ensureRouteShapes,
     tripShapeMap,
     setTripShapeMap,
-    disruptions,
+    disruptedRoutes: sync.disruptions,
   });
 
   // THE MAP DOES NOT TOUCH THE SWEEP AT ALL. A tram's headboard rides on the vehicle (TramBoard), its
@@ -740,9 +751,9 @@ function Maps() {
   // notions of "now". The response states it outright for all of them.
   const nowSeconds = Math.floor(snapshotAt / 1000);
 
-  const { gtfsrShapeIds, trackerShapeIds, unplacedShapeIds, liveRoutes } =
+  const { gtfsrShapeIds, trackerShapeIds, unplacedShapeIds } =
     React.useMemo(() => {
-      const { gtfsr, tracker, unplaced, routes } = shapeEvidence(
+      const { gtfsr, tracker, unplaced } = shapeEvidence(
         [...vehicleMapWithTrams].map(([vehicleId, vehicle]) => {
           const fleetNumber = vehicle.vehicle?.id ?? vehicleId;
           const tripId = vehicle.trip?.tripId;
@@ -777,7 +788,6 @@ function Maps() {
         gtfsrShapeIds: gtfsr,
         trackerShapeIds: tracker,
         unplacedShapeIds: unplaced,
-        liveRoutes: routes,
       };
     }, [
       vehicleMapWithTrams,
@@ -843,7 +853,6 @@ function Maps() {
     () => ({
       map,
       routeMap,
-      routeSchedules,
       shapesMap,
       renderMeta,
       shapeDetails,
@@ -866,7 +875,6 @@ function Maps() {
     [
       map,
       routeMap,
-      routeSchedules,
       shapesMap,
       renderMeta,
       shapeDetails,
@@ -936,11 +944,12 @@ function Maps() {
               {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
                 sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
                 filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
-              <DisruptionsContext.Provider value={disruptions}>
+              <DisruptedRoutesContext.Provider value={sync.disruptions}>
                 <LiveShapesContext.Provider value={gtfsrShapeIds}>
                   <TrackerShapesContext.Provider value={trackerShapeIds}>
                     <UnplacedShapesContext.Provider value={unplacedShapeIds}>
-                      <LiveRoutesContext.Provider value={liveRoutes}>
+                      <RouteStatusContext.Provider value={sync.routeStatus}>
+                        <SyncShapesContext.Provider value={sync.shapes}>
                         <LayoverVehiclesContext.Provider value={layoverIds}>
                           <ApproximateVehiclesContext.Provider value={sweptIds}>
                             <PredictedVehiclesContext.Provider
@@ -964,11 +973,12 @@ function Maps() {
                             </PredictedVehiclesContext.Provider>
                           </ApproximateVehiclesContext.Provider>
                         </LayoverVehiclesContext.Provider>
-                      </LiveRoutesContext.Provider>
+                        </SyncShapesContext.Provider>
+                      </RouteStatusContext.Provider>
                     </UnplacedShapesContext.Provider>
                   </TrackerShapesContext.Provider>
                 </LiveShapesContext.Provider>
-              </DisruptionsContext.Provider>
+              </DisruptedRoutesContext.Provider>
               <RailTrack />
               <TramTrack />
               <TramTrackerStops />

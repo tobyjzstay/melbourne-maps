@@ -11,7 +11,7 @@ import { Select } from "../components/Select";
 import { StatusDot } from "../components/StatusDot";
 import { cn } from "../lib/cn";
 import { shapeBounds } from "../lib/geo";
-import { MODES } from "../lib/modes";
+import { MODES, primaryFeed } from "../lib/modes";
 import { platformStops, stationCode } from "../lib/rail-stations";
 import { formatStopName, stopDisplayName } from "../lib/stop-name";
 import { getRouteCode } from "../lib/routes";
@@ -1086,7 +1086,10 @@ function RowButton({
     // not in doubt — TramTracker only knows trams — so name the feed rather than let StopIcon fall back
     // to the unknown red.
     icon = stop ? (
-      <StopIcon className="size-5 compact:size-4" stop={stop} />
+      <StopIcon
+        className="size-5 compact:size-4"
+        feed={primaryFeed(stop.modes)}
+      />
     ) : (
       <StopIcon className="size-5 compact:size-4" feed={Feed.Tram} />
     );

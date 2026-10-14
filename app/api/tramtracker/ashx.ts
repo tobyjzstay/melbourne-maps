@@ -1,3 +1,7 @@
+import {
+  TRAMTRACKER_ENABLED,
+  TRAMTRACKER_TIMEOUT_MS,
+} from "@/app/constants";
 import { getTimestamp } from "@/app/lib/timestamp";
 import type {
   TtNextPredictedRoute,
@@ -53,10 +57,17 @@ const ATTEMPTS = 2;
 const RETRY_PAUSE_MS = 1_000;
 
 async function fetchAshx(url: string, path: string): Promise<unknown> {
+  // The same switch the ws3 twin applies — see offUnlessEnabled there. Both halves must refuse, or
+  // `orAshx` would simply fall through to this one.
+  if (!TRAMTRACKER_ENABLED)
+    throw new Error(`TramTracker disabled (TRAMTRACKER_ENABLED): ${path}`);
   let last: unknown;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
-      const response = await fetch(url, { cache: "no-store" });
+      const response = await fetch(url, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(TRAMTRACKER_TIMEOUT_MS),
+      });
       // Logged per attempt, not per call: a run of 500s in the log is the firewall shutting us out,
       // and hiding the retries would make a blocked sweep look like a clean one.
       console.info(getTimestamp(), "GET", response.status, `${BASE}/${path}`);
@@ -65,6 +76,10 @@ async function fetchAshx(url: string, path: string): Promise<unknown> {
       return await response.json();
     } catch (error) {
       last = error;
+      // A timeout is not worth retrying. The retry exists for the intermittent 500 the firewall
+      // serves; a host that would not complete a handshake in TRAMTRACKER_TIMEOUT_MS will not
+      // complete one a second later, and retrying it doubles the wait a stop board pays.
+      if (error instanceof Error && error.name === "TimeoutError") break;
       if (attempt < ATTEMPTS)
         await new Promise((resolve) =>
           setTimeout(resolve, RETRY_PAUSE_MS * attempt),

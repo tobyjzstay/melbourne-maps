@@ -8,7 +8,7 @@ import { MODES } from "../lib/modes";
 import { NIGHT_ROUTE_IDS } from "../lib/night-routes";
 import { buildRailStations, RAIL_MODES } from "../lib/rail-stations";
 import { getRouteColors } from "../lib/routes";
-import { isRailReplacementStop, stopDisplayName } from "../lib/stop-name";
+import { stopDisplayName } from "../lib/stop-name";
 import {
   fansOutToVariant,
   mergeGroupShapeIds,
@@ -111,22 +111,15 @@ const HIDDEN: maplibregl.FilterSpecification = [
   ["literal", []],
 ];
 
-// MapLibre match expression: stop circle border colour by transport mode.
-// Pairs are [feed (= route_type string), color] from MODES, with a grey fallback.
+// MapLibre match expression: stop circle border colour by transport mode, and the browse-mode stroke.
+// Pairs are [feed (= route_type string), color] from MODES, with a grey fallback. Rail-replacement bus
+// stops land here like anything else — they carry the Replacement Bus mode, whose colour IS the alert
+// orange (see fixReplacementBusModes, which stamps it, and COLORS.mode.replacementBus).
 const MODE_COLOR_EXPR = [
   "match",
   ["get", "mode"],
   ...MODES.flatMap((m) => [m.feed, m.color]),
   "#71717a",
-] as unknown as maplibregl.ExpressionSpecification;
-
-// Browse-mode stroke colour: rail-replacement bus stops use the replacement colour
-// (matching their route lines) instead of the metro blue their mode would give.
-const STROKE_COLOR_EXPR = [
-  "case",
-  ["==", ["get", "rr"], true],
-  COLORS.alert.disruption,
-  MODE_COLOR_EXPR,
 ] as unknown as maplibregl.ExpressionSpecification;
 
 // Mode stacking order (same source of truth as routes/markers): each mode's
@@ -243,7 +236,6 @@ function buildStopFeatures(
     // skip it; only fall back to feed for stops that never had modes computed.
     const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
     if (modes.length === 0) return;
-    const rr = isRailReplacementStop(stop);
     for (const mode of modes) {
       features.push({
         // (stop, mode) — unique, and stable across rebuilds, so the source can be updated by DIFF: the
@@ -260,7 +252,6 @@ function buildStopFeatures(
           name: stopDisplayName(stop),
           gtfsName: stopDisplayName(stop),
           mode,
-          rr,
           // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
           dir: dirs?.[id] ?? "S",
           // In a multi-platform rail station → labelled "Platform X" + the station name comes from
@@ -269,9 +260,10 @@ function buildStopFeatures(
           // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
           // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
           // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
-          // bus") — exclude them so they render as a normal stop, not "Platform Replacement bus".
+          // bus"), but their mode is Replacement Bus rather than a rail one, so RAIL_MODES already
+          // excludes them and they render as a normal stop, not "Platform Replacement bus".
           platform:
-            !rr && RAIL_MODES.has(mode) && stop.platformCode
+            RAIL_MODES.has(mode) && stop.platformCode
               ? `Platform ${stop.platformCode}`
               : "",
           sortKey: -(MODE_RANK.get(mode) ?? MODES.length),
@@ -488,7 +480,7 @@ export function Stops() {
           "circle-stroke-width": MAP.stroke.stop.compact.ring,
           ...CIRCLE_TRANSITIONS,
           ...PITCH_WITH_MAP,
-          "circle-stroke-color": STROKE_COLOR_EXPR,
+          "circle-stroke-color": MODE_COLOR_EXPR,
         },
         filter: HIDDEN,
       },
@@ -510,7 +502,7 @@ export function Stops() {
           "circle-stroke-width": MAP.stroke.stop.compact.ring,
           ...CIRCLE_TRANSITIONS,
           ...PITCH_WITH_MAP,
-          "circle-stroke-color": STROKE_COLOR_EXPR,
+          "circle-stroke-color": MODE_COLOR_EXPR,
         },
         filter: HIDDEN,
       },
@@ -803,7 +795,7 @@ export function Stops() {
         ["literal", [...activeFeeds]],
       ];
       map.setFilter(CIRCLE, modeFilter);
-      map.setPaintProperty(CIRCLE, "circle-stroke-color", STROKE_COLOR_EXPR);
+      map.setPaintProperty(CIRCLE, "circle-stroke-color", MODE_COLOR_EXPR);
       map.setLayerZoomRange(CIRCLE, MAP.zoom.stop, 24);
       // Name labels (from MAP.zoom.stopLabel in) only when nothing is selected, and NOT for station
       // platforms — those get "Platform X" (below) + the station's own name label. When a stop or

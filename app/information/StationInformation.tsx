@@ -16,10 +16,7 @@ import { stationCode } from "../lib/rail-stations";
 import { MapContext, Selected, SelectedContext } from "../map/maps";
 import { RouteIcon } from "../components/RouteIcon";
 import { SheetContext } from "../SheetContext";
-import {
-  collectDisruptions,
-  DisruptionsContext,
-} from "../hooks/useDisruptions";
+import { useSelectionDisruptions } from "../hooks/useDisruptions";
 import { focusZoom, getFitOffset, getFitPadding } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { StationDeparturesBoard } from "./DeparturesBoard";
@@ -45,9 +42,10 @@ export function StationInformation({
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { debugMode } = React.useContext(MapSettingsContext);
-  const disruptions = React.useContext(DisruptionsContext);
-  // Rail alerts name the parent station (location_type=1), so match the station id + its platform ids.
-  const stationDisruptions = collectDisruptions(disruptions, undefined, [
+  // Rail alerts name the parent station (location_type=1), so ask about the station id + its platform
+  // ids. Fetched for the open station rather than read out of a network-wide index — see
+  // useSelectionDisruptions.
+  const stationDisruptions = useSelectionDisruptions(undefined, [
     station.id,
     ...station.stopIds,
   ]);

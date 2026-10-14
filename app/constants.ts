@@ -252,19 +252,18 @@ export const COLORS = {
  * arrangement /api/gtfs/vehiclepositions and the TramTracker sweep already use.
  *
  * The MINIMUM, not the average: a longer window would hold back whichever source is quickest, and
- * `routes` is quick because it rides the GTFS-R vehicle poll rather than the minute-long sweep that
- * feeds `trams`.
+ * `routes` is much quicker than `disruptions`.
  *
  * Shared with the client, which schedules its next request against the batch's own build time rather
  * than a fixed interval of its own — see useSync.
  */
 const SYNC_SOURCE_MS = {
   /** Both alert sources cache for a minute (CACHE_MS in servicealerts/feed.ts and ptv.ts). */
-  alerts: 60_000,
-  /** Its quickest input is the GTFS-R vehicle feed, not the sweep (CACHE_MS in vehiclepositions). */
+  disruptions: 60_000,
+  /** The merged vehicle snapshot it reads (TTL_MS in api/vehicles/snapshot.ts) turns over every 2s,
+   *  but the dots are a per-ROUTE summary: a route does not start or stop being run inside a few
+   *  seconds, and the client's own vehicle poll is what moves faster than this. */
   routes: 15_000,
-  /** The sweep's board window (SWEEP_TTL_MS = BOARD_TTL_MS). */
-  trams: 60_000,
 } as const;
 
 export const SYNC = {
@@ -296,4 +295,50 @@ export const SYNC = {
  * already makes. Everything downstream still degrades rather than breaks when it is unavailable — it
  * went down for a day on 29 Sep 2026 — because the sweep is caught like any other tier.
  */
+/**
+ * ON, under test as of 13 Oct 2026 — the question being whether the outage was ever ours.
+ *
+ * It was switched off earlier today because every TramTracker fetch from this machine hung: both hosts
+ * resolve (every *.tramtracker.com.au name is the single IP 203.176.103.165) and then accept no TCP
+ * connection at all, 20s to a silent timeout, while yarratrams.com.au on a different IP answered in
+ * 21ms and PTV in 133ms.
+ *
+ * WHAT SAYS IT IS NOT THE SERVICE: TransportVic2's live board was serving TramTracker predictions at
+ * the same moment — its code destructures `{ responseObject }` with no fallback, so a failed call would
+ * break the page rather than degrade it, and the page rendered a full set of departures. The service is
+ * up. A documented restriction on non-Australian IPs (from 26 Feb 2024) and the fact that one
+ * geolocation database places this ISP's range in Bangladesh — while ipinfo and Cloudflare both read it
+ * correctly as Melbourne — make an IP-level filter the likely reading. A blackholed handshake is what a
+ * filter looks like; a dead service sends a prompt RST.
+ *
+ * CONFIRMED 13 Oct 2026: boards come back over an Australian mobile hotspot, from the same machine,
+ * minutes after the fixed-line connection was still being dropped. So it is the source address, and
+ * the service was never the problem. Note which egresses fail: a VPN'd fixed line is blackholed, and a
+ * datacentre host is actively refused on 443 (ECONNREFUSED) rather than dropped — while a consumer
+ * carrier range is served. That reads as range-based filtering of non-carrier addresses, which means
+ * DEPLOYING THIS ANYWHERE WITH A HOSTING IP WILL HIT THE SAME WALL. Sanctioned access is being pursued
+ * (DTP's PT Data Program for the feeds, the tramTRACKER app team for an application id).
+ *
+ * TRAMTRACKER_TIMEOUT_MS below bounds the damage at ~10s a board when it is blocked, instead of the
+ * 23-26s that made a clicked stop spin forever — slow, but it settles.
+ */
 export const TRAMTRACKER_ENABLED = true;
+
+/**
+ * How long any single TramTracker fetch may take before it is abandoned.
+ *
+ * THE MISSING GUARD. There was none, so an unreachable host cost the OS connect timeout (~20s),
+ * several times over: orAshx tries ws3 and then the ashx twin, and the ashx half retried once more
+ * after a pause. Measured on one stop board: 22.6s, then 25.9s on the next attempt. The departures
+ * route awaits that beside a 489ms PTV call, so a cold stop took 23s to build, and every client
+ * re-ask inside that window got the schedule back flagged `pending` — the spinner that never settled.
+ *
+ * A blocked board now costs about 2x this (ws3, then ashx; the ashx retry is skipped on a timeout
+ * because a host that will not complete a handshake in 5s will not complete one a second later), so
+ * ~10s worst case against the 23-26s measured. Still slow, but bounded and under the poll interval.
+ *
+ * 5s is generous on purpose: a healthy board answers in well under a second, and tram-detective has
+ * run for years on a 1s connect / 10s total ceiling. This cannot turn a slow-but-working service into
+ * a failure; it exists to tell "unreachable" from "slow" in seconds rather than half a minute.
+ */
+export const TRAMTRACKER_TIMEOUT_MS = 5_000;
