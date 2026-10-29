@@ -1,4 +1,5 @@
 import type { ShapePath } from "@/types/shape";
+import { ShapeKind } from "@/types/shape";
 import { Direction, type Trip } from "@/types/gtfs";
 import { shapeFingerprint, variantKeys } from "../lib/variants";
 import type { ShapeDetail } from "@/types/shape";
@@ -40,7 +41,7 @@ function scheduleOf(
 function representativeRank(meta: ShapeDetail | undefined): number {
   if (!meta) return 0;
   if (meta.mergeGroup != null && meta.pattern === meta.mergeGroup) return 2;
-  return meta.kind === "main" ? 1 : 0;
+  return meta.kind === ShapeKind.Default ? 1 : 0;
 }
 
 /** Build a route's variants from its own shapes.

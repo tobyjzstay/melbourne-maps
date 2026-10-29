@@ -1,4 +1,10 @@
-import { latAt, lonAt, pointCount, type ShapePath } from "@/types/shape";
+import {
+  latAt,
+  lonAt,
+  pointCount,
+  ShapeKind,
+  type ShapePath,
+} from "@/types/shape";
 import { RouteType } from "@/types/gtfs";
 
 // Fingerprint using start, mid, end coords + point count. Catches PTV's habit
@@ -39,7 +45,8 @@ function computeFingerprint(coords: ShapePath): string {
 //  other = any other variant ("a")
 // Classification is computed server-side (ingest → shapes.kind) and delivered via
 // the main-shapes metadata; the client only maps kind → suffix here.
-export type VariantKind = "main" | "depot" | "other";
+/** @deprecated Use ShapeKind. Kept as an alias so the many importers can migrate in one step. */
+export type VariantKind = ShapeKind;
 
 // Manual escape hatch: shape_ids always treated as a main route, on top of the rules below. Empty
 // by default — the busiest-pattern + ingest-is_main rules already cover the known cases.
@@ -126,7 +133,7 @@ export function routeRepScore(meta: {
 }): number {
   return (
     (meta.archived ? 0 : 1e9) +
-    (meta.kind === "main" ? 1e6 : 0) +
+    (meta.kind === ShapeKind.Default ? 1e6 : 0) +
     (meta.trips ?? 0)
   );
 }
@@ -377,5 +384,5 @@ export function variantSuffix(
 ): string {
   if (routeType !== RouteType.Tram) return "";
   if (isMain !== false) return "";
-  return kind === "depot" ? "d" : "a";
+  return kind === ShapeKind.Depot ? "d" : "a";
 }

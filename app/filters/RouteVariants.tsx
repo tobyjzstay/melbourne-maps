@@ -5,9 +5,13 @@ import { Heading } from "../components/Heading";
 import { Section } from "../components/Section";
 import { Tabs } from "../components/Tabs";
 import { getRouteCode } from "../lib/routes";
-import { isMainShape, variantSuffix } from "../lib/variants";
+import {
+  isMainShape,
+  variantSuffix,
+  type VariantKind,
+} from "../lib/variants";
 import { SelectedContext } from "../map/maps";
-import { ShapeDetail } from "@/types/shape";
+import { ShapeDetail, ShapeKind } from "@/types/shape";
 import { compareIconText } from "./format";
 import { variantStatus } from "./status";
 import { Variant } from "./types";
@@ -52,6 +56,19 @@ export function RouteVariants({
   const isSelected = (variant: Variant) =>
     !!selectedShapeId && variant.shapeIds.includes(selectedShapeId);
 
+  // The kind of the VARIANT, which is not always the kind of the shape representing it. A merge group
+  // can hold the current main pattern alongside the older ones it merged with (route 6: pat 1777 is
+  // is_main, pat 1765 is not, and representativeRank deliberately prefers 1765 as the canonical member
+  // whose stop_times cover the group). Asking only the representative then reports "alternative" for a
+  // row the badge correctly shows unsuffixed — so ask the same question the badge asks.
+  const effectiveKind = (variant: Variant): VariantKind | undefined => {
+    if (isMainShape(variant.shapeIds, shapeDetails, mainShapeIds))
+      return ShapeKind.Default;
+    return variant.trip.shape_id
+      ? shapeDetails?.get(variant.trip.shape_id)?.kind
+      : undefined;
+  };
+
   const suffixOf = (variant: Variant) =>
     variantSuffix(
       variant.trip.shape_id
@@ -85,7 +102,14 @@ export function RouteVariants({
 
   const renderVariant = (variant: Variant, i: number) => (
     <VariantButton
+      detail={
+        variant.trip.shape_id
+          ? shapeDetails?.get(variant.trip.shape_id)
+          : undefined
+      }
+      drawn={isMainShape(variant.shapeIds, shapeDetails, mainShapeIds)}
       key={variant.trip.shape_id ?? i}
+      kind={effectiveKind(variant)}
       onSelect={() => onSelectVariant(variant)}
       route={route}
       selected={isSelected(variant)}

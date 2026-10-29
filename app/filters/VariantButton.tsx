@@ -1,4 +1,8 @@
 import type { Route } from "@/types/route";
+import type { ShapeDetail } from "@/types/shape";
+import type { VariantKind } from "../lib/variants";
+import React from "react";
+import { MapSettingsContext } from "../hooks/useMapSettings";
 import { Marquee } from "../components/Marquee";
 import { cn } from "../lib/cn";
 import { StatusDot } from "../components/StatusDot";
@@ -13,8 +17,18 @@ export function VariantButton({
   suffix,
   status,
   onSelect,
+  detail,
+  drawn,
+  kind,
   selected = false,
 }: {
+  /** This variant's representative shape metadata — debug chip only (see below). */
+  detail?: ShapeDetail;
+  /** Whether isMainShape() counts this variant as a default-drawn one — debug chip only. */
+  drawn?: boolean;
+  /** The VARIANT's kind, which can differ from `detail.kind` (the representative shape's) — see
+   *  effectiveKind in RouteVariants. Debug chip only. */
+  kind?: VariantKind;
   onSelect: () => void;
   route: Route;
   // This variant is the current map selection. Unlike the departures/platform rows — which swap the whole
@@ -29,6 +43,7 @@ export function VariantButton({
   // which had drifted from what that meant: a short DESKTOP drills, and got the big badge beside small
   // text, while a tall touch tablet does not, and got the small badge beside big text.
   const iconSize = useRowIconSize("sm");
+  const { debugMode } = React.useContext(MapSettingsContext);
   const { trip } = variant;
   const { trip_headsign } = trip;
   const { type } = route;
@@ -57,6 +72,24 @@ export function VariantButton({
       >
         {name}
       </Marquee>
+      {/* DEBUG CHIP (development + debug mode). The three main-ness flags are easy to conflate, so they
+          are shown side by side: `kind` is the classification (main | depot | other, where main also
+          covers a short working whose stops are a TAIL of the busiest shape's); `M` is shapes.is_main,
+          the single busiest shape for this route+direction; `L` is mainLine, which is what the map
+          actually draws — is_main OR same pattern as the busiest OR a manual override, then spread
+          across the whole merged variant. They disagree often: 445 shapes are kind=main without
+          is_main, and all 73 depots are trams. */}
+      {process.env.NODE_ENV === "development" && debugMode && detail && (
+        <span
+          className="shrink-0 font-mono text-[10px] leading-none text-ptv-mid-grey"
+          title={`variant kind=${kind ?? detail.kind}  (representative shape: kind=${detail.kind} is_main=${detail.isMain} pattern=${detail.pattern})  mainLine=${detail.mainLine ?? false}  drawn-by-default=${drawn ?? false}  trips=${detail.trips}`}
+        >
+          {kind ?? detail.kind}
+          {detail.isMain ? " M" : ""}
+          {detail.mainLine ? " L" : ""}
+          {drawn ? " ●" : ""}
+        </span>
+      )}
       <StatusDot status={status} />
     </button>
   );

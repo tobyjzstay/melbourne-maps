@@ -1,3 +1,4 @@
+import { ShapeKind } from "@/types/shape";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { RouteType } from "@/types/gtfs";
@@ -10,7 +11,6 @@ import {
   isMainShape,
   variantKeys,
   variantSuffix,
-  type VariantKind,
 } from "./variants";
 
 type Meta =
@@ -193,8 +193,8 @@ describe("fansOutToVariant", () => {
 // stop layer and the TramTracker matcher all ask it, so they cannot disagree. Its whole job is to keep
 // a per-feed judgement (kind, trips) from being compared across feeds.
 describe("routeRepScore", () => {
-  const live = (kind: VariantKind, trips: number) => ({ kind, trips });
-  const archived = (kind: VariantKind, trips: number) => ({
+  const live = (kind: ShapeKind, trips: number) => ({ kind, trips });
+  const archived = (kind: ShapeKind, trips: number) => ({
     kind,
     trips,
     archived: { geom: 1 },
@@ -202,13 +202,13 @@ describe("routeRepScore", () => {
 
   test("prefers a main shape over a busier alternative in the same feed", () => {
     assert.ok(
-      routeRepScore(live("main", 10)) > routeRepScore(live("other", 900)),
+      routeRepScore(live(ShapeKind.Default, 10)) > routeRepScore(live(ShapeKind.Alternative, 900)),
     );
   });
 
   test("prefers the busier of two shapes of the same kind", () => {
     assert.ok(
-      routeRepScore(live("other", 90)) > routeRepScore(live("other", 10)),
+      routeRepScore(live(ShapeKind.Alternative, 90)) > routeRepScore(live(ShapeKind.Alternative, 10)),
     );
   });
 
@@ -216,14 +216,14 @@ describe("routeRepScore", () => {
   // serves a stop the route has since gained. 17 routes were being represented this way.
   test("82: a current shape outranks an archived one that was main in its own feed", () => {
     assert.ok(
-      routeRepScore(live("other", 1)) > routeRepScore(archived("main", 642)),
+      routeRepScore(live(ShapeKind.Alternative, 1)) > routeRepScore(archived(ShapeKind.Default, 642)),
     );
   });
 
   test("archived shapes are still ranked against each other", () => {
     assert.ok(
-      routeRepScore(archived("main", 5)) >
-        routeRepScore(archived("other", 500)),
+      routeRepScore(archived(ShapeKind.Default, 5)) >
+        routeRepScore(archived(ShapeKind.Alternative, 500)),
     );
   });
 
@@ -232,7 +232,7 @@ describe("routeRepScore", () => {
   // regardless of its score — the callers take the best they see, not the best above some floor.
   test("no trip count lets an archived shape outrank a current one", () => {
     assert.ok(
-      routeRepScore(live("other", 0)) > routeRepScore(archived("main", 1e8)),
+      routeRepScore(live(ShapeKind.Alternative, 0)) > routeRepScore(archived(ShapeKind.Default, 1e8)),
     );
   });
 });
@@ -296,29 +296,29 @@ describe("drawnShapeIds", () => {
     const tram = RouteType.Tram;
 
     test("suffixes nothing on the main path", () => {
-      assert.equal(variantSuffix("main", tram, true), "");
-      assert.equal(variantSuffix("other", tram, true), "");
+      assert.equal(variantSuffix(ShapeKind.Default, tram, true), "");
+      assert.equal(variantSuffix(ShapeKind.Alternative, tram, true), "");
     });
 
     test("suffixes nothing when nothing has judged the shape", () => {
       // The route-86 case: four reissues of one path, is_main set on one of them. Before this, every
       // shape that had not won the tiebreak read as an alternative that does not exist.
-      assert.equal(variantSuffix("main", tram, undefined), "");
-      assert.equal(variantSuffix("other", tram, undefined), "");
+      assert.equal(variantSuffix(ShapeKind.Default, tram, undefined), "");
+      assert.equal(variantSuffix(ShapeKind.Alternative, tram, undefined), "");
       assert.equal(variantSuffix(undefined, tram, undefined), "");
     });
 
     test("suffixes when the shape is KNOWN not to be the main path", () => {
       // An archived variant is handed false on purpose, so a dropped path cannot present itself as
       // the route that replaced it — see classifyDropped.
-      assert.equal(variantSuffix("other", tram, false), "a");
-      assert.equal(variantSuffix("depot", tram, false), "d");
-      assert.equal(variantSuffix("main", tram, false), "a");
+      assert.equal(variantSuffix(ShapeKind.Alternative, tram, false), "a");
+      assert.equal(variantSuffix(ShapeKind.Depot, tram, false), "d");
+      assert.equal(variantSuffix(ShapeKind.Default, tram, false), "a");
     });
 
     test("never suffixes anything that is not a tram", () => {
       for (const type of [RouteType.Bus, RouteType.UrbanRail, RouteType.Rail])
-        assert.equal(variantSuffix("other", type, false), "");
+        assert.equal(variantSuffix(ShapeKind.Alternative, type, false), "");
     });
   });
 

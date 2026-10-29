@@ -1,3 +1,4 @@
+import { ShapeKind } from "@/types/shape";
 import { StopDeparture } from "@/types/departures";
 import { Direction, Trip } from "@/types/gtfs";
 import React from "react";
@@ -54,7 +55,7 @@ export function useSelectDeparture() {
     >();
     shapeDetails?.forEach((meta, shapeId) => {
       if (!meta.routeId || !meta.tripId) return;
-      const score = (meta.kind === "main" ? 1e6 : 0) + (meta.trips ?? 0);
+      const score = (meta.kind === ShapeKind.Default ? 1e6 : 0) + (meta.trips ?? 0);
       for (const key of [
         `${meta.routeId}:${meta.direction}`,
         `${meta.routeId}|hs:${normDest(meta.headsign)}`,

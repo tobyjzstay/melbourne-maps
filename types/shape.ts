@@ -81,6 +81,20 @@ export type Shape = {
  *  Held back from the list for the same reason each time: read only for the shape you selected, or for
  *  the one route whose variants you expanded, and multiplying it across every shape of every mode is
  *  what made the old whole-network metadata payload 4.66 MB. */
+/** What a shape IS within its route+direction — one value, replacing the old kind/is_main pair.
+ *
+ *  Default is exactly the set the browse map fetches on load; it is not "the busiest", though in
+ *  practice ingest picks the busiest pattern. Alternative is everything a passenger could in principle
+ *  ride but the map does not draw unprompted: diversions, short workings, withdrawn patterns, and the
+ *  reissues of all of those. Depot is a run ending at a tram depot — trams only, because the depot list
+ *  is TramTracker StopNos bridged at ingest.
+ */
+export enum ShapeKind {
+  Alternative = "alternative",
+  Default = "default",
+  Depot = "depot",
+}
+
 export type ShapeDetail = Shape & {
   /** This shape came from an ARCHIVED weekly feed and is absent from the current one. Carries the
    *  payload's geometry index rather than a bare flag, because that index is an EXACT identity. */

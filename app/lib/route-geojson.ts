@@ -1,5 +1,5 @@
 import type { Route } from "@/types/route";
-import { latAt, lonAt, pointCount, type ShapePath } from "@/types/shape";
+import { latAt, lonAt, pointCount, type ShapePath, ShapeKind } from "@/types/shape";
 import { Feed } from "@/types/feed";
 import { groupKey, isReplacementBus } from "../filters/groups";
 import type { ShapeRender } from "@/types/shape";
@@ -72,7 +72,7 @@ export function buildRoutesGeoJSON(
     seen.add(shapes);
 
     const { color } = getRouteColors(route);
-    const isMain = meta.kind === "main";
+    const isMain = meta.kind === ShapeKind.Default;
     const feed = route.feed ?? String(route.type);
     // Whether this variant skips stops (express/limited) — for the "all-stops shapes" debug view.
     const skips = meta.skips === true;

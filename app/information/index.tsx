@@ -1,3 +1,4 @@
+import { ShapeKind } from "@/types/shape";
 import type { Route } from "@/types/route";
 import { StopDeparture } from "@/types/departures";
 import { Feed } from "@/types/feed";
@@ -324,7 +325,7 @@ export const Information = React.memo(function Information({
     if (shapeDetails)
       for (const m of shapeDetails.values()) {
         if (!m.routeId || !m.tripId) continue;
-        const score = (m.kind === "main" ? 1e6 : 0) + (m.trips ?? 0);
+        const score = (m.kind === ShapeKind.Default ? 1e6 : 0) + (m.trips ?? 0);
         consider(m.routeId, m.tripId, score);
         if (m.direction != null)
           consider(`${m.routeId}|${m.direction}`, m.tripId, score);

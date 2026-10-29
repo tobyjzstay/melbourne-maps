@@ -93,6 +93,12 @@ function main() {
     if (preTerminus != null) termini.add(preTerminus);
   }
 
+  // The tram City Circle, by id rather than short_name "35" — the column is gone, and the id is the
+  // precise handle (short_name "35" is unique today, but "82" already matches both a tram and a
+  // regional bus). Route ids do get reissued between feed releases, so if this stops matching, check
+  // routes for the current City Circle id rather than assuming the loop was withdrawn.
+  const CITY_CIRCLE_ROUTE_ID = "aus:vic:vic-03-35:";
+
   const cityCircle = new Set<number>();
   for (const row of db
     .prepare(
@@ -100,7 +106,7 @@ function main() {
          FROM stop_times st
          JOIN trips t ON t.trip_id = st.trip_id
          JOIN routes r ON r.route_id = t.route_id
-        WHERE r.route_type = 0 AND r.short_name = '35'`,
+        WHERE r.route_id = '${CITY_CIRCLE_ROUTE_ID}'`,
     )
     .all() as { stopId: string }[]) {
     const stopNo = toStopNo(row.stopId);

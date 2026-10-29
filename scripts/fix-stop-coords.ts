@@ -63,29 +63,36 @@ const STOP_COORD_FIXES: StopCoordFix[] = [
 const MATCH_M = 0.5;
 
 export function fixStopCoords(db: DatabaseSync): { moved: number } {
-  const get = db.prepare(
-    "SELECT stop_lat, stop_lon, json FROM stops WHERE stop_id = ?",
-  );
-  const update = db.prepare(
-    "UPDATE stops SET stop_lat = ?, stop_lon = ?, json = ? WHERE stop_id = ?",
-  );
+  // The blob is the only store for coordinates now — the stop_lat/stop_lon columns were dropped, so
+  // both the published-position check and the correction read and write it.
+  const get = db.prepare("SELECT json FROM stops WHERE stop_id = ?");
+  const update = db.prepare("UPDATE stops SET json = ? WHERE stop_id = ?");
   let moved = 0;
   db.exec("BEGIN");
   for (const fix of STOP_COORD_FIXES) {
-    const row = get.get(fix.stopId) as
-      { json: string; stop_lat: number; stop_lon: number } | undefined;
+    const row = get.get(fix.stopId) as { json: string } | undefined;
     if (!row) continue; // not in this feed build
-    const current = { latitude: row.stop_lat, longitude: row.stop_lon };
-    if (haversine(current, fix.published) > MATCH_M) continue; // feed has moved on — leave it
-    const stop = JSON.parse(row.json) as Stop;
+    // BOTH SPELLINGS, read and written. In the ingest run this pass fires BEFORE buildStopFields, so the
+    // blob is still the raw GTFS row (stop_lat/stop_lon); run standalone afterwards it is the normalised
+    // Stop (lat/lon). Writing only the camelCase pair silently lost the correction, because
+    // buildStopFields reads `stop_lat ?? lat` and the untouched snake_case value won — which is why the
+    // two Melrose stops were corrected in the column the map does not read and published-wrong in the
+    // blob it does. The snake_case keys are only set when already present, so the normalised blob stays
+    // clean.
+    const stop = JSON.parse(row.json) as Stop & {
+      stop_lat?: number;
+      stop_lon?: number;
+    };
+    const lat = stop.stop_lat ?? stop.lat;
+    const lon = stop.stop_lon ?? stop.lon;
+    if (lat == null || lon == null) continue;
+    if (haversine({ latitude: lat, longitude: lon }, fix.published) > MATCH_M)
+      continue; // feed has moved on — leave it
     stop.lat = fix.corrected.latitude;
     stop.lon = fix.corrected.longitude;
-    update.run(
-      fix.corrected.latitude,
-      fix.corrected.longitude,
-      JSON.stringify(stop),
-      fix.stopId,
-    );
+    if (stop.stop_lat !== undefined) stop.stop_lat = fix.corrected.latitude;
+    if (stop.stop_lon !== undefined) stop.stop_lon = fix.corrected.longitude;
+    update.run(JSON.stringify(stop), fix.stopId);
     moved++;
   }
   db.exec("COMMIT");

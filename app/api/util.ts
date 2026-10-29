@@ -1,6 +1,7 @@
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import type { Feed } from "@/types/feed";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
+import { ShapeKind } from "@/types/shape";
 import type { StopTime } from "@/types/stop-time";
 import type { Trip } from "@/types/trip";
 import { RouteId } from "@/generated/route-ids";
@@ -79,7 +80,8 @@ export function getRouteIdByNumber(routeType: number): Map<string, string> {
   const map = new Map<string, string>();
   for (const row of getDb()
     .prepare(
-      "SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''",
+      `SELECT route_id, json_extract(json, '$.route_short_name') AS short_name
+         FROM routes WHERE route_type = ? AND json_extract(json, '$.route_short_name') != ''`,
     )
     .iterate(routeType)) {
     const r = row as { route_id: string; short_name: string };
@@ -141,7 +143,8 @@ export function getRouteIdsByNumber(routeType: number): Map<string, string[]> {
   const map = new Map<string, string[]>();
   for (const row of getDb()
     .prepare(
-      "SELECT route_id, short_name FROM routes WHERE route_type = ? AND short_name != ''",
+      `SELECT route_id, json_extract(json, '$.route_short_name') AS short_name
+         FROM routes WHERE route_type = ? AND json_extract(json, '$.route_short_name') != ''`,
     )
     .iterate(routeType)) {
     const r = row as { route_id: string; short_name: string };
@@ -793,7 +796,7 @@ export async function getAllShapesData(): Promise<Response> {
   return gzipResponse(buf);
 }
 
-// The shape_ids the default map actually draws — buildMainShapes's "main line" set (is_main + canonical
+// The shape_ids the default map actually draws — buildMainShapes's "main line" set (kind=default + canonical
 /** A shape's geometry straight from the store, for the ones the browse map does not draw. */
 function geometryOf(shapeId: string): number[] {
   const row = getDb()
@@ -1255,6 +1258,60 @@ function projectFeeds(full: MainShapes, feeds: Set<string>) {
   return { geometries, shapeIndex };
 }
 
+/** pattern → total trips across every shape sharing it. Was shapes.pat_trips, which stored this on all
+ *  2.8 shapes of the average pattern (10,679 shapes, 3,848 patterns).
+ *
+ *  CACHED FOR THE DAY, and that matters: inlining it as a subquery in getRouteVariants took that call
+ *  from 0.2ms to 67ms, once per (route, direction) — 2,014 of them. Computed once, it is 68ms total. */
+function patternTripCounts(): Map<number, number> {
+  const key = `pattern-trips:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<number, number> | null;
+  if (hit) return hit;
+  const out = new Map<number, number>();
+  for (const row of getDb()
+    .prepare(
+      `SELECT sh.pattern AS pattern, COUNT(*) AS trips
+         FROM trips t JOIN shapes sh ON sh.shape_id = t.shape_id
+        WHERE sh.pattern IS NOT NULL GROUP BY sh.pattern`,
+    )
+    .iterate()) {
+    const r = row as { pattern: number; trips: number };
+    out.set(r.pattern, r.trips);
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
+/** pattern → the weekday bitmask it runs (bit0=Mon … bit6=Sun). Was shapes.pat_days.
+ *
+ *  The MAX(days & n) | … spelling is because SQLite has no bitwise-OR aggregate. The `?? 0` is
+ *  load-bearing rather than defensive: 14 patterns have trips whose service_ids appear only in
+ *  calendar_dates (the SRL/MAR mock feed declares no calendar row at all — see
+ *  scripts/build-future-rail-gtfs.ts), so they drop out of this join entirely. Ingest stored 0 for
+ *  them, and so does this — verified identical across all 3,848 patterns. */
+function patternDayMasks(): Map<number, number> {
+  const key = `pattern-days:v1:${melbParts(new Date()).dateStr}`;
+  const hit = cache.get(key) as Map<number, number> | null;
+  if (hit) return hit;
+  const out = new Map<number, number>();
+  for (const row of getDb()
+    .prepare(
+      `SELECT sh.pattern AS pattern,
+              MAX(c.days & 1) | MAX(c.days & 2) | MAX(c.days & 4) | MAX(c.days & 8)
+            | MAX(c.days & 16) | MAX(c.days & 32) | MAX(c.days & 64) AS days
+         FROM trips t
+         JOIN shapes sh ON sh.shape_id = t.shape_id
+         JOIN calendar c ON c.feed = t.feed AND c.service_id = t.service_id
+        WHERE sh.pattern IS NOT NULL GROUP BY sh.pattern`,
+    )
+    .iterate()) {
+    const r = row as { days: number | null; pattern: number };
+    out.set(r.pattern, r.days ?? 0);
+  }
+  cache.put(key, out, ONE_DAY);
+  return out;
+}
+
 async function buildMainShapes() {
   // v20: the five fields are named rather than single letters — `g`/`s`/`m`/`p`/`v` became
   // geometries/shapeIndex/metadata/schedules/validity. They are top-level keys, one occurrence each, so
@@ -1266,7 +1323,7 @@ async function buildMainShapes() {
   // v18: the "shorter version" drop now needs geometry coverage as well as a station subset, so a
   // routing with track of its own (Werribee direct, the direct CBD approaches) draws again.
   // v15: the metadata gained `geom` (geom_idx) for tick matching.
-  // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were is_main only).
+  // v14: the canonical-line + road-merge rules now also cover coach + replacement bus (were default only).
   // v13: parentGroup is now keyed by route GROUP (feed+short+long name) not route_id, so a route's split
   // route_ids collapse to one variant everywhere (filter list + map canonical). v12: buses additionally
   // merge "effectively the same" canonical variants (same headsign + endpoints → keep the fullest). v11:
@@ -1278,6 +1335,9 @@ async function buildMainShapes() {
   // it; yesterday's entry expires via ONE_DAY TTL. (v6 swapped the badge's `daysNow` for validFrom/To.)
   // v16: geometry serialised at COORD_DP (see wireGeometry).
   const db = getDb();
+
+  const patternTrips = patternTripCounts();
+  const patternDays = patternDayMasks();
 
   // Rounded on the way in rather than at the geometries.push that consumes this: that push is the map's only
   // reader, so there is no second consumer needing full precision.
@@ -1302,30 +1362,32 @@ async function buildMainShapes() {
   const routeGroupKey = routeGroupKeys(
     (
       db
-        .prepare("SELECT route_id, route_type, short_name, json FROM routes")
+        .prepare("SELECT route_id, route_type, json FROM routes")
         .all() as {
         json: string;
         route_id: string;
         route_type: number;
-        short_name: string | null;
       }[]
     ).map((r) => {
       let feed = String(r.route_type);
       let longName = "";
+      let shortName = "";
       try {
         const j = JSON.parse(r.json) as {
           feed?: string;
           route_long_name?: string;
+          route_short_name?: string;
         };
         feed = j.feed ?? feed;
         longName = j.route_long_name ?? "";
+        shortName = j.route_short_name ?? "";
       } catch {
         /* keep defaults */
       }
       return {
         routeId: r.route_id,
         feed,
-        shortName: r.short_name ?? "",
+        shortName,
         longName,
       };
     }),
@@ -1395,14 +1457,13 @@ async function buildMainShapes() {
 
   const shapeRows = db
     .prepare(
-      "SELECT sh.shape_id AS shape_id, sh.geom_idx AS geom_idx, sh.route_id AS route_id, sh.direction AS direction, sh.pattern AS pattern, sh.is_main AS is_main, sh.pat_trips AS pat_trips, sh.headsign AS headsign, r.route_type AS route_type FROM shapes sh JOIN routes r ON r.route_id = sh.route_id WHERE sh.kind IS NOT NULL",
+      "SELECT sh.shape_id AS shape_id, sh.geom_idx AS geom_idx, sh.route_id AS route_id, sh.direction AS direction, sh.pattern AS pattern, sh.kind AS kind, sh.headsign AS headsign, r.route_type AS route_type FROM shapes sh JOIN routes r ON r.route_id = sh.route_id WHERE sh.kind IS NOT NULL",
     )
     .all() as Array<{
     direction: number;
     geom_idx: number;
     headsign: string | null;
-    is_main: number;
-    pat_trips: number | null;
+    kind: string;
     pattern: number;
     route_id: string;
     route_type: number;
@@ -1419,7 +1480,7 @@ async function buildMainShapes() {
   // via-Southern Cross) are each maximal so both survive (the loop ring draws); a road route keeps each
   // branch/deviation that stops somewhere the others don't. Road modes have no parent stations (so
   // grouping is by stop sequence) and no skip edges (so nothing is filtered as express) — the same code
-  // handles all of them. Trams keep their own is_main + a/d-variant system.
+  // handles all of them. Trams keep their own kind=default + a/d-variant system.
   const CANONICAL_LINE_MODES = new Set<number>([
     RouteType.UrbanRail,
     RouteType.Bus,
@@ -1427,8 +1488,8 @@ async function buildMainShapes() {
     RouteType.RegionalCoach,
     RouteType.ReplacementBus,
   ]);
-  // Road modes: use the canonical set as the sole main-line source (no is_main re-add) and get the
-  // "effectively same" headsign+endpoints merge. Metro is canonical too but keeps is_main and no merge.
+  // Road modes: use the canonical set as the sole main-line source (no kind=default re-add) and get the
+  // "effectively same" headsign+endpoints merge. Metro is canonical too but keeps default and no merge.
   const ROAD_MODES = new Set<number>([
     RouteType.Bus,
     RouteType.RegionalBus,
@@ -1465,7 +1526,7 @@ async function buildMainShapes() {
           rd,
           (entry = { routeType: r.route_type, gids: new Map() }),
         );
-      const trips = r.pat_trips ?? 0;
+      const trips = patternTrips.get(r.pattern ?? -1) ?? 0;
       const group = entry.gids.get(gid);
       if (!group)
         entry.gids.set(gid, {
@@ -1539,18 +1600,18 @@ async function buildMainShapes() {
   }
 
   // A shape is drawn on the default map ("main line"). Road modes use the canonical set ONLY (the pure
-  // subset rule) — deliberately NOT is_main, because a road route's most-served pattern is often itself a
+  // subset rule) — deliberately NOT kind=default, because a road route's most-served pattern is often itself a
   // short-working, and re-adding it would contradict "don't render shorter versions" (the fuller run we
-  // keep already covers its stops). Metro keeps is_main OR canonical (unchanged); every other mode is
-  // is_main only (not a canonical-line mode, so canonicalLine.has is false → is_main).
+  // keep already covers its stops). Metro keeps default OR canonical (unchanged); every other mode is
+  // default only (not a canonical-line mode, so canonicalLine.has is false → kind=default).
   const isMainLine = (r: {
-    is_main: number;
+    kind: string;
     route_type: number;
     shape_id: string;
   }) =>
     ROAD_MODES.has(r.route_type)
       ? canonicalLine.has(r.shape_id)
-      : r.is_main === 1 || canonicalLine.has(r.shape_id);
+      : r.kind === ShapeKind.Default || canonicalLine.has(r.shape_id);
   const mainRows = shapeRows.filter(isMainLine);
   const mainLineShapes = new Set(mainRows.map((r) => r.shape_id));
   const used = [...new Set(mainRows.map((r) => r.geom_idx))].sort(
@@ -1602,18 +1663,15 @@ async function buildMainShapes() {
   > = {};
   for (const row of db
     .prepare(
-      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, pat_trips, pat_days, is_main, geom_idx, merge_group FROM shapes WHERE kind IS NOT NULL",
+      "SELECT shape_id, route_id, trip_id, headsign, direction, kind, pattern, geom_idx, merge_group FROM shapes WHERE kind IS NOT NULL",
     )
     .iterate()) {
     const r = row as {
       direction: number | null;
       geom_idx: number;
       headsign: string | null;
-      is_main: number | null;
       kind: string;
       merge_group: number | null;
-      pat_days: number | null;
-      pat_trips: number | null;
       pattern: number | null;
       route_id: string | null;
       shape_id: string;
@@ -1626,10 +1684,10 @@ async function buildMainShapes() {
       direction: r.direction ?? 0,
       kind: r.kind,
       pattern: r.pattern ?? -1,
-      trips: r.pat_trips ?? 0,
-      days: r.pat_days ?? 0, // all-time weekday footprint (ingest)
+      trips: patternTrips.get(r.pattern ?? -1) ?? 0,
+      days: patternDays.get(r.pattern ?? -1) ?? 0, // all-time weekday footprint
       duration: r.trip_id ? durationOf(r.trip_id) : 0,
-      isMain: !!r.is_main,
+      isMain: r.kind === ShapeKind.Default,
       skips: false, // filled below (per pattern)
       mainLine: mainLineShapes.has(r.shape_id),
       geom: r.geom_idx, // DB geometry id — the stable key matching route-ticks' `geom` (reissues share it)
@@ -1683,19 +1741,8 @@ async function buildMainShapes() {
   // today and YESTERDAY (for after-midnight tails), so yesterday must always be the real previous date —
   // including at the Sun→Mon boundary, where a Mon–Sun mapping would send "yesterday=Sunday" to NEXT
   // Sunday. The other five days' exact dates are never read date-sensitively, so this-vs-next week is moot.
-  const PAYLOAD_WD_COL = [
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-  ] as const;
   const todayParts = melbParts(new Date());
-  const todayIdx = PAYLOAD_WD_COL.indexOf(
-    todayParts.weekday as (typeof PAYLOAD_WD_COL)[number],
-  ); // Mon=0 … Sun=6
+  const todayIdx = todayParts.weekday; // Mon=0 … Sun=6, the same basis as the loop below
   const baseUtc = Date.UTC(
     +todayParts.dateStr.slice(0, 4),
     +todayParts.dateStr.slice(4, 6) - 1,
@@ -1711,7 +1758,7 @@ async function buildMainShapes() {
     if (off === 6) off = -1;
     const dt = new Date(baseUtc + off * DAY_SECS * 1000);
     const ds = `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, "0")}${String(dt.getUTCDate()).padStart(2, "0")}`;
-    const set = activeServices(ds, PAYLOAD_WD_COL[d]);
+    const set = activeServices(ds, d);
     activeByDay[d] = set;
     for (const k of set) activeAnyDay.add(k);
   }
@@ -1940,8 +1987,11 @@ export function getTripSchedule(tripId: string): {
   const db = getDb();
   const rows = db
     .prepare(
+      // Coordinates come out of the stop blob — the stop_lat/stop_lon columns were dropped, since they
+      // only ever appeared in SELECT lists and duplicate the blob's lat/lon.
       `SELECT st.stop_id, st.stop_sequence, st.arrival_time, st.departure_time,
-              s.stop_lat AS latitude, s.stop_lon AS longitude
+              json_extract(s.json, '$.lat') AS latitude,
+              json_extract(s.json, '$.lon') AS longitude
        FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id
        WHERE st.trip_id = ? ORDER BY st.stop_sequence`,
     )
@@ -2132,7 +2182,7 @@ export function getSkipsData(request: Request): Response {
   // no need to pick a representative platform. The raw name (e.g. "… Railway Station (Suburb)") is
   // returned as-is; the client's formatStopName normalises it like every other stop name.
   const stationStmt = db.prepare(
-    "SELECT stop_name, stop_lat, stop_lon, json FROM stops WHERE stop_id = ?",
+    "SELECT json FROM stops WHERE stop_id = ?",
   );
 
   const out: Array<{
@@ -2153,28 +2203,23 @@ export function getSkipsData(request: Request): Response {
       { skipped: string } | undefined;
     if (!row) continue;
     const stops = (JSON.parse(row.skipped) as string[]).map((id) => {
-      const s = stationStmt.get(id) as
-        | {
-            json: string | null;
-            stop_lat: number | null;
-            stop_lon: number | null;
-            stop_name: string | null;
-          }
-        | undefined;
-      let wheelchair: number | null = null;
+      const s = stationStmt.get(id) as { json: string | null } | undefined;
+      // One parse for all four fields. Name, coords and accessibility all come out of the blob now —
+      // the stop_name/stop_lat/stop_lon columns are gone, and for a station (which is all this path ever
+      // asks about) the blob's name is identical to the feed's anyway: the two only ever differed on
+      // tram stops.
+      let station: StopDetail | null = null;
       try {
-        wheelchair = s?.json
-          ? ((JSON.parse(s.json) as StopDetail).wheelchairBoarding ?? null)
-          : null;
+        station = s?.json ? (JSON.parse(s.json) as StopDetail) : null;
       } catch {
-        wheelchair = null;
+        station = null;
       }
       return {
         stop_id: id,
-        stop_name: s?.stop_name ?? id,
-        stop_lat: s?.stop_lat ?? null,
-        stop_lon: s?.stop_lon ?? null,
-        wheelchair_boarding: wheelchair,
+        stop_name: station?.name ?? id,
+        stop_lat: station?.lat ?? null,
+        stop_lon: station?.lon ?? null,
+        wheelchair_boarding: station?.wheelchairBoarding ?? null,
       };
     });
     if (stops.length)
@@ -2193,21 +2238,18 @@ export function getSkipsData(request: Request): Response {
 
 const MELB_TZ = "Australia/Melbourne";
 const DAY_SECS = 86_400;
-const WEEKDAY_COL = [
-  "sunday",
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-] as const;
-
 type MelbParts = {
   dateStr: string;
   sec: number;
-  weekday: (typeof WEEKDAY_COL)[number];
+  /** Mon=0 … Sun=6 — a BIT INDEX into calendar.days, not a column name. This used to be the GTFS
+   *  column ("monday"), interpolated into the WHERE clause of activeServices; the days bitmask made
+   *  that a bound parameter and this an index, matching shapes.pat_days and the client's
+   *  `days & (1 << weekday)` (app/filters/status.ts). */
+  weekday: number;
 };
+
+/** JS day-of-week (Sun=0, from getDay/getUTCDay) → the Mon=0 bit index calendar.days is built on. */
+const dayBit = (jsDay: number): number => (jsDay + 6) % 7;
 
 // Both formatters are built ONCE. `new Intl.DateTimeFormat` is the expensive part of reading a
 // Melbourne wall clock — measured at 29µs per construction against 3µs for a call on a shared instance,
@@ -2252,7 +2294,7 @@ function melbParts(d: Date): MelbParts {
   return {
     dateStr: `${p.year}${p.month}${p.day}`,
     sec: hour * 3600 + Number(p.minute) * 60 + Number(p.second),
-    weekday: WEEKDAY_COL[wd],
+    weekday: dayBit(wd),
   };
 }
 
@@ -2300,8 +2342,8 @@ function gtfsTimeToSec(t: string | null | undefined): number | null {
 //
 // The returned Set is SHARED, so treat it as read-only: mutating it corrupts the memo for the rest of
 // the day (see activeTodaySet, which copies before unioning yesterday's tail in).
-function activeServices(dateStr: string, weekday: string): Set<string> {
-  const key = `active-services:v1:${dateStr}|${weekday}`;
+function activeServices(dateStr: string, weekday: number): Set<string> {
+  const key = `active-services:v2:${dateStr}|${weekday}`;
   const hit = cache.get(key) as Set<string> | null;
   if (hit) return hit;
   const db = getDb();
@@ -2309,9 +2351,12 @@ function activeServices(dateStr: string, weekday: string): Set<string> {
   for (const r of db
     .prepare(
       `SELECT feed, service_id FROM calendar
-       WHERE ${weekday} = 1 AND start_date <= ? AND end_date >= ?`,
+       WHERE (days & ?) != 0 AND start_date <= ? AND end_date >= ?`,
     )
-    .all(dateStr, dateStr) as Array<{ feed: string; service_id: string }>) {
+    .all(1 << weekday, dateStr, dateStr) as Array<{
+    feed: string;
+    service_id: string;
+  }>) {
     active.add(`${r.feed}|${r.service_id}`);
   }
   for (const r of db
@@ -2421,7 +2466,7 @@ export function getStopDepartures(
               (SELECT COALESCE(s4.arrival_time, s4.departure_time) FROM stop_times s4
                  WHERE s4.trip_id = st.trip_id ORDER BY s4.stop_sequence DESC LIMIT 1) AS last_arr,
               t.route_id AS route_id, t.headsign AS th, t.service_id AS service_id, t.feed AS feed,
-              t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, r.short_name AS short_name
+              t.direction_id AS direction_id, t.shape_id AS shape_id, r.route_type AS route_type, json_extract(r.json, '$.route_short_name') AS short_name
        FROM stop_times st
        JOIN trips t ON t.trip_id = st.trip_id
        JOIN routes r ON r.route_id = t.route_id
@@ -3111,7 +3156,7 @@ export function resolveTripId(
   const mo = +startDate.slice(4, 6);
   const d = +startDate.slice(6, 8);
   if (!y || !mo || !d) return tripId;
-  const weekday = WEEKDAY_COL[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()];
+  const weekday = dayBit(new Date(Date.UTC(y, mo - 1, d)).getUTCDay());
   const active = activeServices(startDate, weekday);
 
   // If the given trip is genuinely scheduled today, keep it — this is the 99% path, untouched.
@@ -3130,7 +3175,7 @@ export function resolveTripId(
   } else {
     routeIds = (
       db
-        .prepare("SELECT route_id FROM routes WHERE short_name = ?")
+        .prepare(`SELECT route_id FROM routes WHERE json_extract(json, '$.route_short_name') = ?`)
         .all(routeId) as Array<{ route_id: string }>
     ).map((r) => r.route_id);
     const prefix = tripId.match(/^(\d+-[^-]+)/)?.[1];
@@ -3265,7 +3310,7 @@ function tramVariantIndex(
   const seqStmt = db.prepare(
     "SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
   );
-  // is_main is a per-SHAPE flag, but PTV reissues one stop-pattern under many shape_ids and flags only the
+  // kind=default is a per-SHAPE flag, but PTV reissues one stop-pattern under many shape_ids and flags only the
   // canonical one — so a pattern is "main" when ANY of its shapes is. Aggregate that up front (keyed like
   // vkey) so the lone-is_main tie-break in matchVariantByTramRun sees the pattern's true status, not
   // whichever reissue happened to be iterated first (which left the main route 58 flagged non-main).
@@ -3274,12 +3319,12 @@ function tramVariantIndex(
     .prepare(
       `SELECT sh.route_id AS rid, sh.direction AS dir, sh.pattern AS pat
        FROM shapes sh JOIN routes r ON r.route_id = sh.route_id
-       WHERE r.route_type = 0 AND sh.is_main = 1`,
+       WHERE r.route_type = 0 AND sh.kind = 'default'`,
     )
     .all() as Array<{ dir: number; pat: number; rid: string }>) {
     mainKeys.add(`${row.rid}|${row.dir}|${row.pat}`);
   }
-  // ORDER BY is_main DESC so the representative trip/shape for a pattern is its canonical (main) shape when
+  // ORDER BY kind='default' first so the representative trip/shape for a pattern is its default shape when
   // one has an active trip — the geometry the map should draw — rather than an arbitrary reissue.
   for (const row of db
     .prepare(
@@ -3289,7 +3334,7 @@ function tramVariantIndex(
        JOIN routes r ON r.route_id = sh.route_id
        WHERE r.route_type = 0 AND sh.kind IS NOT NULL
          AND t.shape_id IS NOT NULL AND t.shape_id != ''
-       ORDER BY sh.is_main DESC`,
+       ORDER BY (sh.kind = 'default') DESC`,
     )
     .iterate()) {
     const r = row as {
@@ -3917,7 +3962,7 @@ function serviceCallsAt(
   return calls;
 }
 
-/** Each tram route's MAIN shape per direction — the pattern the map draws by default (see is_main).
+/** Each tram route's DEFAULT shape per direction — the pattern the map draws by default (ShapeKind.Default).
  *  Debug-only caller today: the sweep-stop overlay numbers each stop by its place on this pattern, which
  *  is the sequence a rider sees in the info panel, rather than by its index in TramTracker's own stop
  *  list. The two agree for 36 of 48 route-directions and differ for the rest — 8 by length, 4 in order. */
@@ -3934,7 +3979,7 @@ export function getMainTramShapes(): {
     .prepare(
       `SELECT sh.shape_id AS shapeId, r.short_name AS shortName, sh.direction AS direction
          FROM shapes sh JOIN routes r ON r.route_id = sh.route_id
-        WHERE sh.is_main = 1 AND r.route_type = 0 AND sh.direction IS NOT NULL`,
+        WHERE sh.kind = 'default' AND r.route_type = 0 AND sh.direction IS NOT NULL`,
     )
     .all() as { direction: number; shapeId: string; shortName: string }[];
   cache.put(key, rows, ONE_DAY);
@@ -3961,23 +4006,30 @@ export function getRouteVariants(
   const key = `route-variants:v1:${melbParts(new Date()).dateStr}:${routeId}|${direction}`;
   const hit = cache.get(key) as ReturnType<typeof getRouteVariants> | null;
   if (hit) return hit;
-  const rows = getDb()
+  const shapeRows = getDb()
     .prepare(
       `SELECT pattern, shape_id AS shapeId, trip_id AS tripId, headsign, kind,
-              is_main AS isMain, pat_trips AS patTrips
+              (kind = 'default') AS isMain
          FROM shapes
         WHERE route_id = ? AND direction = ? AND pattern >= 0
-        ORDER BY pattern, pat_trips DESC`,
+        ORDER BY pattern`,
     )
     .all(routeId, direction) as {
     headsign: string | null;
     isMain: number;
     kind: string | null;
     pattern: number;
-    patTrips: number;
     shapeId: string;
     tripId: string;
   }[];
+  // patTrips comes from the day-cached map, not from a column and NOT from a subquery here: inlined as
+  // a LEFT JOIN this call went from 0.2ms to 67ms, and it runs once per (route, direction) — 2,014 of
+  // them. The sort reproduces the old `ORDER BY pattern, pat_trips DESC` exactly; the secondary key
+  // never actually discriminates, because every reissue of a pattern shares its total (see below).
+  const tripsByPattern = patternTripCounts();
+  const rows = shapeRows
+    .map((r) => ({ ...r, patTrips: tripsByPattern.get(r.pattern) ?? 0 }))
+    .sort((a, b) => a.pattern - b.pattern || b.patTrips - a.patTrips);
   // One entry per pattern — the reissues share a stopping pattern, so the busiest stands for the rest.
   //
   // `isMain` is ORed across the pattern's reissues, not taken from whichever one stood for it. The flag
@@ -4007,7 +4059,7 @@ export function getRouteVariants(
       shapeId: row.shapeId,
       tripId: row.tripId,
       headsign: (row.headsign ?? "").trim(),
-      kind: row.kind ?? "other",
+      kind: row.kind ?? ShapeKind.Alternative,
       isMain: !!row.isMain,
       patTrips: row.patTrips,
     });
@@ -4177,13 +4229,15 @@ export function getStopNames(): Map<string, string> {
   if (hit) return hit;
   const out = new Map<string, string>();
   for (const row of getDb()
-    .prepare("SELECT stop_id, stop_name FROM stops")
+    .prepare("SELECT stop_id, json FROM stops")
     .iterate()) {
-    const { stop_id, stop_name } = row as {
-      stop_id: string;
-      stop_name: string | null;
-    };
-    if (stop_name) out.set(stop_id, stop_name);
+    const { stop_id, json } = row as { json: string; stop_id: string };
+    // The blob's name, which is TramTracker's form for a tram stop it knows and the feed's elsewhere —
+    // the same name every other surface shows. The feed's own form (with its "#45" flag number) used to
+    // come from a stop_name column; it differed on 1,619 tram stops and no rail one, so the axis labels
+    // here simply match the rest of the app now.
+    const { name } = JSON.parse(json) as Stop;
+    if (name) out.set(stop_id, name);
   }
   cache.put(key, out, ONE_DAY);
   return out;
@@ -4352,7 +4406,7 @@ export async function getGtfsTripContext(tripId: string): Promise<{
     { headsign: string | null; route_id: string | null } | undefined;
   if (!trip || !trip.route_id) return null;
   const route = getDb()
-    .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
+    .prepare(`SELECT route_type, json_extract(json, '$.route_short_name') AS short_name FROM routes WHERE route_id = ?`)
     .get(trip.route_id) as
     { route_type: number | null; short_name: string | null } | undefined;
   const routeNumber = route?.short_name ? String(route.short_name) : "";
@@ -4418,7 +4472,7 @@ export function getRouteRunContext(
   startTime: string;
 } | null {
   const route = getDb()
-    .prepare("SELECT route_type, short_name FROM routes WHERE route_id = ?")
+    .prepare(`SELECT route_type, json_extract(json, '$.route_short_name') AS short_name FROM routes WHERE route_id = ?`)
     .get(routeId) as
     { route_type: number | null; short_name: string | null } | undefined;
   const routeNumber = route?.short_name ? String(route.short_name) : "";

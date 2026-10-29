@@ -150,7 +150,7 @@ export function buildStopFields(db: DatabaseSync): {
       `WITH ends AS (SELECT trip_id, MIN(stop_sequence) mn, MAX(stop_sequence) mx
                        FROM stop_times GROUP BY trip_id)
        SELECT st.stop_id AS stop_id, r.route_id AS route_id, r.route_type AS route_type,
-              r.short_name AS short_name, t.direction_id AS dir,
+              json_extract(r.json, '$.route_short_name') AS short_name, t.direction_id AS dir,
               CASE WHEN st.stop_sequence > e.mn AND st.stop_sequence < e.mx THEN 'T'
                    WHEN st.stop_sequence = e.mn THEN 'O' ELSE 'D' END AS pos
          FROM stop_times st
@@ -159,7 +159,7 @@ export function buildStopFields(db: DatabaseSync): {
          JOIN routes r ON r.route_id = t.route_id
          LEFT JOIN shapes sh ON sh.shape_id = t.shape_id
         WHERE t.direction_id IN (0, 1)
-          AND r.short_name NOT IN (${DIRECTION_LOOP_ROUTES.map(() => "?").join(",")})
+          AND json_extract(r.json, '$.route_short_name') NOT IN (${DIRECTION_LOOP_ROUTES.map(() => "?").join(",")})
           AND NOT (r.route_type = ${RouteType.Tram} AND (sh.kind IS NULL OR sh.kind != 'main'))
         GROUP BY st.stop_id, r.route_id, t.direction_id, pos`,
     )
@@ -273,8 +273,8 @@ export function buildStopFields(db: DatabaseSync): {
   // of these rather than lingering as a duplicate of it.
   const unmapped = unmappedTramStops();
   const insert = db.prepare(
-    `INSERT OR REPLACE INTO stops (stop_id, stop_name, stop_lat, stop_lon, parent_station, location_type, feed, json)
-     VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)`,
+    `INSERT OR REPLACE INTO stops (stop_id, parent_station, location_type, json)
+     VALUES (?, NULL, NULL, ?)`,
   );
   const keep = new Set(unmapped.map((stop) => stop.id));
   for (const row of db
@@ -285,14 +285,7 @@ export function buildStopFields(db: DatabaseSync): {
     if (!keep.has(row.stop_id))
       db.prepare("DELETE FROM stops WHERE stop_id = ?").run(row.stop_id);
   for (const stop of unmapped)
-    insert.run(
-      stop.id,
-      stop.name ?? null,
-      stop.lat ?? null,
-      stop.lon ?? null,
-      stop.feed ?? null,
-      JSON.stringify(stop),
-    );
+    insert.run(stop.id, JSON.stringify(stop));
 
   db.exec("COMMIT");
   return {

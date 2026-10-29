@@ -1,6 +1,7 @@
+import { ShapeKind } from "@/types/shape";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { classifyDropped, isTail, type LayerShapeRow } from "./gtfs-layers";
+import { classifyDropped, type LayerShapeRow } from "./gtfs-layers";
 
 // The archived variants' main/depot/alternative rule. It has to agree with the one ingest applies to the
 // live feed (scripts/ingest-gtfs.ts → classifyShapes), because both classifications land in the same
@@ -36,7 +37,7 @@ const CAMBERWELL_DEPOT = "19443"; // Camberwell Tram Depot/Riversdale Rd #39, vi
 const DEPOTS = new Set([CAMBERWELL_DEPOT]);
 
 describe("classifyDropped", () => {
-  test("the layer's busiest shape for its route and direction is the main route", () => {
+  test("the layer's busiest shape for its route and direction is the default route", () => {
     const main = shape({
       shapeId: "3-70-vpt-88.2.R",
       trips: 536,
@@ -44,7 +45,7 @@ describe("classifyDropped", () => {
     });
     assert.equal(
       classifyDropped(main, main, DEPOTS, callsFrom({ 2: ["a", "b", "c"] })),
-      "main",
+      ShapeKind.Default,
     );
   });
 
@@ -64,7 +65,7 @@ describe("classifyDropped", () => {
         DEPOTS,
         callsFrom({ 1: ["a", "b", CAMBERWELL_DEPOT], 2: ["a", "b", "c"] }),
       ),
-      "depot",
+      ShapeKind.Depot,
     );
   });
 
@@ -83,11 +84,15 @@ describe("classifyDropped", () => {
           2: ["a", "b", CAMBERWELL_DEPOT],
         }),
       ),
-      "depot",
+      ShapeKind.Depot,
     );
   });
 
-  test("a short working that ends the way the main route does is promoted to main", () => {
+  // A short working whose stops are a TAIL of the main run used to be promoted to main. It no longer is:
+  // main means the shape the map draws and nothing else. The promotion was invisible everywhere it
+  // mattered (the server never sends these shapes, so the is_main layer filter never sees them) and
+  // wrong where it did show — representativeRank preferred them for having "geometry already loaded".
+  test("a short working ending the way the main route does is still an alternative", () => {
     const short = shape({
       shapeId: "3-109-vpt-75.3.H",
       journeyId: 1,
@@ -101,7 +106,7 @@ describe("classifyDropped", () => {
         DEPOTS,
         callsFrom({ 1: ["c", "d", "e"], 2: ["a", "b", "c", "d", "e"] }),
       ),
-      "main",
+      ShapeKind.Alternative,
     );
   });
 
@@ -119,12 +124,14 @@ describe("classifyDropped", () => {
         DEPOTS,
         callsFrom({ 1: ["a", "b", "z"], 2: ["a", "b", "c"] }),
       ),
-      "other",
+      ShapeKind.Alternative,
     );
   });
 
-  // Ingest reads no stop lists for the bus folder, so a bus is only ever main or other there. Agreeing
-  // matters more than classifying buses better: both rows sit in one list.
+  // Ingest reads no stop lists for the bus folder, so a bus is only ever main or alternative there.
+  // Agreeing matters more than classifying buses better: both rows sit in one list. Since the tail rule
+  // went, a tram with the same calls lands in the same place — the bus short-circuit no longer changes
+  // the answer, only how it is reached.
   test("a bus skips the stop tests, exactly as ingest skips them", () => {
     const bus = shape({ folder: BUS, journeyId: 1 });
     const main = shape({
@@ -134,8 +141,7 @@ describe("classifyDropped", () => {
       journeyId: 2,
     });
     const calls = callsFrom({ 1: ["c"], 2: ["a", "b", "c"] });
-    // A tram with these same calls would be promoted to main by the tail rule.
-    assert.equal(classifyDropped(bus, main, DEPOTS, calls), "other");
+    assert.equal(classifyDropped(bus, main, DEPOTS, calls), ShapeKind.Alternative);
     assert.equal(
       classifyDropped(
         { ...bus, folder: TRAM_FOLDER },
@@ -143,7 +149,7 @@ describe("classifyDropped", () => {
         DEPOTS,
         calls,
       ),
-      "main",
+      ShapeKind.Alternative,
     );
   });
 
@@ -152,7 +158,7 @@ describe("classifyDropped", () => {
     const orphan = shape({ journeyId: 1 });
     assert.equal(
       classifyDropped(orphan, undefined, DEPOTS, callsFrom({ 1: ["a", "b"] })),
-      "other",
+      ShapeKind.Alternative,
     );
   });
 
@@ -165,7 +171,7 @@ describe("classifyDropped", () => {
         DEPOTS,
         callsFrom({ 1: ["a", CAMBERWELL_DEPOT] }),
       ),
-      "depot",
+      ShapeKind.Depot,
     );
   });
 
@@ -174,29 +180,8 @@ describe("classifyDropped", () => {
     const main = shape({ shapeId: "main", trips: 9, journeyId: 2 });
     assert.equal(
       classifyDropped(empty, main, DEPOTS, callsFrom({ 1: [], 2: ["a", "b"] })),
-      "other",
+      ShapeKind.Alternative,
     );
   });
 });
 
-describe("isTail", () => {
-  test("matches a run that ends the way the full one does", () => {
-    assert.equal(isTail(["c", "d"], ["a", "b", "c", "d"]), true);
-  });
-
-  test("the whole run is a tail of itself", () => {
-    assert.equal(isTail(["a", "b"], ["a", "b"]), true);
-  });
-
-  test("a matching START is not a tail", () => {
-    assert.equal(isTail(["a", "b"], ["a", "b", "c"]), false);
-  });
-
-  test("a longer run cannot be a tail of a shorter one", () => {
-    assert.equal(isTail(["a", "b", "c"], ["b", "c"]), false);
-  });
-
-  test("an empty run is not a tail of anything", () => {
-    assert.equal(isTail([], ["a", "b"]), false);
-  });
-});

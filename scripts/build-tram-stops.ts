@@ -136,7 +136,9 @@ function loadTramRouteNumbers(): string[] {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
   const rows = db
     .prepare(
-      `SELECT DISTINCT short_name FROM routes WHERE route_type = 0 AND short_name != ''`,
+      `SELECT DISTINCT json_extract(json, '$.route_short_name') AS short_name
+         FROM routes
+        WHERE route_type = 0 AND json_extract(json, '$.route_short_name') != ''`,
     )
     .all() as { short_name: string }[];
   db.close();

@@ -1,3 +1,4 @@
+import { ShapeKind } from "@/types/shape";
 import type { ShapePath } from "@/types/shape";
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
@@ -12,7 +13,7 @@ const meta = (over: Partial<ShapeDetail>): ShapeDetail =>
     path: [],
     headsign: "Airport West",
     direction: 0,
-    kind: "other",
+    kind: ShapeKind.Alternative,
     pattern: 0,
     trips: 0,
     days: 0,
@@ -52,7 +53,7 @@ describe("buildVariants", () => {
         pattern: 1837,
         mergeGroup: 1837,
         parentGroup: 3091,
-        kind: "main",
+        kind: ShapeKind.Default,
       }),
     });
     assert.equal(variants.length, 1);
@@ -82,7 +83,7 @@ describe("buildVariants", () => {
         pattern: 440,
         mergeGroup: 442,
         parentGroup: 266,
-        kind: "main",
+        kind: ShapeKind.Default,
         skips: true,
       }),
       allStops: meta({ pattern: 442, mergeGroup: 442, parentGroup: 268 }),
@@ -93,7 +94,7 @@ describe("buildVariants", () => {
   test("still prefers a main shape when nothing was merged", () => {
     const variants = build({
       plain: meta({ pattern: 10, parentGroup: 42 }),
-      main: meta({ pattern: 11, parentGroup: 42, kind: "main" }),
+      main: meta({ pattern: 11, parentGroup: 42, kind: ShapeKind.Default }),
     });
     assert.equal(variants.length, 1);
     assert.equal(variants[0].trip.shape_id, "main");
@@ -101,8 +102,8 @@ describe("buildVariants", () => {
 
   test("keeps genuinely distinct patterns apart", () => {
     const variants = build({
-      full: meta({ pattern: 1741, parentGroup: 3091, kind: "main" }),
-      shortWorking: meta({ pattern: 1739, parentGroup: 3080, kind: "main" }),
+      full: meta({ pattern: 1741, parentGroup: 3091, kind: ShapeKind.Default }),
+      shortWorking: meta({ pattern: 1739, parentGroup: 3080, kind: ShapeKind.Default }),
     });
     assert.equal(variants.length, 2);
   });

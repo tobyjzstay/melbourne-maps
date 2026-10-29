@@ -1,3 +1,4 @@
+import { ShapeKind } from "@/types/shape";
 import { BUS_FOLDER } from "@/app/api/gtfs-data";
 import { joinArcs } from "@/app/lib/arcs";
 import { layerForDate, type Layer } from "@/app/lib/layers";
@@ -376,14 +377,6 @@ function isSubsequence(sub: string[], full: string[]): boolean {
   return at === sub.length;
 }
 
-/** Whether `sub` ends the way `full` does — a short working that runs the tail of the main route. */
-export function isTail(sub: string[], full: string[]): boolean {
-  if (sub.length === 0 || sub.length > full.length) return false;
-  for (let i = 1; i <= sub.length; i++)
-    if (sub[sub.length - i] !== full[full.length - i]) return false;
-  return true;
-}
-
 /**
  * A dropped shape's role within its route, by the SAME rule ingest applies to the live feed
  * (scripts/ingest-gtfs.ts → classifyShapes), so an archived tram carries the same "a"/"d" suffix and the
@@ -409,13 +402,14 @@ export function classifyDropped(
   depots: Set<string>,
   callsOf: (row: LayerShapeRow) => string[],
 ): VariantKind {
-  if (main && main.shapeId === row.shapeId) return "main";
-  if (row.folder === BUS_FOLDER) return "other";
+  if (main && main.shapeId === row.shapeId) return ShapeKind.Default;
+  if (row.folder === BUS_FOLDER) return ShapeKind.Alternative;
   const calls = callsOf(row);
   const last = calls[calls.length - 1];
-  if (last && depots.has(last)) return "depot";
-  if (!main) return "other";
-  return isTail(calls, callsOf(main)) ? "main" : "other";
+  if (last && depots.has(last)) return ShapeKind.Depot;
+  // No tail rule, matching ingest: main means the shape the map draws and nothing else. A short working
+  // whose stops end the way the main run does is an alternative like any other.
+  return ShapeKind.Alternative;
 }
 
 // Which route types get a canonical-line set, and which of those are road modes — the same two sets the
@@ -1237,7 +1231,7 @@ export function droppedShapes(
       mainLine: ROAD_TYPES.has(routeType) ? true : isMain || isCanonical,
       // "other" when the shape is somehow absent from the layer table this payload was built from —
       // the neutral answer, and the one the live feed gives an unclassifiable shape.
-      kind: shape ? classifyDropped(shape, main, depots, callsOf) : "other",
+      kind: shape ? classifyDropped(shape, main, depots, callsOf) : ShapeKind.Alternative,
       ...(mergeWith ? { mergeWith } : {}),
       trips: row.trips,
       trip_id: row.tripId,
