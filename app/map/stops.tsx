@@ -283,7 +283,6 @@ export function Stops() {
     map,
     stopMap,
     liveStopMap,
-    archivedStopMap,
     routeMap,
     renderMeta,
     shapeDetails,
@@ -909,47 +908,27 @@ export function Stops() {
   // the data today (Boronia's rail-replacement bay), and buildRailStations excludes rail-replacement
   // stops by rule anyway — while the reverse, letting withdrawn platforms decide how a live station is
   // labelled, would be wrong however few of them there were.
-  const archivedStopFeatures = React.useMemo(
-    () =>
-      archivedStopMap ? buildStopFeatures(archivedStopMap, stopDirs) : null,
-    [archivedStopMap, stopDirs],
-  );
-  // Apply: live REPLACES, archived is a diff on top. One effect, because replacing the live half drops
-  // the archived features with it and they have to be re-added in the same pass — see the routes source
-  // in maps.tsx, which is arranged identically and for the same reason.
+  // Apply, skipping a re-send of data the source already holds.
   const appliedStops = React.useRef<{
-    archivedIds: (number | string)[];
     live: object[] | null;
-    // The source instance the two above were applied to. A re-created source is an EMPTY one, whatever
-    // was last sent to the one before it, so identity is the honest test — cheaper and harder to get
-    // wrong than a counter, and it cannot drift from the thing it describes.
+    // The source instance `live` was applied to. A re-created source is an EMPTY one, whatever was last
+    // sent to the one before it, so identity is the honest test — cheaper and harder to get wrong than
+    // a counter, and it cannot drift from the thing it describes.
     source: unknown;
-  }>({ source: null, live: null, archivedIds: [] });
+  }>({ source: null, live: null });
   React.useEffect(() => {
     if (!map || !liveStopFeatures) return;
     const src = map.getSource(SOURCE) as maplibregl.GeoJSONSource | undefined;
     if (!src) return;
     if (appliedStops.current.source !== src)
-      appliedStops.current = { source: src, live: null, archivedIds: [] };
-    if (appliedStops.current.live !== liveStopFeatures) {
-      src.setData({
-        type: "FeatureCollection",
-        features: liveStopFeatures,
-      } as GeoJSONData);
-      appliedStops.current = {
-        source: src,
-        live: liveStopFeatures,
-        archivedIds: [],
-      };
-    }
-    const add = archivedStopFeatures ?? [];
-    const remove = appliedStops.current.archivedIds;
-    if (add.length === 0 && remove.length === 0) return;
-    src.updateData({ remove, add } as Parameters<typeof src.updateData>[0]);
-    appliedStops.current.archivedIds = add.map(
-      (feature) => (feature as { id: string }).id,
-    );
-  }, [map, liveStopFeatures, archivedStopFeatures]);
+      appliedStops.current = { source: src, live: null };
+    if (appliedStops.current.live === liveStopFeatures) return;
+    src.setData({
+      type: "FeatureCollection",
+      features: liveStopFeatures,
+    } as GeoJSONData);
+    appliedStops.current = { source: src, live: liveStopFeatures };
+  }, [map, liveStopFeatures]);
 
   React.useEffect(() => {
     if (!map || map.getLayer(TICK_LAYER)) return;

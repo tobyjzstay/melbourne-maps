@@ -17,10 +17,6 @@ export type VariantSchedule = {
 };
 
 export type Variant = {
-  // Every shape of this variant comes from an archived feed — nothing in the current one runs it. A
-  // variant groups several shape_ids, so ONE surviving shape keeps the whole variant current: the route
-  // still runs this path, the feed has merely reissued the id.
-  archived: boolean;
   days: number; // weekday bitmask (bit0=Mon … bit6=Sun) the variant is scheduled to run — fallback for the status dot
   direction: Direction;
   // True when this variant has a real stop-pattern AND its date-accurate timetable was loaded — the

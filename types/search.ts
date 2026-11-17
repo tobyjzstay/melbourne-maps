@@ -18,9 +18,6 @@ export type SearchKind = "route" | "stop" | "vehicle";
  * Nothing here is fetched. Selecting a variant is what asks for geometry.
  */
 export type SearchVariant = {
-  /** Every shape of this variant is archived — the route still runs the path, the feed has merely
-   *  reissued the id. Drives the greyed-out archive styling. */
-  archived: boolean;
   /** Weekday bitmask (bit0=Mon … bit6=Sun). The status dot's fallback when `hasSchedule` is false. */
   days: number;
   direction: Direction;

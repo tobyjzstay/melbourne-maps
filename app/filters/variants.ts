@@ -159,12 +159,6 @@ export function buildVariants(
       // Trust the date-accurate timetable only when there's a real pattern AND its week came with the
       // shapes; otherwise the status dot falls back to the all-time `days` mask.
       hasSchedule: weekByPattern.size > 0 && durations.size > 0,
-      // Stale only when EVERY shape here is archived. A variant collects the shape_ids that share a
-      // geometry, and the feed reissues those ids constantly — so one surviving shape means the path is
-      // still run and the variant is current, whatever the archive also holds for it.
-      archived: shapeIds.every(
-        (shapeId) => shapeMetaMap.get(shapeId)?.archived != null,
-      ),
     });
   }
 

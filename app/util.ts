@@ -515,16 +515,6 @@ export async function getStop(stopId: string): Promise<StopDetail | null> {
 }
 
 export type ShapeMeta = {
-  // This shape came from an ARCHIVED weekly feed and is absent from the current one — the live payload
-  // never sets it, and the merge gives live priority, so a meta still carrying it is one the feed has
-  // dropped. Drives the stale treatment in the filter list. See app/hooks/useShapeArchive.ts.
-  //
-  // It carries the payload's geometry index rather than just a flag, because that index is an EXACT
-  // identity: the server dedupes archived geometry byte for byte, so two archived shapes share an index
-  // only if their coordinates are identical. The variant grouping keys on it instead of falling back to
-  // shapeFingerprint, which is start|mid|end|count and would merge two paths that differ in the middle —
-  // six such pairs exist in the current archive.
-  archived?: { geom: number };
   // All-time weekday footprint (union of every service period, from ingest's pat_days) — the day badge.
   days: number;
   direction: number;
@@ -550,11 +540,6 @@ export type ShapeMeta = {
   // the group's canonical representative: a shape whose own `pattern` equals this is the member whose
   // stop_times cover every stop in the merged variant. See [[variant-merge-feature]].
   mergeGroup?: number | null;
-  // An ARCHIVED shape's merge target: the shape_id of the CURRENT variant it belongs in — an express
-  // against the all-stops run it shares a path and headsign with. See adoptMergeTargets, which copies
-  // that variant's grouping onto this meta so the two become one row, exactly as build-skips' merge_group
-  // does for two live patterns.
-  mergeWith?: string;
   // Parent-station variant group: an id shared by every pattern with the same (route, direction,
   // PARENT-station sequence). It collapses trains' platform-only variants (metro stops have parent
   // stations) while leaving trams/buses per-pattern (no parents → parent sequence == stop sequence).

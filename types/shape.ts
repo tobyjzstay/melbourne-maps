@@ -111,8 +111,6 @@ export type ShapeDetail = Shape & {
   /** Variant-merge group: the pattern id of the all-stops member among the patterns merged into one
    *  variant. Null when this shape merges with nothing. */
   mergeGroup?: number | null;
-  /** An archived shape's live merge target, when the current feed still runs its path under a new id. */
-  mergeWith?: string;
   /** Parent-station group — patterns sharing a route+direction+parent-station sequence collapse, which
    *  merges a train's platform-only variants. Null for trams and buses, which have no parent stations. */
   parentGroup?: number | null;

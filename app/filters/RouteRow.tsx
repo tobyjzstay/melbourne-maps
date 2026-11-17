@@ -82,18 +82,6 @@ export function RouteRow({
   // so unloadable. `loaded` says whether the answer is in; until it is, the row stays live. A route the
   // feed genuinely gives no shapes is inert as before, one fetch later.
   const hasVariants = variants.length > 0 || !loaded;
-  // The whole ROUTE is stale: every path it has comes from an archived feed, so the current one runs
-  // none of them. That is a route the network has dropped — the City Circle disappearing from the metro
-  // feed, rather than a variant being reissued under a new id. One current variant and the route is
-  // current, which is the same rule a variant applies to its own shapes one level down.
-  //
-  // At least one variant, because `[].every()` is TRUE: a row whose shapes have not been fetched has
-  // no variants, and the empty set vacuously satisfies "every one of them is archived". Every route
-  // in the list therefore rendered greyed out until it was opened — styled as a route the network had
-  // dropped, when all it was was unasked for.
-  const archived =
-    variants.length > 0 && variants.every((variant) => variant.archived);
-
   return (
     <li ref={rowRef}>
       {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
@@ -115,12 +103,7 @@ export function RouteRow({
           <span aria-hidden className="size-5 shrink-0 compact:size-4" />
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <RouteIcon route={route} showNightRoute size={iconSize} />
-            <Marquee
-              className={cn(
-                "w-0 flex-1 font-semibold text-sm compact:text-xs",
-                archived && "text-ptv-mid-grey",
-              )}
-            >
+            <Marquee className="w-0 flex-1 font-semibold text-sm compact:text-xs">
               {name}
             </Marquee>
             {/* Only something happening NOW earns the alert glyph. A route with nothing but planned works

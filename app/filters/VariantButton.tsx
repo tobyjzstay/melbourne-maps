@@ -64,14 +64,7 @@ export function VariantButton({
       type="button"
     >
       <RouteIcon route={route} size={iconSize} suffix={suffix} />
-      {/* Greyed when nothing in the CURRENT feed runs this path — it exists only in an archived weekly
-          feed (see Variant.archived). The name greys rather than the icon, so the route still reads at a
-          glance and the row still says which route it belongs to. */}
-      <Marquee
-        className={cn("w-0 flex-1", variant.archived && "text-ptv-mid-grey")}
-      >
-        {name}
-      </Marquee>
+      <Marquee className="w-0 flex-1">{name}</Marquee>
       {/* DEBUG CHIP (development + debug mode). The three main-ness flags are easy to conflate, so they
           are shown side by side: `kind` is the classification (main | depot | other, where main also
           covers a short working whose stops are a TAIL of the busiest shape's); `M` is shapes.is_main,

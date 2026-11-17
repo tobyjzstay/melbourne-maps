@@ -190,15 +190,9 @@ describe("fansOutToVariant", () => {
 });
 
 // The representative score decides which shape speaks for a route — the selected-route highlight, the
-// stop layer and the TramTracker matcher all ask it, so they cannot disagree. Its whole job is to keep
-// a per-feed judgement (kind, trips) from being compared across feeds.
+// stop layer and the TramTracker matcher all ask it, so they cannot disagree.
 describe("routeRepScore", () => {
   const live = (kind: ShapeKind, trips: number) => ({ kind, trips });
-  const archived = (kind: ShapeKind, trips: number) => ({
-    kind,
-    trips,
-    archived: { geom: 1 },
-  });
 
   test("prefers a main shape over a busier alternative in the same feed", () => {
     assert.ok(
@@ -209,30 +203,6 @@ describe("routeRepScore", () => {
   test("prefers the busier of two shapes of the same kind", () => {
     assert.ok(
       routeRepScore(live(ShapeKind.Alternative, 90)) > routeRepScore(live(ShapeKind.Alternative, 10)),
-    );
-  });
-
-  // Route 82: main in the March 2025 feed with far more trips than the current run, yet it no longer
-  // serves a stop the route has since gained. 17 routes were being represented this way.
-  test("82: a current shape outranks an archived one that was main in its own feed", () => {
-    assert.ok(
-      routeRepScore(live(ShapeKind.Alternative, 1)) > routeRepScore(archived(ShapeKind.Default, 642)),
-    );
-  });
-
-  test("archived shapes are still ranked against each other", () => {
-    assert.ok(
-      routeRepScore(archived(ShapeKind.Default, 5)) >
-        routeRepScore(archived(ShapeKind.Alternative, 500)),
-    );
-  });
-
-  // The separation has to hold whatever the trip counts are, because they come from different weeks and
-  // nothing bounds them. 284 routes have no current shape at all and are represented by an archived one
-  // regardless of its score — the callers take the best they see, not the best above some floor.
-  test("no trip count lets an archived shape outrank a current one", () => {
-    assert.ok(
-      routeRepScore(live(ShapeKind.Alternative, 0)) > routeRepScore(archived(ShapeKind.Default, 1e8)),
     );
   });
 });

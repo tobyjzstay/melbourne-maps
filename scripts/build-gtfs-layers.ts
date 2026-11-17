@@ -1523,6 +1523,11 @@ function tripsOnDate(
   return { layer, services: active.length, trips: trips.c };
 }
 
+/** A GTFS date is exactly YYYYMMDD. Anything else is not a date and must not bound coverage. */
+function isGtfsDate(value: string | undefined): value is string {
+  return !!value && /^\d{8}$/.test(value);
+}
+
 /** min(start_date) … max(end_date) across every mode folder's calendar.txt. */
 async function coverageOf(
   zipPath: string,
@@ -1555,8 +1560,14 @@ async function coverageOf(
       }
       const start = fields[cols.indexOf("start_date")];
       const end = fields[cols.indexOf("end_date")];
-      if (start && (from === null || start < from)) from = start;
-      if (end && (to === null || end > to)) to = end;
+      // Compared as STRINGS, so a malformed value poisons the min/max rather than being outvoted:
+      // "0" sorts below every real date. PTV's 2026-11-11 feed shipped three calendar rows in the
+      // Transport Victoria folder with start_date "0", which made the whole feed look like it covered
+      // from the beginning of time, and the chronological-order guard then refused the layer. The
+      // other seven mode folders were clean, and the previous feed had no such rows — it is upstream
+      // breakage, not a feed we should reject. Only 8-digit dates count toward coverage.
+      if (isGtfsDate(start) && (from === null || start < from)) from = start;
+      if (isGtfsDate(end) && (to === null || end > to)) to = end;
     }
     // SkyBus is a feed folder like any other here — its calendar counts toward coverage too.
     void SKYBUS_FOLDER;

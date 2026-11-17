@@ -100,12 +100,6 @@ export function buildRoutesGeoJSON(
       // Rail-replacement buses share the metro-train feed but aren't part of that network — flagged so
       // the service-network colour override keeps their own colour instead of painting them as trains.
       is_replacement: isReplacementBus(route),
-      // Drawn from a previous weekly feed rather than the current one (see useShapeArchive). Carried as
-      // a property because the map has to be able to tell them apart at style level: an archived tram is
-      // not its route's main shape, and the alternative-service HATCH keys on exactly that — so without
-      // this flag every archived tram line came out striped, which is not how the network was drawn when
-      // it ran. An archived line renders like any other; only the filter list says it is historical.
-      archived: meta.archived != null,
     };
 
     features.push({

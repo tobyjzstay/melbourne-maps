@@ -12,7 +12,7 @@ import { DB_PATH } from "./gtfs-data";
 // edited constantly and sits under ~50 routes, so the import lives here instead,
 // in a file that almost never changes.
 //
-// Other modules (tram-sweep.ts, tram-index.ts, gtfs-layers.ts, gtfs-archive.ts,
+// Other modules (tram-sweep.ts, tram-index.ts, gtfs-archive.ts,
 // lib/tram-db.ts, lib/live-trams.ts) still open their own connections and carry
 // the same hazard; routing them through here would extend the fix.
 const dbHolder = globalThis as unknown as { __gtfsDb?: DatabaseSync };

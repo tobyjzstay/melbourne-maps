@@ -117,7 +117,6 @@ export function routeVariantHits(
     suffix: variant.suffix,
     trip: variant.trip,
     variant: {
-      archived: variant.archived,
       days: variant.days,
       direction: variant.direction,
       hasSchedule: variant.hasSchedule,

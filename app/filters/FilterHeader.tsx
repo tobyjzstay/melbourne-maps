@@ -1,5 +1,4 @@
 import {
-  Archive,
   Bug,
   CalendarArrowUp,
   Car,
@@ -136,7 +135,6 @@ export function FilterHeader({
 }) {
   const {
     railTrack,
-    showArchive,
     showVehicles,
     showVehicleId,
     showVehicleLabel,
@@ -350,17 +348,6 @@ export function FilterHeader({
               onClick={() => toggle("railTrack")}
             >
               <Icon icon={TrainTrack} />
-            </IconButton>
-            <Divider orientation="vertical" />
-            {/* Variants the current feed has dropped — greyed in the list, drawn on the map, with the
-                stops they called at. Off by default: it answers "what did this used to be?", which is
-                not the question someone opening the map is usually asking. */}
-            <IconButton
-              active={showArchive}
-              label="Archived variants"
-              onClick={() => toggle("showArchive")}
-            >
-              <Icon icon={Archive} />
             </IconButton>
           </div>
         </div>

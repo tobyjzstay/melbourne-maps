@@ -27,11 +27,6 @@ export type MapSettings = {
   nightMode: boolean;
   // Heavy-rail track overlay (on/off).
   railTrack: boolean;
-  // Route variants the CURRENT feed has dropped, from the layered GTFS store: their rows in the filter
-  // list (greyed), their lines on the map, and the stops they called at. Off by default — it is a view
-  // of what the network USED to be, and showing it unasked would put withdrawn services in front of
-  // someone trying to catch a tram.
-  showArchive: boolean;
   // One-way direction arrows along the route lines (PTV MSG p.175).
   showArrows: boolean;
   // Combined route-code labels along the polylines.
@@ -68,7 +63,6 @@ export const DEFAULT_SETTINGS: MapSettings = {
   showTicks: false,
   networkModes: new Set(),
   nightMode: false,
-  showArchive: false,
 };
 
 // The keys whose value is a plain boolean — the ones `toggle` accepts (excludes the Sets).

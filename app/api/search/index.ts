@@ -205,7 +205,6 @@ async function buildRouteEntries(): Promise<Entry[]> {
             !!shapeId && mainShapeIds.has(shapeId),
           ),
           trip: variant.trip,
-          archived: variant.archived,
           days: variant.days,
           hasSchedule: variant.hasSchedule,
           schedules: variant.schedules,
