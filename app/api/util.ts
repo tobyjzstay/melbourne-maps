@@ -8,7 +8,6 @@ import { RouteId } from "@/generated/route-ids";
 import type { Route, RouteSchedule } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
-import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { ETA_QUANTUM_MS } from "@/app/lib/tram-progress";
@@ -21,7 +20,7 @@ import {
   type VariantKind,
 } from "../lib/variants";
 import { getTimestamp } from "../lib/timestamp";
-import { DB_PATH } from "./gtfs-data";
+import { getDb } from "./db";
 import { parseAt } from "./debug-time";
 
 // ─── Runtime GTFS store ────────────────────────────────────────────────────────
@@ -34,15 +33,7 @@ import { parseAt } from "./debug-time";
 const gzip = promisify(zlib.gzip);
 const ONE_DAY = 86_400_000;
 
-// ─── SQLite (lazy, read-only singleton) ────────────────────────────────────────
-// Cached on globalThis so it survives Next dev's module hot-reloads — otherwise
-// editing this file re-evaluates the module, re-opens the handle, and leaks/breaks
-// the native node:sqlite connection (every DB route then 500s until a restart).
-const dbHolder = globalThis as unknown as { __gtfsDb?: DatabaseSync };
-function getDb(): DatabaseSync {
-  dbHolder.__gtfsDb ??= new DatabaseSync(DB_PATH, { readOnly: true });
-  return dbHolder.__gtfsDb;
-}
+// The SQLite handle itself lives in ./db so node:sqlite stays out of this module.
 
 // Rail-station list (name + coordinates) for reverse-labelling synthetic lines
 // (e.g. naming the SRL phases' termini). location_type=1 is the GTFS parent-station
