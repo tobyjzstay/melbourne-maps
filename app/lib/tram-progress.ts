@@ -590,3 +590,81 @@ export function interpolate(
     lon: from.lon + (to.lon - from.lon) * progress,
   };
 }
+
+/** A board sighting of one tram, as far as splitting them into runs needs: when, and which run it said. */
+export type RunSighting = { at: number; dest: string; routeNo: string };
+
+/** How far a sighting may step BACKWARDS along the assigned trip and still be the same run.
+ *
+ *  TramTracker states most predictions to the whole minute, so neighbouring stops tie constantly — on
+ *  route 109 at 07:20 on 28/11 positions 9 & 10, 11 & 12, 15 & 16, 19 & 20, 26 & 27 and 29 & 30 all did —
+ *  and where the times carry seconds they can disagree by a few the wrong way. Neither is the tram
+ *  turning round. A genuine new lap of a loop comes back minutes later, so two minutes is well clear of
+ *  both. */
+export const RUN_BACKSTEP_TOLERANCE_MS = 2 * 60_000;
+
+/** One tram's board sightings, split into runs.
+ *
+ *  Returns the sightings that START a run, soonest first — the first is the run the tram is on now, the
+ *  rest its later runs — and the sightings of the run in progress after its first (that first one is a
+ *  run start, and has always been left out of this list).
+ *
+ *  Two boundaries:
+ *
+ *  DESTINATION CHANGE. Consecutive sightings share a route and destination while the tram is on one run,
+ *  so a change starts the next — and its first sighting is roughly where that run begins.
+ *
+ *  END OF THE ASSIGNED TRIP, for a tram that has one (`positionOf` non-null; it gives a sighting's
+ *  position on the trip, undefined for a stop the trip doesn't call at). The destination rule can't see a
+ *  boundary the destination doesn't announce — every City Circle lap says "City Circle" — so a sighting
+ *  that lands off the trip, or back before a stop already counted, is the next run. Only tested while
+ *  still inside the first run: the trip describes ONE run, so past its end every sighting is off it by
+ *  definition, and testing them all split a single return trip into a run per stop (tram 6071 came back
+ *  as seven "Central Pier Docklands" services one stop apart).
+ *
+ *  ORDERED BY TIME, THEN BY POSITION ON THE TRIP. Sightings arrive in the order the boards were read,
+ *  which is the sweep's stop list, not the route. Sorting on time alone left a tie in that order, and
+ *  where the list reads a stop before the one preceding it on the route, the earlier stop looked like a
+ *  step backwards and split the run in two — the second half listed as a "later run" with the same
+ *  destination as the one in progress. Measured 28/11: StopNo 1727 is read just before 1729 (Barkers Rd &
+ *  High St, one stop earlier on route 109), the two tie to the minute, and three trams on that route
+ *  showed a phantom "Port Melbourne" service minutes behind their own; tram 6065 on route 30 listed
+ *  three St Vincents Plaza services 1-14 minutes apart. Within an instant, stops the trip doesn't call at
+ *  go last, so they can't interrupt the stops it does. And a step back inside RUN_BACKSTEP_TOLERANCE_MS
+ *  is the predictions disagreeing, not a new lap, so it neither splits nor moves the high-water mark. */
+export function splitSightingsIntoRuns<T extends RunSighting>(
+  sightings: readonly T[],
+  positionOf: ((sighting: T) => number | undefined) | null,
+): { currentRun: T[]; runStarts: T[] } {
+  const rank = (position: number | undefined) =>
+    position ?? Number.MAX_SAFE_INTEGER;
+  const ordered = sightings
+    .map((sighting) => ({ sighting, position: positionOf?.(sighting) }))
+    .sort(
+      (a, b) =>
+        a.sighting.at - b.sighting.at || rank(a.position) - rank(b.position),
+    );
+  const runStarts: T[] = [];
+  const currentRun: T[] = [];
+  let lastKey = "";
+  let lastPosition = -1;
+  let lastPositionAt = Number.NEGATIVE_INFINITY;
+  for (const { sighting, position } of ordered) {
+    const key = `${sighting.routeNo}|${sighting.dest}`;
+    let pastEnd = false;
+    if (positionOf && runStarts.length <= 1) {
+      if (position == null) pastEnd = true;
+      else if (position > lastPosition) {
+        lastPosition = position;
+        lastPositionAt = sighting.at;
+      } else if (sighting.at - lastPositionAt > RUN_BACKSTEP_TOLERANCE_MS)
+        pastEnd = true;
+    }
+    const boundary = key !== lastKey || pastEnd;
+    if (runStarts.length <= 1 && !boundary) currentRun.push(sighting);
+    if (!boundary) continue;
+    lastKey = key;
+    runStarts.push(sighting);
+  }
+  return { runStarts, currentRun };
+}

@@ -18,6 +18,8 @@ import {
   planOffset,
   positionDrift,
   runPlanEnd,
+  RUN_BACKSTEP_TOLERANCE_MS,
+  splitSightingsIntoRuns,
 } from "./tram-progress";
 
 const SECOND = 1000;
@@ -832,5 +834,141 @@ describe("nextWrongLeg — is the tram driving away from the run it claims", () 
   test("nextWrongLeg accepts a bend in the street", () => {
     // 119° is the far side of a corner, not the other direction: under the threshold, no strike.
     assert.deepEqual(nextWrongLeg(119, 1), { wrongLeg: false, strikes: 0 });
+  });
+});
+
+describe("splitSightingsIntoRuns", () => {
+  // A board sighting at `minute` past 20:00 (seconds allowed), at a stop identified by its position on
+  // the tram's trip — undefined for a stop the trip doesn't call at.
+  type Sighting = {
+    at: number;
+    dest: string;
+    position?: number;
+    routeNo: string;
+  };
+  const at = (minute: number) =>
+    Date.UTC(2026, 10, 27, 20, 0) + minute * 60_000;
+  const sighting = (
+    minute: number,
+    position: number | undefined,
+    dest = "Port Melbourne",
+    routeNo = "109",
+  ): Sighting => ({ at: at(minute), dest, position, routeNo });
+  const onTrip = (sighting: Sighting) => sighting.position;
+
+  test("1729: keeps a minute tie with the next stop on the run in progress", () => {
+    // The sweep reads StopNo 1727 (position 27) just before 1729 (Barkers Rd & High St, position 26), and
+    // TramTracker predicted both for 20:34 — measured on trams 289, 290 and 3015, 28/11.
+    const sightings = [
+      sighting(33.4, 25),
+      sighting(34, 27),
+      sighting(34, 26),
+      sighting(36, 28),
+    ];
+    const { runStarts, currentRun } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts.length, 1);
+    assert.deepEqual(
+      currentRun.map((entry) => entry.position),
+      [26, 27, 28],
+    );
+  });
+
+  test("keeps a run of stops all predicted for the same minute on one run", () => {
+    // Route 30's city section, five stops at 07:10, read in an order that is not the route's.
+    const sightings = [9, 10, 10, 10, 10, 10].map((minute, index) =>
+      sighting(minute, [0, 3, 1, 5, 2, 4][index], "St Vincents Plaza", "30"),
+    );
+    const { runStarts } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts.length, 1);
+  });
+
+  test("keeps a step back of a few seconds on the run in progress", () => {
+    const sightings = [sighting(20, 10), sighting(20 + 20 / 60, 9)];
+    assert.equal(splitSightingsIntoRuns(sightings, onTrip).runStarts.length, 1);
+  });
+
+  test("starts a new run when the tram comes back to an earlier stop minutes later", () => {
+    // A loop: every lap says the same destination, so only the trip's order can see the next one.
+    const sightings = [
+      sighting(10, 28, "City Circle", "35"),
+      sighting(
+        10 + RUN_BACKSTEP_TOLERANCE_MS / 60_000 + 1,
+        2,
+        "City Circle",
+        "35",
+      ),
+    ];
+    const { runStarts } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts.length, 2);
+    assert.equal(runStarts[1].position, 2);
+  });
+
+  test("starts a new run at the first stop the trip doesn't call at", () => {
+    // The tram finishing its trip at Melbourne University, then due at Queensberry St on the next one.
+    const sightings = [
+      sighting(16, 55, "Carnegie", "67"),
+      sighting(24, undefined, "Carnegie", "67"),
+    ];
+    const { runStarts } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts.length, 2);
+    assert.equal(runStarts[1].position, undefined);
+  });
+
+  test("puts stops off the trip after the trip's own stops within the same instant", () => {
+    const sightings = [
+      sighting(30, 54),
+      sighting(31, undefined),
+      sighting(31, 55),
+    ];
+    const { runStarts, currentRun } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.deepEqual(
+      currentRun.map((entry) => entry.position),
+      [55],
+    );
+    assert.equal(runStarts[1].position, undefined);
+  });
+
+  test("starts a new run when the destination changes", () => {
+    const sightings = [
+      sighting(10, 3, "St Vincents Plaza", "30"),
+      sighting(20, undefined, "Central Pier Docklands", "30"),
+    ];
+    const { runStarts } = splitSightingsIntoRuns(sightings, null);
+    assert.deepEqual(
+      runStarts.map((entry) => entry.dest),
+      ["St Vincents Plaza", "Central Pier Docklands"],
+    );
+  });
+
+  test("stops testing the trip's order once the first run has ended", () => {
+    // Tram 6071: past its trip's end every sighting is off it, and testing them all made a run per stop.
+    const sightings = [
+      sighting(10, 40, "St Vincents Plaza", "30"),
+      sighting(20, undefined, "Central Pier Docklands", "30"),
+      sighting(21, undefined, "Central Pier Docklands", "30"),
+      sighting(22, undefined, "Central Pier Docklands", "30"),
+    ];
+    assert.equal(splitSightingsIntoRuns(sightings, onTrip).runStarts.length, 2);
+  });
+
+  test("leaves the run's first sighting out of the run in progress", () => {
+    const sightings = [sighting(10, 3), sighting(11, 4), sighting(12, 5)];
+    const { runStarts, currentRun } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts[0].position, 3);
+    assert.deepEqual(
+      currentRun.map((entry) => entry.position),
+      [4, 5],
+    );
+  });
+
+  test("orders sightings by time whatever order they arrive in", () => {
+    const sightings = [sighting(12, 5), sighting(10, 3), sighting(11, 4)];
+    const { runStarts, currentRun } = splitSightingsIntoRuns(sightings, onTrip);
+    assert.equal(runStarts.length, 1);
+    assert.equal(runStarts[0].position, 3);
+    assert.deepEqual(
+      currentRun.map((entry) => entry.position),
+      [4, 5],
+    );
   });
 });

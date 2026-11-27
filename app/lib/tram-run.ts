@@ -189,3 +189,29 @@ function runHeadsign(
   // getName strips the " - Stop D123" tail tram headsigns carry.
   return headsign ? getName(RouteType.Tram, headsign) : "";
 }
+
+/** Whether a tram's headboard already names its NEXT run rather than the one it is on.
+ *
+ *  TramTracker flips a tram's destination before the tram finishes its run, so near the end of a trip the
+ *  headboard — which the sweep reports as the tram's `destination` — is the next run's. The tell is that
+ *  the sweep's own first later run (`upcoming[0]`, a separate board sighting) says the same route and
+ *  destination: one tram does not run the same journey twice back to back. Measured 28/11 on trams 2076
+ *  (67), 2130 (70), 292 (109), 2021 and 2009 (59) and 5009 (6), every one at the last stop or two of
+ *  its trip with that later run starting off the trip, where the next one begins.
+ *
+ *  The one route where back-to-back runs DO repeat is the City Circle, whose laps all read "City Circle".
+ *  It answers true there too, harmlessly: the caller then keeps the trip's own headsign, which on route
+ *  35 is "City Circle" for every trip. */
+export function headboardNamesNextRun(tram: {
+  destination: string;
+  routeNo: string;
+  upcoming?: readonly { destination: string; routeNo: string }[] | null;
+}): boolean {
+  const next = tram.upcoming?.[0];
+  return (
+    !!next &&
+    !!tram.destination &&
+    next.routeNo === tram.routeNo &&
+    next.destination.trim() === tram.destination.trim()
+  );
+}

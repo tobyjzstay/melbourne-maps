@@ -428,8 +428,35 @@ export function Stops() {
       (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
     if (tramPattern && vehicleId && tramPattern.token === vehicleId)
       return new Set(tramPattern.stopIds);
-    return stored && stored.token === token ? stored.ids : null;
-  }, [stored, token, tramPattern, vehicle, departure]);
+    if (stored && stored.token === token) return stored.ids;
+    // NOTHING HAS BEEN FETCHED YET, but the answer is usually already here. /api/shapes ships every
+    // shape's `stopIds` with its metadata (all 2,042 of the loaded modes', 71k ids), and the vehicle
+    // poll carries meta.shapeId — so by the time a marker can be clicked, the client holds the stopping
+    // pattern of the variant it is running. Rendering it now makes the stop layer react on the click
+    // instead of a round-trip later, which on a phone over the VPN is the difference the user sees.
+    //
+    // Measured against the fetch it pre-empts: for all 96 live vehicles in a sample, the shape's
+    // stopIds were identical to /api/stop-times?trip_id= — same ids, same order — including every
+    // shape flagged `skips`. The server derives both from the same trips, so this is the same answer
+    // early rather than an approximation.
+    //
+    // ONLY the vehicle's OWN shape, never a route fallback. resolvedShapeId can come from the route's
+    // representative trip when the vehicle resolves to nothing (V/Line's expired trip_ids, added "vpt"
+    // trips); substituting a stand-in pattern there is exactly what the fetch's empty-set case exists
+    // to prevent, so those still wait and then show no stops.
+    const ownShapeId = trip?.shape_id ?? vehicleShapeId;
+    const known = ownShapeId ? renderMeta?.get(ownShapeId)?.stopIds : undefined;
+    return known?.length ? new Set(known) : null;
+  }, [
+    stored,
+    token,
+    tramPattern,
+    vehicle,
+    departure,
+    trip,
+    vehicleShapeId,
+    renderMeta,
+  ]);
 
   // The merged stop map, read by the click handler below. Held in a ref rather than closed over, so the
   // handler always resolves against the CURRENT map — archived stops included — without the source and
@@ -876,19 +903,25 @@ export function Stops() {
     for (const [shapeId, detail] of shapeDetails) merged.set(shapeId, detail);
     return merged;
   }, [renderMeta, shapeDetails]);
-  const routeTicks = React.useMemo(() => {
-    const { features, stopDirs } = buildRouteTicks(
-      shapesMap,
-      tickFields,
-      stopMap,
-      routeMap,
-    );
-    return {
+  // Two memos, not one, and the split is the point. `tickFields` is a NEW Map on every selection (it
+  // merges the lazily-filled shapeDetails over renderMeta), so this memo runs whenever anything is
+  // selected — but buildRouteTicks hands back the PREVIOUS result object when none of the shapes
+  // actually changed. Wrapping it in the FeatureCollection inside the same memo threw that away: the
+  // wrapper was new every run, so the setData effect below re-sent all ~71k tick features to MapLibre
+  // on every click. Memoising the wrapper on the result keeps the identity buildRouteTicks worked to
+  // preserve, and setData only fires when the ticks have genuinely moved.
+  const ticks = React.useMemo(
+    () => buildRouteTicks(shapesMap, tickFields, stopMap, routeMap),
+    [shapesMap, tickFields, stopMap, routeMap],
+  );
+  const routeTicks = React.useMemo(
+    () => ({
       type: "FeatureCollection" as const,
-      features,
-      stopDirs,
-    };
-  }, [shapesMap, tickFields, stopMap, routeMap]);
+      features: ticks.features,
+      stopDirs: ticks.stopDirs,
+    }),
+    [ticks],
+  );
 
   // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────
   // The per-stop directions ride along with the ticks payload (stopDirs). Once loaded, rebuild the

@@ -55,7 +55,7 @@ import {
   TT_STOP_PREFIX,
 } from "../lib/stop-name";
 import { setTramPattern } from "../lib/tram-pattern";
-import { findTramRun } from "../lib/tram-run";
+import { findTramRun, headboardNamesNextRun } from "../lib/tram-run";
 import { TRAM_STOP_MAP } from "../lib/tram-stops";
 import {
   drawnShapeIds,
@@ -1011,13 +1011,22 @@ export const Information = React.memo(function Information({
     const existingRoute = existing
       ? routeMap?.get(existing.routeId)
       : undefined;
+    // ...and only while the headboard is about THIS run. Near the end of a trip TramTracker has already
+    // flipped it to the next one (see headboardNamesNextRun), and copying it here gave the run in
+    // progress the next run's destination — so it read as a duplicate of the genuine later row below
+    // it: tram 2076 at Melbourne University listed "67 Carnegie" twice. Then the row keeps its own
+    // trip's headsign and the suffix its shape implies, and the headboard goes on the next run's row,
+    // where it belongs.
+    const headboardFlipped = headboardNamesNextRun(sweptTram);
     if (
       existing &&
       existingRoute &&
       getRouteCode(existingRoute) === sweptTram.routeNo
     ) {
-      existing.destination = getName(RouteType.Tram, sweptTram.destination);
-      existing.suffix = sweptTram.headBoardRouteNo.replace(/^\d+/, "");
+      if (!headboardFlipped) {
+        existing.destination = getName(RouteType.Tram, sweptTram.destination);
+        existing.suffix = sweptTram.headBoardRouteNo.replace(/^\d+/, "");
+      }
       existing.routeNumber = sweptTram.routeNo;
       // Naming the vehicle is what lets the row read LIVE — it IS the run this tram is on.
       existing.vehicleNo = sweptTram.vehicleNo;
@@ -1047,7 +1056,14 @@ export const Information = React.memo(function Information({
         routeId: currentRoute.id,
         routeType: RouteType.Tram,
         routeNumber: current.routeNo,
-        destination: getName(RouteType.Tram, current.destination),
+        // The trip's own headsign once the headboard has moved on to the next run (see above); until the
+        // origin resolves there is nothing better than the headboard.
+        destination: getName(
+          RouteType.Tram,
+          headboardFlipped && currentRunOrigin?.headsign
+            ? currentRunOrigin.headsign
+            : current.destination,
+        ),
         directionId: current.up == null ? null : current.up ? 1 : 0,
         shapeId: current.shapeId,
         scheduled: currentRunOrigin?.scheduled ?? current.predicted!,
@@ -1062,7 +1078,10 @@ export const Information = React.memo(function Information({
         unscheduled: currentRunOrigin ? currentRunOrigin.unscheduled : true,
         vehicleNo: current.vehicleNo,
         vehicleRef: String(current.vehicleNo),
-        suffix: current.headBoardRouteNo.replace(/^\d+/, ""),
+        // Unset when flipped, so the row falls back to its shape's own variant (see DepartureRow).
+        suffix: headboardFlipped
+          ? undefined
+          : current.headBoardRouteNo.replace(/^\d+/, ""),
       });
     }
     for (const next of sweptTram.upcoming ?? []) {

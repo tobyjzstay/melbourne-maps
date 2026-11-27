@@ -1,4 +1,11 @@
+import { processShared } from "@/app/lib/process-shared";
 import type { TtNextPredictedRoute } from "@/types/tramtracker/next-predicted-routes-collection";
+
+// Everything below is written in one half of the server and read in the other: the sweep (run by the
+// poller started from instrumentation.ts) publishes boards and plans that the departures route reads,
+// and the GTFS-R merge records the trips it overruled for the sweep to read back. Under Turbopack those
+// halves load separate copies of this module, so the state is pinned per process (see processShared).
+const NAMESPACE = "tram-boards:v1";
 
 /** How long a stop's departure board counts as current, for BOTH readers of it.
  *
@@ -25,8 +32,16 @@ export const BOARD_TTL_MS = 60 * 1000;
 /** Boards the sweep read this cycle, keyed by TramTracker StopNo. Raw rows, NOT the sweep's per-tram
  *  sightings: the sweep keeps only the soonest sighting per tram and throws away the scheduled rows with
  *  no tram assigned (VehicleNo 0/-1), which is exactly what a rider's board needs to show. */
-const boards = new Map<number, TtNextPredictedRoute[]>();
-let readAt = 0;
+const boards = processShared(
+  NAMESPACE,
+  "boards",
+  () => new Map<number, TtNextPredictedRoute[]>(),
+);
+/** When `boards` and `planCalls` were last published. */
+const readings = processShared(NAMESPACE, "readings", () => ({
+  boardsAt: 0,
+  plansAt: 0,
+}));
 
 /** Publish a completed sweep's boards. Replaces the previous cycle outright — a stop missing from the new
  *  sweep is a stop we no longer have a current answer for, and holding the old one would be worse than
@@ -37,13 +52,13 @@ export function putSweptBoards(
 ): void {
   boards.clear();
   for (const [stopNo, rows] of next) boards.set(stopNo, rows);
-  readAt = at;
+  readings.boardsAt = at;
 }
 
 /** This stop's board as the sweep last read it, or null when the sweep doesn't cover the stop or its
  *  reading has aged past BOARD_TTL_MS. Null means "fetch it yourself" — never a stale answer. */
 export function getSweptBoard(stopNo: number): TtNextPredictedRoute[] | null {
-  if (Date.now() - readAt > BOARD_TTL_MS) return null;
+  if (Date.now() - readings.boardsAt > BOARD_TTL_MS) return null;
   return boards.get(stopNo) ?? null;
 }
 
@@ -91,13 +106,16 @@ export type PlanCall = {
  *  It also goes DEEPER than a board can. A stop board is capped at 3 rows per route and, on the shared
  *  city corridors, usually returns one; the plans carry every tram heading for that stop regardless. On
  *  the same reading that was 1231 rows the boards did not list. */
-const planCalls = new Map<number, PlanCall[]>();
-let planReadAt = 0;
+const planCalls = processShared(
+  NAMESPACE,
+  "planCalls",
+  () => new Map<number, PlanCall[]>(),
+);
 
 export function putPlanCalls(next: Map<number, PlanCall[]>, at: number): void {
   planCalls.clear();
   for (const [stopNo, calls] of next) planCalls.set(stopNo, calls);
-  planReadAt = at;
+  readings.plansAt = at;
 }
 
 /** Plans outlive boards, deliberately.
@@ -116,7 +134,7 @@ const PLAN_TTL_MS = 3 * BOARD_TTL_MS;
  *  a plan keeps a stop until the tram is observed beyond it, so without this a board would still be
  *  offering trams that left minutes ago. */
 export function getPlanCalls(stopNo: number): PlanCall[] {
-  if (Date.now() - planReadAt > PLAN_TTL_MS) return [];
+  if (Date.now() - readings.plansAt > PLAN_TTL_MS) return [];
   const now = Date.now();
   return (planCalls.get(stopNo) ?? []).filter(
     (call) => Date.parse(call.predicted) >= now - 60_000,
@@ -135,7 +153,11 @@ export function getPlanCalls(stopNo: number): PlanCall[] {
  *  Written by the vehicle-positions merge, read by the sweep when it builds each sighting, so the client
  *  can decide what to draw. TTL'd rather than cleared per poll: a tram is corrected on the polls where
  *  the feed still disagrees, and a gap of one poll shouldn't flap the map. */
-const replacedTrips = new Map<string, number>();
+const replacedTrips = processShared(
+  NAMESPACE,
+  "replacedTrips",
+  () => new Map<string, number>(),
+);
 const REPLACED_TTL_MS = 2 * 60_000;
 
 export function noteTripReplaced(fleetNumber: string): void {

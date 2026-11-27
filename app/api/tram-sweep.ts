@@ -22,6 +22,7 @@ import {
   positionDrift,
   currentRunEstimates,
   runPlanEnd,
+  splitSightingsIntoRuns,
   interpolate,
   PlanStop,
   planOffset,
@@ -75,6 +76,28 @@ import {
   ttGetRouteSummaries,
   tramTrackerReachable,
 } from "@/app/api/tramtracker/ws3";
+import { processShared } from "@/app/lib/process-shared";
+
+// ONE sweep per server process, whichever copy of this module is asking.
+//
+// Under Turbopack the poller started from instrumentation.ts and the route handlers load SEPARATE copies
+// of this module. With its state at module scope that made two independent sweep engines, each feeding
+// half the app: the poller swept every minute into a copy that only the GTFS-R merge read
+// (assignedTramTrip, sweptTramHeadboard), while the routes swept their own copy only when asked. Upstream
+// took two board passes a minute, and on a 12-hour server the routes were serving boards 197-364s old
+// while the poller's fresh ones sat unread. Every piece of mutable state below is therefore pinned per
+// process (see processShared): one cycle in flight, one cache, one set of tracks.
+//
+// Bump the version when the shape of anything stored here changes — a copy evaluated after an edit
+// adopts the objects already pinned, and must not read fields they were created without.
+const NAMESPACE = "tram-sweep:v1";
+/** The sweep's own cache (the swept fleet and the route directory). Not memory-cache's default
+ *  instance, which is per module copy like everything else. */
+const sweepCache = processShared(
+  NAMESPACE,
+  "cache",
+  () => new cache.Cache<string, unknown>(),
+);
 
 // A live picture of every tram running, built WITHOUT GTFS-R.
 //
@@ -281,7 +304,7 @@ async function pool<T, R>(
  *  day — this only changes with the timetable, and GetStopsAndRoutesUpdatesSince can say when. Covers the
  *  summaries plus UNLISTED_ROUTES. */
 export async function getTramDirectory(): Promise<TramDirectory> {
-  const hit = cache.get(DIRECTORY_KEY) as TramDirectory | null;
+  const hit = sweepCache.get(DIRECTORY_KEY) as TramDirectory | null;
   if (hit) return hit;
   const summaries = await ttGetRouteSummaries();
   const routeNos = [
@@ -345,7 +368,7 @@ export async function getTramDirectory(): Promise<TramDirectory> {
     stopNos: entry.rows.sort((a, b) => a.seq - b.seq).map((row) => row.stopNo),
   }));
   const directory: TramDirectory = { directions, points };
-  cache.put(DIRECTORY_KEY, directory, DIRECTORY_TTL_MS);
+  sweepCache.put(DIRECTORY_KEY, directory, DIRECTORY_TTL_MS);
   return directory;
 }
 
@@ -440,7 +463,11 @@ export function sweepGeometry(
 // Per-tram tracking state, kept BETWEEN sweeps — the whole point of interpolation is that it accumulates.
 // Module-level rather than cached: it's derived state we own, not a copy of an upstream response, and it
 // has to survive the sweep's own 30s cache expiry.
-const tracks = new Map<number, TramTrack>();
+const tracks = processShared(
+  NAMESPACE,
+  "tracks",
+  () => new Map<number, TramTrack>(),
+);
 
 /** Every stop TramTracker has predicted for a tram's CURRENT run, kept for the life of that run.
  *
@@ -473,7 +500,11 @@ type RunEstimates = {
   /** stop_id → the last time TramTracker gave for it, and whether that came from a board or the plan. */
   stops: Map<string, { estimated: string; fromBoard: boolean }>;
 };
-const runEstimates = new Map<number, RunEstimates>();
+const runEstimates = processShared(
+  NAMESPACE,
+  "runEstimates",
+  () => new Map<number, RunEstimates>(),
+);
 
 /** Fleet number → the run we last saw it on, kept far longer than the estimates themselves.
  *
@@ -493,7 +524,11 @@ const RUN_KEY_MEMORY_MS = 60 * 60_000;
  *  because TramTracker not predicting the very first call of a run it is otherwise describing from the
  *  start is ordinary, and dropping one scheduled row is not what the flag guards against. */
 const RUN_START_SLACK_STOPS = 2;
-const lastRunKeys = new Map<number, { at: number; key: string }>();
+const lastRunKeys = processShared(
+  NAMESPACE,
+  "lastRunKeys",
+  () => new Map<number, { at: number; key: string }>(),
+);
 
 /** Advance one tram's interpolated position to `now`, from the plan and progress the last sweep left
  *  behind. Pure motion — no upstream calls, and no re-timing, which needs a fresh sighting and so only
@@ -577,12 +612,12 @@ function measureResidual(
 ): { age: number; residual: number } | null {
   const fix = getTramFix(String(tram.vehicleNo));
   if (!fix?.at) {
-    driftSkipped.noFix++;
+    cycleStats.driftSkipped.noFix++;
     return null;
   }
   const age = (now - fix.at) / 1000;
   if (age < 0 || age > VEHICLES.staleSeconds) {
-    driftSkipped.stale++;
+    cycleStats.driftSkipped.stale++;
     return null;
   }
   // A heading that opposes ours condemns the entry outright — the route 30 case. Absent leaves the test
@@ -592,7 +627,7 @@ function measureResidual(
     tram.bearing != null &&
     bearingDiff(fix.bearing, tram.bearing) > VEHICLES.reversedBearingDegrees
   ) {
-    driftSkipped.wrongLeg++;
+    cycleStats.driftSkipped.wrongLeg++;
     return null;
   }
   // Compare against what we PUBLISHED at the fix's own instant, not against where we are now — otherwise
@@ -604,7 +639,7 @@ function measureResidual(
   // nothing at all.
   const past = trailAt(tram.vehicleNo, fix.at);
   if (!past) {
-    driftSkipped.noTrail++;
+    cycleStats.driftSkipped.noTrail++;
     return null;
   }
   // Along-track, projected onto the direction we had the tram travelling then: a fix a few metres to the
@@ -613,7 +648,7 @@ function measureResidual(
   // Off the run: a fix that far to the SIDE is describing another street, so what it says about progress
   // along this one isn't a measurement of it.
   if (sideways > MAX_FIX_OFFSET_METRES) {
-    driftSkipped.sideways++;
+    cycleStats.driftSkipped.sideways++;
     return null;
   }
   return { age, residual };
@@ -647,7 +682,7 @@ function applyPositionDrift(
   const dispute = nextDispute(measured?.residual ?? null, track.disputeStrikes);
   track.disputeStrikes = dispute.strikes;
   track.disputed = dispute.disputed;
-  if (dispute.disputed) driftDisputed++;
+  if (dispute.disputed) cycleStats.driftDisputed++;
   if (!measured) return;
 
   // Convert through the CURRENT leg's pace — how far it is against how long it is meant to take.
@@ -668,11 +703,11 @@ function applyPositionDrift(
   // Beyond DRIFT_MAX_METRES there is no correction to make: that residual is the dispute above, not a
   // few seconds of lateness.
   if (correction == null) {
-    driftSkipped.tooBig++;
+    cycleStats.driftSkipped.tooBig++;
     return;
   }
   track.offsetMs += correction;
-  driftApplied.push(correction);
+  cycleStats.driftApplied.push(correction);
 }
 
 /** Scales the age-dependent gain (see driftGain), for a kill switch and for A/B runs — this is a feedback
@@ -683,23 +718,32 @@ const DRIFT_GAIN_SCALE = Number(process.env.TRAM_DRIFT_GAIN ?? 1);
 /** Corrections applied this cycle, and why the rest were declined — for the sweep's log line. A feedback
  *  loop that silently does nothing is worse than no loop, so every rejection is counted. Cleared at the
  *  start of each cycle. */
-let driftApplied: number[] = [];
-/** Trams whose estimate a trusted fix has condemned twice running — see nextDispute. */
-let driftDisputed = 0;
-let driftSkipped = {
-  noFix: 0,
-  stale: 0,
-  wrongLeg: 0,
-  noTrail: 0,
-  sideways: 0,
-  tooBig: 0,
-};
+const cycleStats = processShared(NAMESPACE, "cycleStats", () => ({
+  driftApplied: [] as number[],
+  /** Trams whose estimate a trusted fix has condemned twice running — see nextDispute. */
+  driftDisputed: 0,
+  driftSkipped: {
+    noFix: 0,
+    stale: 0,
+    wrongLeg: 0,
+    noTrail: 0,
+    sideways: 0,
+    tooBig: 0,
+  },
+  /** Matches dropped as not-yet-started this cycle, for the log line. */
+  unstartedTrips: 0,
+}));
 /** The last few positions we PUBLISHED for each tram, so a fix can be compared against what we were
  *  saying at the time it was taken. Bounded per tram and pruned with the tracks. */
-const trails = new Map<
-  number,
-  { at: number; bearing: number; lat: number; lon: number }[]
->();
+const trails = processShared(
+  NAMESPACE,
+  "trails",
+  () =>
+    new Map<
+      number,
+      { at: number; bearing: number; lat: number; lon: number }[]
+    >(),
+);
 const TRAIL_LENGTH = 16;
 /** How close a trail entry must be to the fix's instant to stand in for it. A tram covers ~60 m in 15s at
  *  its measured average, well inside the error being corrected. */
@@ -826,10 +870,11 @@ function writePosition(
 /** Fleet number → the trip it's running, assigned across the whole fleet so the mapping is one-to-one.
  *  Read by getTramTrackerRun so a single tram's lookup agrees with the fleet-wide view instead of
  *  re-deciding on its own. */
-const tripAssignments = new Map<
-  string,
-  { shapeId: string | null; tripId: string }
->();
+const tripAssignments = processShared(
+  NAMESPACE,
+  "tripAssignments",
+  () => new Map<string, { shapeId: string | null; tripId: string }>(),
+);
 
 /** The trip currently assigned to a tram, or null if the sweep hasn't placed it. */
 export function assignedTramTrip(
@@ -849,16 +894,21 @@ export function assignedTramTrip(
  *  than the other, not a difference of opinion.
  *
  *  Bounded by the fleet: one entry per tram seen since the process started, a few hundred at most. */
-const sightedHeadboards = new Map<
-  string,
-  {
-    at: number;
-    destination: string;
-    headboard: string;
-    routeId: string | null;
-    routeNo: string;
-  }
->();
+const sightedHeadboards = processShared(
+  NAMESPACE,
+  "sightedHeadboards",
+  () =>
+    new Map<
+      string,
+      {
+        at: number;
+        destination: string;
+        headboard: string;
+        routeId: string | null;
+        routeNo: string;
+      }
+    >(),
+);
 
 /** Fleet number → what TramTracker last SAID about a tram it would not place.
  *
@@ -873,10 +923,13 @@ const sightedHeadboards = new Map<
  *  case this rejects — the plan having moved on to the next run — was 6 to 19 minutes out. */
 const UNSTARTED_TRIP_SLACK_MS = 5 * 60_000;
 
-/** Matches dropped as not-yet-started this cycle, for the log line. */
-let unstartedTrips = 0;
+// (The count of matches dropped as not-yet-started lives in cycleStats, with the rest of the log line.)
 
-const unplacedRuns = new Map<string, UnplacedTram>();
+const unplacedRuns = processShared(
+  NAMESPACE,
+  "unplacedRuns",
+  () => new Map<string, UnplacedTram>(),
+);
 
 /** How long an unconfirmed identity may stand. Generous, because the thing it guards against is an
  *  upstream wobble rather than a wrong answer — a tram TramTracker declines to describe for half an hour
@@ -917,12 +970,12 @@ const UNPLACED_MAX_AGE_MS = 30 * 60_000;
  *  So the schedule pass declines trams outright while this is true, and falls back to them when it is
  *  not (TramTracker down, or before the first sweep). */
 export function tramTrackerLive(): boolean {
-  return (lastSweep?.trams.length ?? 0) > 0;
+  return (cycle.lastSweep?.trams.length ?? 0) > 0;
 }
 
 export function sweptTram(vehicleNo: string): TramSighting | null {
   return (
-    lastSweep?.trams.find(
+    cycle.lastSweep?.trams.find(
       (candidate) => String(candidate.vehicleNo) === String(vehicleNo),
     ) ?? null
   );
@@ -1039,14 +1092,16 @@ async function capturePlan(vehicleNo: number): Promise<{
   }
 }
 
-// Coalesce concurrent sweeps: a page load can fire several requests at once, and each would otherwise
-// launch its own 1014-call fan-out.
-let pending: Promise<TramSweep> | null = null;
-/** The last completed sweep, kept past the cache's TTL so an expired one can still be SERVED while the
- *  next runs. Without it every 30s one unlucky request blocked for the ~15s a sweep takes, and the
- *  interpolated positions — which need no sweep at all — were frozen for the duration. That showed up as
- *  the tram estimates stalling for 20s+ at a time while the reported vehicles kept moving. */
-let lastSweep: TramSweep | null = null;
+const cycle = processShared(NAMESPACE, "cycle", () => ({
+  // Coalesce concurrent sweeps: a page load can fire several requests at once, and each would otherwise
+  // launch its own 1014-call fan-out. Shared, so the poller and the routes join the same cycle too.
+  pending: null as Promise<TramSweep> | null,
+  /** The last completed sweep, kept past the cache's TTL so an expired one can still be SERVED while the
+   *  next runs. Without it every 30s one unlucky request blocked for the ~15s a sweep takes, and the
+   *  interpolated positions — which need no sweep at all — were frozen for the duration. That showed up
+   *  as the tram estimates stalling for 20s+ at a time while the reported vehicles kept moving. */
+  lastSweep: null as TramSweep | null,
+}));
 
 /** How often the interpolated positions are recomputed. Every client polling in between gets the same
  *  batch — one computation per interval, shared, rather than one per request.
@@ -1065,11 +1120,14 @@ export const POSITION_REFRESH_MS = 15_000;
  *  that more directly: an early caller gets a recompute rather than a repeat. The work is arithmetic over
  *  the fleet with no upstream call, so running it on demand costs nothing worth saving. */
 const MIN_RECOMPUTE_GAP_MS = 5_000;
-let positionsComputedAt = 0;
-/** When a request last asked for the sweep. The recompute timer below stops rescheduling once nobody is
- *  watching, so an idle server does no work — the same reason the sweep itself is request-driven. */
-let lastRequestAt = 0;
-let recomputeTimer: ReturnType<typeof setTimeout> | null = null;
+const recompute = processShared(NAMESPACE, "recompute", () => ({
+  positionsComputedAt: 0,
+  /** When a REQUEST last asked for the sweep — the poller's own ticks deliberately don't count (see
+   *  keepSwept). The recompute timer below stops rescheduling once nobody is watching, so an idle server
+   *  does no interpolation work. */
+  lastRequestAt: 0,
+  timer: null as ReturnType<typeof setTimeout> | null,
+}));
 /** Keep recomputing while anyone is still asking. */
 const RECOMPUTE_IDLE_MS = 2 * 60_000;
 
@@ -1084,16 +1142,16 @@ const RECOMPUTE_IDLE_MS = 2 * 60_000;
  *  Re-armed from the END of a sweep, because a sweep writes every position itself: the next recompute is
  *  then POSITION_REFRESH_MS after that, not after whatever the previous timer had queued. */
 function scheduleRecompute(): void {
-  if (recomputeTimer) clearTimeout(recomputeTimer);
-  recomputeTimer = setTimeout(() => {
-    recomputeTimer = null;
-    if (Date.now() - lastRequestAt > RECOMPUTE_IDLE_MS) return; // nobody watching — stop the loop
+  if (recompute.timer) clearTimeout(recompute.timer);
+  recompute.timer = setTimeout(() => {
+    recompute.timer = null;
+    if (Date.now() - recompute.lastRequestAt > RECOMPUTE_IDLE_MS) return; // nobody watching — stop the loop
     refreshTramPositions();
     scheduleRecompute();
   }, POSITION_REFRESH_MS);
   // Unref'd: a ref'd interval timer keeps the event loop alive, which is what stops a script that has
   // touched this module from ever exiting (see the note on memory-cache in build-tram-tracks).
-  recomputeTimer.unref?.();
+  recompute.timer.unref?.();
 }
 
 /** Re-interpolate every tracked tram to NOW, in place, on the sweep being served, at most every
@@ -1105,13 +1163,11 @@ function scheduleRecompute(): void {
  *  stop is due. Without this a tram's marker froze for up to 30s and then jumped, while the reported
  *  vehicles beside it moved.
  *
- *  DRIVEN BY READS, NOT BY THE GTFS-R POLLER, and not by choice. The poller is started from
- *  instrumentation.ts, which Next.js loads in a SEPARATE module context: instrumented with a per-instance
- *  id, the poller reports `tracks=0` while the route handlers report `tracks=119` at the same moment. Its
- *  instance can never see the sweep state, so a hook there is a guaranteed no-op. Making the poller drive
- *  this would mean moving `tracks`, `tripAssignments`, `sightedHeadboards` and the cache onto globalThis
- *  — the pattern `startPolling` already uses for its own flag, but a much larger surface of shared
- *  mutable state. The throttle above gives the same observable result: one computation per interval.
+ *  DRIVEN BY READS (and the timer above while anyone is reading), not by the GTFS-R poller. That was
+ *  once forced: the poller runs in a SEPARATE module context (instrumentation.ts), measured reporting
+ *  `tracks=0` while the route handlers reported `tracks=119` at the same moment. The sweep's state is now
+ *  pinned per process (see NAMESPACE), so a hook there WOULD see it — but it would also interpolate on an
+ *  empty server around the clock. Staying read-driven is now a choice: no work when nobody is watching.
  *
  *  `sweptAt` deliberately does NOT move: it records when the boards were last read, which is what these
  *  positions are extrapolated FROM, and a marker claiming to be seconds old when its observation is 30s
@@ -1120,11 +1176,11 @@ function scheduleRecompute(): void {
  *  A no-op until the first sweep has populated the cache, and cheap either way: arithmetic over ~330
  *  trams, no I/O. */
 export function refreshTramPositions(): void {
-  // Nothing to advance with the source switched off, and this is called on every GTFS-R poll.
+  // Nothing to advance with the source switched off, and this runs on every read of the live endpoint.
   if (!TRAMTRACKER_ENABLED) return;
   // Refreshed within the floor? Nothing to do — see MIN_RECOMPUTE_GAP_MS. The BEAT is the timer's
   // POSITION_REFRESH_MS; this only decides what an off-beat caller gets.
-  if (Date.now() - positionsComputedAt < MIN_RECOMPUTE_GAP_MS) return;
+  if (Date.now() - recompute.positionsComputedAt < MIN_RECOMPUTE_GAP_MS) return;
   // `lastSweep`, NOT the cache entry — they hold the same object but expire differently, and reading the
   // cache here froze every tram for the last stretch of each cycle. The entry lives SWEEP_TTL_MS (30s)
   // while a cycle runs longer than that: the next sweep only starts when a request finds the entry gone,
@@ -1133,8 +1189,8 @@ export function refreshTramPositions(): void {
   // then jumped when the sweep landed. Measured live at 21s between refreshes against a 15s interval.
   // `lastSweep` is whatever the endpoint is actually serving, which is the thing whose positions need to
   // be current.
-  const sweep = lastSweep;
-  const directory = cache.get(DIRECTORY_KEY) as TramDirectory | null;
+  const sweep = cycle.lastSweep;
+  const directory = sweepCache.get(DIRECTORY_KEY) as TramDirectory | null;
   if (!sweep || !directory) return;
   const now = Date.now();
   for (const tram of sweep.trams) {
@@ -1146,7 +1202,7 @@ export function refreshTramPositions(): void {
     recordTrail(tram, now);
   }
   sweep.positionsAt = new Date(now).toISOString();
-  positionsComputedAt = now;
+  recompute.positionsComputedAt = now;
 }
 
 /** Keep sweeping whether or not anyone is watching.
@@ -1161,7 +1217,11 @@ export function refreshTramPositions(): void {
  *  that tick costs: a fresh entry is returned as-is, a stale one is served while the next sweep runs
  *  behind it, and concurrent callers coalesce onto the one cycle.
  *
- *  Started from instrumentation.ts at boot, beside the vehicle-position poller it mirrors. */
+ *  Started from instrumentation.ts at boot, beside the vehicle-position poller it mirrors.
+ *
+ *  Each tick goes through `sweepEngine`, not this copy's keepSwept. register() runs once, so the copy
+ *  that started this loop is the one loaded at boot; after an edit the routes load a newer copy, and a
+ *  loop calling its own function would go on running the old cycle code against the shared state. */
 export function startSweepPolling(): void {
   if (!TRAMTRACKER_ENABLED) {
     console.info(
@@ -1174,7 +1234,12 @@ export function startSweepPolling(): void {
     getTimestamp(),
     `tram sweep: polling every ${SWEEP_TTL_MS}ms so the fleet is known before it is asked for.`,
   );
-  pollForever("tram sweep", SWEEP_TTL_MS, () => sweepLiveTrams(), 1_000);
+  pollForever(
+    "tram sweep",
+    SWEEP_TTL_MS,
+    () => sweepEngine.current?.keepSwept() ?? keepSwept(),
+    1_000,
+  );
 }
 
 /** An answer shaped like a sweep that read nothing. A fresh object each time: callers interpolate
@@ -1193,32 +1258,55 @@ function emptySweep(): TramSweep {
   };
 }
 
-/** Every tram currently running, from a stop-board sweep. Cached for SWEEP_TTL_MS. */
+/** Every tram currently running, from a stop-board sweep. Cached for SWEEP_TTL_MS.
+ *
+ *  The REQUEST path: it marks someone as watching, which keeps the position recompute running, then
+ *  serves whatever keepSwept has. */
 export async function sweepLiveTrams(): Promise<TramSweep> {
   // Switched off at the source — see TRAMTRACKER_ENABLED. Returning here rather than at each of the
   // six call sites is what makes the guarantee checkable: no board is read, no run is fetched.
   if (!TRAMTRACKER_ENABLED) return emptySweep();
-  lastRequestAt = Date.now();
-  if (!recomputeTimer) scheduleRecompute();
-  const hit = cache.get(SWEEP_KEY) as TramSweep | null;
+  recompute.lastRequestAt = Date.now();
+  if (!recompute.timer) scheduleRecompute();
+  return keepSwept();
+}
+
+/** The current sweep, starting the next one if it is due — without counting as a request.
+ *
+ *  This is what the poller calls. Its ticks must not refresh `lastRequestAt`: the recompute timer stops
+ *  once nobody has asked for two minutes, and a poller that counted as asking would keep it running on an
+ *  empty server forever (which is what the poller's own copy did before the state was shared). */
+async function keepSwept(): Promise<TramSweep> {
+  if (!TRAMTRACKER_ENABLED) return emptySweep();
+  const hit = sweepCache.get(SWEEP_KEY) as TramSweep | null;
   if (hit) return hit;
   // Stale-while-revalidate: hand back the previous sweep at once and let the new one run behind it. The
   // boards it reads are 30s old at worst, and the positions served with them are recomputed on read
   // regardless — so waiting on ~1000 upstream calls would buy a fresher STOP list at the cost of freezing
   // the thing that actually moves.
-  if (lastSweep) {
-    if (!pending) void startSweep();
-    return lastSweep;
+  if (cycle.lastSweep) {
+    if (!cycle.pending) void startSweep();
+    return cycle.lastSweep;
   }
-  if (pending) return pending;
+  if (cycle.pending) return cycle.pending;
   return startSweep();
 }
+
+/** The newest copy's cycle code, for the poller to call (see startSweepPolling). Assigned on every
+ *  evaluation of this module rather than initialised once, so the latest copy always wins; the state it
+ *  works on is the shared state either way. */
+const sweepEngine = processShared(NAMESPACE, "engine", () => ({
+  current: null as { keepSwept: () => Promise<TramSweep> } | null,
+}));
+sweepEngine.current = { keepSwept };
 
 /** A multi-hour outage would otherwise write one "TramTracker is refusing us" line per sweep, so the
  *  message repeats at this interval. Entering and leaving the outage is always logged. */
 const UNAVAILABLE_LOG_EVERY_MS = 10 * 60_000;
-let unavailableSince: number | null = null;
-let unavailableLoggedAt = 0;
+const outage = processShared(NAMESPACE, "outage", () => ({
+  since: null as number | null,
+  loggedAt: 0,
+}));
 
 /** The cycle TramTracker wouldn't let us run: no trams seen, `remembered` still carrying what the boards
  *  last said. Shaped like a sweep whose every board failed — which is what it is, only detected before
@@ -1226,10 +1314,10 @@ let unavailableLoggedAt = 0;
  *  rather than erroring, and so the next cycle starts on the usual beat. */
 function unavailableSweep(reason: string, started: number): TramSweep {
   const now = Date.now();
-  unavailableSince ??= now;
-  if (now - unavailableLoggedAt >= UNAVAILABLE_LOG_EVERY_MS) {
-    unavailableLoggedAt = now;
-    const minutes = Math.round((now - unavailableSince) / 60_000);
+  outage.since ??= now;
+  if (now - outage.loggedAt >= UNAVAILABLE_LOG_EVERY_MS) {
+    outage.loggedAt = now;
+    const minutes = Math.round((now - outage.since) / 60_000);
     console.warn(
       getTimestamp(),
       `tram sweep: skipped, TramTracker is not answering us — ${reason}` +
@@ -1253,12 +1341,12 @@ function unavailableSweep(reason: string, started: number): TramSweep {
     })),
     durationMs: Date.now() - started,
   };
-  cache.put(
+  sweepCache.put(
     SWEEP_KEY,
     sweep,
     Math.max(SWEEP_TTL_MS - (Date.now() - started), MIN_SWEEP_GAP_MS),
   );
-  lastSweep = sweep;
+  cycle.lastSweep = sweep;
   return sweep;
 }
 
@@ -1267,7 +1355,7 @@ function startSweep(): Promise<TramSweep> {
   // TTL runs from the start: every caller that arrives mid-cycle — a request finding the entry expired,
   // or the stale-while-revalidate kick below — gets the one in flight, so there is never more than a
   // single cycle of upstream calls outstanding however often it is asked.
-  if (pending) return pending;
+  if (cycle.pending) return cycle.pending;
 
   const run = (async (): Promise<TramSweep> => {
     const started = Date.now();
@@ -1290,20 +1378,20 @@ function startSweep(): Promise<TramSweep> {
     // front, and costs nothing at all while the token we hold is still valid.
     const health = await tramTrackerReachable();
     if (!health.ok) return unavailableSweep(health.reason, started);
-    if (unavailableSince !== null) {
+    if (outage.since !== null) {
       console.info(
         getTimestamp(),
         `tram sweep: TramTracker is answering again after ${Math.round(
-          (Date.now() - unavailableSince) / 60_000,
+          (Date.now() - outage.since) / 60_000,
         )}m.`,
       );
-      unavailableSince = null;
-      unavailableLoggedAt = 0;
+      outage.since = null;
+      outage.loggedAt = 0;
     }
 
-    driftApplied = [];
-    driftDisputed = 0;
-    driftSkipped = {
+    cycleStats.driftApplied = [];
+    cycleStats.driftDisputed = 0;
+    cycleStats.driftSkipped = {
       noFix: 0,
       stale: 0,
       wrongLeg: 0,
@@ -1914,7 +2002,7 @@ function startSweep(): Promise<TramSweep> {
       takenTrip.add(offer.tripId);
     }
     tripAssignments.clear();
-    unstartedTrips = 0;
+    cycleStats.unstartedTrips = 0;
     for (const [vehicleNo, at] of assigned) {
       // An infinite delta is matchTramTrip's representative-trip fallback: nothing scheduled fitted, so
       // it handed back the index's trip for the PATTERN. Its own comment says the times "aren't this
@@ -2069,58 +2157,42 @@ function startSweep(): Promise<TramSweep> {
     for (const tram of trams.values()) {
       const vehicleNo = tram.vehicleNo;
       const sightings = allSightings.get(vehicleNo) ?? [];
-      sightings.sort((a, b) => a.at - b.at);
-      // Bridged up front: the boundary test needs every sighting's GTFS id, not just the current run's.
+      // Bridged up front: the run boundaries need every sighting's position on the trip, not just the
+      // current run's.
       const sightingStops = await gtfsStopIdsForStopNos(
         sightings.map((sighting) => sighting.stopNo),
       );
       const tripOrder = tram.tripId ? stopOrderForTrip(tram.tripId) : null;
-      let lastPosition = -1;
-      const runs: TramService[] = [];
-      // Sightings of the run the tram is on NOW — every board that named it before it changes destination.
-      // Each is a real TramTracker prediction for this tram at that stop, which is exactly what the
-      // per-tram run endpoint would have returned had it described this tram at all.
-      const currentRunSightings: { at: number; stopNo: number }[] = [];
-      let lastKey = "";
-      for (const [index, sighting] of sightings.entries()) {
-        const key = `${sighting.routeNo}|${sighting.dest}`;
-        // Where this sighting sits on the assigned trip. Null once the tram is past the end of it (the
-        // stop isn't on the trip) or back before a stop already counted — either way the run is over.
-        //
-        // Only while we are still ON that trip, i.e. inside the first run. The trip order describes ONE
-        // run, so once it has ended every later sighting is off it by definition — testing them all made
-        // each one look like a fresh boundary and split a single return trip into a run per stop. Tram
-        // 6071 came back as seven "Central Pier Docklands" services one stop apart; 37 trams had more
-        // than three. Past the first boundary there is no trip to order against, so the destination rule
-        // carries on alone.
-        let pastEnd = false;
-        if (tripOrder && runs.length <= 1) {
+      const positionOnTrip = new Map(
+        sightings.map((sighting, index) => {
           const stopId = sightingStops[index];
-          const position = stopId ? tripOrder.get(stopId) : undefined;
-          if (position == null || position <= lastPosition) pastEnd = true;
-          else lastPosition = position;
-        }
-        const boundary = key !== lastKey || pastEnd;
-        if (runs.length <= 1 && !boundary)
-          currentRunSightings.push({
-            stopNo: sighting.stopNo,
-            at: sighting.at,
-          });
-        if (!boundary) continue;
-        lastKey = key;
-        runs.push({
-          routeNo: sighting.routeNo,
-          headBoardRouteNo: sighting.head,
-          destination: sighting.dest,
-          stopNo: sighting.stopNo,
-          stopName: points.get(sighting.stopNo)?.name ?? "",
-          at: new Date(sighting.at).toISOString(),
-          tripId: null,
-          shapeId: null,
-          directionId: null,
-          serviceDate: null,
-        });
-      }
+          return [sighting, stopId ? tripOrder?.get(stopId) : undefined];
+        }),
+      );
+      // Where one run ends and the next begins — see splitSightingsIntoRuns. `currentRun` is every board
+      // that named the tram for the run it is on NOW: each a real TramTracker prediction for it at that
+      // stop, which is exactly what the per-tram run endpoint would have returned had it described this
+      // tram at all.
+      const { runStarts, currentRun } = splitSightingsIntoRuns(
+        sightings,
+        tripOrder ? (sighting) => positionOnTrip.get(sighting) : null,
+      );
+      const runs: TramService[] = runStarts.map((sighting) => ({
+        routeNo: sighting.routeNo,
+        headBoardRouteNo: sighting.head,
+        destination: sighting.dest,
+        stopNo: sighting.stopNo,
+        stopName: points.get(sighting.stopNo)?.name ?? "",
+        at: new Date(sighting.at).toISOString(),
+        tripId: null,
+        shapeId: null,
+        directionId: null,
+        serviceDate: null,
+      }));
+      const currentRunSightings = currentRun.map((sighting) => ({
+        stopNo: sighting.stopNo,
+        at: sighting.at,
+      }));
       // The current run's sightings as per-stop estimates. The run boundary above has already cut them
       // to the run the tram is actually on, so this only has to bridge and de-duplicate.
       const seenStops = new Set<string>();
@@ -2503,7 +2575,7 @@ function startSweep(): Promise<TramSweep> {
         tripAssignments.delete(String(tram.vehicleNo));
         dropped++;
       }
-      if (dropped > 0) unstartedTrips = dropped;
+      if (dropped > 0) cycleStats.unstartedTrips = dropped;
     }
 
     // A tram we placed this cycle needs no stand-in, whatever an earlier cycle recorded.
@@ -2552,33 +2624,35 @@ function startSweep(): Promise<TramSweep> {
     // SWEEP_TTL_MS *plus* however long the cycle took — measured 37-40s against a 30s TTL — so the beat
     // drifted with upstream latency instead of being a beat. Clamped by MIN_SWEEP_GAP_MS for an overrun,
     // and memory-cache rejects a non-positive timeout outright.
-    cache.put(
+    sweepCache.put(
       SWEEP_KEY,
       sweep,
       Math.max(SWEEP_TTL_MS - (Date.now() - started), MIN_SWEEP_GAP_MS),
     );
-    lastSweep = sweep;
+    cycle.lastSweep = sweep;
     // The sweep has just written every position, so this IS a recompute: stamp it and restart the clock
     // from here rather than leaving the previous timer to fire moments later.
-    positionsComputedAt = Date.now();
+    recompute.positionsComputedAt = Date.now();
     scheduleRecompute();
     console.info(
       getTimestamp(),
       `tram sweep: ${sweep.trams.length} trams from ${stops.length} stops (${stopsFailed} failed) + ` +
         `${planTargets.length} runs (${planned} captured, ${needPlan.length} needed one), ` +
-        (unstartedTrips > 0
-          ? `${unstartedTrips} matched to a trip that hadn't started, `
+        (cycleStats.unstartedTrips > 0
+          ? `${cycleStats.unstartedTrips} matched to a trip that hadn't started, `
           : "") +
-        `${driftApplied.length} re-timed from a reported position` +
-        (driftApplied.length
+        `${cycleStats.driftApplied.length} re-timed from a reported position` +
+        (cycleStats.driftApplied.length
           ? ` (median ${Math.round(
-              [...driftApplied].sort((a, b) => a - b)[
-                Math.floor(driftApplied.length / 2)
+              [...cycleStats.driftApplied].sort((a, b) => a - b)[
+                Math.floor(cycleStats.driftApplied.length / 2)
               ] / 1000,
             )}s)`
           : "") +
-        (driftDisputed ? `, ${driftDisputed} estimate(s) disputed` : "") +
-        ` [skipped ${Object.entries(driftSkipped)
+        (cycleStats.driftDisputed
+          ? `, ${cycleStats.driftDisputed} estimate(s) disputed`
+          : "") +
+        ` [skipped ${Object.entries(cycleStats.driftSkipped)
           .filter(([, count]) => count > 0)
           .map(([reason, count]) => `${reason} ${count}`)
           .join(", ")}]` +
@@ -2593,9 +2667,9 @@ function startSweep(): Promise<TramSweep> {
     );
     return sweep;
   })().finally(() => {
-    pending = null;
+    cycle.pending = null;
   });
 
-  pending = run;
+  cycle.pending = run;
   return run;
 }

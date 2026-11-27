@@ -53,7 +53,7 @@ import { ashxStopInformation, ashxStopToTtStop } from "./ashx";
 const BASE =
   process.env.TRAMTRACKER_URL ??
   "https://ws3.tramtracker.com.au/TramTracker/RestService";
-const AID = process.env.TRAMTRACKER_AID ?? "TTIOSJSON";
+const AID = process.env.TRAMTRACKER_AID ?? "4997245C-6D85-11E1-8E28-84224924019B";
 const CID = process.env.TRAMTRACKER_CID ?? "2";
 // Device tokens expire server-side well before this, but the per-call retry below
 // re-mints on rejection — so this just caps how long we reuse a good token (and keeps
@@ -112,7 +112,7 @@ function offUnlessEnabled(path: string): void {
 
 async function fetchToken(): Promise<string> {
   offUnlessEnabled("GetDeviceToken");
-  const res = await fetch(`${BASE}/GetDeviceToken/?aid=${AID}`, {
+  const res = await fetch(`${BASE}/GetDeviceToken/?aid=${AID}&devInfo=server`, {
     cache: "no-store",
     signal: AbortSignal.timeout(TRAMTRACKER_TIMEOUT_MS),
   });
