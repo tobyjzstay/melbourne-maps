@@ -32,13 +32,10 @@ export function TramTrack() {
     let cancelled = false;
     (async () => {
       try {
-        // The endpoint already returns drawable GeoJSON ([lng, lat] LineStrings) — hand it straight to
-        // the source.
         const data: TrackLayout = await (await fetch("/api/tram-track")).json();
         if (cancelled || builtRef.current) return;
 
         map.addSource(SOURCE, { type: "geojson", data });
-        // Insert below tram-network and routes layers.
         map.addLayer(
           {
             id: LAYER,

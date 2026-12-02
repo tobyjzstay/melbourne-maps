@@ -1,33 +1,19 @@
-// Write the DERIVED sweep-stop groups to generated/tram-sweep-stops.ts.
+// Write the derived sweep-stop groups to generated/tram-sweep-stops.ts (re-exported by
+// app/lib/tram-sweep-stops.ts beside the hand-curated groups). Curate them by editing the rules here.
 //
 //   pnpm generate:tram-sweep-stops
 //
-// Three of the five groups follow a rule the timetable already states, so they are written from it:
+//   TRAM_ORIGIN_STOPS       the first stop of every tram pattern, where a tram about to start a run is
+//                           first predicted.
+//   TRAM_TERMINUS_STOPS     the stop before each pattern's last. A terminus board is dead (an arrived tram
+//                           is AtLayover, with no prediction): across four full scans only 4 of 35 termini
+//                           ever returned a row, against 31 of 36 of the stops one back.
+//   TRAM_CITY_CIRCLE_STOPS  every stop route 35 calls at, since City Circle trams always answer the
+//                           per-tram endpoint with an empty run, so a board is the only place they appear.
 //
-//   TRAM_ORIGIN_STOPS       the first stop of every tram pattern — where a run begins, and where a
-//                           tram about to start one is first predicted.
-//   TRAM_TERMINUS_STOPS     the stop BEFORE each pattern's last. Not the terminus itself: a tram that
-//                           has arrived is AtLayover and TramTracker publishes no prediction for it, so
-//                           a terminus board is dead. Measured across four full-network scans, only 4 of
-//                           35 terminus stops ever returned a row, while 31 of 36 of the stops one back
-//                           were live — and finishing trams are most of what the sweep misses.
-//   TRAM_CITY_CIRCLE_STOPS  every stop route 35 calls at. Worth sweeping whole because City Circle
-//                           trams answer the per-tram endpoint with an empty run 100% of the time (see
-//                           tram-sweep.ts), so a board is the only place they appear at all.
-//
-// The other two groups stay hand-curated in app/lib/tram-sweep-stops.ts: TRAM_CROSSOVER_STOPS (the
-// short-working turnback points, found by watching where trams actually turn) and TRAM_TARGETED_STOPS
-// (individual stops added to cover a blind spot). Neither is derivable from the timetable — they are
-// where a tram does something the pattern does not say it will.
-//
-// Patterns, not trips, are the unit. A pattern IS one stop sequence, so every trip running it has the
-// same first and second-to-last stop — walking all 94,912 tram trips would ask the same question
-// hundreds of times over. The count is checked: zero tram trips fall outside a pattern.
-//
-// The three arrays are written WHOLE to generated/tram-sweep-stops.ts, which the file of the same name
-// in app/lib
-// re-exports beside the hand-curated groups. Curate them by editing the rules here — there is nothing to
-// hand-edit in the output, and `generated/` is rebuilt by `pnpm generate:derived`.
+// TRAM_CROSSOVER_STOPS and TRAM_TARGETED_STOPS stay hand-curated: they are where a tram does something its
+// pattern doesn't say. Patterns, not trips, are the unit: every trip of a pattern shares its stops, and the
+// count is checked (zero tram trips fall outside a pattern).
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import fs from "node:fs";
@@ -36,10 +22,8 @@ import { DatabaseSync } from "node:sqlite";
 
 const OUT = "generated/tram-sweep-stops.ts";
 
-// TramTracker numbers a terminus's layover flag separately, in the 8xxx/9xxx range, and those boards are
-// dead by definition — a tram sitting on one is AtLayover, with nothing predicted. Across eight stored
-// full-network scans they returned 0 rows between them. A stop reachable ONLY by such a number (the City
-// Circle's 8008, say) is therefore dropped rather than swept.
+// TramTracker numbers a terminus's layover flag separately (8xxx/9xxx), and those boards are dead: 0 rows
+// across eight full scans. A stop reachable only by such a number (the City Circle's 8008) is dropped.
 const LAYOVER_FLAG_FROM = 8000;
 
 function main() {
@@ -65,8 +49,7 @@ function main() {
     "SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence",
   );
 
-  // GTFS stop_id → TramTracker StopNo. The sweep list speaks StopNos; the pattern speaks GTFS. Lowest
-  // number wins where a stop has several, which is what picks the street flag over the layover one.
+  // GTFS stop_id → StopNo. Lowest number wins where a stop has several: the street flag, not the layover.
   const byGtfsId = new Map<string, number>();
   for (const [stopNo, gtfsId] of Object.entries(TRAM_STOP_MAP))
     if (gtfsId && !byGtfsId.has(gtfsId)) byGtfsId.set(gtfsId, Number(stopNo));
@@ -93,10 +76,8 @@ function main() {
     if (preTerminus != null) termini.add(preTerminus);
   }
 
-  // The tram City Circle, by id rather than short_name "35" — the column is gone, and the id is the
-  // precise handle (short_name "35" is unique today, but "82" already matches both a tram and a
-  // regional bus). Route ids do get reissued between feed releases, so if this stops matching, check
-  // routes for the current City Circle id rather than assuming the loop was withdrawn.
+  // By id: short_name isn't unique ("82" matches a tram and a regional bus). Route ids get reissued between
+  // feed releases, so if this stops matching, look up the current City Circle id.
   const CITY_CIRCLE_ROUTE_ID = "aus:vic:vic-03-35:";
 
   const cityCircle = new Set<number>();
@@ -131,7 +112,7 @@ function main() {
 
 function array(name: string, stopNos: Set<number>): string {
   const sorted = [...stopNos].sort((a, b) => a - b);
-  // 12 per line, like the hand-maintained groups — prettier reflows it anyway.
+  // 12 per line, like the hand-maintained groups.
   const lines: string[] = [];
   for (let index = 0; index < sorted.length; index += 12)
     lines.push(`  ${sorted.slice(index, index + 12).join(", ")},`);

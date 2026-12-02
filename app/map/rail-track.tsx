@@ -32,8 +32,7 @@ export function RailTrack() {
     let cancelled = false;
     (async () => {
       try {
-        // The endpoint already returns drawable GeoJSON ([lng, lat] LineStrings, operational rail only) —
-        // hand it straight to the source.
+        // Already drawable GeoJSON (operational rail only).
         const data: TrackLayout = await (await fetch("/api/rail-track")).json();
         if (cancelled || builtRef.current) return;
 

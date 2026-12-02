@@ -21,26 +21,24 @@ export type StationSel = {
   stops: Stop[];
 };
 
-// One of a route's variants, rendered nested under its route wrapper (see SearchResult "route").
+// One of a route's variants, nested under its route wrapper.
 export type RouteVariantHit = {
-  direction: string; // "Inbound" / "Outbound" — the subtext
-  headsign: string; // the variant's destination — its primary line
+  direction: string;
+  headsign: string;
   key: string;
-  suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
-  trip: Trip; // selecting the variant selects/highlights this trip
+  suffix: string; // a/d for non-main trams; see variantSuffix
+  trip: Trip;
   variant: Variant; // schedule + shapeIds for the live status dot (variantStatus)
 };
 
-// One of a station's coded platforms, rendered nested under its station wrapper.
 export type PlatformHit = {
   key: string;
   label: string; // "Platform 9"
-  stop: Stop; // selecting it flies to that platform (like the map / StationInformation)
+  stop: Stop;
 };
 
-// One typed hit. Stops/stations are single rows (`label` primary, `sub` muted second line). A route is a
-// wrapper: its `label` (code) drives the icon + ranking, `name` is the header line, and `variants` are its
-// distinct destinations rendered nested under it.
+// Stops/stations are single rows (`sub` is the muted second line). A route is a wrapper whose
+// `variants` are its distinct destinations, nested under it.
 export type SearchResult =
   | {
       key: string;
@@ -52,60 +50,53 @@ export type SearchResult =
   | {
       key: string;
       kind: "station";
-      label: string; // the station name — the wrapper header's line (selectable → merged station board)
-      platforms: PlatformHit[]; // the station's coded platforms, rendered nested under it
+      label: string;
+      platforms: PlatformHit[];
       station: StationSel;
     }
   | {
       key: string;
       kind: "route";
-      label: string; // the route code — drives the icon and the ranking sort key
-      /** The keys of the variants the QUERY named, when it named a destination rather than the route
-       *  itself. Both the reason the row is here and the instruction to open it — see `matched` in
-       *  /api/search. */
+      label: string; // the route code: drives the icon and the ranking sort key
+      /** Keys of the variants the query named, when it named a destination rather than the route
+       *  itself: both why the row is here and which variants to open. See `matched` in /api/search. */
       matched?: string[];
-      name: string | null; // route_long_name — the wrapper header's line (not itself selectable)
-      route: Route; // the representative of the group, for the icon and the header line
-      /** The route's variants, rendered nested under it. They arrive WITH the hit — expanding a row
-       *  is a UI toggle, not a fetch. */
+      name: string | null; // route_long_name, the wrapper's header line (not itself selectable)
+      route: Route; // the group's representative
+      /** Arrive with the hit: expanding a row is a UI toggle, not a fetch. */
       variants: RouteVariantHit[];
     }
   | {
       key: string;
       kind: "vehicle";
-      label: string; // route code — the icon + the ranking sort key
-      primary: string; // destination (headsign)
-      route: Route; // for the route badge
-      secondary: string | null; // the physical vehicle — fleet class + fleet/unit number
-      status: Status | null; // see liveStatus, which routes through the shared statusOf rule
-      suffix: string; // route-icon variant indicator (a/d for non-main trams) — see variantSuffix
-      vehicle: transit_realtime.IVehiclePosition; // selecting it follows the live vehicle
+      label: string;
+      primary: string; // headsign
+      route: Route;
+      secondary: string | null; // fleet class + fleet/unit number
+      status: Status | null;
+      suffix: string; // a/d for non-main trams; see variantSuffix
+      vehicle: transit_realtime.IVehiclePosition;
     }
   | {
-      fleet: Fleet; // class / image / accessibility to display
+      fleet: Fleet;
       key: string;
-      // A fleet number the user typed that isn't live right now — a "dummy" built from fleet.ts alone (no
-      // GTFS-RT). Shows the vehicle's class/image; selecting it opens the fleet panel, which for trams
-      // locates the physical tram via TramTracker. See dummyFleetEntry / Selected.fleet.
+      // A fleet number that isn't live right now, built from fleet.ts alone (no GTFS-R). Selecting it opens
+      // the fleet panel, which for trams locates the physical tram via TramTracker.
       kind: "fleet";
-      label: string; // the fleet number — the ranking sort key
-      primary: string; // the (absent) live headsign — empty, so the row renders N/A like a live vehicle
-      routeType: RouteType; // drives getFleet + whether a TramTracker locate is possible
-      secondary: string | null; // fleet identity: class · number, e.g. "Z3 · 213"
-      vehicleId: string; // the typed fleet number
+      label: string; // the ranking sort key
+      primary: string; // empty, so the row renders N/A like a live vehicle
+      routeType: RouteType; // drives getFleet and whether a TramTracker locate is possible
+      secondary: string | null; // e.g. "Z3 · 213"
+      vehicleId: string;
     };
 
-// A vehicle's identity subtext: class · unit · id, dropping any part that's absent (and de-duping identical
-// parts, e.g. an unknown fleet whose class label equals its id).
+// De-duped, e.g. an unknown fleet whose class label equals its id.
 const joinIdentity = (...parts: (string | undefined)[]) =>
   [...new Set(parts.filter((p): p is string => !!p))].join(" · ");
 
 /**
- * The wire variants of a route hit, as the rows this list renders.
- *
- * A straight mapping, not a build: the merge that turns a route's shapes into its variants runs on the
- * server now (the same buildVariants the filter list uses), because doing it here meant downloading
- * every shape of the route — geometry included — to render a few lines of text. See SearchVariant.
+ * A straight mapping: the variant merge runs on the server (the same buildVariants the filter list uses),
+ * because doing it here meant downloading every shape of the route, geometry included.
  */
 export function routeVariantHits(
   variants: readonly SearchVariant[],
@@ -129,13 +120,9 @@ export function routeVariantHits(
 }
 
 /**
- * A live vehicle's row, built from the search hit and the snapshot the client is already polling.
- *
- * The hit is a REFERENCE: it names the vehicle and states only what is static about its run (route,
- * destination, variant). Everything that changes faster than a search response can stay true is
- * resolved here, from the client's own poll — the status dot, and the position the row follows when
- * it is selected. The whole index used to be built here, from a whole-network shape metadata download
- * that no longer exists; see app/api/search/vehicles.ts.
+ * The hit names the vehicle and states only what is static about its run (route, destination, variant).
+ * Whatever can't stay true for the life of a search response is resolved here from the client's own poll:
+ * the status dot, and the position a selected row follows.
  */
 export function vehicleResult(
   hit: Extract<SearchHit, { kind: "vehicle" }>,
@@ -147,15 +134,14 @@ export function vehicleResult(
     observedIds?: Set<string>;
     predictedIds?: Set<string>;
     routeMap: Map<string, Route> | null;
-    /** What the sweep says each tram is running — the headboard, which states what the tram is
-     *  DISPLAYING. Still consulted for a tram the feed gives no destination for. */
-    tramRuns?: Map<string, { destination: string; suffix: string }>;
+    /** Trams the sweep saw live; only membership is read. */
+    sweptTrams?: Map<string, { destination: string; suffix: string }>;
     vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   },
 ): Extract<SearchResult, { kind: "vehicle" }> | null {
   const vehicle = context.vehicleMap.get(hit.id);
   const route = context.routeMap?.get(hit.routeId);
-  // Gone from the snapshot since the search answered, or a route this client has not heard of.
+  // Gone from the snapshot since the search answered, or a route this client hasn't heard of.
   if (!vehicle || !route) return null;
   const vehicleId = vehicle.vehicle?.id ?? "";
   const now = context.at ?? appNow();
@@ -167,7 +153,7 @@ export function vehicleResult(
       startTime: vehicle.trip?.startTime,
       timestampSec:
         vehicle.timestamp != null ? Number(vehicle.timestamp) : null,
-      sweptLive: !!context.tramRuns?.get(vehicleId),
+      sweptLive: !!context.sweptTrams?.get(vehicleId),
       atLayover: context.layoverIds?.has(vehicleId) ?? false,
       approximate: context.approximateIds?.has(hit.id) ?? false,
       // See the note in DeparturesBoard: approximateIds alone cannot tell a prediction from a sighting.
@@ -204,8 +190,8 @@ export function vehicleResult(
   };
 }
 
-/** A fleet number that is not running — matched locally against the roster, which the client has
- *  compiled in and the server deliberately does not list. See app/lib/search/fleet.ts. */
+/** A fleet number that is not running, matched locally against the roster, which the client has compiled in
+ *  and the server deliberately does not list. See app/lib/search/fleet.ts. */
 export function fleetResult(
   entry: Pick<FleetEntry, "routeType" | "vehicleId">,
 ): Extract<SearchResult, { kind: "fleet" }> | null {
@@ -223,8 +209,7 @@ export function fleetResult(
     routeType: hit.routeType,
     vehicleId: hit.vehicleId,
     fleet,
-    // Rendered in the live-vehicle format: no live headsign (the row shows N/A), the fleet class ·
-    // number as its secondary identity line — exactly a live vehicle's secondary.
+    // The live-vehicle format: no headsign (the row shows N/A), fleet class · number as the secondary line.
     primary: "",
     secondary: joinIdentity(
       cls,

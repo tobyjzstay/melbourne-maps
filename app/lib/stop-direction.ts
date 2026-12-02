@@ -3,7 +3,6 @@ import { RouteType } from "@/types/gtfs";
 /** Where a trip meets a stop: 'T' through (it passes), 'O' origin (it starts), 'D' destination. */
 export type StopPosition = "T" | "O" | "D";
 
-/** One (route, direction, position) fact about a stop, as the direction query groups them. */
 export type StopDirectionRow = {
   dir: number;
   pos: StopPosition;
@@ -11,10 +10,9 @@ export type StopDirectionRow = {
   route_type: number;
 };
 
-// Loop routes never indicate a travel direction — every trip returns to where it started, so both
-// directions are the same physical way round. The tram City Circle (short_name "35") and the metro City
-// Circle Line (route_id aus:vic:vic-02-CCL, short_name "City Circle" — no trips yet, excluded ahead of
-// its introduction).
+// Loop routes return to where they started, so direction_id says nothing about travel direction: the
+// tram City Circle (35) and the metro City Circle Line (aus:vic:vic-02-CCL), excluded ahead of its
+// first trips.
 export const DIRECTION_LOOP_ROUTES = ["35", "City Circle"];
 
 // Per-stop route exclusions from the direction vote. Moonee Ponds Junction #32 (its two stop records) is
@@ -39,19 +37,16 @@ export const DIRECTION_MODE_PRIORITY: Record<number, number> = {
   [RouteType.ReplacementBus]: 7,
 };
 
-/** A stop's single travel direction (GTFS direction_id 0 Outbound / 1 Inbound), or null when it has
- *  none. Each route serving the stop's primary mode casts ONE vote: its physical direction from THROUGH
- *  trips (a trip passing through a stop record goes one way), or — when the route only starts/ends here
- *  — from the trips that ORIGINATE there. A route running both ways through the stop, or two routes
- *  voting differently, leaves the stop with no direction at all rather than a coin toss.
+/** A stop's single travel direction (GTFS direction_id 0 Outbound / 1 Inbound), or null. Each
+ *  primary-mode route votes once: from trips passing through, or, if it only starts/ends here, from
+ *  trips originating here. A route running both ways or routes disagreeing gives null rather than a
+ *  coin toss.
  *
- *  Pure, and the whole rule: the SQL that feeds it only gathers facts. Computed once per ingest (see
- *  scripts/build-stop-directions.ts) because it reads nothing that changes between feeds — it used to
- *  run per request, against 15.7M stop_times rows, ~15 ms a stop, uncached. */
+ *  Computed once per ingest (scripts/build-stop-directions.ts); per request it cost ~15 ms a stop
+ *  against 15.7M stop_times rows. */
 export function voteDirection(rows: readonly StopDirectionRow[]): 0 | 1 | null {
   if (rows.length === 0) return null;
 
-  // Primary mode = the highest-priority route_type present; only its routes vote.
   let primaryRank = Infinity;
   for (const row of rows)
     primaryRank = Math.min(
@@ -59,7 +54,6 @@ export function voteDirection(rows: readonly StopDirectionRow[]): 0 | 1 | null {
       DIRECTION_MODE_PRIORITY[row.route_type] ?? 99,
     );
 
-  // Per route: the set of directions it runs THROUGH the stop, and ORIGINATES from it.
   const perRoute = new Map<
     string,
     { origin: Set<0 | 1>; through: Set<0 | 1> }

@@ -1,8 +1,6 @@
-// Offline builder for per-stop TramTracker detail. For every TramTracker StopNo in the
-// hand-maintained bridge (app/lib/tram-stops.ts) it calls GetStopInformation and
-// collects the stop's accessibility, fare zone, shelter, stop length and connecting
-// tram/train/bus services. The result is a gzipped blob keyed by StopNo so the runtime
-// can enrich the stop panel without hitting TramTracker per request.
+// Offline builder for per-stop TramTracker detail: GetStopInformation for every StopNo in the bridge
+// (app/lib/tram-stops.ts), written as a gzipped blob keyed by StopNo so the stop panel never hits
+// TramTracker per request.
 //
 //   pnpm run generate:tram-stop-info
 import { TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
@@ -43,8 +41,7 @@ async function main() {
   let done = 0;
   let missing = 0;
 
-  // Bounded-concurrency worker pool over the StopNo list (cursor++ is atomic between
-  // awaits, so workers never claim the same index).
+  // Worker pool: cursor++ is atomic between awaits, so workers never claim the same index.
   let cursor = 0;
   const worker = async () => {
     while (cursor < stopNos.length) {

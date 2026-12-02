@@ -8,36 +8,25 @@ import {
 import type { Point } from "@/app/lib/geo";
 import { shapePath } from "./util";
 
-/** Putting a tram ON the line it runs on, rather than beside it.
- *
- *  Shared because there are two sweeps: the live one (app/api/tram-sweep.ts) and the archive replay
- *  (app/api/history-sweep.ts), which cannot share their state but must agree about geometry. They did
- *  not — the replay interpolated a straight chord between two stop RECORDS and left it there, so
- *  measured over an archived instant 160 of its 347 trams sat more than 5 m off their own line, median
- *  4.4 m and up to 65 m, against 0 of 262 live. Every rule below was written for the live sweep and is
- *  unchanged; it just lives where both can reach it now. */
+// Putting a tram on the line it runs on, rather than beside it. Shared by the live sweep (tram-sweep.ts)
+// and the archive replay (history-sweep.ts), which can't share state but must agree on geometry: before
+// this, 160 of 347 replayed trams sat over 5 m off their line (up to 65 m), against 0 of 262 live.
 
-/** A stop we can place: the shape of the sweep's own stop directory. */
 export type StopPoint = { lat: number; lon: number };
 
-/** The longest leg the geometry is allowed to explain. Adjacent tram stops are a few hundred metres
- *  apart, so a far longer one means the pair isn't really a leg — a stale plan, a bad coordinate, or a
- *  tram that changed run between sweeps. */
+/** Adjacent tram stops are a few hundred metres apart, so a far longer leg isn't really one: a stale
+ *  plan, a bad coordinate, or a tram that changed run between sweeps. */
 export const MAX_LEG_METRES = 1500;
 
-/** How far off its shape a point may sit and still be snapped onto it WHERE THE FOOT IS THE POLYLINE'S
- *  OWN END. A terminus is the one place the line legitimately stops short of the stop: route 30's
- *  outbound shape begins on the Harbour Esplanade track 41.5 m from the Central Pier stop record it
- *  departs from, while the inbound shape ends 1.7 m from the same stop. Tram 6055 standing there was
- *  drawn 41.5 m off its own line, just past the 40 m interior limit.
+/** How far off its shape a point may sit and still be snapped, where the foot is the polyline's own end.
+ *  A terminus is where the line legitimately stops short of the stop: route 30's outbound shape begins
+ *  41.5 m from the Central Pier stop record (tram 6055 was drawn just past the 40 m interior limit).
  *
- *  Interior feet keep that limit, where a large offset really does mean the wrong variant or the wrong
- *  lap of a loop. Measured over a full sweep, 6055 was the only tram of 242 more than 10 m off its
- *  shape, and its foot was the shape's first vertex — so this is the whole of the case it covers. */
+ *  Interior feet keep that limit, where a large offset means the wrong variant or lap of a loop. 6055
+ *  was the only tram of 242 more than 10 m off its shape. */
 const MAX_TERMINUS_OFFSET_METRES = 120;
 
-/** Where the line passes a point — the point itself moved onto the shape. Null when the shape can't
- *  explain it, which leaves the caller with the position it already had. */
+/** Null when the shape can't explain the point, leaving the caller with the position it already had. */
 export function snapToShape(
   shapeId: string | null,
   point: Point,
@@ -55,13 +44,10 @@ export function snapToShape(
     : null;
 }
 
-// One entry per (shape, stop) or (shape, leg): ~100 tram shapes × ~70 legs, so these settle in the low
-// thousands. The cap is a guard against an unexpected key explosion, not a working limit.
+// ~100 tram shapes × ~70 legs settle in the low thousands; the cap guards against a key explosion.
 const CACHE_CAP = 20_000;
 
-/** A stop's own foot on a shape — where the line passes it. Cached per (shape, stop) because the answer
- *  is static — the stops don't move and neither does the polyline — while the callers ask it of every
- *  tram on every position refresh. */
+/** Cached per (shape, stop): the answer is static, and callers ask it of every tram on every refresh. */
 const footCache = new Map<string, Point | null>();
 
 export function footOnShape(
@@ -82,14 +68,9 @@ export function footOnShape(
   return value;
 }
 
-/** Where this leg sits on the tram's own shape: the along-distance of the stop behind it and the length
- *  of the leg from there.
- *
- *  Cached per (shape, leg) for the same reason as the feet: projecting two stops onto a 2,000-point
- *  shape on every refresh would be ~1.6M distance tests; with this it is a binary search. A DECLINED leg
- *  is cached as null too — the geometry will not start explaining it later in the process's life.
- *
- *  Keyed on the stops rather than the tram, so every tram on the same route shares the entry. */
+/** Cached per (shape, leg), shared by every tram on the route: projecting two stops onto a 2,000-point
+ *  shape every refresh would be ~1.6M distance tests. A declined leg is cached as null too; the geometry
+ *  won't start explaining it later. */
 type ShapeLeg = { cum: number[]; from: number; metres: number; path: Point[] };
 const legCache = new Map<string, ShapeLeg | null>();
 
@@ -128,17 +109,11 @@ function legOnShape(
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-/** A tram `progress` of the way along the leg between two stops, walked ALONG THE LINE rather than
- *  across the chord between them.
+/** A tram `progress` of the way along the leg between two stops, walked along the line rather than
+ *  across the chord, which cuts corners wherever the track curves (Haymarket, Royal Park, the Bourke St
+ *  hook). The polyline's own tangent is then the bearing.
  *
- *  The chord is wrong wherever the track isn't straight: it cuts the corner at Haymarket, crosses Royal
- *  Park rather than following Royal Park station's curve, and on the Bourke St hook puts the marker
- *  inside the block. The tram runs on a polyline the store already holds, so the same fraction of the
- *  leg is walked along that instead — and the polyline's own tangent is then the bearing, exactly,
- *  rather than the chord's average of a curve.
- *
- *  Null when the shape cannot explain the leg, which is the caller's signal to fall back to the chord
- *  (and to snapToShape it). */
+ *  Null when the shape can't explain the leg: the caller falls back to the chord (and snapToShape). */
 export function placeOnShape(
   shapeId: string | null,
   leg: {

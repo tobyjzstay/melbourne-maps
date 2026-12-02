@@ -47,8 +47,8 @@ export const TRAM_DEPOT_STOPS = new Set<number>([
   1939, 2053, 2166, 2286, 2288, 2427, 2456, 2708, 2727, 2842, 2878, 2939, 3356,
 ]);
 
-// The depot StopNos as GTFS stop_ids. A number the bridge doesn't know is REPORTED rather than dropped:
-// silently ignoring it would leave a depot variant classified as a route branch with nothing to say why.
+// A StopNo the bridge doesn't know is reported rather than dropped, or a depot variant would be
+// classified as a route branch with nothing to say why.
 export function depotStopIds(): Set<string> {
   const out = new Set<string>();
   const missing: number[] = [];

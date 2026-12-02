@@ -19,15 +19,15 @@ describe("frameForRun — which service day a run is timed against", () => {
 
   test("24:03: prefers yesterday's tail while the run is in progress", () => {
     // Block 2721's Cranbourne leg departs "24:03" on the 30 Sep service day. At 00:05 on 1 Oct the
-    // train is on it — but its service runs Thursday too, so today's frame is eligible as well and
-    // used to win, stamping 24:03 onto 1 Oct: the row read 2 Oct 00:03, a full day out.
+    // train is on it, but its service also runs Thursday, so today's frame is eligible too and used to
+    // win, stamping 24:03 onto 1 Oct (2 Oct 00:03, a full day out).
     const frame = frameForRun(FRAMES, at(24, 3), at(24, 40), at(0, 5));
     assert.equal(frame?.dateStr, "20260930");
   });
 
   test("24:03: prefers yesterday's tail in the minutes before departure", () => {
-    // 00:02, one minute out. No frame contains it, so the nearest start decides — 60 seconds away on
-    // yesterday's timeline against most of a day away on today's.
+    // 00:02, one minute out. No frame contains it, so the nearest start decides: 60 seconds away on
+    // yesterday's timeline against most of a day on today's.
     const frame = frameForRun(FRAMES, at(24, 3), at(24, 40), at(0, 2));
     assert.equal(frame?.dateStr, "20260930");
   });

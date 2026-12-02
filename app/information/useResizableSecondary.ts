@@ -1,45 +1,36 @@
 import React from "react";
 import { isCompact } from "../hooks/useLayoutMode";
 
-// The most rows the auxiliary lists (Connections, Platforms) show before scrolling — the same cap in
-// every layout (desktop section / merged tab), so those sections stay compact. Each list applies it in
-// its own row unit (24/32px list rows vs the smaller route-icon rows).
+// Rows the auxiliary lists (Connections, Platforms) show before scrolling, in every layout. Each list applies
+// it in its own row unit (24/32px list rows vs the smaller route-icon rows).
 export const MAX_LIST_ROWS = 5;
 
-// List-row heights the pane floors below are sized in: list rows floor at min-h-8 py-1 compact:min-h-6 compact:py-0.5
-// — 32px on the mobile sheet, 24px on desktop/tablet (see SearchBar / RouteRow / Platforms). The floors
-// count whole rows, so each layout must use the height it actually renders — otherwise "5 rows" clips.
-// The CSS twin of these three is --list-row-h / --list-rows in app/globals.css (used by the
-// `list-placeholder` utility, which sizes a section's pre-render spinner to a full list). Keep in step.
+// List-row heights (min-h-8 py-1 compact:min-h-6 compact:py-0.5): 32px on the mobile sheet, 24px on
+// desktop/tablet. The floors count whole rows, so a wrong unit clips "5 rows". CSS twin: --list-row-h /
+// --list-rows in app/globals.css (the `list-placeholder` utility). Keep in step.
 const LIST_ROW_H = 24;
 const LIST_ROW_H_MOBILE = 32;
 
-// Minimum list height (px) each pane keeps when the divider shrinks it: MAX_LIST_ROWS rows (the heading
-// sits on top for free and isn't counted). A pane's list may go below this only when it has fewer rows —
-// so shrinking never leaves a list scrolling below the floor, nor adds a scrollbar to one that fits.
-//
-// A function, not a constant, because the row height it counts follows the POINTER and not the width: a
-// touch tablet renders 32px rows in the same side panel a mouse gets 24px rows in, so a fixed 120 would
-// be 3.75 rows there and "5 rows" would clip. Read at call time (the effects below re-run on resize and
-// on selection), which is when the panel is being laid out anyway.
+// Minimum list height (px) a pane keeps when the divider shrinks it: MAX_LIST_ROWS rows, heading not counted,
+// or fewer if the list has fewer. A function because the row height follows the pointer, not the width: a
+// touch tablet renders 32px rows in the side panel, where a fixed 120 would be 3.75 rows.
 export const listFloor = () =>
   MAX_LIST_ROWS * (isCompact() ? LIST_ROW_H : LIST_ROW_H_MOBILE);
-// The same 5-row allowance for the mobile sheet's "mid" snap. Always the 32px unit — the sheet only
-// exists below md, where nothing is compact. See ResponsiveLayout.
+// The mobile sheet's "mid" snap: always the 32px unit, as the sheet only exists below md, where nothing is
+// compact. See ResponsiveLayout.
 export const PANE_FLOOR_MOBILE = MAX_LIST_ROWS * LIST_ROW_H_MOBILE; // 160 (5 × 32)
 
-// Natural (box-independent) sizes of a section: `chrome` (the heading + gaps, i.e. the section minus
-// its list box) and `rows` (the summed list-row heights). Null while the list isn't mounted (e.g. a
-// loading spinner). Rows are summed rather than read from scrollHeight, which clamps up to the
-// flex-filled box when the list doesn't overflow.
+// A section's box-independent sizes: `chrome` (the section minus its list) and `rows` (summed row heights).
+// Null while the list isn't mounted. Summed because scrollHeight clamps up to the flex-filled box.
 function sectionParts(
   section: HTMLElement,
 ): { chrome: number; rows: number } | null {
   const ol = section.querySelector("ol");
   if (!ol) return null;
   const chrome = section.offsetHeight - ol.offsetHeight;
-  const ocs = getComputedStyle(ol);
-  let rows = parseFloat(ocs.paddingTop) + parseFloat(ocs.paddingBottom);
+  const listStyle = getComputedStyle(ol);
+  let rows =
+    parseFloat(listStyle.paddingTop) + parseFloat(listStyle.paddingBottom);
   for (const child of Array.from(ol.children)) {
     rows += (child as HTMLElement).offsetHeight;
   }
@@ -47,63 +38,44 @@ function sectionParts(
 }
 
 type Result = {
-  // Max height (px) for an expanded alerts accordion rendered ABOVE the primary (passed as `alertsRef`):
-  // the space that's left once both panes keep their floors. Cap the accordion here and let it scroll, so
-  // it grows to take the room the panes don't need but never squeezes the primary below its floor. null
-  // while unmeasured or when no accordion is mounted.
+  // Max height (px) for an expanded alerts accordion above the primary: the space left once both panes keep
+  // their floors, so it scrolls rather than squeezing the primary. Null while unmeasured or with none mounted.
   alertsMax: number | null;
-  // Whether a drag would actually redistribute space (the two panes' content overflows what fits). When
-  // false there's nothing to resize, so the caller renders a plain gap in place of the draggable handle.
+  // False when the panes' content fits, so a drag would do nothing: the caller renders a plain gap instead.
   canResize: boolean;
-  // Spread onto the divider handle rendered between the two sections.
   dividerProps: { onPointerDown: (e: React.PointerEvent) => void };
-  // True once the user has dragged the divider — the caller uses this to stop auto-recentering.
+  // The caller uses this to stop auto-recentering.
   isManual: boolean;
-  // Spread onto the PRIMARY section element (a flex-1 flex-col). In Auto mode it's undefined (the
-  // section keeps its flex-1 class); in Manual mode it's an explicit height so the two panes' combined
-  // height stays fixed — dragging only redistributes, never changes the panel's total height.
+  // Undefined in Auto mode (the section keeps flex-1); in Manual mode an explicit height, so the panes'
+  // combined height stays fixed.
   primaryStyle: React.CSSProperties | undefined;
-  // Spread onto the secondary section element (a shrink-0 flex-col whose list is flex-1/overflow-y-auto).
   secondaryStyle: React.CSSProperties;
 };
 
-// Layout controller for a PRIMARY (top) + SECONDARY (bottom) split inside the info panel, with a
-// draggable divider between them. Two modes:
+// Layout controller for a primary (top) + secondary (bottom) split in the info panel, with a draggable divider.
 //
-//   - Auto (default): the secondary's list is capped at h-36 (the heading sits on top, uncounted) but
-//     the cap lifts to fill any space the primary's natural content doesn't need — `maxHeight =
-//     max(secondaryHeading + h-36, available − primaryContent − overhead)` — while still sizing to its
-//     own content. A short primary frees room for a taller secondary; a tall primary keeps it at h-36.
-//   - Manual: once the divider is dragged, the two sections' combined height is LOCKED (captured at
-//     drag start) and the divider only redistributes it — the secondary gets a fixed `height` and the
-//     primary gets `total − overhead − secondary`, so the panel's overall height never changes. The
-//     chosen split is ephemeral React state — never persisted, and it resets to Auto whenever
-//     `resetKey` changes (a new selection).
+//   - Auto: the secondary's list is floored at listFloor() but lifts to fill space the primary's content
+//     doesn't need: `max(secondaryHeading + listFloor(), available − primaryContent − overhead)`.
+//   - Manual: once dragged, the combined height is locked at drag start and the divider only redistributes
+//     it, so the panel never resizes. Not persisted; resets to Auto when `resetKey` changes.
 //
-// Stability (no per-frame feedback loop) comes from measuring `available` against the PANEL's fixed max
-// bottom (its offsetParent — an absolute, max-height container), not the body's live height, and from
-// summing the primary's rows for its natural content rather than reading scrollHeight (which clamps to
-// the flex-filled box). `revalidate` should change whenever either list's row count — or the primary's
-// mounted/loading state — changes, since a ResizeObserver only sees box size, not scroll content.
+// No per-frame feedback loop: `available` is measured against the panel's fixed max bottom (its offsetParent),
+// not the body's live height, and content is summed rather than read from scrollHeight. Change `revalidate`
+// with either list's row count or the primary's loading state; a ResizeObserver only sees box size.
 export function useResizableSecondary(
   bodyRef: React.RefObject<HTMLElement | null>,
   primaryRef: React.RefObject<HTMLElement | null>,
   secondaryRef: React.RefObject<HTMLElement | null>,
   revalidate: unknown,
   resetKey: unknown,
-  // The currently-expanded alerts accordion, if any — measured so its cap (`alertsMax`) leaves the panes
-  // their floors. Pass null when no accordion is open.
+  // The expanded alerts accordion, measured so its cap (`alertsMax`) leaves the panes their floors.
   alertsRef?: React.RefObject<HTMLElement | null>,
 ): Result {
   const [autoMax, setAutoMax] = React.useState(listFloor());
   const [alertsMax, setAlertsMax] = React.useState<number | null>(null);
-  // Whether the two panes overflow the available space — i.e. dragging the divider can redistribute
-  // something. Recomputed alongside autoMax; the caller hides the handle (plain gap) when false.
   const [resizable, setResizable] = React.useState(false);
-  // The manual split is intentionally not stored anywhere: it's tagged with the selection it was made
-  // for, so it reads back as null (Auto) the moment the selection changes — no reset effect needed.
-  // `total`/`overhead` are captured at drag start: the two sections' combined height is LOCKED, so the
-  // divider only redistributes it (primary = total − overhead − secondary) and the panel never resizes.
+  // Tagged with the selection it was made for, so it reads back as null (Auto) when the selection changes,
+  // with no reset effect. `total`/`overhead` are captured at drag start: primary = total − overhead − secondary.
   const [split, setSplit] = React.useState<{
     h: number;
     key: unknown;
@@ -111,7 +83,7 @@ export function useResizableSecondary(
     total: number;
   }>();
   const manual = split && split.key === resetKey ? split : null;
-  // Latest geometry, read by the (non-reactive) drag handler to clamp the drag.
+  // Read by the non-reactive drag handler to clamp the drag.
   const geom = React.useRef({ available: 0, overhead: 0 });
 
   React.useLayoutEffect(() => {
@@ -120,31 +92,26 @@ export function useResizableSecondary(
     if (!body || !primary) return;
 
     const compute = () => {
-      // Constraining ancestor = nearest positioned box = the absolute, max-height Panel. It is anchored
-      // to the viewport top and grows downward, so its top is fixed; its content bottom is the deepest a
-      // section can reach — a stable reference that doesn't move as the secondary (and panel) grow.
+      // The nearest positioned box is the absolute, max-height Panel, anchored to the viewport top: its content
+      // bottom is a stable reference that doesn't move as the panel grows.
       const panel = body.offsetParent as HTMLElement | null;
       if (!panel) return;
-      const pcs = getComputedStyle(panel);
-      const panelMax = parseFloat(pcs.maxHeight);
+      const panelStyle = getComputedStyle(panel);
+      const panelMax = parseFloat(panelStyle.maxHeight);
       if (!Number.isFinite(panelMax)) return;
       const sectionsBottom =
         panel.getBoundingClientRect().top +
         panelMax -
-        parseFloat(pcs.paddingBottom) -
-        parseFloat(pcs.borderBottomWidth);
+        parseFloat(panelStyle.paddingBottom) -
+        parseFloat(panelStyle.borderBottomWidth);
 
-      const bcs = getComputedStyle(body);
-      // The resizable area starts at the PRIMARY section's top, not the body's — so any content rendered
-      // above it (an expanded alerts accordion, the debug pre) is naturally excluded from the space the
-      // two panes share, without the hook needing to know about it. With the primary as the body's first
-      // child this equals the old body-content top.
+      const bodyStyle = getComputedStyle(body);
+      // From the primary's top, not the body's, so content above it (an alerts accordion, the debug pre) is
+      // excluded from the space the panes share.
       const sectionsTop = primary.getBoundingClientRect().top;
-      // The sections live in the body's content box, which — with the panel at max height — ends ABOVE
-      // the panel's content bottom by the bottom padding/border of the body and of every ancestor up to
-      // the panel (each is a bottom-flush flex-1 child: the body, and for the nested departures board its
-      // wrapping panel body too). Subtract them, or `available` runs long (e.g. by the body's 8px
-      // paddingBottom) and the secondary's cap over-reserves — scrolling the primary with room to spare.
+      // The body's content box ends above the panel's content bottom by the bottom padding/border of each
+      // ancestor up to the panel (the body, and for the departures board its wrapping panel body). Without this,
+      // `available` runs long (by the body's 8px paddingBottom) and the primary scrolls with room to spare.
       let gapBelow = 0;
       for (
         let el: HTMLElement | null = body;
@@ -157,22 +124,20 @@ export function useResizableSecondary(
       }
       const available = sectionsBottom - sectionsTop - gapBelow;
 
-      // Space consumed between the two sections (gaps + divider). Just secondary.top − primary.bottom:
-      // constant regardless of the flex-1 primary's height, since they're adjacent in the column.
+      // Gaps + divider between the sections: constant whatever the flex-1 primary's height.
       const secondary = secondaryRef.current;
       const overhead = secondary
         ? secondary.getBoundingClientRect().top -
           primary.getBoundingClientRect().bottom
-        : parseFloat(bcs.rowGap) || 0;
+        : parseFloat(bodyStyle.rowGap) || 0;
       geom.current = { available, overhead };
 
-      // Primary's NATURAL content height — bail (keeping the current value) while its list is unmounted.
+      // Bail (keeping the current value) while the primary's list is unmounted.
       const parts = sectionParts(primary);
       if (!parts) return;
       const primaryContent = parts.chrome + parts.rows;
 
-      // Floor the cap at the secondary's heading + h-36 of list, so at rest a full h-36 of rows shows
-      // (not h-36 minus the heading). The heading isn't counted toward the h-36.
+      // Floored at heading + listFloor(), so at rest a full floor of rows shows below the heading.
       const secParts = secondary ? sectionParts(secondary) : null;
       const secChrome = secParts?.chrome ?? 0;
       setAutoMax(
@@ -182,16 +147,14 @@ export function useResizableSecondary(
         ),
       );
 
-      // Is there anything to resize? The two panes' natural content must overflow the space available
-      // WITH A PLAIN GAP between them (rowGap — deliberately not the divider's own footprint, so the
-      // decision doesn't flip-flop as the divider is shown/hidden), beyond each pane's floor. When it
-      // all fits, dragging is a no-op — the caller renders a plain gap instead of a draggable handle.
+      // Resizable only if the panes' content overflows the space beyond each pane's floor. Measured with the plain
+      // rowGap, not the divider's footprint, so the decision doesn't flip-flop as the divider shows/hides.
       const secContent = secParts ? secParts.chrome + secParts.rows : 0;
       const secFloor = secParts
         ? secChrome + Math.min(secParts.rows, listFloor())
         : 0;
       const priFloor = parts.chrome + Math.min(parts.rows, listFloor());
-      const rowGap = parseFloat(bcs.rowGap) || 0;
+      const rowGap = parseFloat(bodyStyle.rowGap) || 0;
       const minSecondary = Math.max(
         secFloor,
         available - rowGap - primaryContent,
@@ -199,15 +162,10 @@ export function useResizableSecondary(
       const maxSecondary = Math.min(secContent, available - rowGap - priFloor);
       setResizable(maxSecondary - minSecondary >= 1);
 
-      // An expanded accordion above the primary can grow until the panes hit their floors: its cap is its
-      // CURRENT height plus the slack the split has beyond those floors. The current height cancels out
-      // algebraically (a taller accordion pushes the primary down, shrinking `available` by the same
-      // amount), so this is stable frame-to-frame and independent of the accordion's own content.
-      // Use the plain `rowGap`, NOT the measured `overhead`, for the pane gap here: `overhead` includes the
-      // divider's footprint when it's shown, and the divider is shown only when `resizable` — which depends
-      // on `available`, which this cap sets via the accordion's height. Feeding the divider-inclusive gap
-      // back in couples the two into a feedback loop (accordion grows → divider hides → gap shrinks →
-      // accordion grows again), the same flip-flop the `resizable` decision above avoids with `rowGap`.
+      // The accordion's cap is its current height plus the split's slack beyond the floors. The current height
+      // cancels out (a taller accordion shrinks `available` by as much), so this is stable frame-to-frame. Plain
+      // `rowGap`, not `overhead`, for the pane gap: `overhead` includes the divider, which shows only when
+      // `resizable`, which depends on this cap: accordion grows → divider hides → gap shrinks → accordion grows.
       const alerts = alertsRef?.current;
       if (alerts) {
         const slack = available - priFloor - rowGap - secFloor;
@@ -241,14 +199,12 @@ export function useResizableSecondary(
     const startY = e.clientY;
     const startHeight = secondary.offsetHeight;
     const { overhead } = geom.current;
-    // Lock the two sections' combined height (their span, top of primary → bottom of secondary) at
-    // drag start. Dragging redistributes within this fixed total, so the panel's overall height — and
-    // the primary, which grows exactly as the secondary shrinks — never changes.
+    // Lock the sections' combined height (primary top → secondary bottom) at drag start; the primary grows
+    // exactly as the secondary shrinks.
     const total =
       secondary.getBoundingClientRect().bottom -
       primary.getBoundingClientRect().top;
-    // Each pane's floor = its heading (free) + at least listFloor() of list rows, or all rows if fewer,
-    // so shrinking keeps h-36 of list visible. Its content = the full natural height (heading + rows).
+    // Floor: heading + listFloor() of rows, or all rows if fewer. Content: heading + every row.
     const paneFloor = (section: HTMLElement | null) => {
       const parts = section ? sectionParts(section) : null;
       return parts
@@ -259,10 +215,8 @@ export function useResizableSecondary(
       const parts = section ? sectionParts(section) : null;
       return parts ? parts.chrome + parts.rows : Infinity;
     };
-    // Redistribute only OVERFLOW — never leave blank space. The secondary can't grow past its own
-    // content, and can't shrink so far that the primary would grow past ITS content; each also keeps
-    // its floor. When the two contents already fit within the locked total, this range collapses (no
-    // overflow to move) and the divider does nothing.
+    // Redistribute only overflow, never leaving blank space: neither pane grows past its content or shrinks
+    // below its floor. When both contents fit the locked total, the range collapses and the divider does nothing.
     const minSecondary = Math.max(
       paneFloor(secondary),
       total - overhead - paneContent(primary),
@@ -297,8 +251,7 @@ export function useResizableSecondary(
   const secondaryStyle: React.CSSProperties = manual
     ? { height: manual.h }
     : { maxHeight: autoMax };
-  // In Manual mode the primary takes the rest of the locked total (flex-none so the explicit height
-  // sticks, overriding its flex-1 class); in Auto mode it stays flex-1.
+  // Manual: the rest of the locked total, flex-none so the explicit height overrides flex-1.
   const primaryStyle: React.CSSProperties | undefined = manual
     ? {
         height: Math.max(0, manual.total - manual.overhead - manual.h),
@@ -311,7 +264,7 @@ export function useResizableSecondary(
     secondaryStyle,
     dividerProps: { onPointerDown },
     isManual: manual != null,
-    // Keep the handle while a manual split is in effect (the user set it), even if content later fits.
+    // Keep the handle while a manual split is in effect, even if content later fits.
     canResize: resizable || manual != null,
     alertsMax,
   };

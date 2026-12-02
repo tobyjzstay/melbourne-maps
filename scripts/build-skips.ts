@@ -1,18 +1,14 @@
 /**
- * Build the `skips` table: for each (route_id, direction), the stops an express/limited
- * pattern passes without stopping, per "shortcut" edge.
+ * Build the `skips` table: for each (route_id, direction), the stops an express/limited pattern passes
+ * without stopping, per shortcut edge.
  *
- * Algorithm (see the derivation in the timeline design):
- *  1. Per (route_id, direction) build a directed graph over STATIONS (platforms collapsed via
- *     parent_station): edge u→v = "immediately followed by" across every stopping pattern.
- *  2. A "skip edge" is a direct edge u→v for which a longer alternate path u⇝v exists through
- *     other stations — the intermediate stations are skip candidates.
- *  3. Geometry filter: keep only candidates within EPS_M of the express's own shape between u and v.
- *     This separates a true skip (express runs the same tracks, passes the platforms) from a
- *     different routing (e.g. the City Loop tunnel), which is dropped.
+ *  1. Per (route_id, direction), a directed graph over stations (platforms collapsed via parent_station):
+ *     edge u→v = "immediately followed by" in some stopping pattern.
+ *  2. A skip edge is a direct u→v with a longer alternate path u⇝v; its intermediates are candidates.
+ *  3. Keep only candidates within EPS_M of the express's own shape between u and v. This separates a true
+ *     skip from a different routing (e.g. the City Loop tunnel), which is dropped.
  *
- * Static, so precomputed here rather than at request time.
- *   tsx scripts/build-skips.ts        (or: pnpm migrate:skips)
+ *   pnpm migrate:skips
  */
 import type { Stop } from "@/types/stop";
 import { DatabaseSync } from "node:sqlite";
@@ -20,9 +16,8 @@ import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
 const EPS_M = 200; // a skipped platform must lie within this of the express path (else: different routing)
 
-/** Build the skips table and the variant merge groups. Called by scripts/ingest-gtfs.ts at the end of a
- *  run — shapes.kind depends on this now, so it must not be a separate step anyone can forget — and
- *  runnable standalone against an existing DB (see the CLI block below). */
+/** Build the skips table and the variant merge groups. Run at the end of every ingest, since shapes.kind
+ *  depends on it, and runnable standalone against an existing DB. */
 export function buildSkips(db: DatabaseSync): {
   cycles: number;
   edges: number;
@@ -48,8 +43,7 @@ export function buildSkips(db: DatabaseSync): {
     parent_station: string | null;
     stop_id: string;
   }>) {
-    // Name and coords come from the blob — the stop_name/stop_lat/stop_lon columns are gone. This pass
-    // works on stations, where the blob's name matches the feed's; they only differ on tram stops.
+    // Name and coords come from the blob; on stations its name matches the feed's (they differ on tram stops).
     const stop = JSON.parse(r.json) as Stop;
     stops.set(r.stop_id, {
       name: stop.name ?? r.stop_id,
@@ -226,7 +220,6 @@ export function buildSkips(db: DatabaseSync): {
     return best;
   }
 
-  // Keep skipped stations that physically lie on the express path between u and v.
   function geoFilter(
     u: string,
     v: string,
@@ -234,11 +227,11 @@ export function buildSkips(db: DatabaseSync): {
     geomIdx: number,
   ): string[] {
     const pts = geom(geomIdx);
-    const cu = ncoord(u),
-      cv = ncoord(v);
-    if (pts.length < 2 || !cu || !cv) return skipped; // no geometry to judge — keep (rare)
-    const au = project(cu[0], cu[1], pts).along,
-      av = project(cv[0], cv[1], pts).along;
+    const coordU = ncoord(u),
+      coordV = ncoord(v);
+    if (pts.length < 2 || !coordU || !coordV) return skipped; // no geometry to judge — keep (rare)
+    const au = project(coordU[0], coordU[1], pts).along,
+      av = project(coordV[0], coordV[1], pts).along;
     const lo = Math.min(au, av) - EPS_M,
       hi = Math.max(au, av) + EPS_M;
     return skipped.filter((w) => {
@@ -261,10 +254,10 @@ export function buildSkips(db: DatabaseSync): {
     "INSERT OR REPLACE INTO skips (route_id, direction, from_stop, to_stop, skipped) VALUES (?, ?, ?, ?, ?)",
   );
 
-  // merge_group: variants (patterns) that traverse the same physical path (stops WITH skips reinserted)
-  // AND share a headsign collapse to one variant. Stored as the lowest pattern id in the group (NULL when
-  // a pattern merges with nothing — the client then falls back to `pattern`). Global pattern ids mean two
-  // route_ids reissuing the same pattern get the same merge_group. Column may pre-exist (fresh ingest).
+  // merge_group: patterns traversing the same physical path (stops with skips reinserted) and sharing a
+  // headsign collapse to one variant, stored as the group's lowest pattern id (NULL when a pattern merges
+  // with nothing). Global pattern ids give two route_ids reissuing one pattern the same merge_group. The
+  // column may pre-exist (fresh ingest).
   try {
     db.exec("ALTER TABLE shapes ADD COLUMN merge_group INTEGER");
   } catch {
@@ -296,7 +289,6 @@ export function buildSkips(db: DatabaseSync): {
       continue;
     } // cyclic (loop/one-way pair with a genuine cycle) — skip; rare
 
-    // Detect skips per edge, keeping a lookup so a pattern's full physical path can be reconstructed.
     const skipMap = new Map<string, string[]>();
     for (const [u, vs] of next)
       for (const v of vs) {
@@ -310,8 +302,8 @@ export function buildSkips(db: DatabaseSync): {
         }
       }
 
-    // Group patterns by (headsign, full physical path). Full path = stopped stations with skipped
-    // stations reinserted between each consecutive pair. Groups of ≥2 get a shared merge_group.
+    // Group by (headsign, full physical path): stopped stations with skipped stations reinserted. Groups of ≥2
+    // share a merge_group.
     const groups = new Map<string, Array<{ pattern: number; stops: number }>>();
     for (const p of patterns) {
       if (p.stops.length < 1) continue;
@@ -330,9 +322,8 @@ export function buildSkips(db: DatabaseSync): {
     }
     for (const members of groups.values()) {
       if (members.length < 2) continue;
-      // merge_group = the "all-stops" member: the pattern stopping at the most stations (ties → lowest
-      // pattern id). Doubles as the group key AND the canonical representative — its stop_times cover
-      // every stop in the merged variant, so the timeline shows them all, not an express's skips.
+      // merge_group = the all-stops member (most stations, ties → lowest pattern id), also the canonical
+      // representative: its stop_times cover every stop in the merged variant, so the timeline shows them all.
       let canon = members[0];
       for (const m of members)
         if (
@@ -354,9 +345,8 @@ export function buildSkips(db: DatabaseSync): {
 
 }
 
-// CLI: run directly against the built DB.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const db = new DatabaseSync(DB_PATH); // read-write
+  const db = new DatabaseSync(DB_PATH);
   const r = buildSkips(db);
   db.close();
   console.info(

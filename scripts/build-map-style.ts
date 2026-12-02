@@ -1,19 +1,15 @@
 // Bake the PTV geographic base map into a static style JSON.
 //
-// Fetches the upstream Liberty style once, applies the PTV base transform (see
-// app/lib/map-base-style.ts), and writes public/map-style.json. The map loads that file directly, so
-// it renders the PTV palette on the first frame instead of flashing Liberty's defaults and restyling
-// on load. Re-run (pnpm run generate:map-style) whenever the upstream Liberty style changes.
-//
-// The vector TILES still come from openfreemap (the style keeps Liberty's `openmaptiles`/`ne2_shaded`
-// sources); only the paint/layout/glyphs — the look — become ours.
+// Fetches the upstream Liberty style, applies the PTV base transform (app/lib/map-base-style.ts) and
+// writes public/map-style.json, so the map renders the PTV palette on the first frame instead of
+// restyling on load. Re-run (pnpm run generate:map-style) whenever the upstream Liberty style
+// changes. The vector tiles still come from openfreemap; only the look becomes ours.
 import { writeFile } from "node:fs/promises";
 import { StyleJson, transformBaseStyle } from "@/app/lib/map-base-style";
 
 const LIBERTY_URL = "https://tiles.openfreemap.org/styles/liberty";
 const OUTPUT_PATH = "public/map-style.json";
-// Node's fetch has NO default timeout, so a stalled CDN connection would hang this step (and any
-// bootstrap it's part of) forever. Bound each attempt with an AbortController and retry a few times.
+// Node's fetch has no default timeout, so a stalled CDN connection would hang this step forever.
 const FETCH_TIMEOUT_MS = 30_000;
 const RETRIES = 3;
 const RETRY_DELAY_MS = 5_000;

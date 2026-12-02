@@ -1,17 +1,9 @@
 import { bearing, haversine, Point, toRadians } from "./geo";
 
-// Placing a tram ALONG its line rather than across the gap between two stops.
-//
-// The sweep knows a tram is `progress` of the way from one stop to the next, and until now drew that on
-// the straight chord between the two — which on anything but a straight street puts the marker off the
-// track: through the block on a corner, across the park at Royal Park, or cutting the curve at Haymarket.
-// The tram runs on a polyline we already have, so the same fraction can be walked along the polyline
-// instead, and the line's own tangent then gives the bearing exactly rather than as the chord's average.
-//
-// Two stops are projected onto the path (the same foot-of-perpendicular the route ticks use, see
-// closestPointOnShape), and the fraction is applied to the DISTANCE ALONG THE PATH between those feet.
-// Everything here is pure so it can be tested against hand-checked geometry; the caller supplies the path
-// and decides what to do when this declines to answer.
+// Placing a tram along its line rather than on the chord between two stops, which cuts corners (through
+// the block, across Royal Park, the curve at Haymarket). Both stops are projected onto the path (the
+// foot-of-perpendicular closestPointOnShape uses) and `progress` is applied to the distance along the
+// path between the feet; the bearing is the path's own tangent.
 
 /** Metres from the path's start to each of its points. `cum[i]` is the distance to `path[i]`. */
 export function pathDistances(path: Point[]): number[] {
@@ -26,16 +18,15 @@ export function pathDistances(path: Point[]): number[] {
 export type Foot = {
   /** Metres from the path's start to the foot of the perpendicular. */
   along: number;
-  /** Metres from the point to the path — how well the path explains the point at all. */
+  /** Metres from the point to the path: how well the path explains the point at all. */
   offset: number;
 };
 
 /** Project a point onto the path.
  *
- *  `after` restricts the search to feet at least that far along, which is what makes this usable on a
- *  path that visits the same place twice: a City Circle lap, route 30's out-and-back through Docklands,
- *  or any terminus loop. Without it the nearest foot to a stop can be the OTHER time the line passes it,
- *  and the leg then runs backwards or halfway round the city. */
+ *  `after` restricts the search to feet at least that far along, for a path that visits the same place
+ *  twice (a City Circle lap, route 30's out-and-back through Docklands, a terminus loop). Without it the
+ *  nearest foot can be the other pass, and the leg runs backwards. */
 export function projectOnPath(
   point: Point,
   path: Point[],
@@ -43,8 +34,8 @@ export function projectOnPath(
   after = -Infinity,
 ): Foot | null {
   if (path.length < 2) return null;
-  // Equirectangular, scaled at the point's latitude: over a tram leg the error is millimetres, and it
-  // keeps the projection a plain 2-D dot product (see closestPointOnShape, which does the same).
+  // Equirectangular at the point's latitude: millimetres of error over a tram leg (as
+  // closestPointOnShape).
   const scale = Math.cos(toRadians(point.latitude));
   const px = point.longitude * scale;
   const py = point.latitude;
@@ -74,8 +65,7 @@ export function projectOnPath(
     }
   }
   if (!best) return null;
-  // One haversine rather than converting the squared planar distance: the caller compares `offset`
-  // against a metre threshold, so it has to be a real distance.
+  // A real haversine distance, since the caller compares `offset` against a metre threshold.
   const at = pointAtDistance(path, cum, best.along);
   return at ? { along: best.along, offset: haversine(point, at) } : null;
 }
@@ -104,12 +94,8 @@ export function pointAtDistance(
   };
 }
 
-/** The path's own direction of travel at `metres` along it — the segment the point lands on.
- *
- *  This is the bearing the marker should carry. Taking it from successive computed POSITIONS instead
- *  would be a second-order estimate of the same thing: noisy where the interpolation barely moves
- *  between refreshes, undefined while a tram is stationary, and always one refresh behind a corner. The
- *  segment states it directly. */
+/** The path's direction of travel at `metres` along it. Better than a bearing from successive positions,
+ *  which is noisy when barely moving, undefined while stationary, and a refresh behind at a corner. */
 export function bearingAtDistance(
   path: Point[],
   cum: number[],
@@ -123,8 +109,7 @@ export function bearingAtDistance(
   return (bearing(path[index], path[index + 1]) + 360) % 360;
 }
 
-/** The index of the segment containing `metres` — binary search, since a tram shape runs to thousands of
- *  points and this is called per tram per refresh. */
+/** Binary search: a tram shape runs to thousands of points and this is called per tram per refresh. */
 function segmentAt(cum: number[], metres: number): number {
   let low = 0;
   let high = cum.length - 1;
@@ -136,29 +121,20 @@ function segmentAt(cum: number[], metres: number): number {
   return Math.min(low, cum.length - 2);
 }
 
-/** Where along the path a tram sits, `progress` of the way from one stop to the next, and which way it
- *  faces. Null when the path cannot explain the leg — see the thresholds in the caller. */
+/** Null when the path cannot explain the leg; see the thresholds in the caller. */
 export type Placement = {
   bearing: number;
   latitude: number;
   longitude: number;
 };
 
-/** How far off the path a stop may project and still be taken as ON it. Tram stops sit within a couple
- *  of metres of the running line; a stop tens of metres off means this path doesn't serve it — the wrong
- *  variant, or the wrong lap of a loop — and the leg would be drawn somewhere the tram never goes. */
+/** Tram stops sit within a couple of metres of the running line; tens of metres off means the wrong
+ *  variant or the wrong lap of a loop. */
 export const MAX_STOP_OFFSET_METRES = 40;
 
-/** Place a tram between two stops along the path it runs on.
- *
- *  Declines (null) rather than guessing when: either stop is too far off the path, the two feet come out
- *  in the wrong order, or the along-path distance between them exceeds `maxLegMetres`. All three mean the
- *  path isn't describing this leg — a stale plan, a loop matched at the wrong pass, or a shape for a
- *  different variant — and the chord the caller already has is the honest fallback. */
-/** The stretch of `path` a leg occupies: where the stop behind sits, and how long the leg is from there.
- *
- *  Split from placeAlongPath so a caller that re-places the same tram repeatedly can project the stops
- *  ONCE and then only walk the result (see legOnShape in tram-sweep). */
+/** The stretch of `path` a leg occupies: where the stop behind sits, and the leg's length from there.
+ *  Split from placeAlongPath so a tram re-placed repeatedly projects its stops once (see legOnShape in
+ *  tram-sweep). */
 export function legAlongPath(
   path: Point[],
   cum: number[],
@@ -168,7 +144,7 @@ export function legAlongPath(
 ): { from: number; metres: number } | null {
   const fromFoot = projectOnPath(from, path, cum);
   if (!fromFoot || fromFoot.offset > MAX_STOP_OFFSET_METRES) return null;
-  // The next stop is searched for AHEAD of this one, which is what keeps a loop honest.
+  // Searched for ahead of this stop, which keeps a loop honest.
   const toFoot = projectOnPath(to, path, cum, fromFoot.along);
   if (!toFoot || toFoot.offset > MAX_STOP_OFFSET_METRES) return null;
   const metres = toFoot.along - fromFoot.along;
@@ -176,6 +152,9 @@ export function legAlongPath(
   return { from: fromFoot.along, metres };
 }
 
+/** Place a tram between two stops along the path it runs on. Null when either stop is too far off the
+ *  path, the feet come out in the wrong order, or the leg exceeds `maxLegMetres`: a stale plan, a loop
+ *  matched at the wrong pass, or another variant's shape. The caller's chord is the honest fallback. */
 export function placeAlongPath(
   path: Point[],
   cum: number[],

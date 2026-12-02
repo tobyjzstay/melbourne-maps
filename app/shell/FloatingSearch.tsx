@@ -4,17 +4,15 @@ import React from "react";
 import { Panel } from "../components/Panel";
 import { setSearchHeight } from "../hooks/useLayoutMode";
 
-/** The floating search CARD — the surface the search sits on for tablet and desktop. It renders a slot
- *  rather than a SearchBar: the search itself is one instance owned by ResponsiveLayout and moved into
- *  whichever slot the current layout offers, so that crossing a breakpoint doesn't destroy it (see
- *  SearchPortal). This component owns the card and the height the map reserves; not the search. */
+/** The floating search card for tablet and desktop. It renders a slot, not a SearchBar: the one search
+ *  instance (owned by ResponsiveLayout) moves into whichever slot the layout offers, so a breakpoint
+ *  crossing doesn't destroy it (see SearchPortal). This owns the card and the height the map reserves. */
 export function FloatingSearch({
   slotRef,
   barRef,
 }: {
-  /** The search's input row, once it lands in the slot — measured below. */
+  /** The search's input row once it lands in the slot, measured below. */
   barRef: React.RefObject<HTMLDivElement | null>;
-  /** Receives the element the search should be placed in. */
   slotRef: (element: HTMLDivElement | null) => void;
 }) {
   React.useEffect(() => {
@@ -35,21 +33,15 @@ export function FloatingSearch({
   }, [barRef]);
 
   return (
-    // Absolutely positioned in BOTH layouts, with only the right inset differing: tablet has no right
-    // panel to clear, desktop does. It used to be a flex child of the desktop panel row and absolute on
-    // tablet, which meant two different parents — so ONE card couldn't serve both. The insets shrink it
-    // between the panels the same way `flex-1` did, and max-w-120 + justify-center keep it centred.
-    //
-    // z-1 only has to beat the map (z-0). It never overlaps the panels — the insets clear them — so its
-    // order against their z-10 is unobservable.
+    // Absolute in both layouts, only the right inset differs (desktop clears a right panel), so one card
+    // serves both. The insets size it between the panels; max-w-120 + justify-center centre it. z-1 only
+    // has to beat the map; the insets keep it off the panels.
     <div className="pointer-events-none absolute left-[calc(var(--panel-width)+2*var(--panel-gap))] right-(--panel-gap) top-(--panel-gap) z-1 flex justify-center lg:right-[calc(var(--panel-width)+2*var(--panel-gap))]">
       <Panel
         className="pointer-events-auto flex w-full max-w-120 flex-col overflow-hidden"
         flow
       >
-        {/* The search is placed here by SearchPortal. `contents` on its container means this slot's own
-            box is the search's box, so the card sizes to it exactly as it did when SearchBar was a
-            direct child. */}
+        {/* Placed here by SearchPortal; `contents` on its container makes this slot's box the search's. */}
         <div className="flex min-h-0 w-full flex-col" ref={slotRef} />
       </Panel>
     </div>

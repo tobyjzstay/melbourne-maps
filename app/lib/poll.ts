@@ -1,18 +1,14 @@
 import { getTimestamp } from "./timestamp";
 
-/** Run `fn` on a loop, forever, so a source stays current without a client asking for it.
+/** Run `fn` on a loop, forever, so a source stays current without a client asking for it. Each source
+ *  owns its loop and interval; there is no central scheduler, since only the module that knows when its
+ *  data goes stale can say how often to refresh it.
  *
- *  The primitive only — each source starts its OWN loop and owns its own interval (see startPolling in
- *  the vehicle-positions feed, which predates this and reads the same way). There is deliberately no
- *  central scheduler: a module that knows when its data goes stale is the only one that can say how
- *  often to refresh it, and a list of everything-that-needs-warming elsewhere is a list that goes out of
- *  date the moment a source is added.
- *
- *  · IDEMPOTENT per `key`, because dev reloads re-run instrumentation and a second loop would double
- *    every upstream bill.
- *  · UNREF'D, so a warm loop is never the reason a process refuses to exit.
- *  · Scheduled from the END of each run, so a slow cycle delays the next rather than stacking timers.
- *  · A throw is logged and swallowed: the cache keeps whatever it had, and the next tick tries again.
+ *  · Idempotent per `key`: dev reloads re-run instrumentation, and a second loop would double every
+ *    upstream bill.
+ *  · Unref'd, so a warm loop never keeps a process alive.
+ *  · Scheduled from the end of each run, so a slow cycle delays the next rather than stacking timers.
+ *  · A throw is logged and swallowed; the cache keeps what it had.
  */
 export function pollForever(
   key: string,

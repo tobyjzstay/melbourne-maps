@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { blockStartAt } from "./archive-store";
 
-// The archive has no index — a block's filename IS its position in time, so the lookup is only as
-// correct as this parse. A name that fails to parse drops the block out of the listing silently, which
-// would read as a gap in the capture rather than a bug.
+// The archive has no index: a block's filename is its position in time. A name that fails to parse
+// drops the block silently, which reads as a capture gap rather than a bug.
 describe("blockStartAt", () => {
   test("reads the archiver's own filename format", () => {
     assert.equal(

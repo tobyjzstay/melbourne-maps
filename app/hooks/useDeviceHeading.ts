@@ -1,15 +1,13 @@
 import React from "react";
 
-/** WHICH WAY THE DEVICE IS FACING — one orientation session for the whole app.
+/** Which way the device is facing: one orientation session for the whole app.
  *
- *  A module-level store for the same reason useGeolocation next door is one: the browser resource is a
- *  singleton, and on iOS it is permission-gated, so the control that arms it and the camera that reads
- *  it have to be two views of ONE session. Nothing here runs until startHeading() is called, so a user
- *  who never asks for heading-up never sees a motion-permission prompt.
+ *  Module-level because the browser resource is a singleton and on iOS permission-gated, so the control
+ *  that arms it and the camera that reads it share one session. Nothing runs until startHeading(), so a
+ *  user who never asks for heading-up never sees a motion-permission prompt.
  *
- *  THIS IS THE COMPASS, NOT THE COURSE. It reports where the phone is POINTED, which is what heading-up
- *  wants — a user standing still and turning on the spot should see the map turn. A GPS course (the
- *  direction of travel) would say nothing at all until they walked.
+ *  This is the compass (where the phone points), not the GPS course, which would say nothing until the
+ *  user walked.
  */
 
 export type HeadingStatus =
@@ -43,13 +41,9 @@ function publish(next: Partial<HeadingState>) {
   for (const listener of listeners) listener();
 }
 
-/** A compass reading differs by a fraction of a degree every event, and each change the store publishes
- *  turns into a camera move — so without a floor the map wobbles continuously while the phone sits
- *  still in a hand. Degrees.
- *
- *  5° rather than a token 1–2°: the magnetometer in a phone is worth a few degrees at best, so below
- *  this a "change" is noise, and the cost of ignoring it is a map that lags a real turn by less than a
- *  twitch of the wrist. */
+/** Degrees. Every compass event differs by a fraction of a degree and each published change is a camera
+ *  move, so without a floor the map wobbles in a still hand. A phone magnetometer is worth a few
+ *  degrees at best, so below 5° a "change" is noise. */
 const MIN_TURN_DEGREES = 5;
 
 function onOrientation(event: DeviceOrientationEvent) {
@@ -101,7 +95,7 @@ export async function startHeading() {
         return;
       }
     } catch {
-      // Throws when not called from a user gesture. Nothing to report but the refusal.
+      // Throws when not called from a user gesture.
       publish({ heading: null, status: "denied" });
       return;
     }
@@ -116,7 +110,6 @@ export async function startHeading() {
   window.addEventListener(attached, onOrientation as EventListener);
 }
 
-/** Disarm: drop the listener and forget the reading. */
 export function stopHeading() {
   if (attached) window.removeEventListener(attached, onOrientation as EventListener);
   attached = null;

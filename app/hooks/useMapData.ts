@@ -11,10 +11,8 @@ import {
   ShapeRender,
 } from "../util";
 
-// Loads the base GTFS data the map renders from: routes, main-shape geometry + metadata, the
-// trip→shape index, and the stop map (with TramTracker names applied). Two independent effects so the
-// heavier stops payload doesn't block the initial route render. `tripShapeMap` is also grown by the
-// vehicle poller with live trip→shape mappings, so its setter is returned.
+// The base GTFS data the map renders from: routes, shape geometry and metadata, the trip→shape index and
+// stops. `tripShapeMap` is also grown with live trip→shape mappings, so its setter is returned.
 export function useMapData() {
   const [routeMap, setRouteMap] = React.useState<Map<string, Route> | null>(
     null,
@@ -23,16 +21,15 @@ export function useMapData() {
     string,
     ShapePath
   > | null>(null);
-  // The four fields a line needs to be DRAWN, for the shapes whose geometry is loaded — it arrives with
-  // that geometry and grows with it. Held apart from shapeMetaMap because the two are now two fetches:
-  // this one is on the critical path and this one alone, so the map draws without waiting on the other.
+  // The four fields a line needs to be drawn, arriving with the geometry. Apart from shapeMetaMap because
+  // it is a separate fetch and the only one on the critical path, so the map draws without waiting on the
+  // other.
   const [renderMeta, setRenderMeta] = React.useState<Map<
     string,
     ShapeRender
   > | null>(null);
-  // Shape detail, filled in as it is asked for — by selection, or by expanding a filter row. The
-  // lazy half of the Shape/ShapeDetail split: nothing is here at first paint and nothing needs to be.
-  // Accumulates, like the geometry does: a shape looked at once stays looked up.
+  // Filled in as asked for (by selection, or by expanding a filter row) and accumulated; nothing is
+  // needed at first paint.
   const [shapeDetails, setShapeDetails] = React.useState<
     Map<string, ShapeDetail>
   >(new Map());
@@ -40,42 +37,31 @@ export function useMapData() {
     string,
     string
   > | null>(null);
-  // The one stop map: GTFS stops, with TramTracker names applied and synthetic future-rail stations
-  // folded in. Held once (no separate raw gtfs map + merged copy) — the async inputs are merged
-  // forward into this single map as each arrives.
+  // GTFS stops, with TramTracker names applied and future-rail stations included. Each feed's stops merge
+  // into this one map as they arrive.
   const [stopMap, setStopMap] = React.useState<Map<string, Stop> | null>(null);
-  // The stops TramTracker serves that have no GTFS stop at all — kept beside the stop map rather than in
-  // it, since everything that keys off a stop_id (drawing, trips, the archive diff) has nothing to key on
-  // for these. Search indexes them; selecting one draws it from TramTracker's own coordinate.
 
-  // Load GTFS data. Stops are deferred to a separate non-blocking effect so the heavier 960 KB payload
-  // doesn't delay the initial render. Future-rail lines (SRL/MAR) are ingested as a synthetic GTFS
-  // feed, so they arrive here as normal routes/shapes/stops — no separate fetch or merge.
+  // Future-rail lines (SRL/MAR) are ingested as a synthetic GTFS feed, so they arrive as ordinary routes.
   //
-  // Keeps trying until both halves are in. Neither is optional: without routes the filter lists every
-  // mode with 0 routes and its checkboxes disabled, and without shapes the map draws nothing but the
-  // base style — which is what a single dropped request used to leave behind permanently, since nothing
-  // ever asked again. `setRouteMap(routes ?? new Map())` was part of that: an empty map is indistinguish-
-  // able from a network with no routes in it, so the failure was invisible as well as unrecoverable.
+  // Retries until the routes land: without them the filter lists every mode empty and disabled, and a
+  // single dropped request used to leave it that way for good. A failure stays null rather than an empty
+  // Map, which would be indistinguishable from a network with no routes.
   React.useEffect(() => {
     let cancelled = false;
     let attempt = 0;
     const load = async () => {
-      // Routes only. The GEOMETRY is asked for by ensureFeeds, with the modes this user actually has
-      // switched on — which the map knows from storage before the routes arrive (see loadActiveFeeds).
-      //
-      // It used to fetch DEFAULT_SHOWN_FEEDS here unconditionally and then let ensureFeeds ask again for
-      // the real selection: two requests, and for anyone whose filters are not the defaults the first
-      // one was 1.8 MB of geometry for modes they had switched off. The defaults are a default SETTING,
-      // not a set of modes to always download.
+      // Routes only. Geometry comes from ensureFeeds, for the modes this user has switched on, which the
+      // map knows from storage before the routes arrive (see loadActiveFeeds). Fetching
+      // DEFAULT_SHOWN_FEEDS here cost anyone with non-default filters 1.8 MB of geometry for modes they
+      // had switched off.
       const routes = await getRouteMap();
       if (cancelled) return;
       if (routes) {
         setRouteMap(routes);
         return;
       }
-      // Backs off to a 30s ceiling and stays there rather than giving up: the usual reason to be here is
-      // a phone that has lost the network, and it will come back.
+      // A 30s ceiling rather than giving up: usually a phone that has lost the network, and it will come
+      // back.
       const wait = Math.min(30_000, 1000 * 2 ** attempt++);
       setTimeout(() => {
         if (!cancelled) void load();
@@ -87,27 +73,16 @@ export function useMapData() {
     };
   }, []);
 
-  /**
-   * Make sure these feeds' geometry is loaded, fetching whatever is missing.
-   *
-   * Called with the set of modes currently switched on (see activeFeeds in maps.tsx), so a mode's routes
-   * are drawn the moment it is ticked and never downloaded if it is not.
-   */
   const loaded = React.useRef(new Set<string>());
-  // Tracked separately from the geometry, because the two are seeded differently: the initial load
-  // fetches the default feeds' shapes itself and marks them loaded above, so a shapes-keyed check would
-  // skip the very modes a first visit shows — and their stops would never be fetched at all.
+  // Apart from `loaded`, so a failed stops fetch and a failed geometry fetch each retry on their own.
   const stopsLoaded = React.useRef(new Set<string>());
+  /** Load these feeds' geometry and stops, fetching whatever is missing. Called with the modes switched
+   *  on (see activeFeeds in maps.tsx), so a mode draws once ticked and never downloads otherwise. */
   const ensureFeeds = React.useCallback(async (feeds: Iterable<string>) => {
     const wanted = [...feeds];
-    // Stops for any mode that hasn't got them yet, including the defaults. Claimed before the await so a
-    // second call arriving while this one is in flight doesn't ask again. They merge into whatever is
-    // already loaded rather than replacing it, so switching a mode off keeps its stops and switching it
-    // back on is free.
-    //
-    // Not deferred to idle the way the whole-table fetch was: the default three modes are 2,233 stops,
-    // 0.06 MB on the wire, which is not worth holding back — it was 28,884 stops and 0.87 MB when that
-    // deferral was written.
+    // Claimed before the await so a call arriving mid-flight doesn't ask again. Merged rather than
+    // replaced, so switching a mode off and on again is free. Not deferred to idle: the default three
+    // modes are 2,233 stops, 0.06 MB on the wire.
     const missingStops = wanted.filter(
       (feed) => !stopsLoaded.current.has(feed),
     );
@@ -142,7 +117,7 @@ export function useMapData() {
       return merged;
     });
     // The render fields come with the geometry, so a mode ticked on before the metadata lands still
-    // draws — the same guarantee the first paint gets.
+    // draws.
     setRenderMeta((previous) => {
       const merged = new Map(previous);
       for (const [shapeId, meta] of extra.renderMeta) merged.set(shapeId, meta);
@@ -150,11 +125,9 @@ export function useMapData() {
     });
   }, []);
 
-  // THE STORE IS THE REF, not the state. `shapeDetails` below mirrors it so React re-renders, but a
-  // caller that awaits a load has to be able to read the answer immediately — and state does not work
-  // that way: the ref consumers sync from it in an effect, which has not run when the await resolves.
-  // Clicking a route line read exactly that gap and found nothing, so the first click on any line
-  // silently did nothing and the second one worked.
+  // The store is the ref, not the state: a caller awaiting a load must read the answer at once, and the
+  // state mirror only reaches ref consumers in an effect that hasn't run when the await resolves. Reading
+  // that gap made the first click on any route line silently do nothing.
   const detailStore = React.useRef(new Map<string, ShapeDetail>());
   const detailInFlight = React.useRef(new Map<string, Promise<void>>());
   const routesAsked = React.useRef(new Set<string>());
@@ -164,9 +137,8 @@ export function useMapData() {
     setShapeDetails(new Map(detailStore.current));
   }, []);
 
-  /** Detail for these shapes, if it isn't held already — exactly those, nothing around them.
-   *
-   *  RETURNS the records asked for, so a caller can act on them without waiting for a render. */
+  /** Detail for exactly these shapes, if not held already. Returns the records, so a caller can act on
+   *  them without waiting for a render. */
   const ensureShapeDetails = React.useCallback(
     async (shapeIds: Iterable<string>): Promise<ShapeDetail[]> => {
       const ids = [...shapeIds].filter(Boolean);
@@ -197,8 +169,7 @@ export function useMapData() {
     [publish],
   );
 
-  /** Every shape of these routes — what a filter row needs when it is expanded, and what anything
-   *  asking for a route's representative needs. */
+  /** What a filter row needs when it is expanded, and anything asking for a route's representative. */
   const ensureRouteShapes = React.useCallback(
     async (routeIds: Iterable<string>) => {
       const missing = [...routeIds].filter(

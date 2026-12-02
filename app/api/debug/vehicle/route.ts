@@ -6,20 +6,7 @@ import { emptySweep, sweepFromArchive } from "@/app/api/history-sweep";
 import { getFleet } from "@/app/lib/fleet";
 import { RouteType } from "@/types/gtfs";
 
-// One vehicle's whole history, as the store holds it: every trip it has run, grouped by service day and
-// then into blocks of consecutive runs on one route.
-//
-// No lookback window any more. The old page asked for "the last N hours" because every request re-read
-// the archive and the cost grew with the window; now the runs are a table, so the honest answer is all of
-// them. The shape follows how a tram's day actually reads — 5 September, route 96 for three hours, route
-// 86 for two, route 96 again — which is the unit you tag against: a block that changes route mid-day is
-// either a real service change or the matcher losing the tram, and the two look different.
-//
-// A row here is what `pnpm build:tram-runs` concluded. Its stops and the trip's schedule are NOT included:
-// they are per-run detail, fetched by the sibling route when a row is opened, so listing a month of a
-// tram's work stays a single small query.
-
-/** A service day, YYYYMMDD, as the local date it started on. */
+/** A service day, YYYYMMDD, as the local date it started on. Assumes AEST (+10), wrong in DST. */
 const dayLabel = (day: string) =>
   day.length === 8
     ? new Date(
@@ -32,11 +19,16 @@ const dayLabel = (day: string) =>
       })
     : "unmatched";
 
+// One vehicle's whole history: every trip it has run, grouped by service day and then into blocks of
+// consecutive runs on one route (route 96 for three hours, 86 for two, 96 again). A block changing route
+// mid-day is either a real service change or the matcher losing the tram, and the two look different.
+//
+// A row is what `pnpm build:tram-runs` concluded. Its stops and the trip's schedule are per-run detail,
+// fetched by the sibling route when a row is opened, so listing a month stays one small query.
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  // Debug time travel: with `at` the page is asking what we HAD at that instant, so the clock and the
-  // sweep both come from the archive instead of the wire. Everything else — the recorded runs, the
-  // schedule — is already historical and unaffected. See app/hooks/useHistory.ts.
+  // Debug time travel: with `at`, the clock and the sweep come from the archive instead of the wire; the
+  // recorded runs and schedule are already historical. See app/hooks/useHistory.ts.
   const atRaw = Number(params.get("at"));
   const at = Number.isFinite(atRaw) && atRaw > 0 ? atRaw : null;
   const fleet = Number(params.get("fleet"));
@@ -72,9 +64,8 @@ export async function GET(request: Request) {
     up: number | null;
   })[];
 
-  // Days in the order they happened, and inside each, blocks of consecutive runs on one route. A route
-  // change ends a block; coming back to the same route later starts another, which is the point — the
-  // blocks are the tram's shifts, not a grouping by route.
+  // Blocks are the tram's shifts, not a grouping by route: a route change ends a block, and returning to
+  // the same route later starts another.
   type Run = Omit<(typeof rows)[number], "up"> & { up: boolean | null };
   type Block = { endAt: number; routeNo: string; runs: Run[]; startAt: number };
   type Day = {
@@ -91,9 +82,8 @@ export async function GET(request: Request) {
   for (const row of rows) {
     const run: Run = { ...row, up: row.up == null ? null : row.up === 1 };
     let day = days[days.length - 1];
-    // An unmatched run has no service day of its own, so it stays in the section it falls in
-    // chronologically rather than breaking the tram's day in half. Only a run with no preceding day at
-    // all opens a section of its own.
+    // An unmatched run has no service day, so it stays in the section it falls in chronologically rather
+    // than splitting the tram's day. Only one with no preceding day at all opens a section.
     const sameDay =
       day && (row.serviceDay === "" || day.day === row.serviceDay);
     if (!sameDay) {
@@ -126,28 +116,17 @@ export async function GET(request: Request) {
       });
   }
 
-  // Routes the tram was SEEN on, from what was observed rather than from trips built out of it.
+  // Routes the tram was seen on, from observations rather than built trips: trips exist only after `pnpm
+  // build:tram-runs`, so 334 of 357 uncovered (vehicle, route, day) groups were simply today's.
   //
-  // A trip only exists once `pnpm build:tram-runs` has made one, so the page is blank for everything the
-  // sweep has seen since the last build — measured now, 334 of 357 uncovered (vehicle, route, day)
-  // groups are simply today's, and four trams watched all day today have no runs at all and so no page
-  // to speak of. The remaining 23 are on built days: observations the matcher could not form a run from.
-  // Either way the route is the one thing an observation always carries, so it can be reported when the
-  // trip cannot.
+  // Two sources, because they answer for different trams. Calls are the tram at a stop, only where
+  // TramTracker gave a prediction; sightings are the fleet endpoint answering at all, the only trace of a
+  // tram that gave none (1,753 stints have no call behind them, tram 7002's whole week among them). A tram
+  // off the roster shows up only in calls, from a stop board naming it.
   //
-  // Two sources, because they answer for different trams. CALLS are the tram at a stop, and only exist
-  // where TramTracker gave a prediction to place; SIGHTINGS are the fleet endpoint answering at all, and
-  // are the only trace of a tram that gave none — 1,753 stints in the store have not one call behind
-  // them, tram 7002's whole week among them. A tram under test is the same shape, which is when this
-  // matters most. Neither subsumes the other: a tram off the roster is never polled by number and shows
-  // up only in calls, from a stop board naming it.
-  //
-  // Both are grouped by a day that starts at 03:00 Melbourne, because an observation has no service day
-  // of its own: `trip_run.service_day` comes from the MATCHED TRIP's GTFS calendar (and is empty when
-  // nothing matched), so there is no such key here to reuse. sighting_row.day is written by
-  // serviceDayOf; the SQL below is the same rule, and there is a test that they agree. (+10 not +11: the
-  // whole file assumes AEST, see dayLabel — wrong for the DST half of the year, and worth fixing in one
-  // place.)
+  // Grouped by a day starting 03:00 Melbourne, since `trip_run.service_day` comes from the matched trip's
+  // calendar and observations have none. The SQL's +7 hours (AEST +10, minus 3) is serviceDayOf's rule,
+  // which writes sighting.day; a test checks they agree.
   type Group = {
     calls: number;
     day: string;
@@ -208,9 +187,8 @@ export async function GET(request: Request) {
     found.withStops += row.withStops;
   }
 
-  // Whether any run covers a group, decided by TIME OVERLAP on the same route rather than by matching
-  // the two day keys — they are different keys (see above) and an unmatched run's is empty, so comparing
-  // them would report "no trip" for runs that plainly exist.
+  // By time overlap on the same route, not by day key: the keys differ (see above) and an unmatched run's
+  // is empty.
   const routesSeen = [...groups.values()]
     .sort((a, b) => a.day.localeCompare(b.day) || a.firstAt - b.firstAt)
     .map((found) => ({
@@ -235,8 +213,7 @@ export async function GET(request: Request) {
     trips: rows.length,
     days,
     routesSeen,
-    // What the running sweep currently believes, for comparison — the only part of this that IS derived
-    // live, and kept separate for exactly that reason.
+    // What the running sweep currently believes: the only live-derived part, kept separate for comparison.
     live: liveTram
       ? {
           routeNo: liveTram.routeNo,

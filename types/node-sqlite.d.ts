@@ -1,7 +1,5 @@
-// Minimal ambient types for Node's built-in `node:sqlite` (stable in Node 22.5+,
-// used at runtime under Node 26). @types/node@20 predates it, so we declare the
-// subset the ingest script and API handlers use. Drop this once @types/node is
-// bumped to a release that ships these declarations.
+// Minimal ambient types for Node's built-in `node:sqlite`, which @types/node@20
+// predates. Drop once @types/node ships these declarations.
 declare module "node:sqlite" {
   type SQLParam = null | number | bigint | string | Uint8Array;
   type SQLRow = Record<string, unknown>;

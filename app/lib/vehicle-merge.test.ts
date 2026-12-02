@@ -54,13 +54,10 @@ const merge = (over: Partial<MergeInput> = {}) =>
     }).map((vehicle) => [vehicle.id, vehicle]),
   );
 
-// The precedence is measured, not stylistic, and the order of the passes is what encodes it. These
-// cases are each one of those measurements made executable — see the module header.
 describe("mergeVehicles", () => {
   test("draws a reported fix where nothing better claims the vehicle", () => {
     const out = merge({ fixes: [fix("101")] });
     assert.equal(out.get("101")?.placement.source, "fix");
-    // A reported position IS the observation, so it is never a ghost.
     assert.equal(out.get("101")?.observed, true);
   });
 
@@ -97,8 +94,8 @@ describe("mergeVehicles", () => {
   });
 
   test("carries the fix's own age through a schedule placement", () => {
-    // Without this the finished-run and unschedulable cutoffs silently switch off for every vehicle:
-    // the row's timestamp becomes the recompute, which is fresh by construction.
+    // Otherwise the finished-run and unschedulable cutoffs switch off: the row's timestamp is the
+    // recompute, fresh by construction.
     const out = merge({
       fixes: [fix("T100", { timestamp: 1_234 })],
       placedAt: 9_000,
@@ -109,15 +106,12 @@ describe("mergeVehicles", () => {
   });
 
   test("drops a schedule placement for a vehicle the feed never reported", () => {
-    // There is nothing to attach it to — the vehicle is absent, not merely mispositioned.
     const out = merge({ placements: [placement("gone")] });
     assert.equal(out.size, 0);
   });
 
-  // THE SWEEP NAMES, IT DOES NOT PLACE — see TRAMTRACKER_ENABLED. TramTracker's positions are a board
-  // sighting advanced along a plan by a clock, and a wrong plan is wrong by hundreds of metres with
-  // nothing to correct it. Its fleet number is the part worth having: it turns a trip nobody reports
-  // from a timetable claim into a vehicle we can name and cannot place.
+  // The sweep names, it does not place: its fleet number turns a trip nobody reports into a vehicle
+  // we can name but not place.
   test("names a ghost after the tram the sweep matched to its trip", () => {
     const out = merge({
       placements: [
@@ -129,7 +123,7 @@ describe("mergeVehicles", () => {
     const named = out.get("6025");
     assert.equal(named?.placement.source, "schedule");
     assert.equal(named?.tripId, "t-1");
-    // The TIMETABLE's position, not the board's — the sweep's coordinates never reach the merge.
+    // The timetable's position: the sweep's coordinates never reach the merge.
     assert.equal(named?.latitude, -37.82);
   });
 
@@ -143,8 +137,6 @@ describe("mergeVehicles", () => {
     assert.equal(out.get("t-1")?.placement.source, "trip");
   });
 
-  // A parked tram's marker is hidden, so naming a trip after one would resurrect it as a vehicle the
-  // map does not draw.
   test("a parked tram names nothing", () => {
     const out = merge({
       placements: [
@@ -156,8 +148,7 @@ describe("mergeVehicles", () => {
     assert.equal(out.has("6025"), false);
   });
 
-  // The feed may be reporting that tram on a different run; re-keying the placement onto it would
-  // overwrite a measured position with a timetabled one.
+  // The feed may report that tram on a different run.
   test("naming never displaces a position already held for that tram", () => {
     const out = merge({
       fixes: [fix("6025")],
@@ -183,7 +174,7 @@ describe("mergeVehicles", () => {
     });
     const ghost = out.get("t-1");
     assert.equal(ghost?.placement.source, "trip");
-    // Keyed by trip, and carrying no fleet number — everything downstream reads an id as rolling stock.
+    // Keyed by trip, with no fleet number: downstream reads an id as rolling stock.
     assert.equal(ghost?.tripId, "t-1");
     assert.equal(ghost?.observed, undefined);
   });
@@ -197,13 +188,12 @@ describe("mergeVehicles", () => {
     });
     // Schedule-placed, flagged by the schedule pass.
     assert.equal(out.get("T1")?.placement.parked, true);
-    // TramTracker's own flag still enters the set, but the sweep places nothing, so a tram that is only
-    // in the sweep has no row to carry it. The sibling test below covers the case where it does.
+    // The sweep's parked flag enters the set, but a tram only in the sweep has no row to carry it.
     assert.equal(out.has("6025"), false);
   });
 
   test("flags a parked tram the sweep could not place", () => {
-    // The position is unknown but the state is not, and the status dots read this.
+    // The position is unknown but the state is not, and the status dots read it.
     const out = merge({
       fixes: [fix("6025")],
       trams: [
@@ -217,9 +207,7 @@ describe("mergeVehicles", () => {
     assert.equal(out.get("6025")?.placement.parked, true);
   });
 
-  // A physical rail car cannot be in two consists at once. The feed reports both while a unit
-  // couples, and they are distinct vehicle ids, so nothing else separates them — the same train was
-  // drawn twice, in two places.
+  // The feed reports a car in two consists while a unit couples, as distinct vehicle ids.
   describe("rail consists", () => {
     test("drops the consist superseded on a shared car", () => {
       const out = merge({
@@ -249,7 +237,7 @@ describe("mergeVehicles", () => {
     });
 
     test("never dedupes a bus, tram or V/Line id", () => {
-      // These carry no <digits><M|T> segment, so they yield no cars and can never collide.
+      // No <digits><M|T> segment, so no cars to collide on.
       const out = merge({
         fixes: [fix("7006"), fix("BS01ZK"), fix("2055")],
       });
@@ -257,8 +245,7 @@ describe("mergeVehicles", () => {
     });
 
     test("ranks on the observation, not an estimate's recompute stamp", () => {
-      // Both placements share one `placedAt`, so ranking on `timestamp` would decide this on consist
-      // size alone. The fix behind each is what actually differs.
+      // Both placements share one `placedAt`; the fix behind each is what differs.
       const out = merge({
         fixes: [
           fix("869M-870M-871M-872M", { timestamp: 1_000 }),
@@ -267,12 +254,11 @@ describe("mergeVehicles", () => {
         placedAt: 9_000,
         placements: [placement("869M-870M-871M-872M"), placement("869M-870M")],
       });
-      // The smaller consist wins despite being smaller: its own fix is four seconds newer.
+      // Its own fix is four seconds newer.
       assert.deepEqual([...out.keys()], ["869M-870M"]);
     });
 
     test("drops a consist superseded on only one of its cars", () => {
-      // A half-claimed consist is not a train that exists.
       const out = merge({
         fixes: [
           fix("869M-870M", { timestamp: 1_000 }),
@@ -283,9 +269,7 @@ describe("mergeVehicles", () => {
     });
   });
 
-  // COORD_DP governs every coordinate on the wire, live vehicle positions included. Replacing
-  // /api/gtfs/vehiclepositions dropped the rounding its serializer did, and positions went out at
-  // 13-15 decimal places — nine incompressible digits per coordinate, two per vehicle, every tick.
+  // Unrounded, positions went out at 13-15 decimal places.
   describe("precision", () => {
     test("rounds coordinates to COORD_DP", () => {
       const out = merge({
@@ -306,7 +290,6 @@ describe("mergeVehicles", () => {
     });
 
     test("rounds a schedule placement's delay to whole ms", () => {
-      // Derived from minute-resolution timetables, so the fraction is an arithmetic artefact.
       const out = merge({
         fixes: [fix("T1")],
         placements: [placement("T1", { delayMs: 566191.2857142857 })],

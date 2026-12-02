@@ -4,64 +4,54 @@ import { getSearchHits, peekSearchHits } from "../util";
 
 const EMPTY: SearchHit[] = [];
 
-// Long enough that a word is one request rather than one per letter, short enough that the list still
-// feels like it is keeping up — the input itself never waits on this (see useDeferredValue).
+// Long enough that a word is one request rather than one per letter. The input itself never waits on
+// this (see useDeferredValue).
 const DEBOUNCE_MS = 180;
 
-/** The pages held for one query, concatenated. */
 type Answer = {
   /** The `asked` key these rows answer. */
   for: string;
   hits: SearchHit[];
-  /** How many matched in total, which is how the list knows whether to keep scrolling. */
+  /** How the list knows whether to keep scrolling. */
   total: number;
 };
 
 /**
- * Routes, rail stations and stops matching a query, from /api/search, a page at a time.
+ * Routes, rail stations and stops matching a query, from /api/search, a page at a time. `kind` is
+ * null for a category with no server half, which parks the hook.
  *
- * `kind` is null for a category with no server half, which parks the hook rather than making the
- * caller branch around it.
+ * Debounced only when there's something to wait for: a cached page returns on the spot, so
+ * backspacing never stalls. Without the debounce, "moreland" was eight requests.
  *
- * Typing is debounced, but only when there is something to wait for: a page already in the cache is
- * returned on the spot, so backspacing through a word never stalls behind a timer for an answer
- * already held. Without the debounce, "moreland" was eight requests.
+ * `loadMore` appends the rows after those held; the offset is just the held count, so the page size
+ * stays the server's business. Its ordering is total, so a page can't repeat or skip a row.
  *
- * PAGES ACCUMULATE. `loadMore` asks for the rows after the ones held and appends them; a new query
- * starts again from the first page. The next page's offset is simply how many rows are already held,
- * so the server's page size stays the server's business. Its ordering is total — the sort ends on a
- * stable key — so a page can neither repeat nor skip a row from the one before it.
- *
- * No AbortController: answers are cached per query and page and are a few hundred bytes each, and
- * tryFetch SHARES an in-flight GET between callers — so aborting one keystroke's request could cancel
- * another's. A stale answer is dropped on arrival instead, which is the part that actually matters.
+ * No AbortController: tryFetch shares an in-flight GET between callers, so aborting one keystroke's
+ * request could cancel another's. A stale answer is dropped on arrival instead.
  */
 export function useSearchHits(
   query: string,
   kind: SearchKind | null,
 ): {
-  /** The query `hits` actually answer, which while loading is the PREVIOUS one. A caller that mixes
-   *  its own locally-matched rows in has to match them against this, not against what the user has
-   *  typed — merging a stale live list with a fresh local one showed 1,223 vehicles for a query with
-   *  63. */
+  /** The query `hits` answer, which while loading is the previous one. Merge locally-matched rows
+   *  against this, not what's typed: a stale live list merged with a fresh local one showed 1,223
+   *  vehicles for a query with 63. */
   answered: string;
-  /** More to come: the list can keep scrolling. */
   hasMore: boolean;
   hits: SearchHit[];
   loading: boolean;
-  /** Append the next page. Safe to call repeatedly — one is never asked for twice at once. */
+  /** Safe to call repeatedly: a page is never asked for twice at once. */
   loadMore: () => void;
   total: number;
 } {
   const trimmed = query.trim();
-  // One key for "what is being asked", so the effect re-runs on either half and the answer can say
+  // One key for both halves of the question, so the effect re-runs on either and the answer can say
   // which question it answers.
   const asked = kind && trimmed ? `${kind}\u001f${trimmed}` : null;
   const [answer, setAnswer] = React.useState<Answer | null>(null);
   // The offset a request is out for, so a scroll that fires twice only asks once.
   const fetching = React.useRef<string | null>(null);
 
-  // The first page, if it is already held — then there is nothing to fetch and nothing to wait for.
   const held = asked && kind ? peekSearchHits(trimmed, kind) : null;
 
   React.useEffect(() => {
@@ -87,8 +77,8 @@ export function useSearchHits(
         ? { for: asked, hits: held.hits, total: held.total }
         : null;
 
-  // Not memoised deliberately — it closes over `current`, and an identity that changed only when the
-  // rows did would be a lie about when it is safe to call.
+  // Not memoised: it closes over `current`, and an identity that changed only with the rows would lie
+  // about when it's safe to call.
   const loadMore = () => {
     if (!asked || !kind || !current) return;
     const offset = current.hits.length;
@@ -100,7 +90,7 @@ export function useSearchHits(
       fetching.current = null;
       if (!response) return;
       setAnswer((previous) => {
-        // Append to whatever is held for THIS query; a query change mid-flight discards the page.
+        // A query change mid-flight discards the page.
         const base = previous?.for === asked ? previous.hits : current.hits;
         if (base.length !== offset) return previous;
         return {

@@ -19,7 +19,6 @@ import { useLayoutMode, useTallEnough } from "../hooks/useLayoutMode";
 
 export function ResponsiveLayout({ selected }: { selected: Selected }) {
   const mode = useLayoutMode();
-  // Vertical room to stack the information sections — see selectionPanel below.
   const tallEnough = useTallEnough();
   const someSelected = Object.values(selected).some(Boolean);
 
@@ -37,21 +36,19 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
     setOpenMode(feed);
     setOpenRoute(null);
   }, []);
-  // The desktop right-hand panel column, as an ELEMENT rather than a ref: the locate button watches it
-  // to decide whether the bottom-right corner still has room, and a ref would hide the fact that
-  // crossing the tablet breakpoint replaces it (see FloatingLocateFab). Same shape as `searchSlot`.
+  // An element rather than a ref: FloatingFabRail watches it for room in the bottom-right corner, and
+  // crossing the tablet breakpoint replaces it. Same shape as `searchSlot`.
   const [rightPanel, setRightPanel] = React.useState<HTMLDivElement | null>(
     null,
   );
-  // The app's ONE search: its focus, and the slot the current layout wants it in. Both live here
-  // because the search outlives every layout — it is moved between slots rather than re-created (see
-  // SearchPortal), so neither the panel hosting it nor the search itself is the right owner.
+  // Owned here because the one search outlives every layout: it moves between slots rather than being
+  // re-created (see SearchPortal).
   const [searchFocused, setSearchFocused] = React.useState(false);
   const [searchSlot, setSearchSlot] = React.useState<HTMLDivElement | null>(
     null,
   );
-  // The search's input row, for the map's fit padding. A state-backed ref object so FloatingSearch's
-  // measuring effect re-runs once the portaled bar has actually landed in the slot.
+  // For the map's fit padding. A state-backed ref object so FloatingSearch's measuring effect re-runs
+  // once the portaled bar lands in the slot.
   const searchBarRef = React.useRef<HTMLDivElement | null>(null);
 
   const filterNav = {
@@ -61,16 +58,13 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
     onOpenRoute: setOpenRoute,
   };
 
-  // Open a route from OUTSIDE the panel — an information-panel route badge (see IconBadge). A route row
-  // only exists inside its expanded mode section, so the mode has to open too. Uses the raw setOpenMode,
-  // not onOpenMode: that one clears openRoute, which is right when the user collapses a mode by hand but
-  // would undo the line below.
+  // Opens a route from an information-panel route badge (see IconBadge). Its row exists only inside its
+  // expanded mode section, so the mode opens too. The raw setOpenMode: onOpenMode clears openRoute.
   const revealRoute = React.useCallback((route: Route) => {
     setOpenMode(route.feed ?? (String(route.type) as Feed));
     setOpenRoute(route.id);
   }, []);
-  // Desktop only, at the user's direction: the smaller layouts would have to swap the panel the badge
-  // was clicked in for the filters, losing the selection behind it.
+  // Desktop only: the smaller layouts would have to swap out the panel the badge was clicked in.
   const filterNavCtx = React.useMemo(
     () => ({ revealRoute: mode === "desktop" ? revealRoute : null }),
     [mode, revealRoute],
@@ -85,15 +79,10 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
     [mode],
   );
 
-  // The selection's panel. `bare` folds Stops and Services into ONE tabbed view; otherwise they stack.
-  //
-  // Which one depends on VERTICAL room, not on the layout: the stacked view needs about 450px of
-  // viewport for a route selection and 530px for a vehicle (whose header carries an image, attribute
-  // chips and a disruption banner), below which the top list is squeezed under its 120px floor. See
-  // STACK_MIN_HEIGHT in useLayoutMode.
-  //
-  // `fill` stretches it to a pinned panel's height — the tablet side panel. The desktop cards size to
-  // their content, so they leave it off.
+  // `bare` folds Stops and Services into one tabbed view; otherwise they stack. That depends on vertical
+  // room, not layout: stacked needs ~450px for a route and ~530px for a vehicle (image, chips, banner)
+  // before the top list drops under its 120px floor (see STACK_MIN_HEIGHT in useLayoutMode). `fill`
+  // stretches it to the pinned tablet side panel; desktop cards size to their content.
   const selectionPanel = (bare: boolean, fill = false) =>
     selected.station ? (
       <StationInformation bare={bare} fill={fill} station={selected.station} />
@@ -103,9 +92,8 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
       <Information bare={bare} fill={fill} selected={selected} />
     ) : null;
 
-  // Mobile is ALWAYS tabbed, however tall the phone: the sheet's snap heights are measured against that
-  // layout (halfExtra below is built from PANE_FLOOR_MOBILE), so stacking would change what the mid snap
-  // means. Only the two panel layouts get to choose, and only on height.
+  // Mobile is always tabbed: the sheet's snap heights are measured against that layout (halfExtra is
+  // built from PANE_FLOOR_MOBILE).
   const details = selectionPanel(true);
   const stacked = tallEnough;
 
@@ -119,10 +107,8 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
   return (
     <FilterNavContext.Provider value={filterNavCtx}>
       <SheetContext.Provider value={sheetCtx}>
-        {/* The search itself — one instance for every layout, placed into whichever slot the layout below
-          offers. Rendered unconditionally and at a fixed position in this tree, which is what keeps it
-          alive across a breakpoint: on mobile the slot is inside the sheet, otherwise it is the floating
-          card. */}
+        {/* The one search for every layout, placed into whichever slot the layout offers. Rendered
+        unconditionally at a fixed position in this tree, which keeps it alive across a breakpoint. */}
         <SearchPortal
           barRef={searchBarRef}
           className={mode === "mobile" ? undefined : "select-text"}
@@ -136,9 +122,7 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
         )}
         {mode === "mobile" ? (
           <BottomSheet
-            // The floating buttons ride the sheet's top edge — mobile is the only layout with a
-            // sheet to ride. The other two float the same rail in the map's bottom-right corner
-            // instead (see FloatingFabRail below).
+            // Only mobile has a sheet edge to ride; the panel layouts use FloatingFabRail below.
             aside={<FabRail />}
             contentKey={details ? "details" : "filters"}
             growNonce={growNonce}
@@ -157,15 +141,13 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
             )}
           </BottomSheet>
         ) : (
-          /* Desktop and tablet share this row, and therefore share the <Filters /> below it: same component
-           at the same position, so narrowing the window past lg reuses the instance instead of rebuilding
-           it. The two differ only in what the row is pinned to and how many panels it holds.
+          /* Desktop and tablet share this row and so the <Filters /> instance below it, which survives
+          narrowing past lg.
 
-           desktop — pinned at the top, items-start, so each card takes the height its content needs, with
-             a second card on the right for the selection.
-           tablet  — pinned top AND bottom, items-stretch, so the single panel fills the viewport. There
-             is no room for a second: at 840px the two panels plus the search would need 688px of chrome.
-             The selection therefore replaces the filters here, as it did in the sheet. */
+          desktop: pinned at the top, items-start, so each card sizes to its content; a second card on
+          the right holds the selection.
+          tablet: pinned top and bottom, items-stretch, one panel filling the viewport (two panels plus
+          the search would need 688px at 840px), so the selection replaces the filters. */
           <>
             <div
               className={cn(
@@ -175,14 +157,12 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
                   : "bottom-(--panel-gap) items-stretch",
               )}
             >
-              {/* Always reserve the left-panel slot, even before Filters has data, so the search doesn't
-              shift left while the panel is missing — mirrors the right-panel slot below. */}
+              {/* Reserved even before Filters has data, so the search doesn't shift. */}
               <div className="w-(--panel-width) shrink-0">
-                {/* Tablet shows the selection in place of the filters — the details keep their merged
-                (tabbed) form, which is what fits one panel; only the surface around them changes. */}
+                {/* Tablet shows the selection in place of the filters, in its tabbed form. */}
                 {mode === "tablet" && someSelected ? (
                   stacked ? (
-                    // Stacked sections bring their own <Panel>; `fill` pins it to the panel's height.
+                    // Stacked sections bring their own <Panel>.
                     selectionPanel(false, true)
                   ) : (
                     // Tabbed: the merged view is bare, so the surface comes from here.
@@ -195,19 +175,18 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
                   )
                 ) : (
                   <Filters
-                    // Too short to expand a mode inline (ten collapsed headers are 480px), so open it as a
-                    // drill page instead — the same treatment mobile always gets.
+                    // Too short to expand a mode inline (ten collapsed headers are 480px), so
+                    // drill in, as mobile does.
                     drillIn={!stacked}
                     searchFocused={searchFocused}
                     {...filterNav}
                   />
                 )}
               </div>
-              {/* The search is not a child of this row — it is the single instance above, clearing these
-              panels with its own insets. */}
+              {/* The search isn't in this row; the single instance above clears these
+              panels with its insets. */}
               <div className="flex-1" />
-              {/* Desktop only: the selection gets its own card on the right. Always reserved, even when
-              empty, so the search's width and position stay fixed whether or not anything is selected. */}
+              {/* Always reserved, so the search's width and position don't change with the selection. */}
               {mode === "desktop" && (
                 <div className="w-(--panel-width) shrink-0" ref={setRightPanel}>
                   {stacked ? (
@@ -222,7 +201,6 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
                     </>
                   ) : (
                     someSelected && (
-                      // Too short to stack: the tabbed view, which is bare, so the card comes from here.
                       <Panel
                         className="pointer-events-auto flex w-(--panel-width) shrink-0 flex-col overflow-hidden"
                         flow
@@ -234,10 +212,9 @@ export function ResponsiveLayout({ selected }: { selected: Selected }) {
                 </div>
               )}
             </div>
-            {/* Bottom-right of the app, out of the panel row: the row is pinned to the TOP on desktop
-            and its children size to their content, so the corner isn't a place this row can reach. The
-            corner is the selection panel's whenever that panel reaches it — which only desktop's can,
-            since tablet shows the selection in its LEFT panel instead. */}
+            {/* Outside the panel row, which is pinned to the top on desktop and can't reach the
+            corner. Only desktop's selection panel can crowd it; tablet's selection is in the left
+            panel. */}
             <FloatingFabRail panel={mode === "desktop" ? rightPanel : null} />
           </>
         )}

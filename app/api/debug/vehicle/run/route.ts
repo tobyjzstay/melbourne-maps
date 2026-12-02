@@ -7,12 +7,8 @@ import { gtfsLocalToUtcIso } from "@/app/lib/gtfs";
 import { mainPatternPositions, orderRunStops } from "@/app/api/tram-runs";
 import { tramDb } from "@/app/lib/tram-db";
 
-// One run's detail: the stops TramTracker recorded, and the schedule of the trip it was matched to.
-//
-// Split out from the listing because it is the only expensive part and it is only ever wanted one row at
-// a time. Neither half needs the archive re-read or the run re-matched: the recorded stops are a query
-// against the calls the run spans, and the schedule follows from the trip id and the service day the
-// match already settled on.
+// One run's detail: the stops TramTracker recorded, and the schedule of its matched trip. Split out from
+// the listing because it is the only expensive part and is wanted one row at a time.
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -47,11 +43,9 @@ export async function GET(request: Request) {
     ttNames[stopId] ?? gtfsNames.get(stopId) ?? stopId;
   const positionOf = mainPatternPositions(run.routeNo);
 
-  // The run's own calls. Bounded by the run's span on its own route, which is how the run was defined in
-  // the first place — its start and end ARE the first and last call it holds.
-  // Ordered by the same rule the builder uses, not by the query alone: `ORDER BY at` leaves stops sharing
-  // a time in the store's order, which on a run descending the axis is backwards — and this chart is
-  // exactly where that showed, as a spike at every tied minute. See orderRunStops.
+  // Bounded by the run's span on its own route: its start and end are its first and last call. Ordered by
+  // orderRunStops, not `ORDER BY at` alone, which leaves tied-time stops backwards on a run descending
+  // the axis (a spike at every tied minute in this chart).
   const stops = orderRunStops(
     (
       tramDb()
@@ -75,13 +69,11 @@ export async function GET(request: Request) {
     })),
   );
 
-  // The matched trip's schedule as real instants. The service day is already settled, so unlike the
-  // builder this doesn't have to work out which day the trip belongs to.
+  // The service day is already settled by the match, so unlike the builder this needn't work it out.
   //
-  // Falls back to the archived feeds when the pinned one doesn't know the trip. A run matched before a
-  // bootstrap points into the feed that was current THEN, and PTV renumbers trip_ids between releases —
-  // so without this the chart drew a run's recorded stops with nothing to judge them against, for every
-  // run on the wrong side of the cut. See gtfs-archive.
+  // Falls back to the archived feeds when the pinned one doesn't know the trip: a run matched before a
+  // bootstrap points into the feed current then, and PTV renumbers trip_ids between releases. See
+  // gtfs-archive.
   const schedule = (tripId: string) => {
     const pinned = stopTimesForTrip(tripId);
     return pinned.length > 0 ? pinned : stopTimesForTripInArchives(tripId);

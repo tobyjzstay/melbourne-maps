@@ -6,17 +6,15 @@ import {
   PANE_FLOOR_MOBILE,
 } from "./useResizableSecondary";
 
-// A tiny window stub, because listFloor's answer comes from a media query and the point of the test is
-// the branch a headless run can't otherwise reach. useLayoutMode keeps ONE MediaQueryList per query for
-// the whole app and updates its cached value from the `change` event, so the stub has to hand back the
-// listener for the test to flip it — re-stubbing matchMedia later would be ignored, the query having
-// already been created and cached.
+// listFloor reads a media query. useLayoutMode caches one MediaQueryList per query and updates from its
+// `change` event, so the stub hands back the listener to flip it; re-stubbing matchMedia later is
+// ignored.
 let coarse = false;
 const listeners = new Set<(event: { matches: boolean }) => void>();
 (globalThis as { window?: unknown }).window = {
   matchMedia: (media: string) => ({
     media,
-    // COMPACT is "(min-width: 840px) and (pointer: fine)" — true for a mouse in a wide window.
+    // COMPACT is "(min-width: 840px) and (pointer: fine)": true for a mouse in a wide window.
     get matches() {
       return !coarse;
     },
@@ -35,9 +33,7 @@ const setCoarse = (value: boolean) => {
   for (const fn of listeners) fn({ matches: !coarse });
 };
 
-// A plain import is safe even though it is hoisted above the stub: neither this module nor useLayoutMode
-// touches `window` at import time — the query is created on first use — and the stub above is assigned
-// before any test body runs.
+// The import is hoisted above the stub, which is safe: neither module touches `window` at import time.
 
 describe("listFloor", () => {
   test("counts the row height a MOUSE actually renders", () => {
@@ -50,9 +46,8 @@ describe("listFloor", () => {
     assert.equal(listFloor(), 160); // 5 rows x 32px
   });
 
-  // The bug this replaced: the floor was the constant 120 whatever was pointing at the screen, so a
-  // touch tablet — which renders 32px rows in the same side panel a mouse gets 24px rows in — kept
-  // 3.75 rows of list where it promised five.
+  // Regression: the floor was a constant 120, so a touch tablet (32px rows in the side panel) kept 3.75
+  // rows.
   test("keeps MAX_LIST_ROWS whole rows either way, never a fraction", () => {
     for (const [pointerIsCoarse, rowHeight] of [
       [false, 24],
@@ -64,7 +59,7 @@ describe("listFloor", () => {
   });
 
   test("the mobile sheet's own allowance is unaffected by the pointer", () => {
-    // The sheet only exists below md, where nothing is compact, so its 5-row allowance is a constant.
+    // The sheet only exists below md, where nothing is compact.
     setCoarse(false);
     assert.equal(PANE_FLOOR_MOBILE, 160);
     setCoarse(true);

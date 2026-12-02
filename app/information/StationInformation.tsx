@@ -24,17 +24,16 @@ import { Disruptions } from "./Disruptions";
 import { Platforms, platformStops } from "./Platforms";
 import { useResizableSecondary } from "./useResizableSecondary";
 
-// Info panel for a rail-station selection: a merged departures board across every platform
-// of the station. Mounted (alongside Information) when `selected.station` is set — see app/map/maps.tsx.
+// A rail station's panel: a merged departures board across all its platforms. Mounted alongside Information
+// when `selected.station` is set.
 export function StationInformation({
   station,
   bare = false,
   fill = false,
 }: {
-  // See Filters: strips the floating card for the responsive shell (side panel / bottom sheet).
+  // See Filters: strips the floating card for the responsive shell.
   bare?: boolean;
-  // Stretch to the slot's height instead of sizing to content — for the tablet side panel, which is
-  // pinned to both insets. The desktop cards take only the height their content needs.
+  // Stretch to the slot's height, for the tablet side panel pinned to both insets.
   fill?: boolean;
   station: NonNullable<Selected["station"]>;
 }) {
@@ -42,21 +41,18 @@ export function StationInformation({
     React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
   const { debugMode } = React.useContext(MapSettingsContext);
-  // Rail alerts name the parent station (location_type=1), so ask about the station id + its platform
-  // ids. Fetched for the open station rather than read out of a network-wide index — see
-  // useSelectionDisruptions.
+  // Rail alerts name the parent station (location_type=1), so ask about the station and its platforms.
   const stationDisruptions = useSelectionDisruptions(undefined, [
     station.id,
     ...station.stopIds,
   ]);
-  // Nothing affecting services yet ⇒ all upcoming: grey hatch, and no hatch at all on the merged layout
-  // (the board's Disruptions tab still carries it). Mirrors the stop/route panel.
+  // All upcoming ⇒ grey hatch, and none on the merged layout (the board's Disruptions tab carries it).
+  // Mirrors the stop/route panel.
   const disruptionsUpcoming =
     stationDisruptions.length > 0 &&
     countActiveDisruptions(stationDisruptions) === 0;
-  // A disruptions banner appearing pushes the board down, but the sheet measured its mid snap from the
-  // board's old top and can't see the change (its body box is pinned to the snap height) — so the board
-  // just shows fewer rows. Nudge it to re-measure. Same as the stop/route panel; see the note there.
+  // A banner appearing pushes the board down, but the sheet measured its mid snap from the old top and
+  // can't see the change, so nudge it to re-measure. As in the stop/route panel.
   const { remeasure } = React.useContext(SheetContext);
   const hasDisruptionsBanner = stationDisruptions.length > 0;
   const bannerMounted = React.useRef(false);
@@ -68,8 +64,7 @@ export function StationInformation({
     remeasure();
   }, [hasDisruptionsBanner, remeasure]);
 
-  // Whether the disruptions accordion (desktop) / board tab (merged) is open. Reset when the station
-  // changes (adjusting state during render — the panel stays mounted across selections).
+  // Reset when the station changes (state adjusted during render: the panel stays mounted).
   const [disruptionsOpen, setDisruptionsOpen] = React.useState(false);
   const [prevStationId, setPrevStationId] = React.useState(station.id);
   if (prevStationId !== station.id) {
@@ -77,10 +72,8 @@ export function StationInformation({
     setDisruptionsOpen(false);
   }
 
-  // Cap for the expanded disruptions accordion (desktop): the departures board is the PRIMARY that must
-  // keep its floor, so the resize hook measures it (with Platforms reserved above) and returns the max
-  // height the accordion can take. `alertsRef` is attached to the open accordion; `boardRef` wraps the
-  // board. There's no secondary here (the board owns its own Departures/Arrivals split).
+  // Caps the expanded disruptions accordion (desktop) so the departures board, the primary, keeps its floor
+  // (with Platforms reserved above). No secondary: the board owns its Departures/Arrivals split.
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const boardRef = React.useRef<HTMLDivElement>(null);
   const alertsRef = React.useRef<HTMLDivElement>(null);
@@ -107,8 +100,8 @@ export function StationInformation({
       });
   }, [map, station.stops]);
 
-  // The station's coded platforms (Southern Cross etc. have none → no Platforms list). Selecting a row
-  // drills into that platform stop and flies to it, exactly like clicking its circle on the map.
+  // Southern Cross etc. have no coded platforms, so no list. Selecting a row drills into that platform
+  // stop, like clicking its circle on the map.
   const platforms = React.useMemo(
     () => platformStops(station.stops),
     [station.stops],
@@ -130,7 +123,7 @@ export function StationInformation({
     <>
       <Summary className="flex-col">
         <div className="flex items-center gap-2">
-          {/* Station route-badge: its code (e.g. "MCE") in the metro (train) colour with white text. */}
+          {/* The station code (e.g. "MCE") in the metro colour. */}
           <RouteIcon
             code={stationCode(station.id)}
             routeType={RouteType.UrbanRail}
@@ -147,14 +140,14 @@ export function StationInformation({
           <IconButton label="Focus" onClick={focus}>
             <Icon icon={Focus} />
           </IconButton>
-          {/* Always an X (close) — dismissing deselects. See Information. */}
+          {/* Always close: dismissing deselects. */}
           <IconButton label="Close" onClick={() => setSelected({})}>
             <Icon icon={X} />
           </IconButton>
         </div>
         {process.env.NODE_ENV === "development" && debugMode && (
           <div className="flex min-h-4 flex-wrap items-center gap-2 text-sm compact:text-xs">
-            {/* The parent-station stop_id (e.g. "vic:rail:ARR") and its platform stop_ids. */}
+            {/* The parent-station stop_id (e.g. "vic:rail:ARR") and its platforms'. */}
             <Chip icon={Bug} title="Station ID">
               {station.id}
             </Chip>
@@ -166,18 +159,17 @@ export function StationInformation({
           </div>
         )}
       </Summary>
-      {/* Sheet peek boundary: the header is the summary shown at the smallest snap. */}
+      {/* Sheet peek boundary: the header is what the smallest snap shows. */}
       {bare && <div aria-hidden data-snap="peek" />}
       <div
         className="flex min-h-0 flex-1 flex-col gap-2 px-4"
         ref={bodyRef}
         style={{ paddingBottom: bare ? 0 : "8px" }}
       >
-        {/* Disruptions summary — rendered only when there are any, labelled with the count. Interactive:
-            an accordion on desktop, a board tab on the merged layout. Desktop-open caps at the measured
-            `alertsMax` (leaves the board its floor) rather than a flat 50/50 flex split. */}
-        {/* Skipped entirely on the merged layout when nothing is active — an all-upcoming list doesn't earn
-            a banner above the fold on a phone, and the board's Disruptions tab still carries it. */}
+        {/* An accordion on desktop, a board tab on the merged layout. Open on desktop it caps at
+            `alertsMax` rather than splitting 50/50. Skipped on the merged layout when nothing is
+            active: an all-upcoming list doesn't earn a banner above the fold, and the board's tab still
+            carries it. */}
         {stationDisruptions.length > 0 && !(bare && disruptionsUpcoming) && (
           <div
             className={cn(
@@ -211,13 +203,12 @@ export function StationInformation({
             )}
           </div>
         )}
-        {/* Desktop shows Platforms as its own section above the departures board (like Connections on a
-            stop); the merged layout folds Platforms AND (when there are any) Disruptions into the board as
-            tabs, with the Hatch banner above switching to the Disruptions tab. */}
+        {/* Desktop shows Platforms as a section above the board (like Connections on a stop); the merged
+            layout folds Platforms and Disruptions into the board as tabs. */}
         {!bare && platforms.length > 0 && (
           <Platforms onSelect={selectPlatform} stops={station.stops} />
         )}
-        {/* Wrapped so the accordion's cap can measure the board as its primary (keep-a-floor) content. */}
+        {/* So the accordion's cap can measure the board as its primary content. */}
         <div className="flex min-h-0 flex-1 flex-col" ref={boardRef}>
           <StationDeparturesBoard
             activeTab={bare && disruptionsOpen ? "disruptions" : undefined}

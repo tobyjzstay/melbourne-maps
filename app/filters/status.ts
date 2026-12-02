@@ -14,9 +14,8 @@ const WEEKDAY_INDEX: Record<string, number> = {
 
 const MINUTES_PER_DAY = 1440;
 
-// Melbourne weekday (0=Mon … 6=Sun) and minutes-since-midnight for a timestamp — the clock the variant
-// timetable (Variant.departures) is expressed in. Weekday-based (not holiday-aware), matching pat_days.
-// One reusable formatter — melbNow runs once per variant per tick, so avoid rebuilding it each call.
+// Melbourne weekday (0=Mon … 6=Sun) and minutes-since-midnight, the clock Variant.departures is in. Not
+// holiday-aware, matching pat_days. Hoisted because melbNow runs once per variant per tick.
 const MELB_FMT = new Intl.DateTimeFormat("en-US", {
   timeZone: "Australia/Melbourne",
   weekday: "short",
@@ -38,16 +37,12 @@ export function melbNow(now: number): { minute: number; weekday: number } {
   return { weekday, minute: hour * 60 + minute };
 }
 
-// Is any of a variant's scheduled services mid-run at the current physical instant? Departures are
-// minutes-since-service-midnight and may exceed 1440 (a 25:14 trip is 1514 on its service day), so each
-// is compared against two service-day frames: today (offset = minute) and yesterday (offset =
-// minute+1440, catching its after-midnight tail). A departure is running when the current offset is
-// within its [dep, dep+durMin) window.
+// Departures are minutes since service midnight and may exceed 1440 (25:14 is 1514), so each is checked
+// in two frames: today (offset = minute) and yesterday (offset = minute + 1440, its after-midnight
+// tail).
 //
-// Each pattern is measured against ITS OWN duration. Unioning a merged variant's departures under the
-// longest member's duration kept the dot lit past the point a shorter member had arrived — the
-// Warrnambool line's 19:25 down service (192 min, in at 22:37) still read as running at 22:53 because a
-// 215-minute member shared the variant.
+// Each pattern is measured against its own duration. Under the longest member's, Warrnambool's 19:25
+// (192 min, in at 22:37) still read as running at 22:53 because a 215-minute member shared the variant.
 function runningNow(
   schedules: VariantSchedule[],
   weekday: number,
@@ -68,20 +63,15 @@ function runningNow(
 }
 
 /**
- * A variant's status dot — see statusOf for the rule; this only gathers the evidence.
+ * Gathers the evidence for statusOf. `liveShapeIds` is GTFS-R; `trackerShapeIds` is TramTracker,
+ * already excluding trams parked at a layover, because the map hides those markers and the dot has to
+ * agree.
  *
- * `liveShapeIds` is GTFS-R: shapes a reporting vehicle is on right now. `trackerShapeIds` is
- * TramTracker: shapes a swept tram is on, already excluding the ones parked at a layover, because the
- * map hides those markers and a dot has to agree with the map.
+ * "Scheduled" means a trip touching today (see ranToday), including yesterday's after-midnight tail: a
+ * trip that spilled past midnight is a scheduled service, not an off-schedule extra.
  *
- * "Scheduled" for a variant means its timetable has a trip touching today — running now, anything on
- * today's service day, or yesterday's after-midnight tail (ranToday). That last case matters for a trip
- * that spilled past midnight: it is a scheduled service, not an off-schedule extra. A live vehicle on a
- * variant with no service touching today is what UNSCHEDULED is for.
- *
- * Variants with no loaded timetable (patternless synthetic shapes, or before the schedule arrives) fall
- * back to the weekday mask: they cannot tell mid-run from later today, so they only ever claim to be
- * running when a vehicle is actually on them.
+ * Without a loaded timetable it falls back to the weekday mask, which can't tell mid-run from later
+ * today, so it only claims running when a vehicle is actually on the variant.
  */
 export function variantStatus(
   variant: Variant,
@@ -110,11 +100,8 @@ export function variantStatus(
   });
 }
 
-// Does any of a variant's patterns have a trip that TOUCHES today — a departure on today's GTFS service
-// day (incl. its 24:00+ late trips), or yesterday's after-midnight tail that physically ran this
-// morning? Ignores whether trips have already departed (a service earlier today still counts, "ran
-// today"). It is what separates a variant that simply isn't running right now from one with no service
-// today at all. Patternless variants (no loaded timetable) can't be judged, so they're treated as
+// A trip on today's service day (incl. 24:00+ trips) or yesterday's after-midnight tail, departed or
+// not. Separates "not running right now" from "no service today". Patternless variants count as
 // running.
 function ranToday(variant: Variant, now: number): boolean {
   if (!variant.hasSchedule) return true;
@@ -130,28 +117,21 @@ function ranToday(variant: Variant, now: number): boolean {
 
 
 /**
- * A route's dot from its SCHEDULE SUMMARY rather than its variants — what a row shows before its
- * shapes have been fetched, which for most of the list is always.
+ * A route's dot from its schedule summary, for a row whose shapes haven't been fetched (most of the
+ * list): the variantStatus rule read off first-and-last departures, in the same two service-day frames,
+ * so a route whose last trip departs at 24:40 is still running at 00:30.
  *
- * The same rule as variantStatus, read off first-and-last instead of the full timetable: a route has
- * service today when it has a first departure on this service day (or yesterday's last one is still
- * running), and is running now when the clock is inside [first, last + duration). Measured against
- * the same two service-day frames, so a route whose last trip departs at 24:40 is still running at
- * 00:30 the next morning.
- *
- * It cannot see a GAP — a peak-only route reads as running at noon. That is the summary's one lie
- * and the reason the per-variant dots take over once a row is opened; see RouteSchedule.
+ * It can't see a gap: a peak-only route reads as running at noon. That's why the per-variant dots take
+ * over once a row is opened.
  */
 export function routeScheduleStatus(
   schedule: { duration: number; first: number[]; last: number[] } | undefined,
-  /** Something is running it and can be placed — GTFS-R or TramTracker, which statusOf never told
-   *  apart (see SyncSections.routes). */
+  /** GTFS-R or TramTracker, which statusOf doesn't tell apart (see SyncSections.routes). */
   running: boolean,
   unplaced: boolean,
   now: number,
 ): Status | null {
-  // Nothing known about when it runs — the same answer variantStatus gives a patternless variant:
-  // only ever claim to be running when a vehicle is actually on it.
+  // As variantStatus does for a patternless variant: only running when a vehicle is on it.
   if (!schedule)
     return statusOf({ gtfsr: running, unplaced, scheduled: running });
   const { weekday, minute } = melbNow(now);

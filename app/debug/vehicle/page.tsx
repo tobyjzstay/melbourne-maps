@@ -4,19 +4,16 @@ import { DateTimePicker } from "@/app/components/DateTimePicker";
 import { useArchiveCoverage } from "@/app/hooks/useHistory";
 import React from "react";
 
-// One tram's day. Enter a fleet number and see every TRIP the archive recorded it running, in order, with
-// the stops and times TramTracker stated at the time.
-//
-// Companion to /debug/matching, which asks "how is this route doing". This asks "what did this tram do",
-// which is the question tagging asks: a row here is a claim to judge — right route, right trip, right
-// stops, right order. The stops are exactly what TramTracker said; only the grouping into trips is the
-// matcher's doing, and what the live sweep BELIEVES is kept separately at the top.
+// One tram's day: every trip the archive recorded it running, in order, with the stops and times
+// TramTracker stated. The tagging counterpart to /debug/matching: each row is a claim to judge (route,
+// trip, stops, order). The stops are exactly what TramTracker said; only the grouping into trips is the
+// matcher's, and what the live sweep believes is shown separately at the top.
 
 type Stop = {
   at: number;
   name: string;
   position: number | null;
-  /** Which TramTracker endpoint the time came from: the tram's own stop predictions, or a stop's board. */
+  /** See HistoryStop.source. */
   source: "plan" | "board";
   stopId: string;
 };
@@ -27,33 +24,31 @@ type Run = {
   destination: string;
   endAt: number;
   firstStop: string;
-  /** The GTFS route the match was made against — always the base number, since GTFS has no suffixed
-   *  tram routes at all, which is the point of showing it beside TramTracker's headboard. */
+  /** The GTFS route the match was made against: always the base number, since GTFS has no suffixed tram
+   *  routes. */
   gtfsHeadboard: string;
   lastStop: string;
   /** Stops that land before one the run already passed, counted against the run's own direction. */
   outOfOrder: number;
   routeNo: string;
   score: number | null;
-  /** Recorded runs joined into this row. More than one means the reading was cut and put back. */
+  /** Recorded runs joined into this row; more than one means the reading was cut and put back. */
   segments: number;
-  /** The variant the match scored — the pattern the tram was driving, which on a catalogue-tier match is
-   *  deliberately not the same pattern the times came from. */
+  /** The variant the match scored. On a catalogue-tier match it is deliberately not the pattern the
+   *  times came from. */
   shapeId: string | null;
   startAt: number;
-  /** How many stops the run holds. The stops themselves are detail, fetched when a row is opened. */
+  /** The stops themselves are detail, fetched when a row is opened. */
   stops: number;
   tier: string | null;
-  /** The trip the run was matched to, by the same matcher the live sweep uses. Null when nothing fit. */
+  /** Null when nothing fit. */
   tripId: string | null;
-  /** What TramTracker said the tram was displaying and where it said it was going. */
   ttHeadboard: string;
   ttHeadsign: string;
   up: boolean | null;
   via: string | null;
 };
 
-/** What a row's chart needs, fetched only when it is opened. */
 type RunDetail = { scheduled: Scheduled[]; stops: Stop[] };
 
 type Block = {
@@ -73,10 +68,10 @@ type Day = {
   startAt: number;
   trips: number;
 };
-/** A route the tram was SEEN on, from the sightings — which exist whether or not a trip was built from
- *  them. `runs` is how many built runs cover this group, so 0 means "seen here, no trip to show". */
+/** A route the tram was seen on, from the sightings, which exist whether or not a trip was built. `runs`
+ *  is how many built runs cover it, so 0 means "seen, no trip to show". */
 type RouteSeen = {
-  /** Stop calls: the tram placed at a stop, which needs a prediction to exist. */
+  /** Stop calls: the tram placed at a stop, which needs a prediction. */
   calls: number;
   day: string;
   firstAt: number;
@@ -85,8 +80,8 @@ type RouteSeen = {
   runs: number;
   /** Fleet scans: TramTracker answering for the number at all, prediction or not. */
   scans: number;
-  /** How many of those scans also produced a call. scans > 0 with withStops 0 is a tram seen all day
-   *  and never once placeable — see sighting_row. */
+  /** Scans that also produced a call; scans > 0 with withStops 0 is a tram never once placeable (see
+   *  sighting_row). */
   withStops: number;
 };
 
@@ -131,23 +126,18 @@ const hhmm = (ms: number) =>
 
 const mins = (ms: number) => `${Math.round(ms / 60_000)} min`;
 
-/** Minutes and seconds, for an offset small enough that whole minutes hide the difference. */
+/** m:ss, for an offset small enough that whole minutes hide the difference. */
 const offset = (ms: number | null) =>
   ms == null
     ? "—"
     : `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}`;
 
-/** The route's own colour from the theme, so a trip is drawn in the colour it runs in on the map. Route
- *  suffixes ("3a", "58a") take the base route's colour; anything the theme doesn't name falls back to
- *  grey rather than inventing one. */
-/** A column: its heading, what it sorts on, and what it draws. Defined once so the header and the cells
- *  cannot drift apart — with seventeen columns, two parallel lists would. */
+/** Defined once so the header and the cells can't drift apart across seventeen columns. */
 type Column = {
   cell: (run: Run) => React.ReactNode;
   className?: string;
   label: string;
-  /** The value this column sorts on. Null sorts last whichever way the column points, so the rows with
-   *  nothing to say don't crowd the top of the one you just clicked. */
+  /** Null sorts last in either direction. */
   sort: (run: Run) => number | string | null;
 };
 
@@ -158,9 +148,8 @@ const COLUMNS: Column[] = [
     sort: (run) => Number(run.routeNo) || run.routeNo,
     cell: (run) => run.routeNo,
   },
-  // TramTracker's account first, then the matcher's, so the two can be read against each other. The
-  // headboards are the pair worth watching: TramTracker carries the suffixed services (6a, 58a) and GTFS
-  // has no route for them at all, so a disagreement there is the data model's, not the tram's.
+  // TramTracker's account first, then the matcher's, to read against each other. Headboards disagree on
+  // suffixed services (6a, 58a), which GTFS has no route for.
   {
     label: "Headboard (TT)",
     sort: (run) => run.ttHeadboard || null,
@@ -176,8 +165,7 @@ const COLUMNS: Column[] = [
     sort: (run) => (run.up == null ? null : run.up ? "inbound" : "outbound"),
     cell: (run) => (run.up == null ? "" : run.up ? "inbound" : "outbound"),
   },
-  // The variant, not just where it was going: a short working and the full-length pattern to the same
-  // terminus share a headsign, and only the shape tells them apart.
+  // The variant, not just the destination: a short working and the full pattern can share a headsign.
   {
     label: "Shape",
     className: "whitespace-nowrap text-gray-500",
@@ -226,7 +214,6 @@ const COLUMNS: Column[] = [
     cell: (run) => (
       <>
         {run.stops}
-        {/* Pieces the reading was cut into and the trip put back together. */}
         {run.segments > 1 ? (
           <span className="text-gray-500"> ({run.segments} pieces)</span>
         ) : null}
@@ -239,8 +226,7 @@ const COLUMNS: Column[] = [
     sort: (run) => run.deltaMs,
     cell: (run) => offset(run.deltaMs),
   },
-  // A stop landing before one already passed: the run either doubles back, which it can't, or two runs
-  // have been read as one. Sortable because "worst first" is how you'd go looking for them.
+  // A stop landing before one already passed: the run doubles back (it can't) or two runs were read as one.
   {
     label: "Out of order",
     sort: (run) => run.outOfOrder,
@@ -263,13 +249,15 @@ const COLUMNS: Column[] = [
   },
 ];
 
-/** Identifies a row across a re-sort, so the expanded chart stays with the trip it was opened on. */
+/** Keeps the expanded chart with its trip across a re-sort. */
 const rowKey = (run: Run) => `${run.startAt}-${run.tripId ?? "none"}`;
 
 const THEMED_ROUTES = new Set([
   1, 3, 5, 6, 11, 12, 16, 19, 30, 35, 48, 57, 58, 59, 64, 67, 70, 72, 75, 78,
   82, 86, 96, 109,
 ]);
+/** The route's theme colour, so a trip is drawn in its map colour. Suffixed routes ("3a", "58a") take
+ *  the base route's; anything unthemed is grey. */
 function routeColor(routeNo: string): string {
   const base = Number(/^\d+/.exec(routeNo)?.[0]);
   return THEMED_ROUTES.has(base)
@@ -277,35 +265,28 @@ function routeColor(routeNo: string): string {
     : "var(--color-ptv-mid-grey)";
 }
 
-/** Signed minutes and seconds, the way a deviation is read: +1:20 late, −0:30 early. */
+/** Signed m:ss, as a deviation reads: +1:20 late, −0:30 early. */
 const deviation = (ms: number) => {
   const sign = ms < 0 ? "−" : "+";
   const total = Math.round(Math.abs(ms) / 1000);
   return `${sign}${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 };
 
-// Stops across the bottom, minutes late or early up the side, and the area between the tram and the
-// timetable shaded in. The schedule isn't drawn as a line any more — it IS the zero line, so every pixel
-// of ink is the difference, which is the thing being judged.
+// Stops across the bottom, minutes late or early up the side. The schedule is the zero line, so all the ink
+// is the difference being judged.
 const CHART = { pad: { left: 46, right: 16, top: 16 } };
-// ONE scale for both axes: a minute of running time across is the same length as a minute of lateness up,
-// so the curve's slope means what it looks like — 45° is losing a minute per minute. Everything else about
-// the plot's size follows from it, which is why neither dimension is a constant any more.
-//
-// The base rate is what a comfortable chart wants; the caps stop a long trip or a wild deviation range
-// from running off the page, and because they scale BOTH axes together the equality survives them. The
-// floor is for the pathological rows — a run matched to a trip two hours away has a range of 140 minutes,
-// and without it the x axis collapses to nothing.
+// One scale for both axes: a minute of running time across is the same length as a minute of lateness up,
+// so 45° means losing a minute per minute. The caps scale both axes together, so the equality survives
+// them; the floor is for pathological rows (a run matched two hours away spans 140 minutes).
 const PX_PER_MIN = { base: 24, min: 5 };
 const MAX_PLOT = { width: 838, height: 280 };
-/** Two stops can share a scheduled minute (2.5% of legs do), which puts their labels in the same place.
- *  The second is dropped rather than drawn over the first; both dots are still there. */
+/** Two stops can share a scheduled minute (2.5% of legs), so the second label is dropped rather than
+ *  drawn over the first; both dots stay. */
 const LABEL_MIN_PX = 7;
 const LABEL_FONT = 8;
-/** Rough advance width of one character at LABEL_FONT, for sizing the gutter the vertical names need. */
+/** Rough advance width of one character at LABEL_FONT, for sizing the vertical-name gutter. */
 const LABEL_CHAR_PX = 4.6;
-// Whole minutes only: the axis ends are rounded out to a minute (see below), so a half-minute step would
-// never divide them evenly and never gets picked anyway.
+// Whole minutes only: the axis ends are rounded to a minute, so a half-minute step never divides them.
 const TICK_STEPS_MS = [
   60_000,
   2 * 60_000,
@@ -319,19 +300,14 @@ const TIME_BAND_PX = 32;
 type Pt = { x: number; y: number };
 type Segment = { c1: Pt; c2: Pt; from: Pt; to: Pt };
 
-/** How finely the curve is walked when working out where it crosses the on-time line. Two pixels is
- *  below what the eye resolves, so the fill and the stroke can't visibly disagree. */
+/** How finely the curve is walked to find where it crosses the on-time line; 2px is below what the eye
+ *  resolves, so fill and stroke can't visibly disagree. */
 const SAMPLE_PX = 2;
 
 /**
- * A monotone cubic through the points — Fritsch–Carlson tangents, so the curve passes through every
- * measurement and never overshoots between two of them.
- *
- * The no-overshoot part is the reason it isn't a plain Catmull-Rom. These are measurements, and a curve
- * that swings past its own points would invent lateness the tram never had: two stops at +0:20 and +0:10
- * either side of a big late one is enough to make a loose spline dip under the on-time line, which would
- * then be shaded blue and read as the tram running early. A monotone curve stays inside the values it
- * connects, so every crossing it draws is a crossing the data actually made.
+ * A monotone cubic through the points (Fritsch–Carlson tangents): it passes through every measurement and
+ * never overshoots. A loose spline between +0:20 and +0:10 either side of a big late stop dips under the
+ * on-time line and gets shaded as running early.
  */
 function monotoneSegments(points: Pt[]): Segment[] {
   if (points.length < 2) return [];
@@ -344,7 +320,7 @@ function monotoneSegments(points: Pt[]): Segment[] {
     if (index === points.length - 1) return slopes[slopes.length - 1];
     const before = slopes[index - 1];
     const after = slopes[index];
-    // A turning point gets a flat tangent; that is what stops the curve rounding past the peak.
+    // A turning point gets a flat tangent, so the curve doesn't round past the peak.
     if (before * after <= 0) return 0;
     const mean = (before + after) / 2;
     const limit = 3 * Math.min(Math.abs(before), Math.abs(after));
@@ -375,7 +351,7 @@ const pathOf = (segments: Segment[]) =>
         )
         .join(" ");
 
-/** The curve walked at SAMPLE_PX, so the fill below can be cut exactly where the drawn line crosses. */
+/** The curve walked at SAMPLE_PX, so the fill can be cut exactly where the drawn line crosses. */
 function sampleCurve(segments: Segment[]): Pt[] {
   const out: Pt[] = [];
   for (const segment of segments) {
@@ -404,13 +380,9 @@ function sampleCurve(segments: Segment[]): Pt[] {
 }
 
 /**
- * The area between the curve and the on-time line, cut at every crossing so each patch is entirely late
- * or entirely early.
- *
- * Shading a whole leg by its endpoints was wrong wherever a leg crossed zero: a tram three minutes early
- * at one stop and a minute late at the next painted the entire leg amber, including the stretch where it
- * was still early. The crossing is found by walking the drawn curve and interpolating between the two
- * samples that straddle the line, so the patch boundary sits exactly where the ink does.
+ * The area between the curve and the on-time line, cut at every crossing so each patch is entirely late or
+ * entirely early (shading a leg by its endpoints painted an early stretch amber). Crossings are
+ * interpolated between the two samples straddling the line, so patch edges sit where the ink does.
  */
 function bandsOf(
   samples: Pt[],
@@ -424,8 +396,7 @@ function bandsOf(
       current = { late, points: [point] };
       return;
     }
-    // A sample sitting on the line belongs to whichever side the curve is already on: it is a touch, not
-    // a crossing, and starting a new patch there would split the fill for nothing.
+    // A sample on the line belongs to the side the curve is already on: a touch, not a crossing.
     if (Math.abs(point.y - zero) < 0.01 || late === current.late) {
       current.points.push(point);
       return;
@@ -456,15 +427,12 @@ function bandsOf(
 }
 
 /**
- * One trip against its timetable: the trip's stops across the bottom, how late the tram was up the side.
+ * One trip against its timetable: its stops across the bottom, lateness up the side. Stops are spaced by
+ * scheduled time, so a deviation's slope is a real rate, with a minimum width since GTFS schedules to the
+ * minute (route 19 has consecutive stops with no gap).
  *
- * The stops are spaced by SCHEDULED time, not evenly, so the shape of the timetable is visible — a leg
- * with four minutes of running time draws four times as wide as a one-minute hop, and the deviation line's
- * slope is then a real rate rather than a per-stop step. Every stop still gets a minimum width, because
- * GTFS schedules to the whole minute and route 19 has consecutive stops with no gap at all between them.
- *
- * Zero is the schedule. An even band at +7 is a trip running seven minutes late; a band that opens out,
- * pinches shut or crosses over is a run matched to the wrong trip, and that shape is the reason to look.
+ * An even band at +7 is a trip seven minutes late; a band that opens out, pinches or crosses over is a run
+ * matched to the wrong trip.
  */
 function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
   const recorded = new Map(detail.stops.map((stop) => [stop.stopId, stop]));
@@ -485,7 +453,7 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
       point.off != null,
   );
 
-  // Nothing to compare against: no trip matched, so the only honest thing to show is what was recorded.
+  // No trip matched: show only what was recorded.
   if (detail.scheduled.length < 2 || seen.length === 0)
     return (
       <div className="text-xs">
@@ -503,28 +471,23 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
     );
 
   const offsets = seen.map((point) => point.off);
-  // The scale is the trip's own range rounded out to the nearest minute, and nothing more. Zero is always
-  // in it because the fill is drawn to the on-time line and the band's thickness is the whole point —
-  // that isn't padding, it's the measurement. What WAS padding, and is now gone: a four-minute minimum
-  // range, and rounding the ends out to a multiple of the gridline step. Between them a trip 8:56 late on
-  // a two-minute step got an axis reaching +10:00 with nothing in the top minute of it.
+  // The trip's own range rounded out to the minute, always including zero since the fill is drawn to the
+  // on-time line. No minimum range or step-multiple rounding: those gave a trip 8:56 late an axis to
+  // +10:00.
   const from = Math.floor(Math.min(0, ...offsets) / 60_000) * 60_000;
   const highest = Math.ceil(Math.max(0, ...offsets) / 60_000) * 60_000;
-  // A trip that hit every stop within the same minute would otherwise have no range at all.
+  // A trip that hit every stop within one minute would otherwise have no range.
   const to = highest === from ? from + 60_000 : highest;
   const step =
     TICK_STEPS_MS.find((candidate) => (to - from) / candidate <= 6) ??
     TICK_STEPS_MS[TICK_STEPS_MS.length - 1];
 
-  // Beyond this the row isn't a punctuality profile, it's a misassignment: at the floor scale the plot
-  // can show MAX_PLOT.height / PX_PER_MIN.min minutes of deviation, and a range wider than that would
-  // draw thousands of pixels tall (a route 57 fragment matched to a trip 13.8 hours away wanted 4150).
-  // Equal scales leave no way to shrink it — that is the point of them — so past this the numbers are
-  // reported instead of drawn.
+  // Past this it's a misassignment, not a punctuality profile: at the floor scale a wider range draws
+  // thousands of pixels tall (a route 57 fragment matched 13.8 hours away wanted 4150), and equal scales
+  // can't shrink it, so the numbers are reported instead.
   const OFF_SCALE_MS = (MAX_PLOT.height / PX_PER_MIN.min) * 60_000;
 
-  // The single scale, in pixels per minute, held down to whatever the caps allow and never below the
-  // floor. Both axes then measure minutes at the same rate.
+  // One scale in px per minute, held under the caps and above the floor.
   const spanMinutes =
     (points[points.length - 1].scheduled - points[0].scheduled) / 60_000;
   const rangeMinutes = (to - from) / 60_000;
@@ -544,7 +507,7 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
       CHART.pad.left +
       ((point.scheduled - points[0].scheduled) / 60_000) * scale,
   );
-  // Late is UP: a trip losing time climbs.
+  // Late is up.
   const y = (ms: number) => CHART.pad.top + ((to - ms) / 60_000) * scale;
   const color = routeColor(run.routeNo);
 
@@ -564,9 +527,8 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
       </div>
     );
 
-  // Gridlines on round values, plus the two ends whether or not they fall on one — so the scale is tight
-  // AND both ends carry a label. With whole-minute ends and a step of two minutes or more, an end tick is
-  // never closer than a minute to its neighbour, which at this height is well clear.
+  // Gridlines on round values plus both ends; with whole-minute ends and a step of 2+ minutes, an end tick
+  // is never within a minute of its neighbour.
   const ticks = [from, to];
   for (let at = Math.ceil(from / step) * step; at < to; at += step)
     if (at > from) ticks.push(at);
@@ -578,8 +540,7 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
   const segments = monotoneSegments(drawn);
   const bands = bandsOf(sampleCurve(segments), y(0));
 
-  // Which labels are drawn: every stop whose x has cleared the last one drawn. Two stops on the same
-  // scheduled minute sit at the same x, so the second would be drawn straight over the first.
+  // Draw a label only once its x clears the last one drawn: stops on the same scheduled minute share an x.
   const labelled = new Set<number>();
   let lastLabelX = -Infinity;
   xs.forEach((at, index) => {
@@ -601,7 +562,6 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
       <div className="mb-1 text-xs text-gray-600">
         {seen.length} of {points.length} scheduled stops recorded · median{" "}
         {deviation(median)}
-        {/* An even band is a trip running late; a widening one is a run on the wrong trip. */}
         {drift == null ? "" : ` · drift ${deviation(drift)}`} ·{" "}
         {hhmm(points[0].scheduled)}–{hhmm(points[points.length - 1].scheduled)}{" "}
         scheduled
@@ -611,9 +571,8 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
               .join(", ")}`
           : ""}
       </div>
-      {/* An intrinsic width with max-width, not w-full: the chart renders at its true scale when there is
-          room, and a container narrower than that scales BOTH axes uniformly, which is the one kind of
-          squeeze that keeps a minute across equal to a minute up. */}
+      {/* Intrinsic width with max-width, not w-full: a narrower container then scales both axes uniformly,
+          keeping a minute across equal to a minute up. */}
       <svg
         aria-label={`Trip ${run.tripId ?? "unmatched"}: minutes late or early against the timetable`}
         className="max-w-full"
@@ -657,11 +616,8 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
         <path d={pathOf(segments)} fill="none" stroke={color} strokeWidth={2} />
         {points.map((point, index) => (
           <g key={`${point.name}-${index}`}>
-            {/* Solid when the time is the tram's own prediction for that stop, hollow when it is a stop
-                board's. Both sources describe most of a run; which one is the last word is settled at the
-                moment the tram passes, and the board tends to win because the plan drops a stop as soon
-                as the tram is past it. A hollow dot is therefore usually the sharper time, not a gap in
-                the plan — see HistoryStop.source. */}
+            {/* Solid: the tram's own prediction; hollow: a stop board's. A hollow dot is usually the
+                sharper time, not a gap in the plan (see HistoryStop.source). */}
             {point.off != null && (
               <circle
                 cx={xs[index]}
@@ -674,9 +630,8 @@ function TripChart({ run, detail }: { detail: RunDetail; run: Run }) {
                 strokeWidth={1.2}
               />
             )}
-            {/* The scheduled time in its own band nearest the axis, so the times read as a row and the
-                names sit under them — both vertical, so the whole name is readable however long it is
-                and however tight together the stops are. */}
+            {/* The scheduled time in its own band nearest the axis, names under it, both vertical so long
+                names stay readable however close the stops. */}
             {labelled.has(index) && (
               <text
                 className="fill-gray-400 tabular-nums"
@@ -722,14 +677,13 @@ export default function VehiclePage() {
     descending: boolean;
   } | null>(null);
   const [query, setQuery] = React.useState("");
-  // The instant the LIVE section is asked about. The recorded runs below are historical either way;
-  // this decides whether "what the sweep believes" means now or a moment out of the archive. Starts on
-  // the shared debug default so this page and the map open on the same moment.
+  // The instant the live section is asked about (null is now). The recorded runs below are historical
+  // either way.
   const [at, setAt] = React.useState<number | null>(null);
   const coverage = useArchiveCoverage();
 
-  // The instant is a PARAMETER rather than read from state, so the picker's handler can load the new
-  // one in the same tick it sets it — a render-old value here would answer the previous question.
+  // The instant is a parameter rather than read from state, so the picker's handler can load the new one in
+  // the same tick it sets it.
   const load = React.useCallback(async (id: string, instant: number | null) => {
     if (!id.trim()) return;
     setLoading(true);
@@ -752,8 +706,7 @@ export default function VehiclePage() {
     }
   }, []);
 
-  // A row's stops and schedule are fetched the first time it is opened, then kept: reopening is free and
-  // listing a month of a tram's work never pays for detail nobody looked at.
+  // A row's stops and schedule are fetched the first time it is opened, then kept.
   const toggle = React.useCallback(
     async (run: Run) => {
       const key = rowKey(run);
@@ -773,10 +726,8 @@ export default function VehiclePage() {
     [open, detail, data],
   );
 
-  // Moving the picker re-asks for the tram already on screen: the instant is part of the question, so
-  // leaving a stale answer under a new one would be the same "two moments at once" this page exists to
-  // diagnose. Done from the handler rather than an effect — the ref is updated first so the reload
-  // carries the new instant rather than the render-old one.
+  // Moving the picker re-asks for the tram on screen, from the handler with the new instant: a stale answer
+  // under a new instant is the "two moments at once" this page exists to diagnose.
   const onInstantChange = (next: number | null) => {
     setAt(next);
     if (data?.fleet != null) void load(String(data.fleet), next);
@@ -901,8 +852,8 @@ export default function VehiclePage() {
             {data.fleetClass ? ` · ${data.fleetClass}` : ""}
             <span className="ml-2 text-xs font-normal text-gray-600">
               {data.trips} trip(s) over {data.days?.length ?? 0} day(s)
-              {/* Said separately, because they are different counts: a tram can be seen for a week and
-                  still have no trips, which is what the routes-seen table below is for. */}
+              {/* Separate counts: a tram can be seen for a week and still have no trips (see the
+                  routes-seen table). */}
               {data.routesSeen?.length
                 ? `, seen on ${data.routesSeen.length} route-day(s)`
                 : ""}
@@ -963,8 +914,8 @@ export default function VehiclePage() {
             )}
           </div>
 
-          {/* Nothing recorded at all: say so, rather than ending the page after the sweep block and leaving
-              it ambiguous whether the tram did nothing or the page failed to ask. */}
+          {/* Nothing recorded: say so, so it isn't ambiguous whether the tram did nothing or the page
+              failed. */}
           {!data.routesSeen?.length && !data.days?.length ? (
             <p className="mt-4 text-xs text-gray-600">
               Nothing recorded for this tram: no stop board named it, and the
@@ -1024,8 +975,7 @@ export default function VehiclePage() {
                       </td>
                       <td className="py-1 pr-3 tabular-nums">
                         {seen.scans || <span className="text-gray-500">—</span>}
-                        {/* Silent when every scan was placeable, which is the ordinary case — the note
-                            is only worth the width where the two numbers disagree. */}
+                        {/* Only where the two numbers disagree. */}
                         {seen.scans > 0 && seen.withStops < seen.scans ? (
                           <span
                             className={`ml-1.5 ${

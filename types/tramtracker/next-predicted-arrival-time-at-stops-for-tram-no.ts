@@ -1,20 +1,17 @@
 import { DotNetDate, TtDisruptionMessage } from "./common";
 
-// GetNextPredictedArrivalTimeAtStopsForTramNo/{tramNo} — one tram's whole remaining run.
-//
-// Takes NO trailing boolean; adding one 500s the call.
+// GetNextPredictedArrivalTimeAtStopsForTramNo/{tramNo}: one tram's whole remaining run. Takes no
+// trailing boolean; adding one 500s the call.
 
-/** `StopSeq` was null in every row sampled, so ordering comes from the array order or a matched GTFS
- *  pattern — not from this field. */
+/** `StopSeq` was null in every row sampled: order by the array or a matched GTFS pattern. */
 export type TtPredictedStop = {
   PredictedArrivalDateTime: DotNetDate;
   StopNo: number;
   StopSeq: number | null;
 };
 
-/** Only the stops AHEAD of the tram — nothing about where it has been. The list runs to the tram's
- *  actual destination, so its last entry is where the run ENDS, which is what lets a short working be
- *  detected. */
+/** Only the stops ahead of the tram. The list runs to the tram's actual destination, so its last
+ *  entry is where the run ends, which is what lets a short working be detected. */
 export type TtTramRun = {
   __type: string;
   AtLayover: boolean;

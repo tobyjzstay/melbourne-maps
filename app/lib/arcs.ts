@@ -1,34 +1,21 @@
-// Shared-arc storage for route geometry.
+// Shared-arc storage for route geometry: a polyline is an ordered list of references to arcs, runs of
+// coordinates held once and shared by everything that drives over them.
 //
-// A polyline is stored as an ordered list of references to ARCS — runs of coordinates held once and
-// shared by everything that drives over them. Two things share, and both matter:
-//
-//  · WITHIN one feed, routes 1, 3, 5, 6, 16, 64, 67 and 72 all run down Swanston Street. That run is
-//    stored once and referenced eight times, instead of eight copies of the same coordinates.
-//  · ACROSS feeds, next week's zip re-cuts the same corridor under a new shape_id — PTV renames every
-//    shape_id each publication, and a truncation or extension makes a whole new polyline out of track
-//    that has not moved. Measured over three consecutive weeks of the real feed: 94.6–99.1% of the
-//    segments in each week's "new" geometries already existed, which takes the cost of keeping a week
-//    of history from 52.8% of a snapshot down to 0.5%.
-//
-// The second is why matching is by CONTENT and never by shape_id: between 27 Aug and 8 Sep 2026 all
-// 1,697 tram shape_ids disappeared and were replaced, while the track underneath was the same.
+//  · Within a feed: routes 1, 3, 5, 6, 16, 64, 67 and 72 share one Swanston Street run.
+//  · Across feeds: PTV renames every shape_id each publication (all 1,697 tram shape_ids replaced
+//    between 27 Aug and 8 Sep 2026, same track), so matching is by content. Over three real weeks,
+//    94.6–99.1% of "new" segments already existed, taking a week of history from 52.8% of a snapshot
+//    to 0.5%.
 //
 // ─── How a polyline is matched ─────────────────────────────────────────────────────────────────────
 //
-// Greedy longest-match. Walking the new line, we ask the point index which arcs pass through the
-// current point, take the longest run that agrees with one of them (in either direction), and emit a
-// reference to it. Where the new line joins or leaves an arc part-way, that arc is SPLIT at the point
-// of divergence so the shared part stays shared — this is the case the weekly re-cut produces, and
-// without it a one-stop truncation would duplicate an entire route.
+// Greedy longest-match: at each point, take the longest run agreeing with an arc through it (either
+// direction). Where the line joins or leaves an arc part-way, the arc is split so the shared part
+// stays shared; otherwise a one-stop truncation would duplicate a whole route. A split records a
+// forwarding entry that `resolveArcIds` expands, so an issued id stays valid for the store's life.
 //
-// Splitting never rewrites the polylines that already reference the arc. A split records a forwarding
-// entry instead, and `resolveArcIds` expands through it on the way out. So an arc id, once handed out,
-// stays valid for the life of the store no matter how many times the arc is later subdivided.
-//
-// Arc ids are 1-BASED and SIGNED: a negative id means "this arc, reversed". Zero is not an arc, so the
-// sign is free. Direction matters — two routes sharing a street in opposite directions reference the
-// same arc with opposite signs.
+// Arc ids are 1-based and signed: negative means reversed, so two routes sharing a street in opposite
+// directions reference the same arc.
 
 /** A run of coordinates, flat [lat, lon, lat, lon, …], at least two points long. */
 export type Arc = number[];
@@ -89,7 +76,7 @@ function addArc(store: ArcStore, coords: Arc): number {
 
 /**
  * Cut an arc in two at `at`, a point index strictly inside it. The original id is retired and forwards
- * to the pair, so every polyline already referencing it keeps working untouched.
+ * to the pair.
  */
 function splitArc(store: ArcStore, id: number, at: number): [number, number] {
   const arc = store.arcs.get(id)!;
@@ -130,8 +117,7 @@ function matchLength(
 /**
  * Store a polyline, reusing every run of it already held. Returns its signed arc ids.
  *
- * `coords` is flat [lat, lon, …] in sequence order. Fewer than two points stores nothing: a single
- * point is not a line and has no segment to share.
+ * `coords` is flat [lat, lon, …]. Fewer than two points stores nothing.
  */
 export function addPolyline(store: ArcStore, coords: number[]): number[] {
   const total = pointCount(coords);
@@ -140,7 +126,6 @@ export function addPolyline(store: ArcStore, coords: number[]): number[] {
   let from = 0;
 
   while (from < total - 1) {
-    // The longest agreement with anything already stored, starting where we are.
     let best: { arc: number; at: number; len: number; step: 1 | -1 } | null =
       null;
     for (const entry of store.points.get(pointKey(coords, from)) ?? []) {
@@ -154,8 +139,8 @@ export function addPolyline(store: ArcStore, coords: number[]): number[] {
     }
 
     if (best) {
-      // Trim the arc to exactly the run we matched, so the shared part is one reference. A match that
-      // starts or ends mid-arc is the weekly re-cut: same track, different endpoints.
+      // Trim the arc to exactly the matched run. A match starting or ending mid-arc is the weekly
+      // re-cut.
       let id = best.arc;
       let at = best.at;
       const end = at + best.step * (best.len - 1);
@@ -177,9 +162,8 @@ export function addPolyline(store: ArcStore, coords: number[]): number[] {
       continue;
     }
 
-    // Nothing to reuse from here. Take a fresh run, stopping at the first point already known to the
-    // store — that point is where a future match can begin, so the arc must end there rather than
-    // drive through it.
+    // Nothing to reuse: take a fresh run, ending at the first point already known to the store, where
+    // a future match can begin.
     let to = from + 1;
     while (to < total - 1 && !store.points.has(pointKey(coords, to))) to++;
     out.push(addArc(store, coords.slice(from * 2, to * 2 + 2)));
@@ -215,11 +199,9 @@ export function resolveArcIds(store: ArcStore, ids: number[]): number[] {
 }
 
 /**
- * Rebuild a polyline from arc ids that are already live — nothing is forwarded here.
- *
- * Separate from resolvePolyline so a READER needs only the arcs themselves: the store that wrote them,
- * with its point index and split history, is a build-time thing and several times the size. A reader
- * loads `id → coords` and joins.
+ * Rebuild a polyline from arc ids that are already live (no forwarding). Separate from resolvePolyline
+ * so a reader needs only `id → coords`, not the build-time store with its point index and split
+ * history, which is several times the size.
  */
 export function joinArcs(arcById: Map<number, Arc>, ids: number[]): number[] {
   const coords: number[] = [];
@@ -242,7 +224,7 @@ export function resolvePolyline(store: ArcStore, ids: number[]): number[] {
   return joinArcs(store.arcs, resolveArcIds(store, ids));
 }
 
-/** Points held across every live arc — the store's real size, against the points it was given. */
+/** Points held across every live arc: the store's real size. */
 export function storedPoints(store: ArcStore): number {
   let total = 0;
   for (const arc of store.arcs.values()) total += pointCount(arc);

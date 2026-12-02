@@ -1,20 +1,16 @@
 /**
- * Build a mock GTFS feed for the not-yet-operational rail lines (SRL, Melbourne
- * Airport Rail) and pack it as an outer zip-of-zips at data/source/future.zip:
+ * Build a mock GTFS feed for the not-yet-operational rail lines (SRL, Melbourne Airport Rail), packed as a
+ * zip-of-zips at data/source/future.zip:
  *
  *   future.zip
  *     srl/google_transit.zip   (agency/routes/trips/stops/stop_times/shapes .txt)
  *     mar/google_transit.zip
  *
- * The geometry + station snapping is reused verbatim from the existing OSM builder
- * (app/api/future-rail.ts → getSrlData/getMarData); this script only serialises its
- * output to GTFS text. The OSM fetch happens here at build time, not at request time.
+ * Geometry and station snapping come from the OSM builder (app/api/future-rail.ts, getSrlData/getMarData);
+ * this only serialises it to GTFS. stop_times carry no clock times and there is no calendar, so ingest
+ * reports 0 running days.
  *
- * The lines aren't operational, so stop_times carry no clock times (ordering is by
- * stop_sequence) and there is no calendar (⇒ the ingest reports 0 running days).
- *
- * Run: `pnpm run generate:future-rail`, then `pnpm run ingest` (which ingests this
- * archive alongside the PTV feed) and `pnpm run migrate:skips`.
+ * Run: `pnpm run generate:future-rail`, then `pnpm run ingest` and `pnpm run migrate:skips`.
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -33,14 +29,8 @@ import { DATA_DIR } from "../app/api/gtfs-data";
 import { getMarData } from "../app/api/mar";
 import { getSrlData } from "../app/api/srl";
 
-// The real operator's own agency record, copied verbatim from the PTV feed rather than invented.
-//
-// These lines are Transport Victoria's; a mock feed is how WE carry them until they open, which is a
-// fact about our pipeline and not about who runs them. Declaring a separate "Future Rail (mock)" agency
-// put that implementation detail in the data — visible wherever an agency is shown, and pointing at
-// example.invalid — and made the agency the thing other code reached for when it wanted to ask "is this
-// future rail". The FEED answers that question (Feed.SRL / Feed.MAR), which is what the rest of the app
-// already keys off; see the station builder, which used to ask about the agency and now asks the feed.
+// The real operator's agency record, copied from the PTV feed: the lines are Transport Victoria's, and the
+// mock feed is only how we carry them. Code asking "is this future rail" asks the feed (Feed.SRL/Feed.MAR).
 const AGENCY_ID = "1";
 const AGENCY_NAME = "Transport Victoria";
 const AGENCY_URL =
@@ -56,9 +46,8 @@ const csv = (v: unknown): string => {
   const s = v == null ? "" : String(v);
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
-// Serialise typed rows to a GTFS table. `columns` are keys of the row's GTFS record type, so a
-// mistyped or drifted column name is a compile error; each row is emitted in column order from the
-// same object, so the header and values can't fall out of sync. A column absent from a row → blank.
+// `columns` are keys of the row's GTFS record type, so a drifted column name is a compile error, and header
+// and values come from one list so they can't fall out of sync. A column absent from a row → blank.
 const table = <T>(
   columns: readonly (keyof T & string)[],
   rows: readonly T[],
@@ -102,7 +91,6 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
         "route_color",
         "route_text_color",
       ],
-      // payload.routes are already Route[]; just attach the operator.
       payload.routes.map((route) => ({ ...route, agency_id: AGENCY_ID })),
     ),
     // One trip per emitted shape (each variant × direction).
@@ -135,9 +123,8 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
     ),
   };
 
-  // stop_times: each variant's own ordered stops, no clock times (arrival/departure omitted → blank).
-  // stopsByShape is stored in dir-0 order, so reverse it for direction 1 — otherwise both directions
-  // share a stop sequence and collapse into one GTFS pattern (only one direction would surface).
+  // No clock times. stopsByShape is in dir-0 order, so reverse it for direction 1, or both directions share a
+  // stop sequence and collapse into one GTFS pattern.
   const stopTimeRows: StopTime[] = [];
   for (const [shapeId, stopIds] of Object.entries(payload.stopsByShape)) {
     const m = meta[shapeId];
@@ -156,7 +143,6 @@ function toGtfs(payload: FutureRailPayload): Record<string, string> {
     stopTimeRows,
   );
 
-  // shapes: decode each shape's flat [lat, lon, …] geometry into GTFS points.
   const shapeRows: Shape[] = [];
   for (const [shapeId, idx] of Object.entries(payload.shapeIndex)) {
     const flat = payload.geometries[idx] ?? [];
@@ -200,8 +186,7 @@ async function main() {
   console.log(`Wrote ${out}`);
 }
 
-// Exit explicitly: the OSM fetch leaves a keep-alive socket in the agent pool, which
-// keeps the event loop alive so the process would otherwise hang after writing the zip.
+// The OSM fetch leaves a keep-alive socket in the agent pool, so the process would hang after writing.
 main().then(
   () => process.exit(0),
   (err) => {

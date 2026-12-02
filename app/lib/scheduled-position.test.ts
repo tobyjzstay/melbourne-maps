@@ -122,8 +122,8 @@ describe("scheduleDelayMs", () => {
       { delay: 120, stopSequence: 2 },
       { delay: 600, stopSequence: 3 },
     ];
-    // Stop 2 lands at 10:07 (2m late) and stop 3 at 10:20 (10m late), 13 minutes apart. Halfway between
-    // them — 10:13:30 — the run is 6 minutes late, not the 2 the stop behind it last said.
+    // Stop 2 lands at 10:07 (2m late), stop 3 at 10:20 (10m late). Halfway, at 10:13:30, the run is 6
+    // minutes late, not the 2 the stop behind said.
     assert.equal(scheduleDelayMs(delays, plan, at("10:13:30")), 360_000);
   });
 
@@ -132,8 +132,8 @@ describe("scheduleDelayMs", () => {
       { delay: 600, stopSequence: 2 },
       { delay: 120, stopSequence: 3 },
     ];
-    // 10:15 (10m late) → 10:12 (2m late) reverses the order in time: the bracket is found by when the
-    // feed expects the vehicle, not by stop sequence. Halfway back is 6 minutes late.
+    // 10:15 (10m late) → 10:12 (2m late) reverses in time: the bracket is found by when the feed
+    // expects the vehicle, not stop sequence.
     assert.equal(scheduleDelayMs(delays, plan, at("10:13:30")), 360_000);
   });
 
@@ -146,17 +146,16 @@ describe("scheduleDelayMs", () => {
   });
 
   test("scheduleDelayMs — a departure delay is measured against the departure", () => {
-    // Stop B arrives 10:05 and departs 10:06. A 60s departure delay puts the vehicle there at 10:07,
-    // where the same figure read as an arrival delay would have put it at 10:06 — a whole station stand
-    // earlier. Only V/Line states such a dwell, and only V/Line publishes departure-only updates.
+    // Stop B arrives 10:05, departs 10:06. A 60s departure delay puts the vehicle there at 10:07; read
+    // as arrival it would be 10:06, a station stand earlier. Only V/Line states such a dwell and
+    // publishes departure-only updates.
     const departure = [
       { delay: 60, from: "departure" as const, stopSequence: 2 },
       { delay: 60, from: "departure" as const, stopSequence: 3 },
     ];
     assert.equal(scheduleDelayMs(departure, plan, at("10:07:00")), 60_000);
-    // Read as arrival delays the same stops bracket 10:07 differently: stop B lands at 10:06 and stop C
-    // at 10:16, so 10:07 is a tenth of the way between them and the answer is interpolated rather than
-    // either endpoint's.
+    // Read as arrival delays, B lands at 10:06 and C at 10:16, so 10:07 interpolates a tenth of the way
+    // between them.
     const arrival = [
       { delay: 60, from: "arrival" as const, stopSequence: 2 },
       { delay: 360, from: "arrival" as const, stopSequence: 3 },

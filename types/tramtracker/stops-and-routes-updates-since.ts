@@ -1,11 +1,8 @@
 import { DotNetDate } from "./common";
 
-// GetStopsAndRoutesUpdatesSince/{since} — a change feed for the static directory, so cached stop/route
-// blobs can refresh only when something actually moved instead of being rebuilt blind. `since` is ISO
-// yyyy-mm-dd.
-//
-// Note the misspelt `HeadboardRouteNo` (lower-case b), which differs from every other endpoint's
-// `HeadBoardRouteNo`.
+// GetStopsAndRoutesUpdatesSince/{since}: a change feed for the static directory, so cached stop/route
+// blobs refresh only when something moved. `since` is ISO yyyy-mm-dd. `HeadboardRouteNo` is misspelt
+// (lower-case b), unlike every other endpoint's `HeadBoardRouteNo`.
 export type TtRouteChange = {
   Action: string; // observed: "UPDATE"
   Colour: string;

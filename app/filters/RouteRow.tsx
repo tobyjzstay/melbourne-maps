@@ -16,24 +16,23 @@ import { Variant } from "./types";
 
 type RouteRowProps = {
   checked: boolean;
-  /** The route group has an ACTIVE alert — see SyncSections.disruptions, which applies that test
-   *  server-side so this row and the panel it opens cannot disagree. */
+  /** The route group has an active alert (tested server-side, see SyncSections.disruptions, so the row
+   *  and its panel can't disagree). */
   disrupted?: boolean;
-  // Desktop/tablet: whether the route's variants show inline (single-open). Always false on mobile, where
-  // the row drills into a route-variants page instead of expanding.
+  // Desktop/tablet: the variants show inline (single-open). Always false on mobile, which drills into a
+  // page.
   expanded: boolean;
   liveShapeIds: Set<string>;
   /** Whether this route's shapes have been fetched — see hasVariants. */
   loaded: boolean;
   mainShapeIds: Set<string>;
-  now: number; // wall-clock ms, ticked by Filters — drives each variant's time-aware status dot
+  now: number; // wall-clock ms, ticked by Filters
   onSelectVariant: (variant: Variant) => void;
   onToggle: () => void;
   onToggleExpanded: () => void;
   route: Route;
   shapeDetails: Map<string, ShapeDetail> | null;
-  /** The dot the SERVER decided for this route group — evidence and timetable both, so there is
-   *  nothing for the row to combine. Null is no dot. See RouteStatusContext. */
+  /** The server's dot for this route group (see RouteStatusContext). Null is no dot. */
   syncStatus?: Status | null;
   trackerShapeIds: Set<string>;
   unplacedShapeIds: Set<string>;
@@ -59,39 +58,30 @@ export function RouteRow({
   onSelectVariant,
 }: RouteRowProps) {
   const { shortName, longName } = route;
-  // Expanding scrolls the row into view: the variants render BELOW it, so a row near the foot of the
-  // list would otherwise open off-screen. It also fires on MOUNT with expanded already true, which is
-  // what makes an information-panel route badge (app/components/IconBadge.tsx) land somewhere visible —
-  // the mode section it opens mounts the row for the first time, usually well down a list the user
-  // hasn't scrolled. "nearest" so an already-visible row doesn't move.
+  // Expanding scrolls the row into view, since the variants open below it. It also fires on mount with
+  // `expanded` already true, so an information-panel route badge (IconBadge.tsx) lands on a visible row.
+  // "nearest" leaves a visible row in place.
   const rowRef = React.useRef<HTMLLIElement>(null);
   React.useEffect(() => {
     if (expanded) rowRef.current?.scrollIntoView({ block: "nearest" });
   }, [expanded]);
 
-  // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
+  // 14px text keeps the lg badge, 12px md.
   const iconSize = useRowIconSize();
 
   const name = getName(route.type, longName ?? shortName);
 
-  // No variants → nothing to expand or select, so the row is inert: no checkbox, and the header button
-  // is disabled (no hover/pointer).
-  //
-  // "NOT LOADED YET" IS NOT "NONE". A route's variants are fetched when its row is opened, so a row
-  // that has never been opened has none — and disabling it on that basis would make it unopenable, and
-  // so unloadable. `loaded` says whether the answer is in; until it is, the row stays live. A route the
-  // feed genuinely gives no shapes is inert as before, one fetch later.
+  // No variants: the row is inert (no checkbox, header disabled). But variants are fetched when a row is
+  // opened, so until `loaded` an unopened row must stay live or it could never be opened.
   const hasVariants = variants.length > 0 || !loaded;
   return (
     <li ref={rowRef}>
-      {/* The button fills the whole visual row (full width + px-2 + hover fill) so its clickable area
-          matches the fill exactly — no dead strip in the padding. The checkbox is overlaid on the button's
-          leading slot rather than being a sibling that shrinks the button. relative wrapper scopes the
-          overlay to the row (not the expanded variants below). One list row tall (--list-row-h) + py-1/compact:py-0.5. */}
+      {/* The button fills the whole row so its clickable area matches the hover fill. The checkbox is
+          overlaid on its leading slot rather than a sibling that shrinks it; the relative wrapper scopes
+          the overlay to the row. */}
       <div className="relative">
         <button
           className={cn(
-            // Disabled (no variants) dims to match disabled IconButtons.
             "group flex min-h-(--list-row-h) w-full items-center gap-2 rounded px-2 py-1 text-left compact:py-0.5 disabled:cursor-not-allowed disabled:opacity-30",
             hasVariants && "cursor-pointer hover:bg-hover",
           )}
@@ -99,29 +89,24 @@ export function RouteRow({
           onClick={onToggleExpanded}
           type="button"
         >
-          {/* Leading slot the checkbox overlays (variant-less rows keep it as a spacer so content lines up). */}
+          {/* Leading slot the checkbox overlays (a spacer on variant-less rows). */}
           <span aria-hidden className="size-5 shrink-0 compact:size-4" />
           <span className="flex min-w-0 flex-1 items-center gap-1">
             <RouteIcon route={route} showNightRoute size={iconSize} />
             <Marquee className="w-0 flex-1 font-semibold text-sm compact:text-xs">
               {name}
             </Marquee>
-            {/* Only something happening NOW earns the alert glyph. A route with nothing but planned works
-                stays unmarked — the disruption is still there in its info panel, but flagging every route
-                with a car-park closure booked for next March would mark most of the network and make the
-                icon meaningless. */}
+            {/* Only an active disruption earns the glyph: flagging every route with planned works would
+                mark most of the network. */}
             {disrupted && (
               <Icon className="text-alert-disruption" icon={CircleAlert} />
             )}
             {hasVariants && (
               <span className="flex items-center gap-1">
-                {/* The variants when they are held — they carry the full timetable, so the dot is
-                    per-variant exact — and the server's answer for the route until then, which is
-                    what the row shows for as long as it has never been opened (for most of the list,
-                    forever). The route-level dot is NOT computed here any more: the evidence and the
-                    timetable are both the server's, and it sends the Status (see
-                    SyncSections.routes). The two can disagree only where a route's service has a
-                    gap; see RouteSchedule. */}
+                {/* Per-variant dots once the variants are loaded (they carry the full timetable); until
+                    then, for most of the list forever, the server's route Status (see
+                    SyncSections.routes). They can disagree only where a route's service has a gap (see
+                    RouteSchedule). */}
                 <StatusDot
                   status={
                     variants.length > 0
@@ -144,16 +129,15 @@ export function RouteRow({
           </span>
         </button>
         {hasVariants && (
-          // Overlaid on the button's leading slot (left-2 = px-2). It's a later sibling, so it sits on
-          // top and takes its own clicks; the checkbox stops propagation, and the button underneath is a
-          // sibling (not an ancestor), so a checkbox click never toggles the row.
+          // Overlaid on the button's leading slot (left-2 = px-2). The button is a sibling, not an
+          // ancestor, so a checkbox click never toggles the row.
           <span className="absolute inset-y-0 left-2 flex items-center">
             <Checkbox checked={checked} onChange={onToggle} />
           </span>
         )}
       </div>
-      {/* Inline variants (desktop/tablet, single-open). On mobile `expanded` is forced false — tapping the
-          row drills into the route-variants page instead (see Filters). */}
+      {/* Inline variants (desktop/tablet). On mobile `expanded` is always false and the row drills
+          instead (see Filters). */}
       {expanded && hasVariants && (
         <div className="pb-1">
           <RouteVariants

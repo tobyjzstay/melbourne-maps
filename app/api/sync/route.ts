@@ -8,18 +8,11 @@ import { shapeEvidenceFor, syncBatch } from "./sections";
 // The metadata the app keeps current, in one request.
 //
 //   GET /api/sync                     → every section, whole
-//   GET /api/sync?routes=3-109,3-110  → …and the per-shape evidence for those routes
+//   GET /api/sync?routes=3-109,3-110  → …plus those routes' per-shape evidence (see SyncShapes)
 //
-// STATELESS. No cursor, no conditional response, nothing remembered about who asked: every request
-// gets the complete answer. It is lists of route ids — a few KB — so there is nothing worth the
-// machinery that used to economise it, and a client cannot end up holding a cursor the server no
-// longer recognises.
-//
-// `routes` is the one parameter, and it widens the answer rather than narrowing it: the routes a
-// client has expanded, whose per-shape evidence rides this same response (see SyncShapes).
-//
-// One held batch answers every request inside its window — see syncBatch. Its build time goes on the
-// wire so a client can ask again exactly when it expires rather than on a beat of its own.
+// Stateless: no cursor or conditional response, every request gets the complete answer (a few KB of
+// route ids). One held batch answers every request inside its window (see syncBatch); its build time
+// goes on the wire so a client can re-ask exactly when it expires.
 export async function GET(request: Request) {
   const openRoutes = (new URL(request.url).searchParams.get("routes") ?? "")
     .split(",")

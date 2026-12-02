@@ -17,27 +17,18 @@ import {
   useSheetHeight,
 } from "./useLayoutMode";
 
-// How much the zoom a pair fit asks for has to differ from the one in use before we act on it. Both
-// endpoints move every second — the tram interpolates along its leg, the fix updates — and re-fitting to
-// three decimal places every time leaves the map breathing in and out. A fifth of a zoom level is under
-// a 15% change in scale, so the pair stays framed while the camera holds still.
+// How far a pair fit's zoom must differ from the current one before we act. Both endpoints move every
+// second, and re-fitting to three decimals left the map breathing in and out; a fifth of a level is under
+// 15% scale.
 const ZOOM_SLACK = 0.2;
 
-// Follow a selected vehicle. While `autoFocus` is on, keep the map centred on the vehicle's LIVE
-// position each poll — read fresh from `vehicleMap`, since `selected.vehicle` is only the snapshot from
-// selection time. Starting a focus session (a new selection, or the Focus button re-arming follow) also
-// zooms in like the old one-shot focus; later polls just pan. A user pan/zoom of the map turns follow
-// off so it never fights the user; the Focus button re-arms it.
+// Follow a selected vehicle: while `autoFocus` is on, keep the map centred on its live position from
+// `vehicleMap` (`selected.vehicle` is the selection-time snapshot). A new session (a new selection, or the
+// Focus button re-arming) zooms in; later polls just pan. A user pan/zoom turns follow off.
 //
-// AND WHEN THE USER'S OWN LOCATION IS ALSO BEING FOLLOWED, this frames the two of them together rather
-// than either one alone. That is not a nicety: there used to be two follow effects, each certain it
-// owned the camera — this one re-centring on the vehicle every poll, UserLocation's re-centring on the
-// fix every second — so with both armed the map flicked between them indefinitely. One owner now; the
-// other stands down (see UserLocation).
-//
-// Both being armed at once takes a deliberate tap of the locate button while a vehicle is focused.
-// Selecting a vehicle does not put the user in that state — it takes the camera like any other
-// selection (see maps.tsx) — so this branch only runs when they asked for it.
+// When the user's own location is also followed (a deliberate locate tap while a vehicle is focused), this
+// frames the two together. One owner on purpose: two follow effects each re-centring on their own target
+// flicked the map between them indefinitely. UserLocation stands down.
 export function useVehicleFollow({
   map,
   selected,
@@ -51,33 +42,25 @@ export function useVehicleFollow({
   setAutoFocus: React.Dispatch<React.SetStateAction<boolean>>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
 }) {
-  /** WHETHER THE MAP IS TILTED, which this hook reads but never decides. CompassFab is the only control
-   *  (the Focus button used to be a second one, and two controls for one angle meant each could undo the
-   *  other). What it buys the follow is the vehicle's HEADING: a tilted camera looks along the vehicle's
-   *  own direction of travel, which only makes sense once there is an angle to look along.
+  /** Read here, decided by CompassFab alone. A tilted camera looks along the vehicle's heading.
    *
-   *  The pitch is still passed on every command. Not to set it — the toggle has already asked for it —
-   *  but because an easeTo that omits `pitch` holds the camera's current one, and the per-poll
-   *  re-centres would otherwise freeze the map half-tilted at whatever angle the toggle's own animation
-   *  had reached when this cancelled it. Both callers aim at the same target, so whichever lands wins
-   *  the same camera. */
+   *  The pitch is still passed on every command: an easeTo that omits `pitch` holds the current one, so
+   *  the per-poll re-centres would freeze the map half-tilted wherever the toggle's own animation had
+   *  reached. */
   const { facingVehicle, tilted } = useCameraIntent();
-  // Which selection we're following, whether this session has already zoomed in, and the zoom it settled
-  // on (re-used by every re-centre so one can't undo the zoom-in — see below).
+  // The zoom is re-used by every re-centre so one can't undo the zoom-in (see below).
   const session = React.useRef<{
-    /** Whether the command last issued turned the PAIR frame along the vehicle — same transition-only
-     *  rule as `tilted`, for the rotation the toggle does while paired. See the pair branch. */
+    /** Whether the last command turned the pair frame along the vehicle; transition-only, like
+     *  `tilted`. */
     facing: boolean;
     focused: boolean;
-    /** `performance.now()` the opening zoom-in is due to finish. Re-centres are held off until then —
-     *  see `settling`. */
+    /** `performance.now()` the opening zoom-in is due to finish; see `settling`. */
     focusUntil: number;
-    /** The camera command this session last ISSUED. A re-run that would repeat it exactly is a
-     *  redundant focus and must not touch the camera — see `commanded` below. */
+    /** The last issued command; see `commanded`. */
     last: { lat: number; lon: number; zoom: number } | null;
     sel: Selected | null;
-    /** Whether the command last issued was tilted — so going flat can level the map once, rather than
-     *  forcing north on every per-poll re-centre and fighting a rotation the user set by hand. */
+    /** Whether the last command was tilted, so going flat levels the map once rather than forcing north on
+     *  every re-centre and fighting a rotation set by hand. */
     tilted: boolean;
     zoom: number;
   }>({
@@ -90,29 +73,19 @@ export function useVehicleFollow({
     zoom: 0,
   });
 
-  /** Is the opening focus gesture still in flight?
-   *
-   *  A re-centre during it CANCELS it and eases somewhere slightly different, which is the stutter you
-   *  see on a vehicle drawn from a PREDICTION. Those placements are recomputed to `now` on every
-   *  snapshot, so the pin response that selecting triggers legitimately carries the vehicle a few metres
-   *  further along its shape — `commanded` cannot suppress it, and should not: the position really did
-   *  change. It is simply not worth interrupting a 700ms gesture for, when the next poll re-centres
-   *  anyway. A vehicle covers single-figure metres in that window.
-   *
-   *  Only the OPENING gesture is protected. Once it has landed, every poll re-centres as before. */
+  /** Whether the opening focus gesture is still in flight. A re-centre during it cancels it and eases
+   *  somewhere slightly different: the stutter on a predicted vehicle, whose placement is recomputed to
+   *  `now` each snapshot, so the pin response really does carry it a few metres on. Not worth interrupting
+   *  a 700ms gesture for. Only the opening gesture is protected. */
   const settling = () => performance.now() < session.current.focusUntil;
 
-  /** Has the camera already been sent exactly here? Positions arrive rounded to COORD_DP (6dp), so an
-   *  unchanged vehicle gives bit-identical numbers and this is an equality test, not a tolerance.
+  /** Positions arrive rounded to COORD_DP (6dp), so an unchanged vehicle gives identical numbers and this
+   *  is an equality test.
    *
-   *  THE EFFECT RE-RUNS FAR MORE OFTEN THAN THE VEHICLE MOVES. `vehicleMap` is a fresh Map every poll
-   *  and `sheetHeight`/`fix` republish on their own schedules, so a re-run says "something re-rendered",
-   *  not "the vehicle is somewhere new". Re-commanding then CANCELS the animation in flight and starts
-   *  another: selecting a vehicle measured as one continuous 1066ms camera move where the zoom-in asks
-   *  for 700ms, because a second easeTo landed ~80ms in and ran its own full VEHICLES.animationMs. That
-   *  is the "double zoom" — not two gestures, one gesture interrupted and replaced.
-   *
-   *  A real position update still re-centres: different numbers, so this returns false. */
+   *  The effect re-runs far more often than the vehicle moves (`vehicleMap` is a fresh Map every poll;
+   *  `sheetHeight`/`fix` republish on their own), and re-commanding cancels the animation in flight. That
+   *  was the "double zoom": selecting measured one 1066ms camera move where the zoom-in asks for 700ms,
+   *  because a second easeTo landed ~80ms in. */
   const commanded = (
     lat: number,
     lon: number,
@@ -129,55 +102,43 @@ export function useVehicleFollow({
     );
   };
 
-  // The sheet's CURRENT settled snap height — re-centre (below) when it changes (the sheet settles to a
-  // new snap, e.g. dragged from half to peek), so the followed vehicle re-fits the map now visible above
-  // it. getFitOffset reads this (capped at the mid height, so full is a no-op — see getFitPadding).
+  // Re-centre when the sheet settles at a new snap (e.g. dragged from half to peek). getFitOffset caps it
+  // at the mid height, so full is a no-op.
   const sheetHeight = useSheetHeight();
-  // The user's own position, when they have asked to be followed too. `fix` is a fresh object per
-  // update, so this effect re-frames as they move, the same way it re-frames as the vehicle moves.
+  // `fix` is a fresh object per update, so the pair re-frames as the user moves.
   const { fix, following } = useLocation();
 
   React.useEffect(() => {
     if (!map || !selected.vehicle || !autoFocus) {
-      // Not following → mark unfocused so re-arming (autoFocus back on) counts as a fresh session.
-      // `last` goes too: re-arming must be free to command the same camera position again.
+      // Unfocused, so re-arming counts as a fresh session; `last` goes too, so it may command the same
+      // camera.
       session.current.focused = false;
       session.current.focusUntil = 0;
       session.current.last = null;
-      // The pair's rotation goes, because the pairing has: it is the one intent here that belongs to a
-      // selection rather than to the map. The TILT stays — it is the map's, and outlives any selection
-      // (see useCameraIntent) — and so does the camera, because moving it on the way out is the map
-      // rearranging itself in response to a close, which is not what closing a panel asks for.
+      // The pair's rotation belongs to the selection, so it goes. The tilt is the map's (see
+      // useCameraIntent) and stays, and so does the camera: closing a panel isn't asking the map to
+      // rearrange itself.
       if (facingVehicle) setFacingVehicle(false);
       session.current.facing = false;
       return;
     }
     const v = selected.vehicle;
     const id = v.vehicle?.id ?? v.trip?.tripId ?? "";
-    // A GHOST IS KEYED UNDER ghostKey, NOT ITS BARE TRIP ID. It has no fleet number, so `id` above
-    // falls through to the trip id — which is not what useVehicles filed it under, so this lookup
-    // missed for every ghost and fell back to `v`: the selection as it was at the moment it was
-    // CLICKED. The camera then followed a frozen position for the rest of the session, and with it a
-    // frozen bearing, so tilting looked along where the vehicle had been rather than where it is.
-    // Ghosts are most of the tram fleet at a quiet hour, which is how this hid.
+    // A ghost is keyed under ghostKey: with no fleet number `id` is its trip id, so a bare lookup missed
+    // every ghost and followed the click-time position (and bearing) for the whole session. Ghosts are
+    // most of the tram fleet at a quiet hour.
     const live = vehicleMap.get(id) ?? vehicleMap.get(ghostKey(id));
     const pos = (live ?? v).position;
     if (pos?.latitude == null || pos?.longitude == null) return;
-    // Zoom in when the session starts (new selection or just re-armed); otherwise just re-centre.
+    // A new selection or a re-arm zooms in; otherwise just re-centre.
     const zoomIn = session.current.sel !== selected || !session.current.focused;
     const duration = zoomIn ? 700 : VEHICLES.animationMs;
 
-    // BOTH armed: frame the pair, centred between them at whatever zoom shows both — capped at
-    // MAX_ZOOM, free to come out smaller.
-    //
-    // Worked out here rather than handed to map.cameraForBounds, which ADDS the map's current transform
-    // padding to whatever padding you pass it (see cameraForBoxAndBearing in maplibre-gl) — and this app
-    // leaves padding on the transform every time it fits a route, which selecting a vehicle does. The
-    // pair therefore came out about 1.4x further back than asked for, by an amount that depended on
-    // what had been fitted before it: measured, a 1500m pair framed at zoom 14.46 where 15 would have
-    // fitted, and a 110m pair at 15.41 where it should have hit the 16 cap. The camera moves with
-    // `offset: getFitOffset()` exactly as the single-vehicle path below does, so the two agree about
-    // where the clear area is.
+    // Both armed: centre between them at whatever zoom shows both, capped at focusZoom(). Worked out here
+    // rather than with map.cameraForBounds, which adds the transform's current padding to yours (see
+    // cameraForBoxAndBearing in maplibre-gl), and fitting a route leaves padding there: a 1500m pair
+    // framed at zoom 14.46 where 15 fitted. `offset: getFitOffset()` as on the single-vehicle path, so
+    // both agree about the clear area.
     if (following && fix) {
       const centre = {
         latitude: (fix.lat + pos.latitude) / 2,
@@ -185,11 +146,11 @@ export function useVehicleFollow({
       };
       const { top, bottom, left, right } = getFitPadding();
       const canvas = map.getCanvas();
-      // The band the panels leave clear, in CSS px — the box the pair has to sit inside.
+      // CSS px.
       const availableX = Math.max(1, canvas.clientWidth - left - right);
       const availableY = Math.max(1, canvas.clientHeight - top - bottom);
-      // Each axis separately, so the tighter one decides — a north-south pair is bounded by the band's
-      // height, an east-west one by its width (which the side panels make much the narrower).
+      // Per axis, so the tighter decides: a north-south pair is bounded by the band's height, east-west by
+      // its width (which the side panels make much the narrower).
       const spanX = haversine(
         { latitude: centre.latitude, longitude: fix.lon },
         { latitude: centre.latitude, longitude: pos.longitude },
@@ -198,11 +159,9 @@ export function useVehicleFollow({
         { latitude: fix.lat, longitude: centre.longitude },
         { latitude: pos.latitude, longitude: centre.longitude },
       );
-      // zoomToFitSpan is Infinity for an axis with no span, so an axis the two are level on never
-      // binds; both being zero leaves the cap to decide, which is right — there is nothing to fit.
-      // focusZoom() is the same figure a single focus uses, so following a vehicle looks the same
-      // whether or not the dot is in the picture; a pair fit is free to come out SMALLER, which is the
-      // point of fitting.
+      // zoomToFitSpan is Infinity for an axis with no span, so a level axis never binds and two coincident
+      // points leave the cap to decide. focusZoom() matches a single focus, so a pair fit only ever comes
+      // out smaller.
       const needed = Math.min(
         focusZoom(),
         zoomToFitSpan(spanX, availableX, centre.latitude),
@@ -212,18 +171,17 @@ export function useVehicleFollow({
         zoomIn || Math.abs(needed - session.current.zoom) > ZOOM_SLACK
           ? needed
           : session.current.zoom;
-      void sheetHeight; // dependency-only: re-frame when the sheet settles at a new snap
+      void sheetHeight; // dependency only: re-frame when the sheet settles at a new snap
       if (!zoomIn && !hasMapRoom()) return;
-      // Nothing has moved — see `commanded`. Checked before the session is written so the guard still
-      // holds the command that is actually on screen.
+      // See `commanded`. Checked before the session is written, so the guard keeps the command on screen.
       if (
         !zoomIn &&
         commanded(centre.latitude, centre.longitude, zoom, tilted) &&
         session.current.facing === facingVehicle
       )
         return;
-      // The opening gesture is still running — see `settling`. A press is exempt, either kind: swallowing
-      // it would leave the button pressed and the camera unmoved.
+      // See `settling`. A press of either kind is exempt: swallowing it would leave the button pressed and
+      // the camera unmoved.
       if (
         !zoomIn &&
         session.current.tilted === tilted &&
@@ -231,10 +189,9 @@ export function useVehicleFollow({
         settling()
       )
         return;
-      // THE PAIR FRAME TURNS BUT DOES NOT TILT. Pitching a two-point fit is meaningless — the question
-      // is "where are these two relative to each other", and an angle only foreshortens the answer — so
-      // the toggle spends itself on rotation here instead, between north-up and along the vehicle's own
-      // heading. Levelling is a transition, as everywhere else, so a hand-turn survives a poll.
+      // The pair frame turns but doesn't tilt: an angle only foreshortens where two points are relative to
+      // each other. So the toggle rotates between north-up and the vehicle's heading here. Levelling is a
+      // transition, so a hand-turn survives a poll.
       const pairFacing = facingVehicle
         ? pos.bearing != null
           ? { bearing: pos.bearing }
@@ -245,9 +202,8 @@ export function useVehicleFollow({
       session.current = {
         sel: selected,
         focused: true,
-        // Recorded but NOT applied on this path: tilting a two-point fit is the wrong camera for the
-        // question. Kept in step so the transition back to the single-vehicle path still knows whether
-        // it is going flat.
+        // Recorded but not applied here, so the return to the single-vehicle path knows whether it is
+        // going flat.
         tilted,
         facing: facingVehicle,
         focusUntil: zoomIn
@@ -267,17 +223,15 @@ export function useVehicleFollow({
       return;
     }
 
-    // The session's target zoom, captured once at start and re-used by every re-centre. Crucially the
-    // re-centre still passes `zoom: targetZoom` rather than omitting it — omitting freezes the camera at
-    // its CURRENT zoom, so a re-centre firing mid-zoom-in (on mobile the sheet publishes a new mid height
-    // a frame after selection, re-running this effect) would cancel the zoom, leaving the vehicle merely
-    // centred at the old zoom. Passing the same target keeps the zoom-in going / holds it steady.
+    // Captured at session start and passed on every re-centre: omitting `zoom` freezes the camera at its
+    // current zoom, so a re-centre mid-zoom-in (on mobile the sheet publishes a new mid height a frame
+    // after selection) would cancel the zoom-in.
     const targetZoom = zoomIn
       ? Math.max(map.getZoom() ?? 0, focusZoom())
       : session.current.zoom;
-    void sheetHeight; // dependency-only: re-centre (keeping the session zoom) when the snap height settles
-    // Nothing has moved — see `commanded`. Never skips the session-opening zoom-in, which must run even
-    // when the camera happens to be sitting where it is going.
+    void sheetHeight; // dependency only: re-centre when the snap height settles
+    // See `commanded`. Never skips the opening zoom-in, which must run even when the camera is already
+    // there.
     if (!zoomIn && commanded(pos.latitude, pos.longitude, targetZoom, tilted)) {
       session.current = {
         ...session.current,
@@ -287,21 +241,15 @@ export function useVehicleFollow({
       };
       return;
     }
-    // The opening gesture is still running — see `settling`. The session is left untouched so the next
-    // re-centre still measures itself against the command that is actually on screen.
-    // A tilt CHANGE is exempt — see the pair path above.
+    // See `settling`. The session is left untouched so the next re-centre measures against the command on
+    // screen. A tilt change is exempt.
     if (!zoomIn && session.current.tilted === tilted && settling()) return;
-    // ALONG THE VEHICLE'S OWN TRACK. `pos.bearing` is the heading already resolved for this vehicle —
-    // reported for trains and buses, derived from displacement for trams (see deriveBearings) — so
-    // looking along it is looking the way the thing is actually going. Left alone when the vehicle has
-    // no heading at all, rather than snapped north.
-    //
-    // Levelling on the way out is a TRANSITION, not a per-pass default: forcing bearing 0 every poll
-    // would undo any rotation the user set by hand while following.
-    // NOT PAIRED ANY MORE, so the pair's rotation is not a live question: the heading here comes with
-    // the tilt instead. Cleared rather than left set, or re-joining would open already turned with the
-    // toggle offering to turn it back.
+    // Not paired any more, so the heading comes with the tilt. Cleared, or re-joining would open already
+    // turned with the toggle offering to turn it back.
     if (facingVehicle) setFacingVehicle(false);
+    // `pos.bearing` is reported for trains and buses and derived for trams (see deriveBearings); left
+    // alone rather than snapped north when there is none. Levelling is a transition, so a hand-turn
+    // survives a poll.
     const goingFlat = !tilted && session.current.tilted;
     const facing = tilted
       ? pos.bearing != null
@@ -321,15 +269,11 @@ export function useVehicleFollow({
       zoom: targetZoom,
       last: { lat: pos.latitude, lon: pos.longitude, zoom: targetZoom },
     };
-    // Nothing to re-centre into. On a landscape phone the sheet covers all but ~30px of the viewport, and
-    // the offset below would shift the camera far enough to put the vehicle under the sheet — so the map
-    // panned and the vehicle became less visible, not more. The session state above is still updated, so
-    // dragging the sheet back down re-centres properly.
+    // Nothing to re-centre into: on a landscape phone the sheet covers all but ~30px, and the offset would
+    // put the vehicle under it. The session above is still updated, so dragging the sheet down re-centres.
     if (!hasMapRoom()) return;
-    // Per-poll re-centre matches the marker's glide exactly — same duration (VEHICLES.animationMs) and
-    // same easing (easeInOutQuad) — so the camera and marker move as one and the marker stays pinned to
-    // the focus point throughout, instead of drifting off and snapping back. The session-start zoom-in
-    // is a distinct focus gesture (longer duration), but shares the easing for a consistent feel.
+    // The same duration (VEHICLES.animationMs) and easing (easeInOutQuad) as the marker's glide, so the
+    // marker stays pinned to the focus point instead of drifting off and snapping back.
     map.easeTo({
       center: [pos.longitude, pos.latitude],
       zoom: targetZoom,
@@ -351,9 +295,8 @@ export function useVehicleFollow({
     facingVehicle,
   ]);
 
-  // A user pan/zoom exits follow mode (only for a vehicle — a static stop/route isn't "followed", so
-  // panning it shouldn't stop its list auto-scroll). Our own camera moves are not user moves, so
-  // following never turns itself off; see useUserCameraMove for what counts.
+  // Only for a vehicle: panning a static stop/route shouldn't stop its list auto-scroll. Our own camera
+  // moves aren't user moves (see useUserCameraMove).
   const followingVehicle = React.useRef(false);
   React.useEffect(() => {
     followingVehicle.current = !!selected.vehicle;

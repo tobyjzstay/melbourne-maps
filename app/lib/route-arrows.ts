@@ -5,12 +5,11 @@ import { arrowLayer } from "./map-layers";
 
 type FilterExpr = Parameters<maplibregl.Map["setFilter"]>[1];
 
-// One-way direction-arrow variants (PTV MSG p.175), keyed by name. The shared SDF's logical size is
-// the base arrow (height = STROKE.route, width = 1.5×), so `size` (icon-size) is a plain multiplier
-// of it. Both use the selected-scale multiplier (selected/route = 2), so both render at the selected
-// polyline height (2 × route):
-//  • inner — white arrow, on the selected route at all zooms.
-//  • outer — route-coloured arrow, on any polyline from MAP.zoom.arrow in.
+// One-way direction-arrow variants (PTV MSG p.175). The SDF's logical size is the base arrow (height
+// = STROKE.route, width 1.5×), so `size` is a plain multiplier; both render at the selected polyline
+// height (2 × route):
+//  • inner: white, on the selected route at all zooms.
+//  • outer: route-coloured, on any polyline from MAP.zoom.arrow in.
 const ARROW_VARIANTS = {
   outer: {
     minzoom: MAP.zoom.arrow,
@@ -30,11 +29,9 @@ const ARROW_VARIANTS = {
   },
 } as const;
 
-// Adds direction-arrow layers for a route source, in the polyline z-tier via `before` so they
-// respect the ZIndexLayer order (below stops/labels). Line placement + the feature's travel-order
-// coordinates point each arrow the way the route runs. `sortByKey` orders arrows by the same sortKey
-// as the lines (higher on top) so, where routes share a corridor, the top route's arrow wins —
-// matching the visible line colour instead of an arbitrary overlapping route's.
+// Direction-arrow layers for a route source, in the polyline z-tier via `before` (below
+// stops/labels). `sortByKey` orders arrows by the lines' sortKey, so on a shared corridor the top
+// route's arrow wins, matching the visible line colour.
 export function addRouteArrows(
   m: maplibregl.Map,
   source: string,

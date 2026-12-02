@@ -8,11 +8,9 @@ export const ROUTE_ID_PREFIX = "aus:vic:vic-";
 export function getRouteCode(route: Route): typeof route.shortName {
   const { shortName, type } = route;
 
-  // The id with the modern prefix stripped, IF it has one. Feeds from 2025 name the same route
-  // `1-ABY-mjp-11` where today's name it `aus:vic:vic-02-ABY-mjp-1`, and substring() on the shorter form
-  // ate the whole string — leaving nothing to split, an undefined code, and a TypeError out of
-  // toUpperCase that took the whole map down when the archive first reached back that far. Both forms
-  // carry the line code in the same place once the prefix question is settled.
+  // Strip the modern prefix only if present: 2025 feeds name `aus:vic:vic-02-ABY-mjp-1` as
+  // `1-ABY-mjp-11`, and substring() on the shorter form ate the whole string, throwing from toUpperCase
+  // and taking the map down once the archive reached back that far.
   const body = route.id.startsWith(ROUTE_ID_PREFIX)
     ? route.id.substring(ROUTE_ID_PREFIX.length)
     : route.id;
@@ -37,8 +35,7 @@ export function getRouteCode(route: Route): typeof route.shortName {
       routeCode = shortName ?? "";
       break;
   }
-  // A route icon with no code is a cosmetic problem; a throw here is not, because every caller is inside
-  // a render. An id this cannot read falls back to the route's own short name, then to nothing.
+  // Every caller is inside a render, so never throw: fall back to the short name, then to nothing.
   return (routeCode ?? shortName ?? "").toUpperCase();
 }
 

@@ -1,10 +1,8 @@
 import { TtDisruptionMessage } from "./common";
 import { DotNetDate } from "./common";
 
-// GetNextPredictedRoutesCollection/{stopNo}/{routeNo}/{lowFloor} — a stop's departure board, and the
-// ONLY endpoint that reports which physical tram is coming. That makes it the only way to enumerate
-// what's running without GTFS-R. `routeNo` 0 means all routes; `lowFloor` true restricts to low-floor
-// trams.
+// GetNextPredictedRoutesCollection/{stopNo}/{routeNo}/{lowFloor}: a stop's departure board, and the
+// only endpoint that reports which physical tram is coming. `routeNo` 0 means all routes.
 //
 // `VehicleNo` is 0 or -1 on a scheduled-only row with no tram assigned yet. `TripID` was 0 in every row
 // sampled, so it can't be used to join to a trip.

@@ -24,8 +24,8 @@ describe("isRunning", () => {
     assert.equal(isRunning(running), true);
   });
 
-  // The bug this was written for: the feed parks a vehicle on its NEXT trip before it runs it, so a
-  // single-trip variant like route 48's "48a" lit a status dot over a route with no marker on it.
+  // Regression: the feed parks a vehicle on its next trip before running it, so a single-trip variant
+  // like route 48's "48a" lit a status dot over a route with no marker.
   test("48a: a position stamped before its trip starts is not running", () => {
     assert.equal(
       isRunning({ ...running, timestampSec: STARTED_AT - 60 }),
@@ -119,9 +119,8 @@ describe("shapeEvidence", () => {
     assert.equal(tracker.size, 0);
   });
 
-  // Routes 30 and 5: nothing reports their trams, so every service is a GHOST — a trip with no vehicle
-  // on it. That is a timetable claim however confident the stop predictions, so it is no evidence at
-  // all and the row falls back to its schedule.
+  // Routes 30 and 5: nothing reports their trams, so every service is a ghost (a trip with no vehicle), a
+  // timetable claim however confident the predictions.
   test("a ghost is not evidence", () => {
     const { gtfsr, tracker, unplaced } = evidence([
       { ...base, ghost: true, approximate: true, timestampSec: NOW },
@@ -131,8 +130,8 @@ describe("shapeEvidence", () => {
     assert.equal(unplaced.size, 0, "there is no vehicle to call running");
   });
 
-  // The state that IS Status.RUNNING: a named vehicle the merge placed from the timetable, with no
-  // sighting left behind it. We know which tram is on the trip; we cannot say where it is.
+  // Status.RUNNING: a named vehicle the merge placed from the timetable with no sighting behind it. We
+  // know which tram is on the trip, not where.
   test("a named vehicle we cannot place is unplaced", () => {
     const { gtfsr, tracker, unplaced } = evidence([
       { ...base, predicted: true, approximate: true, timestampSec: NOW },
@@ -142,8 +141,8 @@ describe("shapeEvidence", () => {
     assert.equal(unplaced.size, 1);
   });
 
-  // Plenty of predictions are dead-reckoned from a fix that is still mostly there, and the map draws
-  // those SOLID. The dot has to split where the marker does.
+  // A prediction dead-reckoned from a fix that still mostly holds is drawn solid; the dot must split
+  // where the marker does.
   test("a prediction a real fix still stands behind is live", () => {
     const { gtfsr } = evidence([
       {
@@ -164,8 +163,8 @@ describe("shapeEvidence", () => {
     );
   });
 
-  // The bug: opening a vehicle draws where it was last seen as a SECOND marker under `~feed`.
-  // Counting it flipped the route's dot from RUNNING to LIVE purely because the user clicked.
+  // Regression: opening a vehicle draws its last-seen position as a second `~feed` marker, and counting
+  // it flipped the route's dot from RUNNING to LIVE on a click.
   test("selecting a distrusted tram does not change its evidence", () => {
     const unselected = [{ ...base, approximate: true, timestampSec: NOW - 5 }];
     const selected = [
@@ -180,7 +179,7 @@ describe("shapeEvidence", () => {
     assert.equal(after.gtfsr.size, 0, "still RUNNING, not LIVE");
   });
 
-  // Even a FRESH duplicate must not count — it is the same vehicle a second time either way.
+  // Even fresh, it is the same vehicle a second time.
   test("the selection duplicate is skipped even when fresh", () => {
     const { gtfsr } = evidence([
       { ...base, approximate: true },
@@ -209,10 +208,9 @@ describe("shapeEvidence", () => {
   });
 });
 
-// Route 30 is entirely sweep-only — the GTFS-R tram feed does not carry it — so its trams have no entry
-// in tripShapeMap, which is built from the metadata's representative trips and grown only by walking the
-// feed. Resolving their shape through that map alone left them contributing nothing, and the route showed
-// no running dot while its markers sat on the map.
+// Route 30 is sweep-only (the GTFS-R tram feed doesn't carry it), so its trams aren't in tripShapeMap;
+// resolving their shape through that map alone left the route with no running dot while its markers sat
+// on the map.
 describe("shapeEvidence — a tram only TramTracker can see", () => {
   const NOW = 1_800_000_000;
   const sweepOnly = {
@@ -233,7 +231,7 @@ describe("shapeEvidence — a tram only TramTracker can see", () => {
   });
 
   test("contributes nothing when no shape resolves at all", () => {
-    // The state the bug left it in: a real tram, running, with nowhere to attribute it.
+    // The regression state: a real running tram with nowhere to attribute it.
     const { gtfsr, tracker } = shapeEvidence(
       [{ ...sweepOnly, shapeId: undefined }],
       NOW,
@@ -243,10 +241,9 @@ describe("shapeEvidence — a tram only TramTracker can see", () => {
     assert.equal(tracker.size, 0);
   });
 
-  // Route 30's trams are rarely reported, so its variants ran on ghosts — and a ghost arrives flagged
-  // approximate (that is what draws it translucent), which used to be read as a TramTracker sighting.
-  // The filter dot went green for a service nothing could see, while the Services list under it, which
-  // wants a real vehicle, showed nothing.
+  // A ghost arrives flagged approximate (which draws it translucent) and was read as a TramTracker
+  // sighting: route 30's dot went green while the Services list, which wants a real vehicle, showed
+  // nothing.
   test("route 30: a ghost is not a TramTracker sighting", () => {
     const { gtfsr, tracker } = shapeEvidence(
       [

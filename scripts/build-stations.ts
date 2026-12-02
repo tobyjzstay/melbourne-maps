@@ -1,11 +1,7 @@
-// Offline builder for the train-station → route-badge mapping. TramTracker's stop info
-// lists a stop's connecting train stations by name (e.g. "Flagstaff Station"); to render
-// them as interchange route badges we need the GTFS train routes that actually serve each
-// station, and the station's own GTFS id so the panel can badge the station itself. This derives that by inverting the train routes' stop lists (metro route_type
-// 400 + V/Line route_type 2, excluding replacement buses), matching each connecting-train
-// name to the GTFS stop by a normalised comparison, and writing the result as a hand-
-// editable mapping. Names the match misses (e.g. Metro Tunnel stations not yet in the
-// GTFS) are written as `[]  // CHECK` for a manual fill.
+// Offline builder for the train-station → route-badge mapping. TramTracker names a stop's connecting
+// stations ("Flagstaff Station"); this matches each name to its GTFS station (normalised comparison) and the
+// metro + V/Line routes serving it, inverted from the train routes' stop lists. Unmatched names (e.g. Metro
+// Tunnel stations not yet in GTFS) are written as `[]  // CHECK` for a manual fill.
 //
 //   pnpm run generate:stations
 import { DB_PATH, TRAM_STOP_INFO_PATH } from "@/app/api/gtfs-data";
@@ -19,8 +15,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import zlib from "node:zlib";
 
-// route_id value → its RouteId enum key (e.g. "aus:vic:vic-02-ALM:" → "ROUTE_02_ALM"),
-// so the generated file references RouteId members like night-routes.ts does.
+// route_id → its RouteId enum key ("aus:vic:vic-02-ALM:" → "ROUTE_02_ALM").
 const ROUTE_KEY_BY_ID = new Map<string, string>(
   Object.entries(RouteId).map(([k, v]) => [v, k]),
 );
@@ -29,12 +24,12 @@ const STATION_KEY_BY_ID = new Map<string, string>(
   Object.entries(StationId).map(([k, v]) => [v, k]),
 );
 
-// Written into app/lib beside route-ids.ts, whose RouteId it imports — the two are generated from the
-// same GTFS store, so they are regenerated (and committed) together whenever the feed is re-ingested.
+// Generated from the same GTFS store as route-ids.ts, whose RouteId it imports, so the two are regenerated
+// together whenever the feed is re-ingested.
 const OUT_PATH = "generated/stations.ts";
 
-// Normalise a station name for matching: drop the "Railway Station"/"Station" suffix and
-// all non-alphanumerics (so "Glen Huntly", "Glenhuntly Station" and "GLENHUNTLY" agree).
+// Drop the "Railway Station"/"Station" suffix and all non-alphanumerics, so "Glen Huntly", "Glenhuntly
+// Station" and "GLENHUNTLY" agree.
 const norm = (s: string) =>
   s
     .toLowerCase()
@@ -44,22 +39,13 @@ const norm = (s: string) =>
 async function main() {
   const db = new DatabaseSync(DB_PATH, { readOnly: true });
 
-  // normalised station name → the train route_ids serving it, and → its parent_station id.
-  // The platform stops a train route calls at carry parent_station "vic:rail:XXX"; that parent is
-  // the station record the panel badges (its code is the last colon-segment, e.g. MCE), and it's
-  // the same id convention disruptions use for affected stations.
+  // Platform stops carry parent_station "vic:rail:XXX": the station record the panel badges (code MCE etc.),
+  // and the id convention disruptions use.
   const byStation = new Map<string, Set<string>>();
   const parentByStation = new Map<string, Set<string>>();
-  // Lines that RUN. Future rail (SRL East/North, Melbourne Airport Rail) is carried in this store as an
-  // ordinary route_type 400 feed, so it would otherwise badge as an interchange at every station it is
-  // planned to serve — Box Hill offering SRL East and SRL North beside Belgrave and Lilydale. Those are
-  // connections you cannot make, from feeds the map doesn't even draw by default (see
-  // DEFAULT_SHOWN_FEEDS).
-  //
-  // The FEED is what says so. It used to be the agency — the mock feeds declared one of their own — but
-  // that put a fact about our pipeline into a field describing who runs the line, and these lines are
-  // Transport Victoria's like every other. Feed.SRL / Feed.MAR is how the rest of the app identifies
-  // them (the filter groups, the mode list, the route labels), so it is what this asks too.
+  // Lines that run. Future rail is an ordinary route_type 400 feed here, so it would badge as an interchange
+  // at every planned station (Box Hill offering SRL East and North). Identified by feed (Feed.SRL/Feed.MAR),
+  // as everywhere else in the app.
   const rows = (
     db
       .prepare(
@@ -93,9 +79,7 @@ async function main() {
   const blob = JSON.parse(
     zlib.gunzipSync(await readFile(TRAM_STOP_INFO_PATH)).toString(),
   ) as Record<string, { connectingTrains: string | null }>;
-  // Keyed on the canonical Title Case name, which is what collapses TramTracker's own variants: it
-  // reports both "Flagstaff Station" and "Flagstaff station", and the two used to be separate entries
-  // carrying the same routes.
+  // Keyed on the Title Case name, collapsing TramTracker's "Flagstaff Station" and "Flagstaff station".
   const names = new Map<string, string>();
   for (const v of Object.values(blob)) {
     for (const part of (v.connectingTrains ?? "").split(",")) {
@@ -106,8 +90,7 @@ async function main() {
     }
   }
 
-  // Shared lookup for both maps: exact normalised match, else a prefix match either way (e.g.
-  // "jolimont" → "jolimontmcg"). Safer than a substring match.
+  // Exact normalised match, else a prefix match either way ("jolimont" → "jolimontmcg"); safer than substring.
   const lookup = (index: Map<string, Set<string>>, name: string): string[] => {
     const key = norm(name);
     const exact = index.get(key);
@@ -125,8 +108,7 @@ async function main() {
   const lines = sorted.map((name) => {
     const routes = resolve(name);
     if (routes.length) matched++;
-    // Emit RouteId enum members (RouteId.ROUTE_02_ALM), falling back to the raw literal
-    // if a route somehow isn't in RouteId (which tsc would then flag).
+    // Falls back to the raw literal if a route isn't in RouteId, which tsc then flags.
     const value = `[${routes.map((r) => (ROUTE_KEY_BY_ID.has(r) ? `RouteId.${ROUTE_KEY_BY_ID.get(r)}` : JSON.stringify(r))).join(", ")}]`;
     const check = routes.length
       ? ""
@@ -134,9 +116,8 @@ async function main() {
     return `  ${JSON.stringify(name)}: ${value},${check}`;
   });
 
-  // Station name → its GTFS parent-station id, as StationId members so a station the feed drops fails
-  // to compile. An unmatched name is emitted COMMENTED OUT — "" is not a StationId, and callers already
-  // read a missing name as no station (see getTramTrackerStopInfo).
+  // As StationId members, so a station the feed drops fails to compile. An unmatched name is emitted commented
+  // out: "" is not a StationId, and callers read a missing name as no station.
   let matchedIds = 0;
   const idLines = sorted.flatMap((name) => {
     const parent = resolveParent(name);

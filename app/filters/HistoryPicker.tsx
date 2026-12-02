@@ -2,10 +2,9 @@ import React from "react";
 import { DateTimePicker } from "../components/DateTimePicker";
 import { HistoryContext } from "../hooks/useHistory";
 
-// The map's own instant picker: the shared control (see InstantPicker) wired to the app-wide clock, so
-// changing it moves the markers, the status dots, the boards and every timeline together. The debug
-// pages use the same control against their own local state — they are separate documents and share
-// nothing with this.
+// The map's instant picker: DateTimePicker wired to the app-wide clock, so it moves the markers,
+// status dots, boards and timelines together. The debug pages use the same control on their own local
+// state.
 export function HistoryPicker() {
   const { at, setAt, coverage } = React.useContext(HistoryContext);
   return (

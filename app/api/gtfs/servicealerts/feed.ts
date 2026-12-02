@@ -9,23 +9,20 @@ import {
   DisruptionSeverity,
 } from "@/types/disruptions";
 
-// GTFS-Realtime Service Alerts — the third GTFS-R feed type (alongside vehicle positions and trip
-// updates), carrying disruptions: which routes/stops/modes are affected, the effect (delays, detour, no
-// service, …), and human text. Vic OpenData publishes it as a sibling of the vehicle-positions feed
-// (…/vehicle-positions → …/service-alerts), reusing the same key. Each mode's URL is taken from its
-// PTV_GTFSR_*_SERVICEALERTS_URL env var when set, otherwise derived from the vehicle-positions URL.
-// Alerts change slowly, so a plain on-demand fetch with a short cache (no background poller) suffices.
+// GTFS-Realtime Service Alerts. Vic OpenData publishes it as a sibling of the vehicle-positions feed
+// (…/vehicle-positions → …/service-alerts) on the same key; a PTV_GTFSR_*_SERVICEALERTS_URL env var
+// overrides the derived URL. Alerts change slowly, so a short cache is enough.
 //
-// COVERAGE: our OpenData key only authorises the tram and metro alert feeds — the bus and V/Line ones
-// answer 403 — so this source sees roughly a tenth of what's actually disrupted. ./ptv.ts adds the PTV
-// Timetable API as a second, independent source covering every mode; route.ts serves the union.
+// Coverage: our OpenData key only authorises the tram and metro alert feeds (bus and V/Line answer 403),
+// roughly a tenth of what's disrupted. ./ptv.ts adds the PTV Timetable API for every mode; route.ts serves
+// the union.
 
 const CACHE_KEY = "gtfs:servicealerts";
 const CACHE_MS = 60_000;
 
 type FeedConfig = { key: string | undefined; keyHeader: string; url: string };
 
-// Per mode: explicit service-alerts URL env var, the vehicle-positions URL to derive from, key env var.
+// Per mode: explicit service-alerts URL env var, vehicle-positions URL to derive from, key env var.
 const FEED_DEFS: [saEnv: string, vpEnv: string, keyEnv: string][] = [
   [
     "PTV_GTFSR_SERVICEALERTS_URL",
@@ -99,7 +96,7 @@ const SEVERITY: Record<number, DisruptionSeverity> = {
   [transit_realtime.Alert.SeverityLevel.SEVERE]: "SEVERE",
 };
 
-// GTFS Alert.Cause → our DisruptionCause. UNKNOWN_CAUSE is deliberately absent (→ undefined `cause`).
+// UNKNOWN_CAUSE is deliberately absent (→ undefined `cause`).
 const CAUSE: Record<number, DisruptionCause> = {
   [transit_realtime.Alert.Cause.OTHER_CAUSE]: "OTHER_CAUSE",
   [transit_realtime.Alert.Cause.TECHNICAL_PROBLEM]: "TECHNICAL_PROBLEM",
@@ -190,15 +187,14 @@ async function build(): Promise<Disruption[]> {
 
 let pending: Promise<Disruption[]> | null = null;
 
-// Every active GTFS-R alert (tram + metro only — see COVERAGE above), cached briefly. Coalesces concurrent callers. Empty when no
-// service-alerts feed is configured — the feature is then simply inert.
-/** Keep the alert feed current without waiting to be asked — a cold fetch is an upstream round trip
- *  per mode, and the map wants disruptions flagged on the first paint. Cadence is this module's own
- *  CACHE_MS, so a tick lands as its entry expires. */
+/** Keep the alert feed current without waiting to be asked: a cold fetch is an upstream round trip per
+ *  mode, and the map wants disruptions flagged on the first paint. A tick lands as the cache entry expires. */
 export function startAlertPolling(): void {
   pollForever("service alerts", CACHE_MS, () => getServiceAlerts(), 4_000);
 }
 
+// Every active GTFS-R alert (tram + metro only, see Coverage above). Empty when no service-alerts feed is
+// configured.
 export async function getServiceAlerts(): Promise<Disruption[]> {
   const hit = cache.get(CACHE_KEY) as Disruption[] | null;
   if (hit) return hit;

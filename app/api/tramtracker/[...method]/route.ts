@@ -4,18 +4,14 @@ import { TT_METHODS } from "@/app/api/tramtracker/ws3";
 import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 
-// A thin, typed proxy over the TramTracker REST service: the path after /api/tramtracker is the
-// upstream web method and its arguments, unchanged — /api/tramtracker/GetRouteStopsByRoute/70 hits
-// GetRouteStopsByRoute/70. Responses are the raw `responseObject`, typed in @/types/tramtracker.
+// A typed proxy over the TramTracker REST service: the path after /api/tramtracker is the upstream web
+// method and its arguments, unchanged (/api/tramtracker/GetRouteStopsByRoute/70). Responses are the raw
+// `responseObject`, typed in @/types/tramtracker. Keeps every verified endpoint reachable whether or
+// not the app uses it; the app's own endpoints (/run, /stop, …) are static segments Next.js matches
+// first.
 //
-// The point is to keep every endpoint we've verified reachable and typed, whether or not the app
-// currently uses it, so exploring one is a URL rather than a code change. The app's own opinionated
-// endpoints (/run, /stop, /stop-info, /stop-names) sit alongside as static segments, which Next.js
-// matches ahead of this catch-all.
-//
-// Deliberately NOT a blind pass-through: only the methods in TT_METHODS dispatch, with their arity
-// checked. An open proxy would let a caller reach any upstream path (and spend our device token on it),
-// and would forward junk arguments that TramTracker answers with an opaque 500.
+// Not a blind pass-through: only TT_METHODS dispatch, arity checked. An open proxy would spend our
+// device token on any upstream path and forward junk arguments TramTracker answers with an opaque 500.
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ method: string[] }> },
@@ -45,8 +41,7 @@ export async function GET(
     cache.put(key, data, entry.ttlMs);
     return Response.json(data);
   } catch (error) {
-    // Upstream answers a bad argument with a 500 and an opaque body, so surface it as a 502 with the
-    // message rather than letting it read as our own failure.
+    // Upstream answers a bad argument with an opaque 500; surface it as a 502 so it isn't read as ours.
     console.error(
       getTimestamp(),
       "TramTracker proxy failed for",

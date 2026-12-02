@@ -10,18 +10,15 @@ export type { TrackLayout };
 
 const gzip = promisify(gzipCb);
 
-// The gzipped GeoJSON blob served by /api/tram-track. Served from the pre-built blob (offline
-// `pnpm run generate:tracks`) for an instant first response; falls back to a live Overpass build when
-// the blob is missing. Cached in memory against the file's own identity, so a regenerate is picked up
-// without a restart (see getTrackBlob). Shared by the route and the startup warmer
-// (instrumentation.ts) so any client's first query is already ready.
+// Served from the pre-built blob (`pnpm run generate:tracks`), falling back to a live Overpass build
+// when it's missing. Cached against the file's identity, so a regenerate is picked up without a restart.
 export async function getTramTrackBlob(): Promise<Buffer> {
   return getTrackBlob("tram-track", TRAM_TRACK_PATH, async () =>
     gzip(JSON.stringify(buildTrackLayout(await getTramTracks()))),
   );
 }
 
-// Resolve node ids to GeoJSON coordinates — shared by the runtime endpoint and the offline pre-builder.
+// Shared by the runtime endpoint and the offline pre-builder.
 export function buildTrackLayout(tracks: TramTracks): TrackLayout {
   const features = tracks.ways
     .map((way) => {
@@ -42,41 +39,31 @@ export function buildTrackLayout(tracks: TramTracks): TrackLayout {
   return { type: "FeatureCollection", features };
 }
 
-// Physical tram track network from OpenStreetMap (geometry + topology: switches,
-// crossovers, and per-track direction). This is what GTFS shapes can't provide.
-// Tried in order — the public .de instance is frequently busy/rate-limited, so we fall back to a mirror.
+// OSM gives what GTFS shapes can't: switches, crossovers and per-track direction. Tried in order: the
+// public .de instance is frequently busy/rate-limited.
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
 const BBOX = "-38.05,144.84,-37.66,145.18"; // Melbourne metro tram area
-// Operational track, plus the track that is still in the road with nothing running on it. OSM retags a
-// line out of service as `railway=disused` + `disused:railway=tram`, so asking for `railway=tram` alone
-// missed every metre of it — 1.9 km on Domain Road and 0.8 km on Park Street, South Yarra, closed since
-// 2017 for the Metro Tunnel works and still wired, still joined to the St Kilda Road network.
+// Operational track, plus track still in the road with nothing running on it: OSM retags that
+// `railway=disused` + `disused:railway=tram`, so `railway=tram` alone missed Domain Road (1.9 km) and
+// Park Street (0.8 km), closed since 2017 for the Metro Tunnel and still wired.
 //
-// The disused half additionally requires `electrified`, which is what separates track a tram could run
-// on from track it could not: no overhead, no tram. In practice it drops two five-metre `service=yard`
-// stubs at St Georges Road / Miller Street — rails with no wire, in a junction full of live track, that
-// are not part of the network in any useful sense.
-//
-// `abandoned:` and `razed:` are deliberately NOT asked for. Those mean the rails are gone (lifted, or
-// paved over), and drawing them would put track on the map that isn't on the ground.
+// The disused half also requires `electrified` (no overhead, no tram), dropping two unwired 5 m yard
+// stubs at St Georges Road / Miller Street. `abandoned:` and `razed:` mean the rails are gone, so are
+// not asked for.
 const QUERY = `[out:json][timeout:180];(way["railway"="tram"](${BBOX});way["disused:railway"="tram"]["electrified"](${BBOX}););(._;>;);out;`;
-// Client-side ceiling per endpoint. Node's fetch has NO default timeout, so without this a stalled
-// connection (Overpass busy: socket accepted, no response) hangs forever — never resolving, never
-// rejecting, so the caller's retry never fires. Aborting converts a stall into a rejection, so we move
-// on to the next endpoint / retry. Kept well below the retry×endpoint budget: this bbox is tiny, so a
-// healthy Overpass answers in seconds — a connection silent for 90s is stalled, not slow.
+// Node's fetch has no default timeout, so a stalled connection (Overpass busy: socket accepted, no
+// response) would hang forever and the retry never fire. This bbox is tiny, so a connection silent for
+// 90s is stalled, not slow.
 const FETCH_TIMEOUT_MS = 90_000;
 const CACHE_KEY = "tram-tracks";
 const CACHE_MS = 7 * 86400000; // the rail network barely changes
 
 let pending: Promise<TramTracks> | null = null;
 
-// One endpoint attempt, bounded by an AbortController. The timer stays armed through the body read
-// (response.json()), not just the headers, so a mid-stream stall also aborts — the signal cancels the
-// whole fetch + its body stream.
+// The timer stays armed through response.json(), so a mid-stream stall aborts too.
 async function queryOverpass(
   endpoint: string,
 ): Promise<Parameters<typeof parse>[0]> {
@@ -167,8 +154,7 @@ function parse(json: {
       });
     } else if (el.type === "way" && Array.isArray(el.nodes)) {
       const { forward, backward } = parseOneway(el.tags?.oneway);
-      // `railway=tram` wins if a way somehow carries both: an operational tag is a statement about
-      // today, the disused one about what it used to be.
+      // `railway=tram` wins if a way carries both: the operational tag is about today.
       const disused =
         el.tags?.railway !== "tram" && el.tags?.["disused:railway"] === "tram";
       ways.push({

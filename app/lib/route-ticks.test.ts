@@ -22,9 +22,8 @@ import { routeStackOrder } from "./route-geojson";
 import { buildRouteTicks, resetRouteTickCache } from "./route-ticks";
 
 // ─── A reference implementation ───────────────────────────────────────────────────────────────────
-// The function as it was before the per-shape cache: one nested loop, nothing carried between calls.
-// Kept here so the cache is checked against the behaviour it replaced rather than against itself — a
-// cache that is wrong in the same way twice would pass any test written only in terms of the new code.
+// The uncached nested loop, so the cache is checked against the behaviour it replaced: a cache wrong
+// the same way twice would pass any test written only against the new code.
 const CARDINAL_LETTER: Record<string, string> = {
   [Bearing.North]: "N",
   [Bearing.East]: "E",
@@ -105,8 +104,8 @@ function referenceTicks(
 }
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────────────────────────
-// Two routes of DIFFERENT types, so routeStackOrder gives them different sortKeys and the tie-break
-// below is a real contest rather than two equal claims.
+// Two routes of different types, so routeStackOrder gives different sortKeys and the tie-break below
+// is a real contest.
 const routeMap = new Map<string, Route>([
   [
     "TRAM",
@@ -132,14 +131,13 @@ const stopMap = new Map<string, Stop>([
 const tramPath: ShapePath = [-37.8, 144.95, -37.81, 144.96, -37.82, 144.97];
 const trainPath: ShapePath = [-37.79, 144.94, -37.83, 144.98];
 
-// Two variants of the SAME route, so they carry the same sortKey and the tie-break below is a genuine
-// tie — the case the strict `>` decides, and the common one in the real data (tram variants sharing
-// stops). One runs due east NORTH of `shared`, the other due east SOUTH of it, so the bearing each
-// claims for that stop is opposite: whichever is seen first owns the label side.
+// Two variants of one route (same sortKey, a genuine tie for the strict `>`, common for tram
+// variants). One runs east north of `shared`, the other south, so they claim opposite bearings for it:
+// whichever is seen first owns the label side.
 const northOfShared: ShapePath = [-37.8, 144.95, -37.8, 144.96];
 const southOfShared: ShapePath = [-37.81, 144.95, -37.81, 144.96];
 
-// `geom` is the shape's physical-path id (a number — see ShapeDetail), carried onto every tick.
+// `geom` is the shape's physical-path id (see ShapeDetail), carried onto every tick.
 const fields = (
   routeId: string,
   stopIds: string[],
@@ -170,8 +168,7 @@ const fieldsMap = new Map<string, ShapeRender>([
   ["train-1", trainFields],
 ]);
 
-/** What the caller does on every render: a NEW Map over the same field objects. This is the change
- *  that used to recompute the whole network, so every test goes through it. */
+/** What the caller does on every render: a new Map over the same field objects. */
 const remerged = (overrides?: Map<string, ShapeRender>) => {
   const merged = new Map(fieldsMap);
   for (const [id, value] of overrides ?? []) merged.set(id, value);
@@ -201,8 +198,8 @@ describe("buildRouteTicks", () => {
     resetRouteTickCache();
     const first = buildRouteTicks(shapesMap, remerged(), stopMap, routeMap);
     const second = buildRouteTicks(shapesMap, remerged(), stopMap, routeMap);
-    // Identity, not equality: liveStopFeatures memoises on stopDirs, so a new object rebuilds and
-    // re-sends the entire stops source for no reason.
+    // Identity, not equality: liveStopFeatures memoises on stopDirs, so a new object re-sends the
+    // whole stops source.
     assert.equal(second, first);
     assert.equal(second.stopDirs, first.stopDirs);
   });
@@ -279,9 +276,9 @@ describe("buildRouteTicks", () => {
   });
 
   test("buildRouteTicks keeps the shapesMap order that decides a tied label side", () => {
-    // Two variants of one route: identical sortKey, both mainLine, opposite sides of `shared`. The
-    // strict `>` means the FIRST one iterated keeps the stop, so reordering the map must flip the
-    // label — and the cached path has to reproduce that, not serve whichever side it computed first.
+    // Two variants: identical sortKey, both mainLine, opposite sides of `shared`. The strict `>` means
+    // the first iterated keeps the stop, so reordering must flip the label, and the cached path must
+    // reproduce that.
     const tiedFields = new Map<string, ShapeRender>([
       ["north", fields("TRAM", ["s1", "shared", "s3"], true, 10)],
       ["south", fields("TRAM", ["s1", "shared", "s3"], true, 11)],
@@ -302,7 +299,7 @@ describe("buildRouteTicks", () => {
       stopMap,
       routeMap,
     );
-    // NO reset: the reorder has to go through the cache, which is where it could go wrong.
+    // No reset: the reorder has to go through the cache, which is where it could go wrong.
     const second = buildRouteTicks(
       reversed,
       new Map(tiedFields),
@@ -318,8 +315,8 @@ describe("buildRouteTicks", () => {
       second,
       referenceTicks(reversed, tiedFields, stopMap, routeMap),
     );
-    // The line north of the stop points south at it, and vice versa. If these ever match, the tie is
-    // not being decided by iteration order any more and the assertion above has stopped meaning much.
+    // The line north of the stop points south at it, and vice versa. If these ever match, the
+    // assertion above means little.
     assert.equal(first.stopDirs.shared, "S");
     assert.equal(second.stopDirs.shared, "N");
   });

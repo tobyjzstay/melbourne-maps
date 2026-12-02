@@ -7,16 +7,16 @@ import {
   parseQuery,
   scoreTerms,
 } from "./rank";
-import { T, Term, TermKind } from "./terms";
+import { makeTerm, Term, TermKind } from "./terms";
 
-// Score one term list against one query — the whole pipeline, which is how both indexes call it.
+// The whole pipeline, as both indexes call it.
 const score = (terms: Term[], query: string) =>
   scoreTerms(terms, parseQuery(query));
 const band = (terms: Term[], query: string) =>
   score(terms, query)?.band ?? null;
 const hits = (terms: Term[], query: string) => score(terms, query) !== null;
 const one = (text: string, kind: TermKind, query: string) =>
-  score([T(text, kind)], query);
+  score([makeTerm(text, kind)], query);
 
 describe("parseQuery", () => {
   test("lower-cases and trims", () => {
@@ -123,74 +123,77 @@ describe("isClassQuery / isUnitQuery", () => {
 
 describe("scoreTerms: per-field rules", () => {
   test("matches a route code only in full", () => {
-    assert.equal(hits([T("19", "routeCode")], "19"), true);
-    assert.equal(hits([T("190", "routeCode")], "19"), false);
-    assert.equal(hits([T("g19", "routeCode")], "19"), false);
+    assert.equal(hits([makeTerm("19", "routeCode")], "19"), true);
+    assert.equal(hits([makeTerm("190", "routeCode")], "19"), false);
+    assert.equal(hits([makeTerm("g19", "routeCode")], "19"), false);
   });
 
   test("matches a name on any fragment of two characters or more", () => {
     for (const query of ["fl", "ind", "street"])
-      assert.equal(hits([T("flinders street", "name")], query), true, query);
+      assert.equal(
+        hits([makeTerm("flinders street", "name")], query),
+        true,
+        query,
+      );
   });
 
   test("ignores a one-character name query", () => {
-    assert.equal(hits([T("flinders street", "name")], "f"), false);
+    assert.equal(hits([makeTerm("flinders street", "name")], "f"), false);
   });
 
-  // The fields matched EXACTLY keep their own, shorter, minimums — a route code, a station code and
-  // a stop number are all still reachable by typing them in full.
+  // Exactly-matched fields keep their own shorter minimums: a route code, station code or stop
+  // number is reachable typed in full.
   test("a short query still reaches the exactly-matched fields", () => {
-    assert.equal(hits([T("19", "routeCode")], "19"), true);
-    assert.equal(hits([T("ml", "stationCode")], "ml"), true);
-    assert.equal(hits([T("45", "stopId")], "45"), true);
+    assert.equal(hits([makeTerm("19", "routeCode")], "19"), true);
+    assert.equal(hits([makeTerm("ml", "stationCode")], "ml"), true);
+    assert.equal(hits([makeTerm("45", "stopId")], "45"), true);
   });
 
   test("matches a station code only in full", () => {
-    assert.equal(hits([T("mce", "stationCode")], "mce"), true);
-    assert.equal(hits([T("mce", "stationCode")], "mc"), false);
+    assert.equal(hits([makeTerm("mce", "stationCode")], "mce"), true);
+    assert.equal(hits([makeTerm("mce", "stationCode")], "mc"), false);
   });
 
   test("matches a stop id only in full", () => {
-    assert.equal(hits([T("4474", "stopId")], "4474"), true);
-    assert.equal(hits([T("4474", "stopId")], "447"), false);
+    assert.equal(hits([makeTerm("4474", "stopId")], "4474"), true);
+    assert.equal(hits([makeTerm("4474", "stopId")], "447"), false);
   });
 
   test("ignores a fleet id shorter than three characters", () => {
-    assert.equal(hits([T("21", "vehicleId")], "21"), false);
-    assert.equal(hits([T("213", "vehicleId")], "213"), true);
+    assert.equal(hits([makeTerm("21", "vehicleId")], "21"), false);
+    assert.equal(hits([makeTerm("213", "vehicleId")], "213"), true);
   });
 
   test("matches a fleet class by prefix, on a boundary", () => {
-    assert.equal(hits([T("c1", "vehicleClass")], "c"), true);
-    assert.equal(hits([T("comeng", "vehicleClass")], "c"), false);
+    assert.equal(hits([makeTerm("c1", "vehicleClass")], "c"), true);
+    assert.equal(hits([makeTerm("comeng", "vehicleClass")], "c"), false);
   });
 
   test("does not match a class in the middle of a token", () => {
-    assert.equal(hits([T("hill", "vehicleClass")], "ill"), false);
+    assert.equal(hits([makeTerm("hill", "vehicleClass")], "ill"), false);
   });
 });
 
 describe("scoreTerms: bands", () => {
   test("puts an exact match in the strongest band", () => {
-    assert.equal(band([T("19", "routeCode")], "19"), 0);
+    assert.equal(band([makeTerm("19", "routeCode")], "19"), 0);
   });
 
   test("puts a leading substring in the strongest band", () => {
-    assert.equal(band([T("flinders street", "name")], "flinders"), 0);
+    assert.equal(band([makeTerm("flinders street", "name")], "flinders"), 0);
   });
 
-  // A word-start match shares the strong band with a leading one — both are the thing the user
-  // typed — and the fine score keeps them apart inside it.
+  // A word-start match shares the strong band with a leading one; the fine score separates them.
   test("puts a word-start match in the strongest band, below a leading one", () => {
-    assert.equal(band([T("flinders street", "name")], "street"), 0);
+    assert.equal(band([makeTerm("flinders street", "name")], "street"), 0);
     assert.ok(
-      score([T("flinders street", "name")], "street")!.score >
-        score([T("flinders street", "name")], "flinders")!.score,
+      score([makeTerm("flinders street", "name")], "street")!.score >
+        score([makeTerm("flinders street", "name")], "flinders")!.score,
     );
   });
 
   test("puts a mid-word match in the weak band", () => {
-    assert.equal(band([T("flinders street", "name")], "inders"), 1);
+    assert.equal(band([makeTerm("flinders street", "name")], "inders"), 1);
   });
 
   test("ranks a digits-only id below a full id match", () => {
@@ -202,7 +205,10 @@ describe("scoreTerms: bands", () => {
 describe("scoreTerms: picking the best term", () => {
   test("takes the strongest of an entry's terms", () => {
     const hit = score(
-      [T("north coburg - flinders street", "name"), T("19", "routeCode")],
+      [
+        makeTerm("north coburg - flinders street", "name"),
+        makeTerm("19", "routeCode"),
+      ],
       "19",
     );
     assert.deepEqual([hit?.score, hit?.matchKind], [0, "routeCode"]);
@@ -210,7 +216,10 @@ describe("scoreTerms: picking the best term", () => {
 
   test("breaks a tie towards the shorter term, as the more specific match", () => {
     const hit = score(
-      [T("flinders street station", "name"), T("flinders street", "name")],
+      [
+        makeTerm("flinders street station", "name"),
+        makeTerm("flinders street", "name"),
+      ],
       "flinders",
     );
     assert.equal(hit?.score, 1);
@@ -219,18 +228,18 @@ describe("scoreTerms: picking the best term", () => {
   });
 
   test("reports nothing when no term matches", () => {
-    assert.equal(score([T("flinders street", "name")], "zzz"), null);
+    assert.equal(score([makeTerm("flinders street", "name")], "zzz"), null);
   });
 
   test("reports nothing for an empty query", () => {
-    assert.equal(score([T("flinders street", "name")], "   "), null);
+    assert.equal(score([makeTerm("flinders street", "name")], "   "), null);
   });
 });
 
 describe("scoreTerms: tram stop designations", () => {
   const terms = [
-    T("stop 45 glenhuntly rd", "name"),
-    T("45", "stopDesignation"),
+    makeTerm("stop 45 glenhuntly rd", "name"),
+    makeTerm("45", "stopDesignation"),
   ];
 
   test("reaches a designation through '#45'", () => {
@@ -242,12 +251,15 @@ describe("scoreTerms: tram stop designations", () => {
   });
 
   test("never reaches a designation through a bare number", () => {
-    assert.equal(score([T("45", "stopDesignation")], "45"), null);
+    assert.equal(score([makeTerm("45", "stopDesignation")], "45"), null);
   });
 
   test("matches nothing but designations once a designation is typed", () => {
     // "stop 45" is a leading substring of the name, but a designation query must not surface it.
-    assert.equal(score([T("stop 45 glenhuntly rd", "name")], "#45"), null);
+    assert.equal(
+      score([makeTerm("stop 45 glenhuntly rd", "name")], "#45"),
+      null,
+    );
   });
 
   test("scores a designation as an exact match", () => {

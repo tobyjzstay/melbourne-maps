@@ -5,45 +5,33 @@ import {
   StoredSettings,
 } from "../lib/filterPersist";
 
-// The user's display/filter settings from the filter panel — one plain object so it's a single source of
-// truth and a clean unit to persist later (see useMapSettings). Split out of the map's data context (see
-// MapContext) so toggling one doesn't re-render data consumers, and a vehicle poll doesn't re-render
-// toggle-only consumers.
-//
-// networkModes stays a Set for cheap membership checks at draw time; a future localStorage boundary will
-// map it to/from an array (JSON can't serialise a Set). `debugMode` is dev-only and isn't persisted.
+// The filter panel's display settings, one plain object to persist. Split out of MapContext so a toggle
+// doesn't re-render data consumers and a vehicle poll doesn't re-render toggle-only ones. `networkModes` is
+// a Set for draw-time membership; storage maps it to an array. `debugMode` isn't persisted.
 
 export type MapSettings = {
-  // Debug mode (development only): numbered shape vertices + raw ID fields in the info panel.
+  // Development only: numbered shape vertices and raw ID fields in the info panel.
   debugMode: boolean;
-  // Fleet classes the map is narrowed to (Z3, HCMT, …). EMPTY means no filter rather than nothing shown
-  // — a filter nobody has set should not hide the fleet. Once one IS set, a vehicle whose class no
-  // roster claims (every bus, and any id outside the tables) is hidden with the rest: the filter names
-  // what to show, not what to rule out.
+  // Fleet classes the map is narrowed to (Z3, HCMT, …); empty means no filter. Once set, a vehicle no
+  // roster claims (every bus, any id outside the tables) is hidden too: the filter names what to show.
   fleetClasses: Set<string>;
-  // Modes drawn as a single-colour "service network" overlay rather than per-route.
+  // Drawn as a single-colour "service network" rather than per-route.
   networkModes: Set<string>;
-  // Night Network view: show only night routes, all in the night colour.
   nightMode: boolean;
-  // Heavy-rail track overlay (on/off).
   railTrack: boolean;
-  // One-way direction arrows along the route lines (PTV MSG p.175).
+  // PTV MSG p.175.
   showArrows: boolean;
-  // Combined route-code labels along the polylines.
   showRouteLabels: boolean;
-  // Master toggle for stop markers (circles/labels) + their direction ticks. When off, browse stops
-  // and all ticks are hidden; a selected route's stops and a selected stop/station still render.
+  // Hides browse stops and all ticks; a selected route's stops and a selected stop/station still render.
   showStops: boolean;
-  // Stop-direction ticks on the route lines (PTV MSG p.165), incl. terminus caps. Sub-toggle of showStops.
+  // PTV MSG p.165, incl. terminus caps. A sub-toggle of showStops.
   showTicks: boolean;
   showVehicleId: boolean;
   showVehicleLabel: boolean;
-  // Master toggle for all live vehicle markers.
   showVehicles: boolean;
   showVehicleType: boolean;
-  // The per-marker "last updated" (age) badge.
+  // The per-marker age badge.
   showVehicleUpdated: boolean;
-  // Physical tram track overlay (on/off).
   tramTrack: boolean;
 };
 
@@ -65,18 +53,15 @@ export const DEFAULT_SETTINGS: MapSettings = {
   nightMode: false,
 };
 
-// The keys whose value is a plain boolean — the ones `toggle` accepts (excludes the Sets).
+// The keys `toggle` accepts (excludes the Sets).
 type BooleanKeys<T> = {
   [K in keyof T]: T[K] extends boolean ? K : never;
 }[keyof T];
 
-// A partial patch, or a function of the current settings (for updates that read the old value — a Set
-// toggle, or a mutually-exclusive pair). Merged over the current settings.
+// A function form for updates that read the old value (a Set toggle, a mutually-exclusive pair).
 export type SettingsPatch =
   Partial<MapSettings> | ((prev: MapSettings) => Partial<MapSettings>);
 
-// The context spreads the settings values (so consumers keep reading `showVehicles` etc. directly) and adds
-// the two writers. `update` covers everything; `toggle` is a shorthand for flipping a single boolean.
 export type MapSettingsValue = MapSettings & {
   toggle: (key: BooleanKeys<MapSettings>) => void;
   update: (patch: SettingsPatch) => void;
@@ -86,8 +71,7 @@ export const MapSettingsContext = React.createContext<MapSettingsValue>(
   Object.create(null),
 );
 
-// Restore a persisted blob, merged over the defaults so a newly-added toggle gets its default rather than
-// `undefined`. `debugMode` is never restored (dev-only), and `networkModes` comes back from its array.
+// Merged over the defaults so a newly-added toggle gets its default rather than `undefined`.
 function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
   return {
     ...DEFAULT_SETTINGS,
@@ -98,14 +82,13 @@ function hydrate(stored: Partial<StoredSettings> | null): MapSettings {
   };
 }
 
-// The inverse: drop the runtime-only `debugMode` and flatten the Set for JSON.
 function serialize({
   debugMode,
   fleetClasses,
   networkModes,
   ...rest
 }: MapSettings): StoredSettings {
-  // Debug-only and deliberately not persisted — a reload should come back to the normal map.
+  // Not persisted: a reload should come back to the normal map.
   void debugMode;
   return {
     ...rest,
@@ -115,13 +98,13 @@ function serialize({
 }
 
 export function useMapSettings(): MapSettingsValue {
-  // Client-only (see filterPersist), so reading storage in the lazy initializer is safe — no flash, no
-  // hydration mismatch.
+  // Client-only (see filterPersist), so reading storage in the lazy initializer can't flash or mismatch
+  // hydration.
   const [settings, setSettings] = React.useState<MapSettings>(() =>
     hydrate(loadStoredSettings()),
   );
 
-  // Persist on change. Runs on mount too, harmlessly re-writing the hydrated state.
+  // Runs on mount too, harmlessly re-writing the hydrated state.
   React.useEffect(() => {
     saveStoredSettings(serialize(settings));
   }, [settings]);

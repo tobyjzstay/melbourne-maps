@@ -1,39 +1,28 @@
 import React from "react";
 
-// The app's clock.
+// The app's clock. Everything that asks "what time is it?" for the user goes through here rather than
+// `Date.now()`, so the debug time-travel picker (app/hooks/useHistory.ts) moves all of it at once. Without
+// it a stop timeline marked every stop passed and a "last updated" badge read two days, over markers placed
+// seconds apart.
 //
-// Everything that asks "what time is it?" for the USER — is this service running, has this vehicle been
-// quiet too long, how old is this position — goes through here rather than reading `Date.now()` itself.
-// There is one reason: the debug time-travel picker (see app/hooks/useHistory.ts) shows the map as it was at a
-// past instant, and a component still reading the wall clock then answers a different question from the
-// one beside it. That was visible before this existed — a stop timeline marking every stop as passed and
-// a "last updated" badge reading two days, over markers that had been placed seconds apart.
+// Module-level rather than in the History context because the marker layer writes its age badges straight
+// to the DOM, outside any render. `useNow` keeps ticking while frozen, so clearing the picker snaps back to
+// real time.
 //
-// Held at module level rather than in the History context because two of its readers are not React: the
-// marker layer writes its age badges straight to the DOM on a shared interval, outside any render. A
-// context cannot reach them; `appNow()` can.
-//
-// Frozen time does NOT stop the tick. `useNow` keeps its interval running while the clock is frozen, so
-// clearing the picker snaps straight back to the real time instead of showing whatever the wall clock
-// said when time travel began.
-//
-// NOT routed through here, deliberately:
-//  · Anything measuring a DURATION we own — a fetch's elapsed time, a cache's age, a poll's backoff.
-//    Those are about this process, not about the moment being shown, and freezing them would hang them.
-//  · Disruption windows (useDisruptions, disruptionWindow). Disruptions are fetched live and are not
-//    archived, so judging today's list against a past instant would be less correct, not more.
+// Deliberately not routed through here:
+//  · Durations we own (a fetch's elapsed time, a cache's age, a poll's backoff): freezing them would hang
+//    them.
+//  · Disruption windows (useDisruptions, disruptionWindow): disruptions aren't archived, so judging today's
+//    list against a past instant would be less correct, not more.
 
-/** Default cadence for a clock nothing more specific is needed for — matches the status dots. */
+/** Matches the status dots. */
 const DEFAULT_TICK_MS = 30_000;
 
 let frozenAt: number | null = null;
 const listeners = new Set<() => void>();
 
-/**
- * Freeze the clock at an instant, or `null` to run live again.
- *
- * Called only by useHistory, which owns the picker. Everything else reads.
- */
+/** Freeze the clock at an instant, or `null` to run live again. Only useHistory, which owns the picker,
+ *  writes. */
 export function setClockFrozenAt(at: number | null): void {
   if (at === frozenAt) return;
   frozenAt = at;
@@ -62,11 +51,8 @@ export function useFrozenAt(): number | null {
 }
 
 /**
- * The app clock as a re-rendering value: `appNow()`, refreshed every `intervalMs`.
- *
- * Pick the interval from what the caller actually shows — a badge counting seconds wants 1s, a "is this
- * service mid-run" dot is happy at 30s. Each caller keeps its own interval, as they did before this was
- * centralised; what is shared is the answer, not the timer.
+ * `appNow()` as a re-rendering value. Pick the interval from what the caller shows (a seconds badge wants
+ * 1s, a status dot is happy at 30s); what is shared is the answer, not the timer.
  */
 export function useNow(intervalMs: number = DEFAULT_TICK_MS): number {
   const frozen = useFrozenAt();

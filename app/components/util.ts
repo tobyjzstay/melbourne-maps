@@ -34,11 +34,10 @@ export function useIsOverflowing<T extends HTMLElement>(deps: unknown[] = []) {
     const resizeObserver = new ResizeObserver(check);
     resizeObserver.observe(el);
 
-    // A web font finishing loading after the first measure changes the text width WITHOUT changing the
-    // element's box, so the ResizeObserver won't fire — an overflow that only appears once the real font
-    // swaps in would be missed (e.g. the always-scrolling selected stop truncating but never marqueeing).
-    // Re-measure once fonts are ready. This only updates `overflowing` / the CSS vars; it never bumps
-    // animationKey, so it can't restart a running animation.
+    // A web font finishing loading changes the text width without changing the box, so the ResizeObserver
+    // won't fire and a late overflow is missed (the selected stop truncating but never marqueeing).
+    // Re-measure once fonts are ready; this never bumps animationKey, so it can't restart a running
+    // animation.
     let cancelled = false;
     document.fonts.ready.then(() => {
       if (!cancelled) check();
@@ -52,11 +51,8 @@ export function useIsOverflowing<T extends HTMLElement>(deps: unknown[] = []) {
 
   useEffect(() => {
     if (deps.length > 0) {
-      // Measure first (updates CSS vars on the outer span), then bump
-      // animationKey so the inner span remounts with the correct variables
-      // and its CSS animation starts from position 0. Doing both in the
-      // same rAF callback means React batches them into one render —
-      // the new element immediately has the right vars and overflowing state.
+      // Measure (CSS vars on the outer span), then bump animationKey so the inner span remounts with the
+      // new vars and the animation starts at 0. One rAF callback, so React batches both into one render.
       const raf = requestAnimationFrame(() => {
         checkRef.current?.();
         setAnimationKey((k) => k + 1);

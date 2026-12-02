@@ -16,37 +16,29 @@ import {
   type StopPositions,
 } from "@/app/api/tram-runs";
 
-// One tram's day, as TRIPS: the archive's stops cut into runs, each run matched, and consecutive runs on
-// the same trip joined into one row.
-//
-// Lives here rather than in a route because two views need exactly these rows and must not drift — the
-// per-vehicle page shows one tram's, the fleet-wide table indexes every tram's. It is also where the
-// expensive lookups are cached: stop names, a route's headsigns, a shape's trips. Building a whole day in
-// one pass is only affordable because those caches are shared across the trams, not rebuilt per tram.
+// One tram's day as trips: the archive's stops cut into runs, each matched, and consecutive runs on the
+// same trip joined into one row. One builder so every view's rows agree; the lookup caches (stop names,
+// headsigns, shape trips) are shared across trams, which is what makes a whole-day build affordable.
 
 export type TripRow = {
   deltaMs: number | null;
   destination: string;
   endAt: number;
-  /** The GTFS route the match was made against. Always the base number, because GTFS has 24 tram
-   *  routes and no suffixed variants — which is exactly what makes it worth showing beside
-   *  TramTracker's headboard. */
+  /** The GTFS route the match was made against: always the base number, since GTFS has no suffixed tram
+   *  routes. */
   gtfsHeadboard: string;
-  /** Stops that land before one the run already passed, counted against the run's OWN direction. */
+  /** Stops that land behind one the run already passed, against the run's own direction. */
   outOfOrder: number;
   routeNo: string;
-  /** The matched trip's scheduled calls, for drawing the row against what it was meant to do. */
   scheduled: { at: number; name: string; stopId: string }[];
   score: number | null;
-  /** How many recorded runs this row was assembled from. More than one means the reading was cut. */
+  /** How many recorded runs this row was assembled from; more than one means the reading was cut. */
   segments: number;
-  /** The GTFS service day the matched trip belongs to, as YYYYMMDD. Not the same as the wall-clock day:
-   *  a service day runs past midnight, and on the night the next one has already started they overlap —
-   *  5 Sep's last trip arrived 04:32 while 6 Sep's first departed 01:56. This is the only honest key for
-   *  "the 5 Sep dataset". */
+  /** The GTFS service day of the matched trip, YYYYMMDD. Not the wall-clock day: service days overlap
+   *  past midnight (5 Sep's last trip arrived 04:32, 6 Sep's first departed 01:56). */
   serviceDay: string;
-  /** The variant the match scored. Can name a different pattern from `tripId` on a catalogue-tier
-   *  match — the shape is what the tram is driving, the trip is where the times come from. */
+  /** The variant the match scored. On a catalogue-tier match it can be a different pattern from
+   *  `tripId`: the shape is what the tram drives, the trip is where the times come from. */
   shapeId: string | null;
   startAt: number;
   stops: {
@@ -54,14 +46,14 @@ export type TripRow = {
     heardAt: number;
     name: string;
     position: number | null;
-    /** Which TramTracker endpoint the shown time came from — see HistoryStop.source. */
+    /** See HistoryStop.source. */
     source: "plan" | "board";
     stopId: string;
   }[];
   tier: string | null;
   tripId: string | null;
-  /** What TramTracker said the tram was displaying and where it said it was going. Carries the
-   *  suffixed services (6a, 58a) that GTFS models as no route at all. */
+  /** What TramTracker said the tram was displaying, including the suffixed services (6a, 58a) GTFS has
+   *  no route for. */
   ttHeadboard: string;
   ttHeadsign: string;
   up: boolean | null;
@@ -84,19 +76,13 @@ function commonest<T extends string | boolean | null>(values: T[]): T | null {
   return best;
 }
 
-/**
- * A builder for a run of work, holding the lookups every row needs.
- *
- * Async only because TramTracker's stop names come from an offline blob that is loaded once; everything
- * after that is synchronous, so a caller can build thousands of rows in a loop.
- */
+/** Async only to load TramTracker's stop names once; the returned builder is synchronous, so a caller
+ *  can build thousands of rows in a loop. */
 export async function tripRowBuilder(): Promise<
   (stops: HistoryStop[]) => TripRow[]
 > {
-  // TramTracker's own stop names, not GTFS's. Same offline blob the map labels tram stops from (see
-  // getTramStopNames), bridged to GTFS ids: "Bakers Rd & Sydney Rd" rather than "North Coburg
-  // Terminus/Sydney Rd #40". Shorter, which matters when 35 of them are set vertically under a chart, and
-  // it is the name TramTracker itself would show you for the prediction being drawn.
+  // TramTracker's stop names, bridged to GTFS ids: "Bakers Rd & Sydney Rd" rather than "North Coburg
+  // Terminus/Sydney Rd #40". Shorter under a chart, and what TramTracker itself shows for the prediction.
   const gtfsNames = getStopNames();
   const ttNames = await getTramStopNames();
   const nameOf = (stopId: string) =>
@@ -108,15 +94,10 @@ export async function tripRowBuilder(): Promise<
     return positions.get(routeNo)!;
   };
 
-  // A route's shape_id → the headsign its trips carry, so a matched trip can say where it was going
-  // rather than only which id it was. Both directions, since a recorded run's own direction is whatever
-  // the match earned.
-  //
-  // Only ever a partial map: getRouteVariants returns ONE representative shape per (route, direction,
-  // pattern), while PTV reissues the geometry per service period, so a match can land on a sibling the
-  // map has never heard of. Route 57's Melrose St short working matched 3-57-vpt-88.4.R against a
-  // representative of 3-57-vpt-74.4.R and came back with a blank destination. The caller falls back to
-  // the trip's own last stop, which is where it was going by definition.
+  // shape_id → headsign per route, both directions. Only partial: getRouteVariants returns one
+  // representative shape per pattern while PTV reissues geometry per service period (route 57's
+  // 3-57-vpt-88.4.R matched against a representative of 3-57-vpt-74.4.R came back blank). The caller falls
+  // back to the trip's last stop.
   const headsigns = new Map<string, Map<string, string>>();
   const headsignOf = (routeNo: string, shapeId: string | null) => {
     if (!shapeId) return "";
@@ -133,13 +114,8 @@ export async function tripRowBuilder(): Promise<
     return byShape.get(shapeId) ?? "";
   };
 
-  // The matched trip's own schedule, as real instants, so a row can be drawn against what it was meant
-  // to do.
-  //
-  // The service DATE has to be worked out rather than looked up: the matcher answers with a trip id, and
-  // a trip id is reused every service day it runs. Both candidate days are resolved and the one whose
-  // first stop lands nearest the run is taken — a whole day apart, so there is nothing marginal about the
-  // choice, and it is the same test the matcher itself uses to pick between reissues.
+  // The matched trip's schedule as instants. A trip id recurs every service day it runs, so today's and
+  // yesterday's dates are both resolved and the one whose first stop lands nearest the run wins.
   const scheduleFor = (tripId: string | null, near: number) => {
     if (!tripId) return { day: "", calls: [] };
     const times = stopTimesForTrip(tripId);
@@ -179,11 +155,8 @@ export async function tripRowBuilder(): Promise<
     );
   };
 
-  /** Stops that land behind one the run has already passed, counted against the run's own direction.
-   *  Positions come from the OUTBOUND pattern, so an inbound run descends them, and reading that as
-   *  disorder called every inbound run dozens of stops out of order. The direction comes from the shared
-   *  rule (see runDirection) rather than this function's own first-pair guess, which a single early
-   *  anomaly could flip — and did, on tram 2075's 05:49 run. */
+  /** Uses the shared runDirection rather than a first-pair guess, which a single early anomaly flipped
+   *  on tram 2075's 05:49 run. */
   const outOfOrderCount = (
     stops: { at: number; position: number | null }[],
   ) => {
@@ -200,10 +173,8 @@ export async function tripRowBuilder(): Promise<
     return count;
   };
 
-  // The matched TRIP's own headsign, which is the one GTFS attaches to the service being claimed — not
-  // the pattern's representative headsign. getShapeTrips expands a shape to every reissue of its pattern,
-  // so this also covers the sibling shapes the variant list has no row for. One query per distinct shape,
-  // which is two or three across a tram's day.
+  // The matched trip's own headsign, not the pattern's representative one. getShapeTrips covers every
+  // reissue of the shape; one query per distinct shape, two or three a tram-day.
   const tripHeadsigns = new Map<string, Map<string, string>>();
   const tripHeadsign = (shapeId: string | null, tripId: string | null) => {
     if (!shapeId || !tripId) return "";
@@ -233,8 +204,8 @@ export async function tripRowBuilder(): Promise<
         source: stop.source,
       }));
       const previous = runs[runs.length - 1];
-      // Only CONSECUTIVE pieces join. Two runs hours apart resolving to one trip is the matcher being
-      // wrong, and folding them together would hide exactly the mistake this page exists to show.
+      // Only consecutive pieces join: two runs hours apart on one trip is a matcher error this page exists
+      // to show.
       if (
         previous &&
         match?.tripId &&
@@ -250,17 +221,10 @@ export async function tripRowBuilder(): Promise<
         continue;
       }
       const schedule = scheduleFor(match?.tripId ?? null, run.from);
-      // TramTracker's own labels for the run: the value it gave MOST OFTEN across the run's stops.
-      //
-      // Not the last, and not the first. TramTracker flips a tram's destination and direction while it is
-      // still finishing the previous run, so both ends of a run carry the neighbour's label — reading the
-      // last one gave tram 176 the opposite destination on every leg of route 57. The disagreement is tiny
-      // and always at a boundary: measured across those legs, 36–37 stops agreed and 1–2 dissented, so the
-      // mode is unambiguous.
-      // And from the BOARDS where they said anything, because the per-tram endpoint mangles a suffixed
-      // headboard into a number: every route 57 run of tram 2088 came back as "50" from the plan and "57a"
-      // from the boards — the same corruption already recorded for "69" against 6a. Direction is the other
-      // way round: only the per-tram endpoint states it, so that one is taken over every stop.
+      // TramTracker's labels for the run, as the mode across its stops: both ends of a run carry the
+      // neighbour's label (the last one gave tram 176 the opposite destination on every route 57 leg; 1–2
+      // of 37 stops dissent). From the boards where they spoke, since the per-tram endpoint mangles
+      // suffixed headboards (tram 2088's 57a read "50"). Direction only comes from the per-tram endpoint.
       const seenOnBoards = run.stops.filter((stop) => stop.source === "board");
       const stated = {
         headboard:
@@ -288,7 +252,6 @@ export async function tripRowBuilder(): Promise<
           headsignOf(run.routeNo, match?.shapeId ?? null) ||
           schedule.calls[schedule.calls.length - 1]?.name ||
           "",
-        // TramTracker's own direction where it gave one, else the direction the match earned.
         up: stated.up ?? match?.up ?? null,
         via: match?.via ?? null,
         tier: match?.tier ?? null,

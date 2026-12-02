@@ -2,17 +2,11 @@ export const dynamic = "force-dynamic";
 
 import { buildStopDepartures } from "@/app/api/departures/route";
 
-// A stop's departures board as it stood at `?at=`, standing in for /api/departures.
-//
-// The same builder as the live board, given the instant: the GTFS schedule is read against that moment's
-// service day, and the TramTracker half comes out of the archived board scan instead of the wire (see
-// archivedStopBoardAt). PTV is the one thing that cannot follow — its API only answers about now and none
-// of it is stored — so a replayed board carries no PTV estimates and its `source` says `tramtracker` or
-// `schedule`, never `ptv`.
-//
-// What that means per mode: a TRAM stop replays nearly whole, because the archive holds a full-network
-// board scan every ~2 minutes and the sweep's plans on top of it. A train or bus stop replays as its
-// timetable alone — correct, but with no estimates and no live platform.
+// A stop's departures board as it stood at `?at=`, standing in for /api/departures. The live builder,
+// given the instant: the schedule is read against that moment's service day and the TramTracker half
+// comes from the archived board scan (archivedStopBoardAt). PTV only answers about now and isn't stored,
+// so `source` is never `ptv`: a tram stop replays nearly whole (a full board scan every ~2 minutes), a
+// train or bus stop as its timetable alone.
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const at = Number(params.get("at"));

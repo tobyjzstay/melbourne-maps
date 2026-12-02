@@ -2,23 +2,18 @@ import React from "react";
 import { setTramHistoryAt } from "../lib/live-trams";
 import { setClockFrozenAt } from "./useClock";
 
-// Time travel: show the map as it was at a stored instant instead of now.
+// Time travel: show the map as it was at a stored instant instead of now. Debug only. Backed by the
+// tram archive (scripts/archive-trams.ts), so it shows trams only, and only as far back as that has
+// run.
 //
-// Debug only, and deliberately so — it is a tool for asking "what did we actually have when that looked
-// wrong?", which is the question most of this codebase's bugs have needed answering. The data behind it
-// is the tram archive (see scripts/archive-trams.ts), so it can only reach back as far as that has been
-// running, and it can only show TRAMS: the archive captures the tram GTFS-R feeds and the TramTracker
-// scans, and nothing for trains or buses.
-//
-// One instant for the whole app, held here rather than passed down, because every surface has to agree
-// about which moment it is describing. A marker from 2pm last Tuesday next to a status dot from now is
-// worse than either alone.
+// One instant for the whole app, held here, because every surface has to agree which moment it
+// describes: a marker from last Tuesday beside a status dot from now is worse than either alone.
 
-/** The span the archive can answer for, or null while it is unknown / it holds nothing. */
+/** The span the archive can answer for, or null while unknown or empty. */
 export type ArchiveCoverage = { from: number; to: number } | null;
 
 export type HistoryValue = {
-  /** The instant being shown, epoch ms, or null when the map is live. */
+  /** Epoch ms, or null when the map is live. */
   at: number | null;
   coverage: ArchiveCoverage;
   setAt: (at: number | null) => void;
@@ -28,22 +23,12 @@ const LIVE: HistoryValue = { at: null, setAt: () => {}, coverage: null };
 
 export const HistoryContext = React.createContext<HistoryValue>(LIVE);
 
-/** True when the map is showing an archived instant — use this rather than testing `at` by hand. */
 export function useIsHistory(): boolean {
   return React.useContext(HistoryContext).at != null;
 }
 
-/**
- * Owns the chosen instant. Mounted once, at the top of the map.
- *
- * `enabled` is the debug gate. Turning it off snaps back to live rather than leaving a stale moment on
- * screen with no control to clear it — a map frozen at a past instant with nothing saying so is the one
- * failure mode of this feature that would be hard to diagnose.
- */
-/**
- * What the archive can answer for, fetched once. Cheap — two directory reads and one block — and shared
- * by the map's picker and each debug page's, so all of them clamp to the same range.
- */
+/** Fetched once (two directory reads and one block) and shared by the map's picker and each debug
+ *  page's, so all of them clamp to the same range. */
 export function useArchiveCoverage(enabled = true): ArchiveCoverage {
   const [coverage, setCoverage] = React.useState<ArchiveCoverage>(null);
   React.useEffect(() => {
@@ -67,24 +52,25 @@ export function useArchiveCoverage(enabled = true): ArchiveCoverage {
   return coverage;
 }
 
+/** Owns the chosen instant; mounted once, at the top of the map. Disabling it snaps back to live: a map
+ *  frozen at a past instant with nothing saying so would be hard to diagnose. */
 export function useHistory(enabled: boolean): HistoryValue {
-  // Debug mode starts LIVE. The picker used to open on a fixed instant — a convenience while one round
-  // of bugs was being reproduced — which meant switching debug on silently moved the map into the past.
+  // Starts live: opening on a fixed instant meant switching debug on silently moved the map into the
+  // past.
   const [at, setAt] = React.useState<number | null>(null);
   const coverage = useArchiveCoverage(enabled);
 
-  // Back to live on disable, during render rather than in an effect, so the map never paints a frame
-  // showing a past instant with the control that clears it already gone. Same pattern as Maps'
-  // `prevSelected`.
+  // Back to live on disable, during render rather than in an effect, so the map never paints a past
+  // instant with the control that clears it already gone. Same pattern as Maps' `prevSelected`.
   const [wasEnabled, setWasEnabled] = React.useState(enabled);
   if (enabled !== wasEnabled) {
     setWasEnabled(enabled);
     if (!enabled) setAt(null);
   }
 
-  // Two module-level singletons can't read this context, so they are told instead: the tram store (its
-  // own polling) and the app clock (read from outside React by the marker layer). Done in an effect
-  // rather than in `setAt`, so the snap-back above goes through the same path.
+  // Two module-level singletons can't read this context, so they're told: the tram store (its own
+  // polling) and the app clock (read outside React by the marker layer). An effect rather than `setAt`,
+  // so the snap-back above takes the same path.
   React.useEffect(() => {
     setClockFrozenAt(at);
     setTramHistoryAt(at);

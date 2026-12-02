@@ -31,11 +31,9 @@ const stub = () => {
   return urls;
 };
 
-// Selecting one vehicle asks about its trip from three places at once — the selection (which wants the
-// shape), the timeline (which wants the calls) and the origin lookup. They are three consumers of one
-// answer, and the cache has to collapse them into one request WHATEVER ORDER THEY ARRIVE IN. It did not
-// always: a record cached without calls could not answer an ask that wanted them, so the count depended
-// on which consumer won the race.
+// Selecting a vehicle asks for its trip from three places at once (selection wants the shape, timeline
+// the calls, plus the origin lookup); the cache must collapse them into one request whatever order they
+// arrive in. A record cached without calls once couldn't answer an ask that wanted them.
 describe("getTrips — one trip, many askers", () => {
   const unique = (() => {
     let n = 0;
@@ -71,8 +69,7 @@ describe("getTrips — one trip, many askers", () => {
     assert.match(urls[1], new RegExp(`trip_id=${fresh}$`));
   });
 
-  // `at` is the debug instant, and it decides whether a run counts as scheduled — so the same trip at
-  // two instants is two answers, not one.
+  // `at` decides whether a run counts as scheduled, so the same trip at two instants is two answers.
   test("keeps the debug instant out of the cache key's way", async () => {
     const urls = stub();
     const id = unique();

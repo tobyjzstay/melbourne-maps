@@ -17,8 +17,7 @@ export const hhmm = (iso: string) =>
     hour12: false,
   });
 
-// Epoch seconds → "DD/MM HH:MM", matching the panel's date (DD/MM, see servicePeriodStatus) and time
-// (HH:MM 24-hour, see hhmm) conventions. Used for disruption windows.
+// Epoch seconds → "DD/MM HH:MM", the panel's date (see servicePeriodStatus) and time (see hhmm) formats.
 export const dateTimeShort = (sec: number): string => {
   const d = new Date(sec * 1000);
   const date = `${String(d.getDate()).padStart(2, "0")}/${String(
@@ -32,8 +31,7 @@ export const dateTimeShort = (sec: number): string => {
   return `${date} ${time}`;
 };
 
-// The window to show for a disruption: the currently-active period, else the first. undefined when there
-// are no periods (open-ended / always active).
+// The currently-active period, else the first. undefined with no periods (open-ended).
 export function disruptionWindow(
   periods: { end?: number; start?: number }[],
 ): { end?: number; start?: number } | undefined {
@@ -48,7 +46,7 @@ export function disruptionWindow(
   );
 }
 
-export const routeBase = (r: string) => r.replace(/\D.*$/, ""); // "3a" → "3" (drop the variant suffix)
+export const routeBase = (r: string) => r.replace(/\D.*$/, ""); // "3a" → "3"
 
 export const directionLabels: Record<Direction, string> = {
   [Direction.Inbound]: "Inbound",
@@ -57,15 +55,14 @@ export const directionLabels: Record<Direction, string> = {
 
 const DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-// Render a weekday bitmask (bit0=Mon … bit6=Sun) as a compact label, collapsing consecutive runs and
-// naming the common ones: 127→"Daily", 31→"Weekdays", 96→"Weekends", 7→"Mon–Wed", 103→"Mon–Wed,
-// Weekends", 0→"".
+// Weekday bitmask (bit0=Mon … bit6=Sun) → compact label: 127→"Daily", 31→"Weekdays", 96→"Weekends",
+// 7→"Mon–Wed", 103→"Mon–Wed, Weekends", 0→"".
 export function formatDays(mask: number): string {
   if (!mask) return "";
   if ((mask & 0b1111111) === 0b1111111) return "Daily";
   const days: number[] = [];
   for (let i = 0; i < 7; i++) if (mask & (1 << i)) days.push(i);
-  // Label one consecutive run [start…end] (Mon=0 … Sun=6): a full Mon–Fri or Sat–Sun run gets a name.
+  // A full Mon–Fri or Sat–Sun run gets a name.
   const runLabel = (start: number, end: number): string => {
     if (start === 0 && end === 4) return "Weekdays";
     if (start === 5 && end === 6) return "Weekends";
@@ -88,8 +85,8 @@ export function formatDays(mask: number): string {
   return parts.join(", ");
 }
 
-// Today's Melbourne date as YYYYMMDD — for comparing GTFS validity windows client-side (the timetable's
-// dates are Melbourne calendar days). Locale "en-CA" formats parts as numbers; we read them by type.
+// Today's Melbourne date as YYYYMMDD, for GTFS validity windows (Melbourne calendar days). "en-CA"
+// formats the parts as numbers, read by type.
 const MELB_DATE_FMT = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Australia/Melbourne",
   year: "numeric",
@@ -103,17 +100,12 @@ export function melbTodayStr(now: Date = new Date()): string {
   return `${p.year}${p.month}${p.day}`;
 }
 
-// Classify a service validity window (YYYYMMDD start/end) against today for the panel's period chip:
-//   • expired  (end before today)      → { ended: true,  date } — show the date it stopped running
-//   • upcoming (start after today)     → { starting: true, date } — show the start date
-//   • active   (running now)           → { starting: false, ended: false, date } — show the expiry
-// Dates render DD/MM (no year). null when there's no window, or nothing useful to show.
+// A service validity window (YYYYMMDD) against today, for the panel's period chip: expired → the date it
+// stopped, upcoming → the start date, active → the expiry. DD/MM, no year. null with no window.
 //
-// An expired window used to return null, hiding the chip — which left the panel asserting the variant's
-// weekday footprint with nothing to say that footprint is historical. Route 19a's Brunswick Rd → Flinders
-// Street pattern read "Daily" beside an empty Services board: it holds seven one-day timetables (13, 21,
-// 22, 23, 24, 25 and 26 August), one per weekday, so its all-time mask covers all seven days while
-// nothing has run on it since 26 August. The days chip is true about the past; only this chip can say so.
+// Expired still returns a date: route 19a's Brunswick Rd → Flinders Street pattern holds seven one-day
+// timetables (13 and 21-26 August), so its all-time mask reads "Daily" though nothing has run since 26
+// August. Only this chip can say the days are historical.
 export function servicePeriodStatus(
   from: string | null | undefined,
   to: string | null | undefined,
@@ -127,8 +119,8 @@ export function servicePeriodStatus(
   return null;
 }
 
-// GTFS date (YYYYMMDD) + time (HH:MM[:SS], hours may exceed 24 for after-midnight runs) →
-// a local Date. Rolls hours ≥ 24 into the following day(s).
+// GTFS date (YYYYMMDD) + time (HH:MM[:SS], hours may exceed 24) → local Date, rolling hours ≥ 24 into the
+// following day(s).
 export function parseDateTime(
   date?: string | null,
   time?: string | null,

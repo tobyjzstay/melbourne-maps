@@ -5,15 +5,9 @@ import { shapeFingerprint, variantKeys } from "../lib/variants";
 import type { ShapeDetail } from "@/types/shape";
 import type { Variant, VariantSchedule } from "./types";
 
-// Shared read-only "no scheduled departures" week (7 empty days) for a pattern with no timetable.
 const EMPTY_WEEK: number[][] = [[], [], [], [], [], [], []];
 
-// One schedule per merged pattern, each pairing that pattern's own departures with its own run length.
-// Deliberately NOT unioned into a single week: see VariantSchedule.
-//
-// The week comes off the SHAPE now. It used to be looked up in a whole-network pattern→timetable map
-// that shipped with the metadata for all 11,936 shapes; each shape carries its own pattern's week, so
-// the variant is built from the shapes it was built from.
+// One schedule per merged pattern, deliberately not unioned into a single week: see VariantSchedule.
 function scheduleOf(
   durationByPattern: Map<number, number>,
   weekByPattern: Map<number, number[][]>,
@@ -25,18 +19,14 @@ function scheduleOf(
 }
 
 /**
- * How good a shape is as its variant's representative, higher being better. The representative's trip
- * is what the variant's label, stop list and timeline all come from.
+ * Higher is better. The representative's trip is what the variant's label, stop list and timeline come
+ * from.
  *
- * The canonical member wins outright. When ingest merges an express onto an all-stops variant it records
- * the ALL-STOPS pattern as the group's merge_group (see scripts/build-skips.ts: "its stop_times cover
- * every stop in the merged variant, so the timeline shows them all, not an express's skips"), so a shape
- * whose own pattern IS the merge group is that member — and picking anything else would quietly drop the
- * stops the express runs past. `kind === "main"` is not a good enough proxy: of the 170 merge groups that
- * actually merge two variants, 64 have no main member at all and another 44 have one that itself skips.
- *
- * Below that, prefer a main shape — its geometry is already loaded, so the label can show endpoints and
- * selecting needs no fetch — and otherwise take whatever came first.
+ * The canonical member wins outright: ingest records the all-stops pattern as the merge_group (see
+ * scripts/build-skips.ts), and picking anything else would drop the stops an express runs past. Kind
+ * Default is no proxy: of 170 merge groups that merge two variants, 64 have no default member and another
+ * 44 have one that itself skips. Below that, a default shape (its geometry is already loaded), else the
+ * first.
  */
 function representativeRank(meta: ShapeDetail | undefined): number {
   if (!meta) return 0;
@@ -44,10 +34,8 @@ function representativeRank(meta: ShapeDetail | undefined): number {
   return meta.kind === ShapeKind.Default ? 1 : 0;
 }
 
-/** Build a route's variants from its own shapes.
- *
- *  Takes the SHAPES rather than trips: each ShapeDetail already names its representative trip, so the
- *  synthetic Trip the rows and the selection work in is made here instead of by every caller. */
+/** Takes shapes rather than trips: each ShapeDetail names its representative trip, so the synthetic Trip
+ *  the rows and the selection work in is made here instead of by every caller. */
 export function buildVariants(
   shapes: ShapeDetail[],
   shapesMap: Map<string, ShapePath>,
@@ -61,19 +49,16 @@ export function buildVariants(
     direction_id: shape.direction as Trip["direction_id"],
     service_id: "",
   }));
-  // Group trips by variant key (see variantKeys). Every shape sharing an ordered stop sequence
-  // collapses to one variant — this catches the many service-period shape_ids PTV reissues for one
-  // pattern — as does an express and the all-stops variant it shares a physical path and headsign with.
-  // A genuinely distinct stopping pattern (a short working, a different branch) stays its own variant,
-  // so all of them still surface. When a shape has no usable pattern, fall back to geometry fingerprint
-  // (loaded shapes) or headsign+direction (unloaded), matching the old behaviour.
+  // Shapes sharing a variant key (see variantKeys) collapse to one variant: PTV's per-service-period
+  // reissues of a pattern, and an express with the all-stops variant it shares a path and headsign with.
+  // With no usable pattern, fall back to the geometry fingerprint (loaded shapes) or headsign+direction
+  // (unloaded).
   const groups = new Map<
     string,
     {
       days: number;
-      // Each merged pattern → the longest representative trip seen for it. PTV reissues one pattern
-      // under several shape_ids whose representative trips can differ by a few minutes; the longest is
-      // the conservative window, and it stays scoped to the pattern it came from.
+      // Pattern → its longest representative trip. PTV's reissues of one pattern can differ by a few
+      // minutes; the longest is the conservative window.
       durations: Map<number, number>;
       rank: number;
       shapeIds: string[];
@@ -83,7 +68,6 @@ export function buildVariants(
   >();
   const fpCache = new Map<string, string>();
   const keys = variantKeys(shapeMetaMap);
-  // pattern → its weekly departures, gathered from the shapes themselves.
   const weekByPattern = new Map<number, number[][]>();
   for (const meta of shapeMetaMap.values())
     if (meta.pattern >= 0 && meta.schedule)
@@ -97,10 +81,8 @@ export function buildVariants(
     if (grouped != null) {
       key = grouped;
     } else if (meta?.archived) {
-      // An archived shape has no stopping pattern, so it would fall to the geometry FINGERPRINT below —
-      // start, middle, end and point count, which is deliberately loose (it exists to catch PTV
-      // reissuing one path under many ids). Two archived paths that differ only in the middle would
-      // collapse into one row. The payload's geometry index is exact, so use that instead.
+      // The fingerprint below is deliberately loose (start, middle, end, point count) and would collapse
+      // two archived paths differing only in the middle. The archived geometry index is exact.
       key = `a:${meta.archived.geom}`;
     } else {
       const coords = shapesMap.get(trip.shape_id);
@@ -127,10 +109,7 @@ export function buildVariants(
     } else {
       group.shapeIds.push(trip.shape_id);
       group.tripCount++;
-      group.days |= days; // union the days every shape of this pattern runs
-      // Keep the best representative seen so far. Its trip is what the label, the timeline and the
-      // stop list are drawn from, so for a merged variant it has to be the ALL-STOPS member: an
-      // express's stop_times would silently drop the stops it runs past.
+      group.days |= days;
       const rank = representativeRank(meta);
       if (rank > group.rank) {
         group.trip = trip;
@@ -156,8 +135,6 @@ export function buildVariants(
       shapeIds,
       days,
       schedules: scheduleOf(durations, weekByPattern),
-      // Trust the date-accurate timetable only when there's a real pattern AND its week came with the
-      // shapes; otherwise the status dot falls back to the all-time `days` mask.
       hasSchedule: weekByPattern.size > 0 && durations.size > 0,
     });
   }

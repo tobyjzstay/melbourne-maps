@@ -33,8 +33,8 @@ describe("tryFetch", () => {
     assert.equal(calls.length, 1);
   });
 
-  // The bug: an aborted fetch REJECTS, and every loader calls it outside its try/catch, so the
-  // rejection escaped into a bare .then() and left the app with no routes and no way back.
+  // An aborted fetch rejects, and loaders call it outside their try/catch, so the rejection escaped
+  // into a bare .then() and left the app with no routes.
   test("resolves to null instead of rejecting when the request is aborted", async () => {
     stub(aborted());
     const res = await tryFetch(
@@ -110,7 +110,6 @@ describe("tryFetch — sharing a request in flight", () => {
     assert.equal(b?.status, 200);
   });
 
-  // Sharing a Response is only useful if both callers can actually read the body.
   test("both callers can read the body independently", async () => {
     const { release } = deferred();
     const first = tryFetch("/api/gtfs/routes", undefined, []);
@@ -140,8 +139,7 @@ describe("tryFetch — sharing a request in flight", () => {
   // A POST has a body and can have side effects, so two of them are two requests.
   test("does not share a POST", async () => {
     const { calls, release } = deferred();
-    // The batch shape lookup, which is the app's one real POST — two different id lists must not be
-    // collapsed into one request just because they share a url.
+    // The batch shape lookup, the app's one real POST: same url, different id lists.
     const first = tryFetch(
       "/api/gtfs/shapes",
       { method: "POST", body: '{"shape_ids":["a"]}' },

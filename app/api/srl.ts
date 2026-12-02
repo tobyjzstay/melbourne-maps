@@ -3,17 +3,12 @@ import { COLORS } from "../constants";
 import { buildFutureRail, FutureRailConfig, gtfsMetaIds } from "./future-rail";
 
 // Per OSM phase (keyed by the exact way `name` phaseOf returns, incl. the parenthesised stage):
-//   code  — the line mnemonic → route_id (shared, so all phases of a code are ONE route)
-//   sub   — the sub-pattern → a distinct shape/trip id (so each stage is a separate variant)
-//   name  — the route's long name.
-//   label — the stage variant's headsign ("Stage 1"); the route's full-corridor variant uses termini.
-// SRL North's stages share code "SRN" (one "SRL North" route, each a variant per direction); SRL
-// East is its own single-phase route. There's no standalone Stage 2 — its trunk (Reservoir→
-// Broadmeadows + the airport spur) is shared into both airport options 2A and 2B (see phaseOf), so
-// each of 2A/2B is a full Reservoir→Airport option.
-// sub 1 is the route's MAIN pattern (the full-corridor variant for a multi-phase route, or the sole
-// shape for a single-phase route like SRL East / MAR — matching the live feed, whose main pattern is
-// always `.1.`). SRL North's stage variants therefore start at sub 2.
+//   code  — the line mnemonic → route_id (shared, so all phases of a code are one route)
+//   sub   — the sub-pattern → a distinct shape/trip id (each stage a separate variant)
+//   label — the stage variant's headsign ("Stage 1"); the full-corridor variant uses termini.
+// There's no standalone Stage 2: its trunk is shared into both airport options 2A and 2B (see phaseOf).
+// sub 1 is the route's main pattern (matching the live feed, whose main pattern is always `.1.`), so SRL
+// North's stage variants start at sub 2.
 const SRL_PHASES: Record<
   string,
   { code: string; label?: string; name: string; sub: number }
@@ -24,8 +19,7 @@ const SRL_PHASES: Record<
   "SRL North (Stage 2B)": { code: "SRN", sub: 4, name: "SRL North", label: "Stage 2B" }, // prettier-ignore
 };
 
-// The Suburban Rail Loop, built from OpenStreetMap railway=construction|proposed
-// ways named "SRL". The stabling facility is a yard, not a running line, so it's excluded.
+// The stabling facility is a yard, not a running line, so it's excluded.
 const SRL_CONFIG: FutureRailConfig = {
   feed: Feed.SRL,
   color: COLORS.mode.srl,
@@ -45,8 +39,8 @@ const SRL_CONFIG: FutureRailConfig = {
   },
   // SRL North's stages fan out from Box Hill; Outbound heads back toward it.
   outboundStation: "Box Hill Railway Station",
-  // Mimic the GTFS metro id scheme (aus:vic:vic-02-<CODE>: etc.); unmapped phases keep the slug default.
-  // The route's full-corridor variants are sub 1 / sub 5 (see fullCorridors); stages carry sub 2–4.
+  // Mimics the GTFS metro id scheme (aus:vic:vic-02-<CODE>:); unmapped phases keep the slug default.
+  // Full-corridor variants are sub 1 / sub 5 (see fullCorridors); stages carry sub 2–4.
   ids: (phase) => {
     const p = SRL_PHASES[phase];
     if (!p) return undefined;
@@ -56,10 +50,9 @@ const SRL_CONFIG: FutureRailConfig = {
       label: p.label,
     };
   },
-  // SRL North's two airport options (2A/2B) share the Box Hill↔Melbourne Airport termini but take
-  // different alignments, so each full-corridor variant joins Stage 1 (trunk) with one branch and is
-  // disambiguated by a "via 2A"/"via 2B" headsign suffix (else they'd merge — same termini + stops).
-  // The via-2A option is the MAIN pattern (sub 1); via-2B takes sub 5.
+  // 2A and 2B share the Box Hill↔Melbourne Airport termini but take different alignments, so each full
+  // corridor joins Stage 1 with one branch and gets a "via 2A"/"via 2B" headsign suffix (else they'd
+  // merge: same termini + stops). Via 2A is the main pattern (sub 1).
   fullCorridors: (routeName) =>
     routeName === "SRL North"
       ? [
@@ -75,14 +68,10 @@ const SRL_CONFIG: FutureRailConfig = {
           },
         ]
       : undefined,
-  // Announced SRL East + North alignment, in order. The six SRL East stations carry
-  // explicit coords for the NEW underground-station box (from the official precinct
-  // maps), snapped onto the tunnel alignment and centred between the two bores — the
-  // box is offset from the existing platform (e.g. "Cheltenham" is actually at
-  // Southland, ~1 km north; Box Hill sits east near Station St), so resolving these
-  // by GTFS name would place them at the wrong spot. SRL North's existing interchanges
-  // (Heidelberg, Reservoir, Fawkner, Broadmeadows — early-stage, no released box)
-  // still resolve from GTFS; its new stations carry an approximate coord.
+  // Announced alignment, in order. The six SRL East stations carry coords for the new underground box
+  // (official precinct maps), which is offset from the existing platform ("Cheltenham" is at Southland,
+  // ~1 km north), so resolving them by GTFS name would misplace them. The rest (early-stage, no released
+  // box) resolve from GTFS by name.
   stations: [
     {
       code: "CTM",

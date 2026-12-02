@@ -158,8 +158,7 @@ describe("stationKey", () => {
 });
 
 describe("stopDisplayName", () => {
-  // One name now: the stop arrives carrying TramTracker's form where TramTracker has one, resolved at
-  // ingest, so there is nothing to choose between here — only cleaning left to do.
+  // The stop arrives carrying TramTracker's form (resolved at ingest), so only cleaning is left.
   test("cleans TramTracker's form, which is what a tram stop carries", () => {
     assert.equal(
       stopDisplayName({ name: "Melrose St & Flemington Rd" }),

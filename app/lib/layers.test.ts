@@ -8,9 +8,8 @@ import {
   type Layer,
 } from "./layers";
 
-// Three of the eight feeds on disk, with the coverage their own calendar.txt declares. Every case below
-// is a real date against real windows — they overlap for most of their length, which is the whole reason
-// a rule is needed. Three is enough to pin the rule; the store's other five are more of the same.
+// Three of the feeds, with the coverage their own calendar.txt declares. Real dates against real,
+// heavily overlapping windows.
 const AUG20: Layer = { id: 1, coversFrom: "20260806", coversTo: "20261108" };
 const AUG27: Layer = { id: 2, coversFrom: "20260813", coversTo: "20261115" };
 const SEP08: Layer = { id: 3, coversFrom: "20260903", coversTo: "20261206" };
@@ -93,8 +92,8 @@ describe("layerCoverage", () => {
   });
 });
 
-// A missed week leaves dates that answer nothing while the days either side answer normally. That reads
-// as a bug unless the store can say it is a hole.
+// A missed week leaves dates that answer nothing while the days either side answer, which reads as a bug
+// unless the store can call it a hole.
 describe("coverageGaps", () => {
   test("the real feeds are contiguous", () => {
     assert.deepEqual(coverageGaps(LAYERS), []);

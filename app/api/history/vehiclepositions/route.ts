@@ -5,15 +5,10 @@ import { serializeForClient } from "@/app/api/gtfs/vehiclepositions/feed";
 import { resolveVehicles } from "@/app/api/gtfs/vehiclepositions/resolve";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
-// The GTFS-R vehicle positions as they were at `?at=<epoch ms>`, from the archive.
+// The GTFS-R vehicle positions as they were at `?at=<epoch ms>`, from the archive, in exactly the live
+// endpoint's shape (same serialiser), so the poll swaps its URL and nothing else changes.
 //
-// Stands in for /api/gtfs/vehiclepositions while the picker holds an instant, and answers in exactly the
-// same shape — same serialiser, so the client's parse, its Long-unwrapping and its bearing handling are
-// the ones it already uses. The poll swaps its URL and nothing else changes.
-//
-// TRAMS ONLY. archive-trams.ts captures the tram feeds; there is no stored history for the train or bus
-// ones, so a historical map has no trains or buses on it. Not a failure to report — an empty entity list
-// would be indistinguishable from a moment when nothing was running, which is why this says so here.
+// Trams only: archive-trams.ts captures only the tram feeds, so a historical map has no trains or buses.
 export async function GET(request: Request) {
   const at = Number(new URL(request.url).searchParams.get("at"));
   if (!Number.isFinite(at))
@@ -21,9 +16,8 @@ export async function GET(request: Request) {
 
   const frame = frameAt("tram-vp", at);
   if (!frame)
-    // An instant the archive doesn't cover, or one where the feed itself was down (PTV's tram-vp
-    // returns 500 for long stretches). Either way we hold no positions for it — an empty feed, not an
-    // error, so the map simply draws nothing from this source and the sweep still supplies its trams.
+    // An instant the archive doesn't cover, or where the feed itself was down (PTV's tram-vp returns 500
+    // for long stretches). An empty feed, not an error: the sweep still supplies its trams.
     return new Response(JSON.stringify({ header: {}, entity: [] }), {
       headers: {
         "Content-Type": "application/json",
@@ -42,14 +36,12 @@ export async function GET(request: Request) {
       },
     });
   }
-  // Resolved here too, or a historical tram would lose the route attribution and the shape-tangent
-  // heading the live feed now arrives with — the serialiser is shared precisely so the two answer in
-  // the same shape. The resolution is a function of the frame and the static feed, so it re-derives
-  // exactly what that instant carried.
+  // Resolved here too, or a historical tram would lose the route attribution and shape-tangent heading
+  // the live feed carries. It depends only on the frame and the static feed, so it re-derives exactly.
   return new Response(serializeForClient(feed, await resolveVehicles(feed)), {
     headers: {
       "Content-Type": "application/json",
-      // The archive never changes, so a snapshot for a given instant is permanently valid.
+      // The archive never changes, so a snapshot for an instant is permanently valid.
       "Cache-Control": "private, max-age=3600",
     },
   });

@@ -5,13 +5,9 @@ import { getName } from "../filters/format";
 import { getRouteCode } from "./routes";
 import { routeRepScore } from "./variants";
 
-// The scheduled pattern a physical tram is running, from the route number + direction TramTracker
-// reports for it: the busiest "main" shape of that route in that direction. A representative pattern,
-// not the tram's exact variant — TramTracker's live stops refine it afterwards (see
-// applyTramTrackerPattern), marking the ones this run doesn't serve.
-//
-// Shared by the fleet panel (which uses it to hand a located tram to the info panel) and the info panel
-// itself (which re-derives it when the tram turns around onto its next run).
+// The scheduled pattern a physical tram is running, from TramTracker's route number + direction: the
+// route's busiest main shape in that direction. Representative, not the tram's exact variant;
+// applyTramTrackerPattern refines it from TramTracker's live stops.
 export function findTramRun(
   routeNo: string,
   up: boolean,
@@ -20,12 +16,8 @@ export function findTramRun(
 ): ShapeDetail | null {
   if (!routeNo || !routeMap || !shapeDetails) return null;
   const direction = up ? Direction.Inbound : Direction.Outbound;
-  // The tram route with this code, then its best-scoring shape in this direction among the ones
-  // LOADED. Callers ask for the route's shapes first (ensureRouteShapes); until they arrive this
-  // answers null, which reads as "no destination known yet" rather than naming the wrong terminus.
-  //
-  // One route_id per tram code — 24 tram routes under 24 distinct codes — so there is nothing to
-  // choose between across routes.
+  // Only among loaded shapes: until ensureRouteShapes delivers them this answers null ("no destination
+  // yet") rather than naming the wrong terminus. Each tram code has exactly one route_id.
   for (const route of routeMap.values()) {
     if (route.type !== RouteType.Tram) continue;
     if ((getRouteCode(route) ?? "") !== routeNo) continue;
@@ -45,68 +37,43 @@ export function findTramRun(
   return null;
 }
 
-/** The route a tram run belongs to — findTramRun's answer names its own route. */
 export const tramRunRouteId = (run: ShapeDetail | null): string | null =>
   run?.routeId ?? null;
 
-/** What a physical tram is running, as every surface should read it.
+/** What a physical tram is running, as every surface should read it (there were three resolvers, and
+ *  tram 6003 read "N/A" in the list and "route 11" in the panel). In order:
  *
- *  ONE resolver because there were three. The search index merged the sweep with `remembered`, the
- *  search ROW read the sweep alone, and the fleet panel read the sweep then asked TramTracker itself —
- *  so tram 6003 was "N/A" in the list and "route 11" in the panel it opened, and neither was wrong by
- *  its own rules. These are the rules, in one place:
- *
- *   1. THE SWEEP places the tram ⇒ its answer, whole. Route, the headboard's variant suffix, its stated
- *      direction, and the destination the boards gave it.
- *   2. NO BOARD DESTINATION but a stated direction ⇒ the representative variant's headsign for that
- *      route + direction (findTramRun). A tram the sweep found off its own run carries no destination at
- *      all — that is a board field — and naming the run is what the panel already did for the same tram
- *      while the row beside it read "96 · N/A". Never without a direction: `up` is null when a board saw
- *      the tram at a stop serving both ways, and guessing there names the opposite terminus.
- *   3. A TRAM TRAMTRACKER NAMES BUT WON'T PLACE ⇒ identity, rendered like any other route. TramTracker answered about the
- *      tram, but with a run it has finished (or not started), so there is a claim about WHAT it is and
- *      none about where. Tram 6080 at 20:29 is the case, and TramTracker's own app showed that same
- *      13:17 run, so the staleness is upstream's rather than ours. It reads exactly like rule 1 — route,
- *      variant, and the representative variant's headsign — because that is what was asked for; the one
- *      thing it may NOT do is place the tram, which the callers enforce off `from`/`staleSince` (no
- *      marker, no leg, no timeline). Nothing renders `staleSince` today; it is kept because it is the
- *      only record of HOW out of date the claim is.
- *
- *      A tram TramTracker says NOTHING about has no such claim — an empty answer has no times to be out
- *      of sync — so it is not in this rule and stays unknown (tram 6003).
- *   4. REMEMBERED is consulted ONLY when something else is already placing the tram (`placed`) — a
- *      GTFS-R vehicle, say. It then supplies the variant and destination a trip can't state, which is
- *      what keeps one tram from reading "96d" in the panel and "96a" on the map. It may never conjure a
- *      route on its own: those sightings are kept indefinitely (median age 72 min, up to 2h+), so for a
- *      tram nothing is placing they are last-seen-today, not where-it-is-now. Same rule the server's
- *      getTramTrackerRun applies to the same store — see `describesNow` there.
- *   5. Nothing ⇒ null. The caller renders N/A, or (the panel) asks TramTracker about this one tram.
- *      Asking is a request, not a lookup, so it stays with the caller that can await it. */
+ *   1. The sweep places the tram: its route, headboard suffix, direction and board destination. With no
+ *      board destination, the representative variant's headsign for that direction (findTramRun); never
+ *      without a direction, since `up` is null when a board serves both ways and a guess names the
+ *      opposite terminus.
+ *   2. TramTracker names the tram but only with a run it has finished or not started (tram 6080 at 20:29
+ *      showed a 13:17 run, in TramTracker's own app too): identity like rule 1, but callers must not place
+ *      it (no marker, leg or timeline). A tram TramTracker says nothing about stays unknown.
+ *   3. `remembered`, only when something else already places the tram (`placed`, e.g. a GTFS-R vehicle), to
+ *      supply the variant and destination a trip can't state ("96d" vs "96a"). Those sightings are kept for
+ *      hours (median age 72 min), so alone they mean last-seen-today; same rule as `describesNow` in
+ *      getTramTrackerRun.
+ *   4. Otherwise null. The caller shows N/A or (the panel) asks TramTracker about this tram. */
 export type TramRunIdentity = {
   destination: string;
-  /** Which rule above answered, for the caller that wants to weigh it. */
+  /** Which rule above answered. */
   from: "remembered" | "sweep" | "unplaced";
   routeNo: string;
-  /** For `from: "unplaced"`, when the run the identity came from ended — null when there was no run at
-   *  all (an empty answer carries no times). Nothing renders it today; it is kept because it is the only
-   *  record of HOW out of date such a claim is. */
+  /** For `from: "unplaced"`, when the run the identity came from ended; null when there was no run.
+   *  Not rendered yet, but the only record of how out of date the claim is. */
   staleSince: string | null;
   suffix: string;
   up: boolean | null;
 };
 
 /**
- * The minimum these rules actually read.
- *
- * Declared rather than taking the sweep's own record types, because two callers now feed them from
- * different places: the information panel from the TramTracker sweep it already holds, and the search
- * list from /api/sync's `trams` section — which exists because the list must answer for a tram whose
- * MODE IS SWITCHED OFF, and so cannot read a sweep the map only runs when trams are visible.
+ * The minimum these rules read. Not the sweep's own types: the search list feeds it from /api/sync's
+ * `trams` section, because it must answer for trams while the tram mode (and so the map's sweep) is off.
  */
 type RunSource = {
   destination?: string;
-  // Absent is the same claim as null for both of these — "this source does not say" — so they are
-  // normalised at the three read sites rather than forcing every caller to spell out a null.
+  // Absent means the same as null: "this source does not say".
   endedAt?: string | null;
   headBoardRouteNo: string;
   routeNo: string;
@@ -121,7 +88,7 @@ export function tramRunIdentity(
     unplaced: Map<string, RunSource>;
   },
   context: {
-    /** True when another source already has this tram on the map, which is what licenses rule 4. */
+    /** Another source already has this tram on the map, which licenses rule 3. */
     placed?: boolean;
     routeMap: Map<string, Route> | null;
     shapeDetails: Map<string, ShapeDetail> | null;
@@ -154,7 +121,7 @@ export function tramRunIdentity(
       routeNo: unplaced.routeNo,
       suffix: headboardSuffix(unplaced.headBoardRouteNo),
       up: unplaced.up ?? null,
-      // Named by the same rule as rule 2, so the row reads like a normal one.
+      // As in rule 1, so the row reads like a normal one.
       destination: runHeadsign(
         unplaced.routeNo,
         unplaced.up ?? null,
@@ -190,18 +157,13 @@ function runHeadsign(
   return headsign ? getName(RouteType.Tram, headsign) : "";
 }
 
-/** Whether a tram's headboard already names its NEXT run rather than the one it is on.
+/** Whether a tram's headboard already names its next run rather than the one it is on.
  *
- *  TramTracker flips a tram's destination before the tram finishes its run, so near the end of a trip the
- *  headboard — which the sweep reports as the tram's `destination` — is the next run's. The tell is that
- *  the sweep's own first later run (`upcoming[0]`, a separate board sighting) says the same route and
- *  destination: one tram does not run the same journey twice back to back. Measured 28/11 on trams 2076
- *  (67), 2130 (70), 292 (109), 2021 and 2009 (59) and 5009 (6), every one at the last stop or two of
- *  its trip with that later run starting off the trip, where the next one begins.
- *
- *  The one route where back-to-back runs DO repeat is the City Circle, whose laps all read "City Circle".
- *  It answers true there too, harmlessly: the caller then keeps the trip's own headsign, which on route
- *  35 is "City Circle" for every trip. */
+ *  TramTracker flips the destination before a run ends, so near the end of a trip the sweep's
+ *  `destination` is the next run's. The tell: `upcoming[0]` says the same route and destination, and a tram
+ *  doesn't run the same journey twice back to back (measured 28/11 on trams 2076, 2130, 292, 2021, 2009,
+ *  5009, all at the last stop or two). City Circle laps do repeat, harmlessly: the caller then keeps the
+ *  trip's headsign, also "City Circle". */
 export function headboardNamesNextRun(tram: {
   destination: string;
   routeNo: string;

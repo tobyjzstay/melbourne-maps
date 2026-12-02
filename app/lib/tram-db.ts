@@ -2,27 +2,18 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 
-// The derived store: what we have concluded from the archive, as opposed to the archive itself.
+// The derived store: what we have concluded from the archive. The blocks under data/tram-archive stay the
+// immutable, replayable source of truth; this exists because re-reading them was unusable (a 24-hour window
+// opened ~290 blocks, 900 MB of JSON, per page).
 //
-// The blocks under data/tram-archive stay the source of truth — immutable, replayable, and the only thing
-// that can answer a question we haven't thought of yet. This database holds what reading them produces,
-// because re-reading is what made a day unusable: a 24-hour window opened ~290 blocks and 900 MB of JSON
-// to answer one page, and every new question paid that again.
-//
-// Three things live here that can't live in a block. The first is a CALL — one stop, one visit, the last
-// thing TramTracker said about it — which is the product of merging both endpoints across many blocks and
-// is the unit every view actually wants. The second is a SIGHTING: a tram the fleet endpoint answered
-// for, spanning however many scans it kept answering, which is the only record of a tram that never gave
-// a prediction to make a call out of. The third is a TAG: the ground truth, which by definition isn't in
-// the archive at all and needs somewhere to be written.
-//
-// Deliberately NOT here: the raw payloads. They compress to a twentieth of their size as blocks and
-// nothing would ever query them by column.
+// It holds calls (one stop visit, the last thing TramTracker said about it, merged across blocks),
+// sightings (a tram the fleet endpoint answered for, across consecutive scans: the only record of a tram
+// that never predicted) and tags (ground truth, which isn't in the archive). Raw payloads stay in blocks,
+// where they compress ~20x and are never queried by column.
 
 const DB_PATH = process.env.TRAM_DB ?? "data/tram-history.sqlite";
 
-/** Everything above, as one statement per object. Exported so a test can stand up a store of its own
- *  rather than reaching for the process-wide handle below. */
+/** Exported so a test can stand up its own store rather than the process-wide handle below. */
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS block (
   path      TEXT PRIMARY KEY,
@@ -199,21 +190,18 @@ CREATE TABLE IF NOT EXISTS tag (
 
 let db: DatabaseSync | undefined;
 
-/** The derived store, opened once per process and created on first use. */
 export function tramDb(): DatabaseSync {
   if (db) return db;
   fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
   db = new DatabaseSync(DB_PATH);
-  // WAL so the indexer and the web process can work at the same time — one writes while the other reads,
-  // which is the normal state here: the archiver keeps producing blocks while a page is being looked at.
+  // WAL: the archiver's indexer writes while the web process reads.
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA busy_timeout = 5000");
-  // The store is rebuildable from the archive in minutes, so durability is worth less than write speed.
+  // Rebuildable from the archive in minutes, so durability is worth less than write speed.
   db.exec("PRAGMA synchronous = NORMAL");
   db.exec(SCHEMA);
-  // block.sightings arrived after the table did, so a store built before it has the column missing
-  // rather than defaulted. CREATE TABLE IF NOT EXISTS cannot add it; this can, and costs one PRAGMA on
-  // an already-migrated store.
+  // block.sightings was added after the table, and CREATE TABLE IF NOT EXISTS can't add it to an older
+  // store.
   const columns = db.prepare("PRAGMA table_info(block)").all() as {
     name: string;
   }[];
@@ -226,17 +214,14 @@ export function tramDb(): DatabaseSync {
 
 let readOnly: DatabaseSync | undefined;
 
-/** A read-only handle on the same store, for anything that takes a query it didn't write.
- *
- *  Read-only at the CONNECTION, so SQLite refuses a write itself — no parser of ours has to be trusted to
- *  spot one. Kept here rather than opened where it is used, because node:sqlite is an external module
- *  Turbopack can only load from one place cleanly. */
+/** Read-only at the connection, so SQLite itself refuses a write. Opened here rather than at the call
+ *  site because Turbopack only loads the external node:sqlite cleanly from one place. */
 export function tramDbReadOnly(): DatabaseSync {
   readOnly ??= new DatabaseSync(DB_PATH, { readOnly: true });
   return readOnly;
 }
 
-/** Whether the store has anything in it — so a caller can say "not indexed yet" rather than "no trams". */
+/** Lets a caller say "not indexed yet" rather than "no trams". */
 export function hasIndexedBlocks(): boolean {
   const row = tramDb().prepare("SELECT COUNT(*) AS n FROM block").get() as {
     n: number;
@@ -244,7 +229,6 @@ export function hasIndexedBlocks(): boolean {
   return row.n > 0;
 }
 
-/** Which of these block paths have already been read, so ingest can skip them. */
 export function indexedBlocks(): Set<string> {
   const rows = tramDb().prepare("SELECT path FROM block").all() as {
     path: string;

@@ -20,45 +20,27 @@ import type {
 } from "@/types/tramtracker-ashx";
 
 // ─── TramTracker web controllers (server-only) ────────────────────────────────
-// The backend of tramtracker.com.au's own page — the `.ashx` handlers its pid.html calls through
-// js/dataService.js. A SECOND service from the same operator, not a second path into ./ws3:
+// The `.ashx` handlers behind tramtracker.com.au's own pid.html (via js/dataService.js): a second service
+// from the same operator, not a second path into ./ws3. No auth, which is why it kept answering after ws3
+// began refusing our application id on 29 Sep 2026. Board rows carry the tram's own lat/lon, AVMTimestamp,
+// class and occupancy, which ws3 never did. Missing: a per-tram run endpoint, stop coordinates, and
+// accessibility/shelter in GetStopInformation.
 //
-//  · NO AUTH. No device token, no application id, no headers. Which is why it still answers: ws3 began
-//    refusing our application id on 29 Sep 2026 while this kept serving the public site.
-//  · MORE PER TRAM. A board row here carries the tram's own Latitude/Longitude, its AVMTimestamp, its
-//    class and an occupancy field — none of which ws3 ever returned. That makes it the only public
-//    source of a tram position keyed by fleet number outside GTFS-R, which sees about a third of them.
-//  · LESS ELSEWHERE. There is no per-tram run endpoint (ws3's GetNextPredictedArrivalTimeAtStopsForTramNo
-//    has no equivalent), the stop rows carry no coordinates, and GetStopInformation states neither
-//    accessibility nor shelter. Anything needing those still needs ws3 or the offline bridge.
-//
-// It is the site's own backend rather than a published API, so treat the cost the way ws3's was treated:
-// no caching here, callers decide, and a network-wide sweep is ~380 calls a cycle either way.
+// The site's backend, not a published API: no caching here, callers decide; a network-wide sweep is ~380
+// calls a cycle.
 
 const BASE =
   process.env.TRAMTRACKER_ASHX_URL ?? "https://tramtracker.com.au/Controllers";
 
-/** ONE retry, and a slow one, because of what a failure here usually is.
- *
- *  A 500 from this service is rarely the service: its body is an HTML block page from the firewall in
- *  front of it — "Web Page Blocked!", an Attack ID, our address — returned in tens of milliseconds
- *  because the application never ran. It is rate protection, and it is shallow: across 80,251 logged
- *  requests it let a median of 77 through before cutting in, within a second or two, and waiting longer
- *  bought little more (68 allowed after a 3-5s pause, 116 after 30-120s).
- *
- *  So retrying hard is the wrong instinct — it feeds the thing refusing us. The answer is not to trip it
- *  in the first place, which is what the paced board pass does (see BOARD_SPREAD_MS in tram-sweep;
- *  since it landed, 0 of 1,245 requests were blocked). This retry is for the ordinary blip that any
- *  service has, so it is one attempt, a second later, and no more.
- *
- *  An earlier version of this comment called the 500s transient server errors and retried three times
- *  on that basis. They were blocks, and the "recovery" it measured was the limiter refilling. */
+/** One slow retry. A 500 here is usually the firewall in front of the service (an HTML "Web Page Blocked!"
+ *  page in tens of ms), shallow rate protection that cut in after a median 77 of 80,251 logged requests.
+ *  Hammering it feeds the block; the paced board pass avoids tripping it (see BOARD_SPREAD_MS in
+ *  tram-sweep: 0 of 1,245 blocked since), so this retry is only for an ordinary blip. */
 const ATTEMPTS = 2;
 const RETRY_PAUSE_MS = 1_000;
 
 async function fetchAshx(url: string, path: string): Promise<unknown> {
-  // The same switch the ws3 twin applies — see offUnlessEnabled there. Both halves must refuse, or
-  // `orAshx` would simply fall through to this one.
+  // Same switch as ws3's offUnlessEnabled; both must refuse, or `orAshx` would fall through to this one.
   if (!TRAMTRACKER_ENABLED)
     throw new Error(`TramTracker disabled (TRAMTRACKER_ENABLED): ${path}`);
   let last: unknown;
@@ -68,17 +50,15 @@ async function fetchAshx(url: string, path: string): Promise<unknown> {
         cache: "no-store",
         signal: AbortSignal.timeout(TRAMTRACKER_TIMEOUT_MS),
       });
-      // Logged per attempt, not per call: a run of 500s in the log is the firewall shutting us out,
-      // and hiding the retries would make a blocked sweep look like a clean one.
+      // Logged per attempt: a run of 500s is the firewall shutting us out, which a per-call log would hide.
       console.info(getTimestamp(), "GET", response.status, `${BASE}/${path}`);
       if (!response.ok)
         throw new Error(`TramTracker ${path} ${response.status}`);
       return await response.json();
     } catch (error) {
       last = error;
-      // A timeout is not worth retrying. The retry exists for the intermittent 500 the firewall
-      // serves; a host that would not complete a handshake in TRAMTRACKER_TIMEOUT_MS will not
-      // complete one a second later, and retrying it doubles the wait a stop board pays.
+      // A host that won't handshake in TRAMTRACKER_TIMEOUT_MS won't a second later; retrying only doubles a
+      // board's wait.
       if (error instanceof Error && error.name === "TimeoutError") break;
       if (attempt < ATTEMPTS)
         await new Promise((resolve) =>
@@ -89,11 +69,9 @@ async function fetchAshx(url: string, path: string): Promise<unknown> {
   throw last;
 }
 
-/** GET a controller and return its ResponseObject.
- *
- *  Two envelopes are in play (see TtAshxEnvelope): everything here answers in the PascalCase one except
- *  the predictions call below, which answers in ws3's lowercase one. `HasError` has not been seen true;
- *  it is checked anyway, because a service that states an error field will eventually use it. */
+/** GET a controller and return its ResponseObject. Everything answers in the PascalCase envelope (see
+ *  TtAshxEnvelope) except the predictions call, which uses ws3's lowercase one. `HasError` has never been
+ *  seen true but is checked anyway. */
 async function ashxGet<T>(
   path: string,
   params: Record<string, string | number | boolean> = {},
@@ -113,7 +91,7 @@ export async function ashxAllRoutes(): Promise<TtAshxRoute[]> {
   return ashxGet<TtAshxRoute[]>("GetAllRoutes.ashx");
 }
 
-/** One direction of one route, its stops in running order. No coordinates — see TtAshxStop. */
+/** One direction of one route, its stops in running order. No coordinates (see TtAshxStop). */
 export async function ashxStopsByRouteAndDirection(
   routeNo: string | number,
   isUpDirection: boolean,
@@ -124,29 +102,22 @@ export async function ashxStopsByRouteAndDirection(
   });
 }
 
-/** Which routes serve a stop. */
 export async function ashxPassingRoutes(
   stopNo: number,
 ): Promise<TtAshxPassingRoute[]> {
   return ashxGet<TtAshxPassingRoute[]>("GetPassingRoutes.ashx", { s: stopNo });
 }
 
-/** One stop's name, flag number and city direction. Thinner than ws3's GetStopInformation, which also
- *  stated accessibility and shelter — those come from the offline stop-info file instead. */
+/** Name, flag number and city direction only; accessibility and shelter come from the offline stop-info
+ *  file. */
 export async function ashxStopInformation(stopNo: number): Promise<TtAshxStop> {
   return ashxGet<TtAshxStop>("GetStopInformation.ashx", { s: stopNo });
 }
 
-/** An .ashx stop row → TtStop, the shape both services answer in (see types/tramtracker/tt-stop).
- *
- *  This service fills FIVE of TtStop's fields and cannot answer the rest, so the rest are left absent
- *  rather than defaulted: a stop is not "not accessible" because the service that knows is down.
- *  Which five depends on which call you made — the single-stop lookup states the flag number and city
- *  direction but reports StopNo as 0, while the route listing states the StopNo, description and suburb
- *  and leaves the other two null — so `stopNo` is passed in by the caller, which always knows it.
- *
- *  Latitude/Longitude are dropped unconditionally: both callers answer 0.0, which is the Gulf of Guinea,
- *  not a tram stop. */
+/** An .ashx stop row → TtStop (see types/tramtracker/tt-stop). Only five fields are filled; the rest stay
+ *  absent rather than defaulted, so a stop isn't "not accessible" because the service that knows is down.
+ *  The single-stop lookup reports StopNo as 0, so the caller passes `stopNo`. Latitude/Longitude are
+ *  dropped: both callers answer 0.0. */
 export function ashxStopToTtStop(raw: TtAshxStop, stopNo: number): TtStop {
   return {
     source: "ashx",
@@ -159,12 +130,9 @@ export function ashxStopToTtStop(raw: TtAshxStop, stopNo: number): TtStop {
   };
 }
 
-/** The board for one stop: the next trams due, each with its fleet number, destination, flags — and its
- *  own position.
- *
- *  `routeNo` 0 means every route serving the stop, which is what the site asks for. `ts` is the
- *  cache-buster its own client appends; kept because a shared cache in front of this service would
- *  otherwise be free to answer a board from minutes ago. */
+/** The board for one stop: the next trams due, each with fleet number, destination, flags and its own
+ *  position. `routeNo` 0 means every route serving the stop. `ts` is the site client's cache-buster, kept
+ *  so a shared cache in front of the service can't answer with a stale board. */
 export async function ashxNextPredictionsForStop(
   stopNo: number,
   { routeNo = 0, lowFloorOnly = false } = {},
@@ -182,18 +150,12 @@ export async function ashxNextPredictionsForStop(
 }
 
 // ─── The same data in ws3's shapes ───────────────────────────────────────────
-// Restoring what the app already had, rather than giving it something new to learn: every consumer
-// downstream — the sweep, the boards, the departures, the offline builders — speaks the ws3 types, so
-// the ashx rows are mapped into those and nothing else changes. Where ws3 stated something this service
-// does not, the field is filled with the emptiest honest value and noted below; where it states
-// something ws3 never did (a tram's position, its class, its occupancy), that is dropped here, because
-// restoring is not the moment to start carrying it.
+// Every consumer (sweep, boards, departures, offline builders) speaks the ws3 types, so ashx rows are mapped
+// into them. Fields ws3 stated and this service doesn't get the emptiest honest value; extras (position,
+// class, occupancy) are dropped here.
 
-/** A stop board, as GetNextPredictedRoutesCollection would have returned it.
- *
- *  Field for field the same, bar two: `__type` is cosmetic (the ws3 service's own discriminator, which
- *  nothing here reads), and SpecialEventMessage is "" rather than null when empty, which every consumer
- *  already treats alike. */
+/** A stop board as GetNextPredictedRoutesCollection returned it. Differs only in `__type` (cosmetic) and
+ *  SpecialEventMessage being "" rather than null when empty. */
 export function asWs3Board(rows: TtAshxPrediction[]): TtNextPredictedRoute[] {
   return rows.map((row) => ({
     __type: "",
@@ -215,13 +177,9 @@ export function asWs3Board(rows: TtAshxPrediction[]): TtNextPredictedRoute[] {
   }));
 }
 
-/** The route directory, as GetRouteSummaries would have returned it — one row per ROUTE, where this
- *  service lists one per route-direction.
- *
- *  Only RouteNo survives intact, and that is the only field the sweep reads (see getTramDirectory). The
- *  destinations are carried across because they cost nothing; everything ws3 stated and this does not —
- *  the route's description, its colour NAME, IsMainRoute, LastModified — is left empty rather than
- *  guessed, so a caller that needs one fails visibly instead of believing a fabrication. */
+/** The route directory as GetRouteSummaries returned it: one row per route, where this service lists one
+ *  per route-direction. Only RouteNo survives intact (all the sweep reads, see getTramDirectory);
+ *  description, colour name, IsMainRoute and LastModified are left empty rather than guessed. */
 export function asWs3RouteSummaries(rows: TtAshxRoute[]): TtRouteSummary[] {
   const byRoute = new Map<string, TtRouteSummary>();
   for (const row of rows) {
@@ -252,15 +210,10 @@ export function asWs3RouteSummaries(rows: TtAshxRoute[]): TtRouteSummary[] {
   return [...byRoute.values()];
 }
 
-/** Both directions of a route's stops, as GetRouteStopsByRoute would have returned them — two calls
- *  here where ws3 took one.
- *
- *  NO COORDINATES, which sounds worse than it is: the sweep bridges every StopNo to its GTFS coordinate
- *  and only falls back to TramTracker's for the ~20 StopNos with no bridge entry (see getTramDirectory,
- *  which explains why GTFS is preferred anyway). Those 20 now go unplaced. Also absent: the connection
- *  and platform flags, which no runtime path reads — the Connections grid is built offline into
- *  data/tram-stop-info.json.gz — and StopLength, suburb and turn messages, which nothing reads at all.
- *  StopSequence is the order the service lists them in, which is the order they are run in. */
+/** Both directions of a route's stops, as GetRouteStopsByRoute returned them (two calls here where ws3
+ *  took one). No coordinates: the sweep uses the GTFS bridge anyway, so only the ~20 unbridged StopNos go
+ *  unplaced. Connection, platform, StopLength, suburb and turn-message fields are absent; nothing at
+ *  runtime reads them. StopSequence is the listed order, which is running order. */
 export async function asWs3RouteStops(
   routeNo: string,
 ): Promise<TtRouteStopDetail[]> {

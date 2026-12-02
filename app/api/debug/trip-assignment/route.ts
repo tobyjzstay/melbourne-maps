@@ -17,55 +17,42 @@ import type { StopDelay } from "@/app/api/gtfs/tripupdates/feed";
 import type { RouteId } from "@/generated/route-ids";
 import type { VehicleRecord } from "@/types/vehicles";
 
-// Data behind the trip-assignment debug view: WHICH TRIP EACH VEHICLE IS ON, where that assignment came
-// from, and how the trip's timetable compares with what the feed is predicting for it.
+// Data behind the trip-assignment debug view: which trip each vehicle is on, where that came from, and
+// how the trip's timetable compares with the feed's prediction for it. Every marker's trip id is stated
+// by GTFS-R (the vehicle descriptor, or a ghost's TripUpdate id); nothing searches for a trip to attach,
+// bar resolveTripId's unique-static-match substitution. So the question is whether the assignment holds
+// up:
 //
-// It used to be about TramTracker: the fleet table was sweep rows with a match score, and the chart drew
-// TramTracker's predicted stop times against the scheduled trips to make a bad MATCH look wrong. There is
-// no matching left to score. Every marker's trip id is stated by GTFS-R — the vehicle descriptor for a
-// reported or timetable-placed vehicle, the TripUpdate's own id for a ghost — and nothing in the app
-// searches for a trip to attach to a vehicle (the one exception, resolveTripId, substitutes only on a
-// unique static match and leaves no trace by design).
+//  · Is the trip in the static feed? A live-only id has no timetable, stops or shape.
+//  · Does it have a plan for the stated service date? If not, it's the stale-static case resolveTripId
+//    sometimes fails to repair.
+//  · Does the feed's prediction agree with the timetable? That delay is what the chart draws.
 //
-// So the question this answers changed from "is the match right" to "does the assignment hold up":
-//
-//  · Does the trip exist in the static feed at all? A live-only id has no timetable, no stops and no
-//    shape, which is the one thing the map cannot work around.
-//  · Does it have a plan for the service date the feed stated? An id that exists but is not running today
-//    is the stale-static case resolveTripId tries and sometimes fails to repair.
-//  · Does the feed's own prediction for that trip agree with the timetable? That is the delay, per stop
-//    where the feed gives one, and it is what the chart draws.
-//
-// Two halves, as before, because they answer different questions. `fleet` is every live vehicle with the
-// strength of its assignment — the triage list, which route to look at. `chart` is one route in detail.
-//
-// No archive half: this is about what is running now. History lives in the recorded-runs views.
+// `fleet` is every live vehicle with the strength of its assignment (the triage list); `chart` is one
+// route in detail. Live only: history lives in the recorded-runs views.
 
 type Point = [number, number]; // [epoch ms, axis index]
 
-/** How far either side of now the chart reaches. */
 const WINDOW_BEFORE_MS = 20 * 60_000;
 const WINDOW_AFTER_MS = 60 * 60_000;
-/** How many upcoming calls a fleet row carries. Enough to see where it is going, not a timeline. */
+/** Enough to see where it is going, not a timeline. */
 const NEXT_CALLS = 3;
-/** How many rows the triage list returns.
- *
- *  It is sorted weakest-first and read from the top, and the whole fleet with its upcoming calls is
- *  576 KB — most of it rows that are running to time and say so in one word. `?all=1` lifts it. */
+/** Sorted weakest-first and read from the top; the whole fleet with its upcoming calls is 576 KB, mostly
+ *  rows running to time. `?all=1` lifts it. */
 const FLEET_LIMIT = 250;
 
 type Call = {
   name: string;
-  /** Epoch ms the feed implies: scheduled + the delay it states for this stop (or the trip's). */
-  predicted: number | null;
-  /** Epoch ms from the timetable. */
-  scheduled: number;
+  /** Epoch ms: scheduled + the delay the feed states for this stop (or the trip's). */
+  predictedAtMs: number | null;
+  /** Epoch ms. */
+  scheduledAtMs: number;
   seq: number;
 };
 
 type FleetRow = {
   anchored: boolean;
-  /** The call it is between, by the timetable — where the vehicle SHOULD be now. */
+  /** The call it is between, by the timetable: where the vehicle should be now. */
   atStop: string | null;
   delayMs: number | null;
   ended: boolean;
@@ -74,9 +61,9 @@ type FleetRow = {
   next: Call[];
   observed: boolean;
   parked: boolean;
-  /** Null when the trip has no plan for its service date — nothing to count. */
+  /** Null when the trip has no plan for its service date. */
   planStops: number | null;
-  /** How many of the trip's stops the feed carries a prediction for. 0 means trip-level delay only. */
+  /** 0 means trip-level delay only. */
   predictedStops: number;
   routeId: string | null;
   /** Which pass placed it: a reported fix, the timetable, or a trip with no vehicle on it (a ghost). */
@@ -84,14 +71,14 @@ type FleetRow = {
   startDate: string | null;
   startTime: string | null;
   tripId: string | null;
-  /** The trip id is in the static feed. */
-  tripKnown: boolean;
-  /** It has a timetable for the service date the feed stated — i.e. it runs today. */
-  tripToday: boolean;
+  /** In the static feed. */
+  tripInStaticFeed: boolean;
+  /** Has a timetable for the service date the feed stated. */
+  tripRunsOnServiceDate: boolean;
   unschedulable: boolean;
 };
 
-/** The delay the feed states at a stop, preferring the stop's own over the trip's. Seconds → ms. */
+/** Prefers the stop's own delay over the trip's. Seconds → ms. */
 function delayAt(
   delays: StopDelay[] | undefined,
   seq: number,
@@ -116,16 +103,16 @@ function fleetRow(
 
   const calls: Call[] = (plan?.plan ?? []).map((stop) => ({
     name: names.get(stop.stopId) ?? stop.stopId,
-    scheduled: stop.depart,
-    predicted: (() => {
+    scheduledAtMs: stop.depart,
+    predictedAtMs: (() => {
       const shift = delayAt(stopDelays, stop.seq, delayMs);
       return shift == null ? null : stop.depart + shift;
     })(),
     seq: stop.seq,
   }));
-  // Where it should be: the last call whose predicted (else scheduled) time has passed.
-  const passed = calls.filter((call) => (call.predicted ?? call.scheduled) <= now);
-  const ahead = calls.filter((call) => (call.predicted ?? call.scheduled) > now);
+  // The last call whose predicted (else scheduled) time has passed.
+  const passed = calls.filter((call) => (call.predictedAtMs ?? call.scheduledAtMs) <= now);
+  const ahead = calls.filter((call) => (call.predictedAtMs ?? call.scheduledAtMs) > now);
 
   return {
     anchored: !!record.anchored,
@@ -147,20 +134,17 @@ function fleetRow(
     startDate: record.startDate ?? null,
     startTime: record.startTime ?? null,
     tripId,
-    tripKnown: tripId ? tripExists(tripId) : false,
-    tripToday: !!plan,
+    tripInStaticFeed: tripId ? tripExists(tripId) : false,
+    tripRunsOnServiceDate: !!plan,
     unschedulable: !!record.placement.unschedulable,
   };
 }
 
-/** Weakest assignment first, so the row worth plotting is at the top.
- *
- *  The order IS the triage: an id the static feed has never heard of is the worst case (no stops, no
- *  shape, nothing to draw), then one that exists but is not running today, then one nothing can be
- *  placed from, then whatever is running furthest from its timetable. */
+/** The order is the triage: an id the static feed has never heard of (nothing to draw), then one not
+ *  running today, then one nothing can be placed from, then whatever runs furthest from its timetable. */
 function weakestFirst(a: FleetRow, b: FleetRow): number {
   const rank = (row: FleetRow) =>
-    !row.tripKnown ? 0 : !row.tripToday ? 1 : row.unschedulable ? 2 : 3;
+    !row.tripInStaticFeed ? 0 : !row.tripRunsOnServiceDate ? 1 : row.unschedulable ? 2 : 3;
   return (
     rank(a) - rank(b) ||
     Math.abs(b.delayMs ?? 0) - Math.abs(a.delayMs ?? 0) ||
@@ -183,17 +167,15 @@ export async function GET(request: Request) {
     .sort(weakestFirst);
   const fleet = params.get("all") === "1" ? ranked : ranked.slice(0, FLEET_LIMIT);
 
-  // The routes something is actually on, for the picker — there is no point offering the other thousand.
-  // The routes something is actually on, each with its MODE, so the picker can be split in two: there
-  // are 350-odd of them and three different route "1"s (a tram, a bus, a regional bus).
+  // The routes something is actually on, each with its mode, so the picker can split them: 350-odd, with
+  // three different route "1"s (a tram, a bus, a regional bus).
   const described = new Map(
     getAppRoutes([...snapshot.byRoute.keys()]).map((route) => [
       String(route.id),
       {
         feed: route.feed ?? null,
-        // Both, because the short name is not unique and the long one says why: V/Line's short_name is
-        // the CORRIDOR, so the Swan Hill line and the Bendigo line are both "Bendigo", and only
-        // long_name ("Swan Hill - Melbourne via Bendigo") tells them apart.
+        // V/Line's short_name is the corridor, so the Swan Hill and Bendigo lines are both "Bendigo";
+        // only long_name ("Swan Hill - Melbourne via Bendigo") tells them apart.
         longName: route.longName || null,
         name: route.shortName || route.longName || String(route.id),
       },
@@ -209,21 +191,18 @@ export async function GET(request: Request) {
     }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
-  // `total` so the page can say what it is NOT showing rather than implying the fleet is 250 vehicles.
+  // So the page can say what it isn't showing.
   const total = ranked.length;
   if (!routeId) return Response.json({ fleet, now, routes, total, chart: null });
 
   // ── The chart ────────────────────────────────────────────────────────────────
   //
   // A time–space (Marey) chart of one route, both directions on one axis: time across, stop order down.
-  // Every trip scheduled in the window is a faint line; every live vehicle is a thick one drawn from the
-  // feed's OWN predictions for its trip, with its assigned trip's scheduled line dashed in the same
-  // colour. A vehicle running to time sits on its own dashed line.
+  // Each scheduled trip in the window is a faint line; each live vehicle a thick one from the feed's
+  // predictions, with its assigned trip's scheduled line dashed in the same colour.
   //
-  // The axis is the MAIN pattern's own stop order, not a merge of every variant's: a merged axis put
-  // route 30's "Central Pier" at both ends, so a stop matched by name landed on whichever came first. The
-  // cost is that a stop no main pattern serves has no row and its calls are counted in `offAxis` rather
-  // than bent onto a row that does not mean them.
+  // The axis is the main pattern's stop order, not a merge of variants: a merged axis put route 30's
+  // "Central Pier" at both ends. A stop no main pattern serves has no row; its calls count in `offAxis`.
   const spineOf = (direction: number): string[] => {
     const variants = getRouteVariants(routeId, direction);
     const main = variants.find((variant) => variant.isMain) ?? variants[0];
@@ -242,10 +221,8 @@ export async function GET(request: Request) {
       total,
     });
 
-  // ONE axis of places shared by both directions: the outbound order sets it and an inbound stop takes
-  // the row of the same PLACE. So an outbound vehicle runs down the chart, an inbound one back up it, and
-  // a turnaround is the V between. By name as well as by id because the two directions carry different
-  // stop records for one physical stop — without it a return leg has nothing to plot against.
+  // One axis shared by both directions: an inbound stop takes the row of the same place, so a turnaround
+  // is the V between. By name as well as id: the two directions carry different records for one stop.
   const rowById = new Map<string, number>();
   const rowByName = new Map<string, number>();
   axisStops.forEach((stopId, index) => {
@@ -264,8 +241,8 @@ export async function GET(request: Request) {
     ...getRouteVariants(routeId, 1).map((variant) => ({ ...variant, dir: 1 })),
   ];
 
-  // Today's scheduled trips as polylines. Gathered at BOTH ends of the window because getShapeTrips
-  // answers "this service day", and a window reaching back over midnight straddles two of them.
+  // Gathered at both ends of the window: getShapeTrips answers "this service day", and a window reaching
+  // back over midnight straddles two.
   const trips: { pattern: number; pts: Point[]; tripId: string }[] = [];
   const seen = new Set<string>();
   for (const variant of variants)
@@ -278,9 +255,8 @@ export async function GET(request: Request) {
         if (seen.has(key)) continue;
         seen.add(key);
         const pts: Point[] = [];
-        // Counted per trip and added only if the trip is KEPT: trips are gathered for a whole service
-        // day and most are then clipped away, so counting as we go reported the drops of lines nobody
-        // ever saw (1,060 of them on route 58, against 20 trips drawn).
+        // Counted only for kept trips: most of a service day's are clipped away, and counting as we went
+        // reported 1,060 drops on route 58 against 20 trips drawn.
         let dropped = 0;
         for (const stop of stopTimesForTrip(trip.tripId)) {
           const index = rowOf(stop.stopId);
@@ -301,10 +277,8 @@ export async function GET(request: Request) {
         trips.push({ pattern: variant.pattern, pts, tripId: trip.tripId });
       }
 
-  // The vehicles, on the same axis, from the FEED's predictions for the trip each one is on: the
-  // timetable shifted by the delay the feed states, per stop where it states one and trip-wide otherwise.
-  // A vehicle whose trip has no plan contributes no line — there is nothing to shift — and says so in the
-  // table instead.
+  // The timetable shifted by the feed's delay, per stop where it states one and trip-wide otherwise. A
+  // trip with no plan contributes no line and says so in the table.
   const patternOfTrip = new Map(trips.map((trip) => [trip.tripId, trip.pattern]));
   const vehicles = (snapshot.byRoute.get(routeId) ?? [])
     .map((record) => {
@@ -343,7 +317,7 @@ export async function GET(request: Request) {
     chart: {
       axisLength: axisStops.length,
       axisNames: axisStops.map((stopId) => names.get(stopId) ?? stopId),
-      // Whether the route HAS a second direction. The City Circle doesn't — one loop, one direction.
+      // The City Circle has only one direction.
       bothDirections: outSpine.length > 0 && inSpine.length > 0,
       offAxis,
       routeId,

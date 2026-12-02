@@ -5,10 +5,9 @@ import cache from "memory-cache";
 import { gtfsToPtvRouteType, ptvConfigured } from "../../ptv";
 import { resolveRunPattern } from "../../runpattern";
 
-// Real-time stopping pattern resolved from a GTFS trip_id + service date.
-// The GTFS→PTV bridge (route number, headsign, start time) is performed
-// server-side so callers only need the trip_id they already have.
-// Estimates update as the tram runs, so cache each run for 20s.
+// Real-time stopping pattern for a GTFS trip_id + service date; the GTFS→PTV
+// bridge happens server-side. Estimates update as the run progresses, so each run
+// is cached for 20s.
 const CACHE_MS = 20_000;
 
 const json = (body: string, status = 200) =>
@@ -21,8 +20,8 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const tripId = url.searchParams.get("trip_id");
   const date = url.searchParams.get("date"); // YYYYMMDD service date from GTFS-R
-  // Fallback context for live trips absent from the static feed (V/Line regional):
-  // the realtime feed's route_id + run start time are enough to bridge to PTV.
+  // For live trips absent from the static feed (V/Line regional): the realtime
+  // route_id + run start time are enough to bridge to PTV.
   const routeId = url.searchParams.get("route_id");
   const startTime = url.searchParams.get("start_time");
 

@@ -1,8 +1,7 @@
 import { DotNetDate } from "./common";
 
-// GetRouteSummaries — the whole route directory in one call (23 rows), including each route's colour
-// and both terminus names. `AlphaNumericRouteNo` and `VariantDestination` were null on every route
-// sampled.
+// GetRouteSummaries: the whole route directory in one call (23 rows). `AlphaNumericRouteNo` and
+// `VariantDestination` were null on every route sampled.
 export type TtRouteSummary = {
   __type: string;
   AlphaNumericRouteNo: string | null;

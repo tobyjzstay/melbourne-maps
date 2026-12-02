@@ -1,7 +1,6 @@
-// GetListOfStopsByRouteNoAndDirection/{routeNo}/{isUpDirection} — one direction of one route.
-//
-// Superseded by GetRouteStopsByRoute for bulk work (this carries neither StopSequence nor the
-// connection flags), but kept because it's what the offline bridge builder uses.
+// GetListOfStopsByRouteNoAndDirection/{routeNo}/{isUpDirection}: one direction of one route.
+// Superseded by GetRouteStopsByRoute for bulk work, as this carries neither StopSequence nor
+// the connection flags.
 export type TtDirectionStop = {
   __type: string;
   Description: string;

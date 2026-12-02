@@ -6,25 +6,20 @@ import { MODES } from "./modes";
 import { getRouteCode } from "./routes";
 import { Feed } from "@/types/feed";
 
-// Shared ordering for the grids of route/station badges — the stop panel's Connections and a
-// disruption's Affected list. Both used to sort differently (Connections by the map's z-order, Affected
-// by badge text with stations bolted on the end), so the same interchange read differently depending on
-// which panel you were looking at.
+// Shared ordering for the route/station badge grids (the stop panel's Connections, a disruption's
+// Affected list), so an interchange reads the same in both.
 //
-// The order is: MODE first, in the MODES order the rest of the app already presents modes in (tram →
-// metro train → regional train → bus → …); then within a mode, stations, then routes, then any
-// rail-replacement buses; then badge text numerically-aware. So a city stop reads:
+// Mode first, in MODES order; within a mode, stations, then routes, then rail-replacement buses; then
+// badge text, numerically-aware:
 //
 //   1  3  5  …   FSS  ALM  BEG  …   200  246  …
 //   └─ trams ─┘  └─── metro train ───┘  └─ bus ─┘
 //
-// Stations lead their mode group because the interchange names the place; the lines calling there are
-// detail under it. Replacement buses trail it because they're a temporary stand-in for those lines —
-// grouping them together reads as "these lines, and these bus services replacing them" rather than
-// interleaving a pink WER with an orange WER.
+// Stations lead because the interchange names the place. Replacement buses trail the lines they stand in
+// for rather than interleaving a pink WER with an orange WER.
 
-// feed → its index in MODES. Routes carry `feed` (the server's per-folder mode key); fall back to the
-// route_type, which is what Feed's values are derived from anyway.
+// Routes carry `feed` (the server's per-folder mode key); route_type is the fallback, which Feed's values
+// derive from anyway.
 const MODE_RANK = new Map<string, number>(
   MODES.map((mode, index) => [mode.feed, index]),
 );
@@ -38,12 +33,10 @@ function modeRank(route: Route): number {
   );
 }
 
-// Railway stations sit in the metro-train group. Every station we badge is a `vic:rail:*` parent station,
-// and both grids already draw them with the UrbanRail treatment, so this matches what's rendered even for
-// a station only V/Line calls at.
+// Every station we badge is a `vic:rail:*` parent station drawn with the UrbanRail treatment, even one
+// only V/Line calls at.
 const STATION_RANK = MODE_RANK.get(Feed.Train) ?? UNRANKED;
 
-// One badge in the grid: a route, or a railway station.
 export type IconEntry =
   { kind: "route"; route: Route } | { kind: "station"; stopId: string };
 
@@ -52,9 +45,8 @@ function rankOf(entry: IconEntry): number {
   return modeRank(entry.route);
 }
 
-// Rank within a mode group: stations, then real routes, then rail-replacement buses. Replacement buses
-// carry `feed = 400`, so they sit in the metro-train group rather than with the buses — that's deliberate
-// (they're part of the train mode), but they should follow the lines they stand in for, not interleave.
+// Replacement buses carry `feed = 400`, so they sit in the metro-train group (deliberately: they're part
+// of the train mode), after the lines they stand in for.
 function withinMode(entry: IconEntry): number {
   if (entry.kind === "station") return 0;
   return isReplacementBus(entry.route) ? 2 : 1;
@@ -65,14 +57,14 @@ function textOf(entry: IconEntry): string {
   return getRouteCode(entry.route) ?? "";
 }
 
-/** A stable React key for a grid cell — kind-prefixed, since a station id and a route_id are both
- *  arbitrary strings. Also the sort's last-resort tiebreak, so the order is total and stable. */
+/** Kind-prefixed, since a station id and a route_id are both arbitrary strings. Also the sort's
+ *  last-resort tiebreak. */
 export function iconKey(entry: IconEntry): string {
   if (entry.kind === "station") return `s:${entry.stopId}`;
   return `r:${entry.route.id}`;
 }
 
-/** Routes + stations merged into one grid order — see the note above. */
+/** Routes + stations in one grid order (see MODE_RANK). */
 export function orderIcons(
   routes: Route[],
   stationIds: string[] = [],
@@ -86,7 +78,7 @@ export function orderIcons(
       rankOf(a) - rankOf(b) ||
       withinMode(a) - withinMode(b) ||
       compareIconText(textOf(a), textOf(b)) ||
-      // Last resort so the order is total and stable across renders.
+      // Last resort, so the order is total and stable across renders.
       iconKey(a).localeCompare(iconKey(b)),
   );
 }

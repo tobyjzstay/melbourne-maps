@@ -3,20 +3,15 @@
 //   pnpm archive:trams                       run until interrupted
 //   ARCHIVE_MINUTES=30 pnpm archive:trams    stop after 30 minutes
 //
-// Four sources, which together are everything the app knows about a tram in motion:
+// Four sources:
 //   · tram-vp    GTFS-R vehicle positions (raw protobuf)
 //   · tram-tu    GTFS-R trip updates (raw protobuf)
-//   · tt-boards  every stop board TramTracker serves — how the fleet is DISCOVERED
-//   · tt-fleet   every tram's own run — the only source for a tram's stop pattern
+//   · tt-boards  every stop board TramTracker serves, how the fleet is discovered
+//   · tt-fleet   every tram's own run, the only source for a tram's stop pattern
 //
-// Kept raw and batched into blocks rather than compressed per response: see app/lib/archive.ts for why,
-// and for the measurements behind the codec choice.
-//
-// Cost, measured: a poll of the two GTFS-R feeds is 87 KB raw (20 KB gzipped) and takes 2 upstream calls;
-// a TramTracker round is 1.95 MB raw (111 KB gzipped) and takes 2284 calls — 1658 stop boards and 626
-// fleet numbers. That second number is why the two have separate intervals: the feeds are cheap to poll
-// often, the sweep is not. At the defaults below (30s and 120s) a service day costs about 4800 feed calls
-// and 1.4 million TramTracker calls, and lands around 90 MB on disk.
+// Kept raw and batched into blocks (see app/lib/archive.ts for why). A GTFS-R poll is 2 calls and 87 KB raw;
+// a TramTracker round is 2284 calls (1658 boards, 626 fleet numbers) and 1.95 MB, hence separate intervals.
+// At the defaults (30s and 120s) a service day is ~1.4 million TramTracker calls and ~90 MB on disk.
 import { packBlock, unpackBlock, type ArchiveFrame } from "@/app/lib/archive";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { scanAllStops } from "./scan-tram-stops";
@@ -28,17 +23,13 @@ const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
 const GTFSR_MS = Number(process.env.ARCHIVE_GTFSR_MS) || 30_000;
 const TT_MS = Number(process.env.ARCHIVE_TT_MS) || 120_000;
 const BLOCK_MS = Number(process.env.ARCHIVE_BLOCK_MS) || 5 * 60_000;
-// Drop the `raw` field from every tt-fleet stop before archiving. It is TramTracker's original
-// "/Date(1788998424000+1000)/" restated beside the ISO `predicted` we parse it into — the same instant
-// twice, and 36% of tt-fleet's raw bytes (13.7% off the whole archive after compression).
-//
-// Off by default, because it is the only place the untouched upstream string survives: if `predicted`
-// ever turned out to be parsed wrong, `raw` is what you would check it against. Turn it on once that
-// stops being worth 13.7%.
+// Drop the `raw` field from every tt-fleet stop: TramTracker's "/Date(…)/" string restated beside the parsed
+// `predicted`, 13.7% of the compressed archive. Off by default, as the only untouched upstream string to
+// check `predicted` against if it ever turns out parsed wrong.
 const DROP_TT_RAW = process.env.ARCHIVE_DROP_TT_RAW === "1";
 const RUN_MS = Number(process.env.ARCHIVE_MINUTES) * 60_000 || Infinity;
 
-/** The tram GTFS-R feeds, from the same env the app reads. Absent url → that source is skipped. */
+/** From the same env the app reads. Absent url → that source is skipped. */
 function feeds(): { headers: HeadersInit; source: string; url: string }[] {
   const keyHeader = process.env.PTV_GTFSR_KEY_HEADER ?? "KeyID";
   const key = process.env.PTV_GTFSR_KEY;
@@ -74,8 +65,7 @@ function flush(): void {
   );
   const block = packBlock(frames);
   fs.writeFileSync(file, block);
-  // Read it back before counting it kept. A block that can't be unpacked is worse than no block: it is
-  // silence that looks like data, and the whole point of an archive is that it will still answer later.
+  // Read it back before counting it kept: an unreadable block is silence that looks like data.
   const check = unpackBlock(fs.readFileSync(file));
   if (check.length !== frames.length)
     throw new Error(
@@ -121,8 +111,8 @@ async function pollFeeds(): Promise<void> {
 }
 
 async function pollTramTracker(): Promise<void> {
-  // Sequential, not parallel: each of these is already a pooled fan-out over ~1650 and ~630 calls, and
-  // running them at once would double the concurrency TramTracker sees for no gain in fidelity.
+  // Sequential: each is already a pooled fan-out over ~1650 and ~630 calls, and parallel would double the
+  // concurrency TramTracker sees.
   try {
     add("tt-boards", Buffer.from(JSON.stringify(await scanAllStops())));
   } catch (error) {

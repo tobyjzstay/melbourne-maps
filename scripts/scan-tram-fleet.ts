@@ -1,20 +1,11 @@
-// Ask TramTracker about EVERY tram in the fleet, by fleet number, and keep the raw runs.
+// Ask TramTracker about every tram in the fleet, by fleet number, and keep the raw runs.
 //
 //   pnpm scan:tram-fleet            one scan, written to data/tram-fleet-scans/
 //
-// The companion to scan-tram-stops.ts, from the other end of the same network. That one polls stop
-// BOARDS, which is the only way to discover which trams exist; this one polls the per-tram endpoint for
-// every number in the roster, which is the only way to see a tram's own run — the stops it says are
-// ahead of it, whether it's at a layover, and the headboard it's carrying. Neither is derivable from the
-// other: a board names a tram without describing its run, and a run describes a tram without saying
-// which stops could have seen it.
-//
-// The universe is `getFleetRoster()` — the same enumeration the vehicle search uses to accept an id, so
-// nothing here depends on a tram being out today. That is the point: a number that answers with a run is
-// a tram in service, a number that answers with an empty run is one TramTracker knows and has nothing to
-// say about, and the split between them is a measurement rather than an assumption.
-//
-// Cost is ~630 calls, well under a stop scan's ~1650, so it is cheap to pair the two.
+// The companion to scan-tram-stops.ts: boards are the only way to discover which trams exist, the
+// per-tram endpoint the only way to see a tram's own run (stops ahead, layover, headboard). The universe
+// is getFleetRoster(), so nothing depends on a tram being out today, and the split between numbers
+// answering with a run and with an empty one is a measurement. ~630 calls, cheap beside a stop scan.
 import {
   parseDotNetDate,
   sameDayAs,
@@ -59,9 +50,9 @@ export type FleetScan = {
   failed: number[];
   fleetFailed: number;
   fleetPolled: number;
-  /** Fleet number → its run. A number that ERRORED is in `failed` instead. */
+  /** Fleet number → its run. A number that errored is in `failed` instead. */
   runs: Record<string, ScanRun>;
-  /** ISO UTC — every run in one scan is within a few seconds of this. */
+  /** ISO UTC; every run in one scan is within a few seconds of this. */
   scannedAt: string;
 };
 
@@ -97,7 +88,7 @@ export async function scanAllTrams(): Promise<FleetScan> {
     try {
       const run =
         await ttGetNextPredictedArrivalTimeAtStopsForTramNo(vehicleNo);
-      if (!run) return; // TramTracker returned no object at all — not an error, just nothing
+      if (!run) return; // no object at all: not an error, just nothing
       runs[vehicleNo] = {
         vehicleNo: Number(run.VehicleNo ?? vehicleNo),
         routeNo: String(run.RouteNo ?? ""),
@@ -143,8 +134,7 @@ export function listFleetScans(): string[] {
 async function main() {
   const scan = await scanAllTrams();
   fs.mkdirSync(FLEET_SCAN_DIR, { recursive: true });
-  // Named by the instant it describes, matching the stop scans, so the two sets interleave
-  // chronologically and a pair taken together is obvious.
+  // Named by the instant it describes, like the stop scans, so the two sets interleave chronologically.
   const file = path.join(
     FLEET_SCAN_DIR,
     `${scan.scannedAt.replace(/[:.]/g, "-")}.json.gz`,

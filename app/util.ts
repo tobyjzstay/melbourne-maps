@@ -10,54 +10,35 @@ import { TramSweep } from "@/types/tram-sweep";
 import { StopInfo } from "@/types/tramtracker";
 import { VariantKind } from "./lib/variants";
 
-/**
- * fetch that RESOLVES on a network failure instead of rejecting, retrying a transient one first.
- *
- * Every loader below is called from a bare `.then()` in a hook, so a rejecting fetch became an unhandled
- * rejection AND left the app with nothing: `Promise.all([getRouteMap(), getShapes()])` in useMapData
- * skips both setState calls if either side throws, so routeMap stays null, the filter shows every mode
- * with 0 routes and its checkboxes disabled, and the map draws only the base style. One dropped request
- * emptied the whole UI, with no retry and no way back short of a reload — which is exactly what a phone
- * on wifi does to a 5.5 MB request. Reported on Firefox for Android, whose word for it is "The operation
- * was aborted".
- *
- * Returning null rather than throwing makes that structural: the callers already handle a null response
- * (they all do `if (!res?.ok) return <fallback>`), so a failure now degrades to the same state as an HTTP
- * error instead of taking the caller's whole promise chain with it.
- *
- * Retries only a REJECTION — a network-level failure, which is the transient kind. An HTTP error is
- * returned as-is for the caller to read, and a caller-driven abort (a signal it passed) is honoured
- * rather than retried.
- */
-/** How long to wait before each retry. Its length is how many retries there are. */
+/** Each retry's delay; its length is the number of retries. */
 export const RETRY_BACKOFF_MS = [300, 1200];
 
 /**
- * GET requests currently in flight, by url, so a second caller joins the first instead of opening its
- * own connection.
- *
- * React StrictMode runs every effect twice in development, so the app asked for all six of its startup
- * payloads twice — measured from a phone, 12 requests inside two seconds. Firefox allows six connections
- * per host over HTTP/1.1, so half of them queued behind the big bodies and waited THIRTY-SIX SECONDS for
- * a connection while route-ticks and stops streamed 33 MB and 9.6 MB. A minute-long load is a minute in
- * which a phone can sleep the tab or change networks, which is how the load came to fail at all.
- *
- * Deduping is the fix rather than turning StrictMode off: the doubling is a symptom, and one request per
- * url is what should have been happening in production too.
+ * GET requests in flight, by url, so a second caller joins the first. StrictMode's doubled effects
+ * sent all six startup payloads twice (12 requests in two seconds on a phone), and with Firefox's six
+ * connections per host half waited 36 s behind the 33 MB and 9.6 MB bodies, long enough for a phone to
+ * sleep the tab. One request per url is right in production too.
  */
 const inFlight = new Map<string, Promise<Response | null>>();
 
+/**
+ * fetch that resolves to null on a network failure instead of rejecting, after retrying it. Loaders are
+ * called from bare `.then()`s, so one aborted request (a phone on wifi, Firefox's "The operation was
+ * aborted") left routeMap null and emptied the whole UI. Callers already handle a null response.
+ *
+ * Only rejections are retried; an HTTP error is returned for the caller to read, and a caller's own
+ * abort signal is honoured.
+ */
 export async function tryFetch(
   input: string,
   init?: RequestInit,
   backoffMs: readonly number[] = RETRY_BACKOFF_MS,
 ): Promise<Response | null> {
-  // Only GETs. A POST has a body and can have side effects, so two of them are two requests.
+  // A POST can have side effects, so two of them are two requests.
   const shareable = !init?.method || init.method.toUpperCase() === "GET";
   if (shareable) {
-    // The lookup and the registration below must both happen before this function's first `await`.
-    // They did not at first, and two callers arriving in the same tick both missed the map and both
-    // opened a request — the exact thing this is here to stop.
+    // The lookup and the registration must both happen before the first `await`, or two callers in the
+    // same tick both miss the map.
     const shared = inFlight.get(input);
     if (shared) {
       const response = await shared;
@@ -104,33 +85,21 @@ async function attemptFetch(
   }
 }
 
-/** Every route, in the app's own shape (see types/route.ts) — not the feed's. */
-/** The trips endpoint, by id or by what the trip belongs to (see /api/trips).
- *
- *  CHUNKED. Trip ids are 18-24 characters and a peak fleet is ~780 of them, which would make a 15 KB
- *  URL — so the id list is split into requests that cannot reach a server's URL limit. That limit is
- *  the whole reason the batch lookups were POSTs; the realistic list is now a handful (the vehicle feed
- *  carries each vehicle's shape, so only what it could not resolve is asked about here), but a cap that
- *  depends on staying lucky is not a cap. */
+/** Trip ids are 18-24 characters and a peak fleet ~780 of them (a 15 KB URL), so the id list is
+ *  chunked to stay under a server's URL limit. */
 const TRIP_IDS_PER_REQUEST = 60;
 
 /**
- * Trips already fetched, and the fetches in flight for them.
- *
- * SELECTING ONE VEHICLE ASKED FOR ITS TRIP THREE TIMES, in the same millisecond: the selection wanted
- * its shape, the services board wanted its scheduled origin, and the timeline wanted both — three
- * independent consumers of one answer, none aware of the others, and tryFetch only coalesces requests
- * that are in flight at the same moment.
- *
- * So the cache is keyed by TRIP. A trip is static timetable data, so there is nothing to invalidate —
- * except `at`, the debug instant, which changes whether a run counts as scheduled; it is part of the
- * key. The calls are their own resource now (/api/stop-times), which is what makes this a plain cache
- * rather than one that has to reason about which asks a held record can answer.
+ * Trips fetched and in flight, keyed by trip: selecting a vehicle asks for its trip from three
+ * consumers in the same millisecond, and tryFetch only coalesces simultaneous requests. Trips are
+ * static, so nothing to invalidate; `at` (the debug instant) is in the key because it changes whether
+ * a run counts as scheduled.
  */
 const tripCache = new Map<string, AppTrip | Promise<void>>();
 const tripKey = (tripId: string, at?: number | null) =>
   `${at ?? "now"}\u001f${tripId}`;
 
+/** The trips endpoint, by id or by what the trips belong to (see /api/trips). */
 export async function getTrips(query: {
   at?: number | null;
   blockId?: string;
@@ -146,9 +115,7 @@ export async function getTrips(query: {
   if (query.at != null) base.push(`at=${query.at}`);
 
   const asked = query.tripIds ?? [];
-  // Anything already held (or already being fetched by someone else) is not asked for again. Only
-  // applies to a pure by-id lookup: a block/route/shape query is asking WHICH trips, which the cache
-  // cannot answer.
+  // Only a by-id lookup can use the cache: a block/route/shape query asks which trips.
   const byIdOnly = base.every((part) => part.startsWith("at="));
   const cached: AppTrip[] = [];
   const waits: Promise<void>[] = [];
@@ -171,11 +138,10 @@ export async function getTrips(query: {
   const batches: string[][] = [];
   for (let at = 0; at < ids.length; at += TRIP_IDS_PER_REQUEST)
     batches.push(ids.slice(at, at + TRIP_IDS_PER_REQUEST));
-  // No ids at all is a valid query (block/route/shape); one empty batch runs it once. With ids, an
-  // empty batch list means every one of them was cached or in flight.
+  // No ids is a valid query (block/route/shape), run once as one empty batch. With ids, no batches means
+  // every one was cached or in flight.
   if (batches.length === 0) {
     if (asked.length > 0 || base.length === 0) {
-      // Wait for whoever is already fetching the rest, then read their results out of the cache.
       await Promise.all(waits);
       return [
         ...cached,
@@ -203,8 +169,7 @@ export async function getTrips(query: {
           return [];
         }
       })();
-      // Published BEFORE awaiting, so a consumer asking a microtask later joins this request rather
-      // than opening its own — which is the whole of the three-requests-per-selection problem.
+      // Published before awaiting, so a consumer asking a microtask later joins this request.
       if (byIdOnly) {
         const pending = run.then(() => undefined).catch(() => undefined);
         for (const tripId of batch)
@@ -214,7 +179,7 @@ export async function getTrips(query: {
       if (byIdOnly)
         for (const trip of trips)
           tripCache.set(tripKey(trip.id, query.at), trip);
-      // An id that came back with nothing must not stay "in flight" forever.
+      // An id that came back with nothing must not stay in flight forever.
       if (byIdOnly) {
         const got = new Set(trips.map((trip) => trip.id));
         for (const tripId of batch)
@@ -227,8 +192,7 @@ export async function getTrips(query: {
   return [...cached, ...answers.flat()];
 }
 
-/** One trip's scheduled calls, in order — the stop timeline. Null when the fetch failed, which the
- *  timeline reads as "keep what is on screen"; an empty array means the trip genuinely has none. */
+/** Null when the fetch failed (the timeline keeps what is on screen); empty when the trip has none. */
 export async function getStopTimes(tripId: string): Promise<StopTime[] | null> {
   const response = await tryFetch(
     `/api/stop-times?trip_id=${encodeURIComponent(tripId)}`,
@@ -241,8 +205,8 @@ export async function getStopTimes(tripId: string): Promise<StopTime[] | null> {
   }
 }
 
-/** The UNION of stops served by a merged variant's shapes, in physical order — so a merged variant's
- *  timeline shows every stop as served, not an express member's skips greyed. */
+/** The union of stops served by a merged variant's shapes, in physical order, so its timeline shows
+ *  every stop as served rather than an express member's skips greyed. */
 export async function getVariantStops(shapeIds: string[]): Promise<StopTime[]> {
   if (shapeIds.length === 0) return [];
   const response = await tryFetch(
@@ -256,6 +220,7 @@ export async function getVariantStops(shapeIds: string[]): Promise<StopTime[]> {
   }
 }
 
+/** Every route, in the app's own shape (see types/route.ts). */
 export async function getRouteMap() {
   const response = await tryFetch("/api/routes");
   if (!response?.ok) return null;
@@ -270,13 +235,8 @@ export async function getRouteMap() {
   }
 }
 
-// Accepts either the deduped form { geometries: [...], shapeIndex: { shape_id: index } } or the legacy
-// { [shape_id]: [lat, lon, ...] }. In the deduped form every duplicate shape_id shares one geometry
-// array — a smaller payload, and less memory because they share the instance here too.
-//
-// The arrays are kept AS THEY ARRIVE (see ShapePath). This used to expand each pair into a point
-// object; nothing read the two fields that cost, and every consumer unwrapped the rest straight back
-// into coordinates.
+// Accepts the deduped { geometries: [...], shapeIndex: { shape_id: index } } or the legacy
+// { [shape_id]: [lat, lon, ...] }. Arrays are kept as they arrive (see ShapePath).
 function decodeCompactShapes(payload: unknown): Map<string, ShapePath> {
   const shapeMap = new Map<string, ShapePath>();
   const body = payload as {
@@ -286,7 +246,7 @@ function decodeCompactShapes(payload: unknown): Map<string, ShapePath> {
   if (Array.isArray(body.geometries) && body.shapeIndex) {
     for (const [shapeId, index] of Object.entries(body.shapeIndex)) {
       const geometry = body.geometries[index];
-      // Same array instance for every shape_id pointing at it — the dedup downstream depends on that.
+      // Same array instance for every shape_id pointing at it; the dedup downstream depends on that.
       if (geometry) shapeMap.set(shapeId, geometry);
     }
     return shapeMap;
@@ -298,24 +258,16 @@ function decodeCompactShapes(payload: unknown): Map<string, ShapePath> {
   return shapeMap;
 }
 
-// Decode {geometries, shapeIndex, metadata} from the main shapes endpoint: geometry for main shapes
-// plus metadata for all shapes. Returns null on failure.
-// pattern id → its weekly timetable: 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes-
-// since-midnight. Drives the filter's time-aware status dot (see app/filters/status.ts).
+// pattern id → 7 arrays (Mon=0 … Sun=6) of sorted first-stop departure minutes since midnight. Drives
+// the filter's time-aware status dot (see app/filters/status.ts).
 export type PatternSchedule = Map<number, number[][]>;
 
-/** pattern id → [earliest start_date, latest end_date] across the calendar rows of every service the
- *  pattern's trips use, as YYYYMMDD. Drives the variant period chip. Keyed by pattern because that is
- *  what it describes: every reissued shape of a pattern has the same window, and copying it onto each
- *  of them cost 0.66 MB to repeat the same two strings. */
+/** pattern id → [earliest start_date, latest end_date] (YYYYMMDD) across its trips' calendar rows,
+ *  for the variant period chip. Per pattern, not per shape: every reissue shares it (0.66 MB saved). */
 export type PatternValidity = Map<number, [string, string]>;
 
-/** Detail for the named shapes.
- *
- *  This is the shapes answer to /api/stops?stop_id=. It replaced three whole-network payloads that were
- *  downloaded on every load (the metadata for all 11,936 shapes, a route-representative index, and a
- *  variants endpoint); asked per shape it is a few hundred bytes.
- */
+/** Detail for the named shapes, the shapes answer to /api/stops?stop_id=: a few hundred bytes per
+ *  shape instead of whole-network metadata on every load. */
 export async function getShapeDetails(
   shapeIds: Iterable<string>,
 ): Promise<ShapeDetail[]> {
@@ -333,8 +285,8 @@ export async function getShapeDetails(
   }
 }
 
-/** Every shape of these routes — what the filter asks when a row is expanded, and what the stop layer
- *  and the tram resolver ask when they need a route's representative. */
+/** Every shape of these routes: for an expanded filter row, and the stop layer and tram resolver
+ *  when they need a route's representative. */
 export async function getRouteShapes(
   routeIds: Iterable<string>,
 ): Promise<ShapeDetail[]> {
@@ -352,9 +304,8 @@ export async function getRouteShapes(
   }
 }
 
-/** The render half of /api/shapes: geometry for the given feeds, plus the few fields drawing needs for
- *  the shapes that have it. This is what the first paint waits on — 1.84 MB against the 6.48 MB that
- *  used to arrive before a line could be drawn. */
+/** The render half of /api/shapes: geometry for the given feeds plus the fields drawing needs. The
+ *  first paint waits on this (1.84 MB). */
 export async function getShapes(feeds?: Iterable<string>): Promise<{
   renderMeta: Map<string, ShapeRender>;
   shapesMap: Map<string, ShapePath>;
@@ -383,10 +334,8 @@ export async function getShapes(feeds?: Iterable<string>): Promise<{
   }
 }
 
-/** When each route runs — first and last departure per weekday, and the longest run, per route_id.
- *
- *  What the filter list's status dots are drawn from before a route's shapes have been fetched.
- *  Static for the day and 23 KB for the whole network, so it is asked for once. */
+/** First and last departure per weekday, and the longest run, per route_id: the filter list's status
+ *  dots before a route's shapes are fetched. Static for the day (23 KB), so asked once. */
 export async function getRouteSchedules(): Promise<Record<
   string,
   RouteSchedule
@@ -402,26 +351,17 @@ export async function getRouteSchedules(): Promise<Record<
 }
 
 /**
- * Routes, rail stations or stops matching a typed query.
- *
- * The server's half of search — see app/api/search. Scoped to one kind because the search bar shows
- * one category at a time, and because vehicles are not here at all: they are matched on the client
- * against the realtime poll and the static fleet roster.
- *
- * Answers are stable for the day (the index behind them is rebuilt daily from a static feed), so they
- * are memoised per query AND page — scrolling back up a long list, or backspacing through a word,
- * never re-asks for something already held.
+ * Server search (app/api/search), one kind at a time as the search bar shows them; vehicles are matched
+ * on the client. Answers are stable for the day (the index is rebuilt daily), so memoised per query and
+ * page.
  */
 const searchCache = new Map<string, SearchResponse>();
 
 const searchKey = (query: string, kind: SearchKind, offset: number) =>
   `${kind}\u001f${offset}\u001f${query.trim().toLowerCase()}`;
 
-/** The answer for this query if it has already been fetched, without asking again.
- *
- *  Lets the caller tell "I have this" from "I need to go and get it" synchronously — a query already
- *  answered renders at once instead of waiting out a debounce, which is most of them once the user
- *  starts backspacing. */
+/** The cached answer, if any, so an already-answered query renders at once instead of waiting out a
+ *  debounce (most of them, once the user backspaces). */
 export function peekSearchHits(
   query: string,
   kind: SearchKind,
@@ -458,13 +398,9 @@ export async function getSearchHits(
   }
 }
 
-// The stops of the given modes — everything the map draws for them. NOT the complete record: the handful
-// of fields only the selected stop needs are held back (see getStopsData), and getStop fetches those on
-// demand.
-//
-// Narrowed to the modes the user has switched on, and fetched again per mode as more are. Buses alone
-// are 22,613 of the 28,884 stops and start hidden, so asking for everything meant decoding 4.5 MB the
-// map could not draw. No modes = everything, for a caller that does not know its filters yet.
+// The stops of the given modes, without the fields only a selected stop needs (getStop fetches those).
+// Per mode because buses alone are 22,613 of 28,884 stops and start hidden (4.5 MB the map couldn't
+// draw). No modes = everything.
 export async function getStopMap(modes?: Iterable<string>) {
   const wanted = modes ? [...modes] : [];
   const response = await tryFetch(
@@ -482,12 +418,8 @@ export async function getStopMap(modes?: Iterable<string>) {
   }
 }
 
-// One stop's COMPLETE record, including the fields the list payload holds back (direction_id, and the
-// raw stop_url/level_id). Fetched when a stop is selected — multiplying those across 29k stops to save
-// a 50 ms request on click is the trade this endpoint exists to refuse.
-// Complete records for several stops at once. Asking for a STATION also returns its platforms (see
-// getStopRecords), which is how a station can be opened without the whole stops table loaded — its
-// platforms may belong to a mode the user has switched off.
+// Asking for a station also returns its platforms (see getStopRecords), so a station opens without the
+// whole stops table, whose platforms may be in a mode the user switched off.
 export async function getStops(stopIds: string[]): Promise<StopDetail[]> {
   if (stopIds.length === 0) return [];
   const response = await tryFetch(
@@ -501,6 +433,8 @@ export async function getStops(stopIds: string[]): Promise<StopDetail[]> {
   }
 }
 
+// One stop's complete record, including the fields the list payload holds back (direction_id, raw
+// stop_url/level_id): fetched on selection rather than multiplied across 29k stops.
 export async function getStop(stopId: string): Promise<StopDetail | null> {
   const response = await tryFetch(
     `/api/stops?stop_id=${encodeURIComponent(stopId)}`,
@@ -515,60 +449,43 @@ export async function getStop(stopId: string): Promise<StopDetail | null> {
 }
 
 export type ShapeMeta = {
-  // All-time weekday footprint (union of every service period, from ingest's pat_days) — the day badge.
+  // All-time weekday bitmask (union of every service period, ingest's pat_days): the day badge.
   days: number;
   direction: number;
-  // Representative trip's scheduled span (first→last stop, seconds). start time + duration estimates a
-  // vehicle's journey end, so a long-finished vehicle can be hidden. Optional: synthetic (future-rail)
-  // shapes omit it.
+  // The representative trip's scheduled span, first to last stop, in seconds: with the start time it
+  // estimates a journey's end so a long-finished vehicle can be hidden. Synthetic (future-rail) shapes
+  // omit it.
   duration?: number;
-  // Geometry id (DB geom_idx) — the stable key shared with route-ticks' `geom` property. Shapes that are
-  // reissues of the same physical path share it; used to match a selection's drawn shapes to their ticks.
+  // DB geom_idx, shared with route-ticks' `geom` and by reissues of the same physical path.
   geom?: number;
   headsign: string;
-  // The ingest's chosen main shape for its route+direction (the single is_main winner, not its
-  // tails). A route icon treats a shape as main if this is set OR its pattern is the busiest.
+  // Ingest's single is_main winner for its route+direction (see computeMainShapeIds).
   isMain: boolean;
   kind: VariantKind;
-  // Whether this shape is drawn on the default map: the is_main winner, or a canonical-line shape (the
-  // maximal stopping patterns, subset "shorter versions" dropped) for metro + buses. Only these shapes'
-  // geometry is downloaded by default. Drives the routes-line filter + the variant "rendered" badge.
+  // Drawn and downloaded by default: the is_main winner, or for metro + buses a canonical-line shape
+  // (maximal stopping patterns). Drives the routes-line filter and the variant "rendered" badge.
   mainLine?: boolean;
-  // Variant-merge group (from build-skips): the pattern id of the ALL-STOPS member among the patterns
-  // that share this one's full physical path (stops with skips reinserted) AND headsign — so an express
-  // and the all-stops variant it runs past collapse to one. null when it merges with nothing. Doubles as
-  // the group's canonical representative: a shape whose own `pattern` equals this is the member whose
-  // stop_times cover every stop in the merged variant. See [[variant-merge-feature]].
+  // The pattern id of the all-stops member among patterns sharing this one's full path (skips reinserted,
+  // from build-skips) and headsign, so an express collapses onto it. null when it merges with nothing. A
+  // shape whose `pattern` equals it has stop_times covering every stop in the merged variant.
   mergeGroup?: number | null;
-  // Parent-station variant group: an id shared by every pattern with the same (route, direction,
-  // PARENT-station sequence). It collapses trains' platform-only variants (metro stops have parent
-  // stations) while leaving trams/buses per-pattern (no parents → parent sequence == stop sequence).
-  // Computed in getShapes.
-  //
-  // NOT a replacement for mergeGroup, though it was once described as one — and that is exactly how
-  // route 59 came to show two "main" entries to Airport West. A parent group is built from the stop
-  // sequence, so an express and its all-stops twin land in DIFFERENT parent groups by definition. The
-  // two are unioned; see variantKeys in app/lib/variants.ts.
+  // An id shared by every pattern with the same (route, direction, parent-station sequence): collapses
+  // trains' platform-only variants; trams/buses have no parents. Computed in getShapes. Not a substitute
+  // for mergeGroup (an express and its all-stops twin always differ here); variantKeys unions the two.
   parentGroup?: number | null;
-  // Stop-pattern id (from ingest): shapes with the same ordered stop sequence share
-  // it. The filter groups variants by this so every unique stopping pattern shows.
-  // -1 when the server didn't supply one (older payload / shape without stop_times).
+  // Shapes with the same ordered stop sequence share it. -1 when the server didn't supply one.
   pattern: number;
   route_id: string;
-  // Whether this variant SKIPS stops — its stop pattern runs a "skip edge" (from the skips table),
-  // passing stations an all-stops pattern serves (an express/limited). false for all-stops patterns
-  // and for modes without skips (trams/buses). Drives the "all-stops shapes" debug view.
+  // Runs a skip edge (from the skips table), passing stations an all-stops pattern serves. false for
+  // all-stops patterns and modes without skips. Drives the "all-stops shapes" debug view.
   skips?: boolean;
   trip_id: string;
-  // Per-variant rollups (shared by every shape of the pattern): total trips and a
-  // weekday bitmask (bit0=Mon … bit6=Sun) of the days the pattern runs.
+  // Total trips of the pattern, shared by every shape of it.
   trips: number;
-  // Service validity window (YYYYMMDD): earliest start … latest end across the pattern's service_ids.
-  // The info panel shows the period the day badge applies over. null when unknown (no calendar row).
 };
 
-// Stations the trip passes without stopping (express runs), grouped by the served stop_sequence they
-// follow — see app/api/util.ts getSkipsData. Empty for all-stops trips.
+// Stations an express passes, grouped by the served stop_sequence they follow (see getSkipsData in
+// app/api/util.ts). Empty for all-stops trips.
 export type TripSkip = {
   afterStopSequence: number;
   stops: {
@@ -588,42 +505,29 @@ export async function getSkipsForTrip(tripId: string): Promise<TripSkip[]> {
   return res.json();
 }
 
-// Upcoming scheduled trips running a shape (variant) — the "trip list" for a selected variant.
-// On-demand: fetched only when a shape is selected, so nothing is held resident. See getShapeTrips.
+// Upcoming scheduled trips of a selected variant, fetched on demand (see getShapeTrips).
 export type ShapeTrip = {
   destination: string;
   directionId: number | null;
   end?: string; // UTC ISO of the trip's last-stop arrival — bounds its running window precisely
-  /** The stop that time belongs to, so a live estimate for the SAME stop can be shown beside it — which
-   *  is what makes a Services row read like a stop-timeline row. Null when the trip has no stop_times. */
+  /** So a live estimate for the same stop can show beside it. Null when the trip has no stop_times. */
   originStopId?: string | null;
   routeId?: string | null;
-  /** UTC ISO of the trip's FIRST-stop departure, from the static timetable — `COALESCE(departure_time,
-   *  arrival_time)` at the lowest stop_sequence, placed on the service day the trip belongs to. This is
-   *  what a Services row shows. GTFS-R has no equivalent: it publishes a start_time (unreliable for trams
-   *  here) and per-stop delays, not a scheduled origin. */
+  /** UTC ISO of the trip's first-stop departure from the static timetable, on its service day. GTFS-R
+   *  has no scheduled origin (its start_time is unreliable for trams here). */
   scheduled: string;
   serviceDate: string;
-  // The trip's own shape + route — set for a block (per-vehicle) list, where consecutive trips can run
-  // different variants AND different lines (a train works one route inbound, another outbound). Omitted
-  // for a shape (per-variant) list, where every trip shares the caller's known shape/route.
+  // Set for a block (per-vehicle) list, where consecutive trips can run different variants and lines;
+  // omitted for a shape list, whose trips all share the caller's shape/route.
   shapeId?: string | null;
   tripId: string;
-  // True when this is a vehicle's CURRENT trip that isn't scheduled today (an off-schedule / added run) —
-  // the Services row then reads UNSCHEDULED (amber), not LIVE. Set by getTripOrigins.
+  // A vehicle's current trip not scheduled today (an added run): the row reads UNSCHEDULED, not LIVE.
   unscheduled?: boolean;
 };
 
-// The services one selected vehicle is running: the trips in the GTFS block its current trip belongs to,
-// and always that trip itself — a block the feed doesn't cover, or an added run outside its own block,
-// still has to show the service the vehicle is on.
-//
-// TWO requests now, not three. A trip carries its own block AND its scheduled origin (see types/trip.ts),
-// so asking what the trip is already answers both "which block" and "when does it run" — the third hop
-// was a separate trip-origins call asking the second of those about ids we had just fetched.
-//
-// The block hop is skipped for most vehicles: block_id is metro-only and null even for 23% of metro
-// trips, so trams, buses, V/Line and anything on a works timetable resolve in the single request.
+// The trips in the GTFS block of a vehicle's current trip, plus that trip itself. A trip carries its
+// block and scheduled origin, so this is two requests at most; block_id is metro-only (and null for 23%
+// of metro trips), so most vehicles resolve in one.
 export async function getVehicleServices(
   tripId: string,
   at?: number | null,
@@ -633,18 +537,15 @@ export async function getVehicleServices(
   const services = trip.blockId
     ? await getTrips({ blockId: trip.blockId, at })
     : [trip];
-  // The block query answers for the whole chain but need not include this trip — an added run sits
-  // outside its own block — so it is always in the list.
+  // An added run sits outside its own block.
   if (!services.some((service) => service.id === tripId)) services.push(trip);
-  // Ordered like the variant list the board also renders: the endpoint answers per trip and says
-  // nothing about sequence.
+  // The endpoint answers per trip and says nothing about sequence.
   return services.sort((a, b) =>
     (a.scheduled ?? "").localeCompare(b.scheduled ?? ""),
   );
 }
 
-// Real-time per-stop delays (seconds) for a live trip, from GTFS-R TripUpdates.
-// See /api/gtfs/tripupdates. Used to overlay estimated times on a vehicle's timeline.
+// GTFS-R per-stop delays (seconds) for a live trip, overlaid on its timeline.
 export async function getTripStopDelays(
   tripId: string,
   at?: number | null,
@@ -662,31 +563,29 @@ export async function getTripStopDelays(
   return data.updates ?? [];
 }
 
-// TramTracker predicted arrivals (ISO UTC) at each upcoming GTFS stop for a physical
-// tram (fleet number = GTFS-RT vehicle.id), plus the running route-variant suffix.
-// See /api/tramtracker/run.
+// TramTracker's predicted arrivals (ISO UTC) at each upcoming GTFS stop for a tram (fleet number =
+// GTFS-R vehicle.id), plus its route-variant suffix.
 export async function getTramTrackerRun(
   tramNo: string,
   routeId?: string | null,
-  /** Frozen clock: read the tram's run out of the archive instead of asking TramTracker what it is
-   *  doing NOW. Without this a snapshot's stop timeline ran tonight's stops onto last night's run. */
+  /** Read the run from the archive instead of live TramTracker, or a snapshot's timeline runs tonight's
+   *  stops onto last night's run. */
   at?: number | null,
 ): Promise<{
   airConditioned: boolean | null;
-  // The tram's headboard destination, from the stop board (null when unavailable).
+  // The headboard destination, from the stop board.
   destination: string | null;
-  // Live service-alert flags (disruption ranks higher than special event).
+  // Disruption ranks above special event.
   hasDisruption: boolean;
   hasSpecialEvent: boolean;
-  // Live per-vehicle low-floor / air-con (authoritative over static fleet data); null when unavailable.
+  // Live per-vehicle, authoritative over static fleet data.
   lowFloor: boolean | null;
   matchedShapeId: string | null;
   matchedTripId: string | null;
-  /** Whether `stops` is the WHOLE run TramTracker described, or a sparse sample of it assembled from
-   *  stop boards — see the timeline's trim, which may only reduce a pattern to these stops when they are
-   *  the whole of it. */
+  /** Whether `stops` is the whole run TramTracker described or a sparse sample from stop boards; the
+   *  timeline only trims a pattern to these stops when they are the whole of it. */
   planKnown: boolean;
-  // Raw upstream TramTracker JSON for the debug panel.
+  // For the debug panel.
   raw: { board: unknown; run: unknown } | null;
   routeNo: string;
   specialEventMessage: string | null;
@@ -738,8 +637,8 @@ export async function getTramTrackerRun(
   };
   return {
     stops: data.stops ?? [],
-    // Absent (an older server, or the archive replay) reads as "not a whole run", which is the safe way
-    // round: the timeline then keeps the scheduled pattern instead of cutting it to these stops.
+    // Absent (an older server, the archive replay) means not a whole run, the safe side: the timeline
+    // keeps the scheduled pattern.
     planKnown: data.planKnown ?? false,
     suffix: data.suffix ?? "",
     routeNo: data.routeNo ?? "",
@@ -756,18 +655,15 @@ export async function getTramTrackerRun(
   };
 }
 
-// Every tram currently running, from the stop-board sweep (see app/api/tram-sweep.ts) — the live
-// picture that doesn't depend on the GTFS-R tram feed. Empty on failure, so a caller degrades to
-// whatever static data it has rather than blanking.
+// Every running tram from the stop-board sweep (app/api/tram-sweep.ts), independent of the GTFS-R
+// tram feed.
 export async function getLiveTrams(
   at?: number | null,
-  /** The one tram to include per-stop predictions for — the fleet number of a tram whose panel is
-   *  open. The endpoint sends `estimates` for nobody otherwise: ~9 stops each across 150 trams is a
-   *  third of the payload, and exactly one surface renders them. */
+  /** The one tram (an open panel's) to include per-stop `estimates` for: ~9 stops across 150 trams is
+   *  a third of the payload, and one surface renders them. */
   detail?: string | null,
 ): Promise<TramSweep | null> {
-  // `at` set = the debug time-travel picker is holding an archived instant, so the sweep comes from the
-  // archive instead of the wire. Same payload type either way (see app/api/history/tram-sweep).
+  // `at` = the debug time-travel instant: the sweep comes from the archive (same payload type).
   const res = await tryFetch(
     at == null
       ? `/api/tramtracker/live${detail ? `?detail=${encodeURIComponent(detail)}` : ""}`
@@ -781,8 +677,7 @@ export async function getLiveTrams(
   }
 }
 
-// The TramTracker StopNo(s) for a GTFS stop_id (>1 for a 2:1 mapping, empty when
-// unmapped). See the debug panel. Lightweight lookup into the offline-built bridge.
+// The StopNo(s) for a GTFS stop_id from the offline-built bridge (>1 for a 2:1 mapping).
 export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
   const res = await tryFetch(
     `/api/tramtracker/stop?stop_id=${encodeURIComponent(stopId)}`,
@@ -792,12 +687,10 @@ export async function getTramTrackerStopNos(stopId: string): Promise<number[]> {
   return data.stopNos ?? [];
 }
 
-// Full TramTracker detail for a stop (accessibility, fare zone, shelter, connecting
-// services, …). null when unmapped. See StopInfo in @/types/tramtracker.
+// TramTracker's detail for a stop (accessibility, fare zone, shelter, connections). null when unmapped.
 export async function getStopInfo(
   stopId: string,
-  // A stop the bridge has no GTFS id for is identified by its TramTracker StopNo instead — see the
-  // debug overlay in app/map/tt-stops.tsx. Everything this returns is TramTracker's either way.
+  // Identifies a stop the bridge has no GTFS id for (see app/map/tt-stops.tsx).
   stopNo?: number,
 ): Promise<StopInfo | null> {
   const res = await tryFetch(
@@ -809,16 +702,12 @@ export async function getStopInfo(
   return (await res.json()) as StopInfo | null;
 }
 
-// Next arriving services at a stop (schedule + PTV estimates). See /api/departures.
+// Next arriving services at a stop (schedule + PTV estimates).
 export async function getStopDepartures(
   stopId: string,
   at?: number | null,
-  // As above: a TramTracker-only stop asks by StopNo. There is no schedule behind such a stop, so the
-  // board is TramTracker's predictions alone — and no archive of it, hence live only.
-  //
-  // A marker clicked in the debug overlay asks the same way even where the bridge DOES pair it with a
-  // GTFS stop: the question there is what TramTracker says at that flag. The stop id rides along so the
-  // server can tell an arrival from a departure; it does not add the stop's schedule to the board.
+  // A TramTracker-only stop asks by StopNo: TramTracker's predictions alone, live only. A debug-overlay
+  // click asks this way even for a bridged stop; the stop id then only tells arrival from departure.
   stopNo?: number,
 ): Promise<import("@/types/departures").StopDeparturesResponse | null> {
   const stop = encodeURIComponent(stopId);
@@ -833,7 +722,6 @@ export async function getStopDepartures(
   return res.json();
 }
 
-// Merged departures across all platforms of a rail station. See /api/departures/station.
 export async function getStationDepartures(
   stopIds: string[],
   at?: number | null,

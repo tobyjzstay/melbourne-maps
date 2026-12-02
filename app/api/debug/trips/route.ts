@@ -2,17 +2,14 @@ export const dynamic = "force-dynamic";
 
 import { tramDb } from "@/app/lib/tram-db";
 
-// Every trip the fleet ran, from the store — the whole network's day rather than one tram's.
+// Every trip the fleet ran, from the store. Filtering, sorting and paging happen in SQL: a service day is
+// ~7,000 runs, a couple of MB per keystroke or 100,000 cells to render.
 //
-// Filtering, sorting and paging all happen in SQL. That isn't premature: a service day is around 7,000
-// runs, and the two alternatives are both worse. Sending them all costs a couple of megabytes on every
-// keystroke, and rendering them all is 100,000 cells. The store was built so this could be a query.
-//
-// Nothing here derives anything. The rows were matched by pnpm build:tram-runs, which is a deliberate act
-// — a page must not be able to trigger minutes of matching by being opened.
+// Nothing here derives anything: rows come from pnpm build:tram-runs, so opening a page can't trigger
+// minutes of matching.
 
-/** Columns a caller may sort by, mapped to SQL. An allowlist because the value goes into the statement:
- *  everything else is a bound parameter, and this is the one thing that can't be. */
+/** An allowlist because the column goes into the statement; it's the one thing that can't be a bound
+ *  parameter. */
 const SORTABLE: Record<string, string> = {
   route: "CAST(route_no AS INTEGER), route_no",
   vehicle: "vehicle_no",
@@ -33,11 +30,8 @@ const SORTABLE: Record<string, string> = {
   lastStop: "last_stop",
 };
 
-/** Columns a caller may filter on, and how. Same shape of allowlist as SORTABLE and for the same reason:
- *  the column name is the one thing that can't be a bound parameter.
- *
- *  `scale` is for the columns a person thinks about in different units from the ones they are stored in —
- *  minutes rather than milliseconds — so the URL says what you meant. */
+/** An allowlist, like SORTABLE. `scale` converts the unit a person filters in to the stored one (minutes
+ *  rather than milliseconds). */
 const FILTERS: Record<
   string,
   { column: string; kind: "text" | "exact" | "number" | "bool"; scale?: number }
@@ -94,8 +88,7 @@ export async function GET(request: Request) {
   if (matched === "yes") where.push("trip_id IS NOT NULL");
   if (matched === "no") where.push("trip_id IS NULL");
 
-  // Per-column filters: f_<key> for the ones that take a value, f_<key>_min / _max for ranges. Each one
-  // narrows the same query the global search and the day selector do, so they compose.
+  // f_<key> for value filters, f_<key>_min / _max for ranges; all compose with search and day.
   for (const [key, spec] of Object.entries(FILTERS)) {
     const value = (params.get(`f_${key}`) ?? "").trim();
     if (value) {
@@ -103,7 +96,7 @@ export async function GET(request: Request) {
         where.push(`${spec.column} LIKE ?`);
         args.push(`%${value}%`);
       } else if (spec.kind === "bool") {
-        // The third state is real: a run whose direction nothing stated.
+        // A run whose direction nothing stated.
         if (value === "unknown") where.push(`${spec.column} IS NULL`);
         else {
           where.push(`${spec.column} = ?`);
@@ -123,20 +116,16 @@ export async function GET(request: Request) {
       if (bound == null || bound.trim() === "") continue;
       const parsed = Number(bound);
       if (!Number.isFinite(parsed)) continue;
-      // A range on a nullable column would silently drop the rows that have nothing to compare, which
-      // for `off sched` is every unmatched run — worth excluding deliberately, not by accident.
+      // Drops rows with a null column, which for `off sched` is every unmatched run.
       where.push(`${spec.column} ${operator} ?`);
       args.push(parsed * (spec.scale ?? 1));
     }
   }
   if (query) {
-    // One box across the columns a person actually searches by. LIKE rather than a full-text index: the
-    // table is small enough that the scan is cheaper than keeping an index in step.
+    // LIKE rather than a full-text index: the table is small enough that a scan beats maintaining one.
     //
-    // Every placeholder is a plain `?` and the term is bound once per column. Numbering one of them `?1`
-    // to bind the term a single time does NOT work: SQLite numbers bare `?` from 1 as well, so `?1`
-    // aliases the first filter instead — the search then compared each column against the service day and
-    // silently matched nothing.
+    // Every placeholder is a plain `?`, the term bound once per column. `?1` does not work: SQLite
+    // numbers bare `?` from 1 too, so `?1` aliased the first filter and the search matched nothing.
     const columns = [
       "tt_headboard",
       "tt_headsign",
@@ -175,8 +164,7 @@ export async function GET(request: Request) {
     )
     .all(...bind, size, page * size) as Record<string, unknown>[];
 
-  // What the filters can offer, from the data rather than from a hardcoded list — so a day with no route
-  // 30 running doesn't offer route 30.
+  // From the data rather than a hardcoded list, so a day with no route 30 running doesn't offer route 30.
   const days = db
     .prepare(
       `SELECT service_day AS day, COUNT(*) AS runs FROM trip_run
@@ -189,7 +177,6 @@ export async function GET(request: Request) {
         GROUP BY route_no ORDER BY CAST(route_no AS INTEGER), route_no`,
     )
     .all(...bind) as { route: string; runs: number }[];
-  // What the enum filters can offer, from the data rather than a hardcoded list.
   const vias = db
     .prepare(
       `SELECT via, COUNT(*) AS runs FROM trip_run WHERE via IS NOT NULL

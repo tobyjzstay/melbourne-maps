@@ -48,12 +48,10 @@ const grouping = (map: Parameters<typeof variantKeys>[0]) => {
 };
 
 describe("variantKeys", () => {
-  // The bug this exists for: route 59 to Airport West rendered TWO entries with no variant suffix,
-  // because the express pattern won the busiest-pattern rule while its all-stops twin carried PTV's
-  // is_main flag. Ingest had already grouped them (merge_group), and nothing read it.
+  // Route 59 to Airport West rendered two unsuffixed entries: the express won the busiest-pattern rule
+  // while its all-stops twin carried is_main. Ingest had grouped them (merge_group); nothing read it.
   test("59: merges an express onto the all-stops variant it shares a merge group with", () => {
-    // express (pattern 1828) and all-stops (1837), both merge_group 1837, different stop sequences
-    // and therefore different parent groups.
+    // express (pattern 1828) and all-stops (1837), both merge_group 1837, in different parent groups.
     const groups = grouping(
       mapOf({ express: [1828, 1837, 3086], allStops: [1837, 1837, 3091] }),
     );
@@ -74,8 +72,7 @@ describe("variantKeys", () => {
     assert.deepEqual(groups, [["platform1", "platform2"]]);
   });
 
-  // Union, not precedence. Keying on the merge group alone would have split these two apart again,
-  // since only one of them carries it.
+  // Only one of them carries the merge group.
   test("a merge group never splits what a parent group joined", () => {
     const groups = grouping(
       mapOf({ a: [10, null, 42], b: [11, 99, 42], c: [99, 99, 77] }),
@@ -83,8 +80,6 @@ describe("variantKeys", () => {
     assert.deepEqual(groups, [["a", "b", "c"]], "all three are one variant");
   });
 
-  // A merge group's value is a global pattern id, so the ones spanning several route_ids are one
-  // service split across contracts (routes 903, 679, 742) — which is exactly what should collapse.
   test("903: merges a service split across route_ids", () => {
     const split = new Map([
       [
@@ -156,9 +151,6 @@ describe("mergeGroupShapeIds", () => {
   });
 });
 
-// Which selections stand for a whole merged variant. Route 59's express and all-stops mains are ONE row
-// in the filter list, so picking that row has to bring every line it stands for. A VEHICLE is on one
-// shape and brings only that one.
 describe("fansOutToVariant", () => {
   const trip = { trip_id: "t" };
   const vehicle = { vehicle: { id: "2119" } };
@@ -189,8 +181,6 @@ describe("fansOutToVariant", () => {
   });
 });
 
-// The representative score decides which shape speaks for a route — the selected-route highlight, the
-// stop layer and the TramTracker matcher all ask it, so they cannot disagree.
 describe("routeRepScore", () => {
   const live = (kind: ShapeKind, trips: number) => ({ kind, trips });
 
@@ -207,8 +197,6 @@ describe("routeRepScore", () => {
   });
 });
 
-// A variant's group is mostly the same path reissued under a new shape_id each service period; the map
-// draws them on top of each other. See drawnShapeIds.
 describe("drawnShapeIds", () => {
   const meta = new Map<string, { geom?: number }>([
     ["3-96-vpt-5.3.H", { geom: 777 }],
@@ -260,8 +248,6 @@ describe("drawnShapeIds", () => {
     assert.deepEqual(drawnShapeIds([], meta, null), []);
   });
 
-  // PLAIN IS THE DEFAULT. A suffix asserts a service exists — "86a" on a route with no 86a is a
-  // worse answer than a less specific "86" — so it is only earned by an explicit `isMain: false`.
   describe("variantSuffix", () => {
     const tram = RouteType.Tram;
 
@@ -271,16 +257,14 @@ describe("drawnShapeIds", () => {
     });
 
     test("suffixes nothing when nothing has judged the shape", () => {
-      // The route-86 case: four reissues of one path, is_main set on one of them. Before this, every
-      // shape that had not won the tiebreak read as an alternative that does not exist.
+      // The route-86 case: four reissues of one path, is_main set on one of them.
       assert.equal(variantSuffix(ShapeKind.Default, tram, undefined), "");
       assert.equal(variantSuffix(ShapeKind.Alternative, tram, undefined), "");
       assert.equal(variantSuffix(undefined, tram, undefined), "");
     });
 
     test("suffixes when the shape is KNOWN not to be the main path", () => {
-      // An archived variant is handed false on purpose, so a dropped path cannot present itself as
-      // the route that replaced it — see classifyDropped.
+      // An archived variant is passed false on purpose (see classifyDropped).
       assert.equal(variantSuffix(ShapeKind.Alternative, tram, false), "a");
       assert.equal(variantSuffix(ShapeKind.Depot, tram, false), "d");
       assert.equal(variantSuffix(ShapeKind.Default, tram, false), "a");
@@ -292,9 +276,6 @@ describe("drawnShapeIds", () => {
     });
   });
 
-  // ONE ANSWER for the filter rows, the stop board, the services board and the panel header. The set
-  // is derived from `shapeDetails`, which is lazily filled, so membership alone cannot tell "judged
-  // and not main" from "never fetched" — and only the first may earn a suffix.
   describe("isMainShape", () => {
     const details = new Map<string, unknown>([
       ["3-86-vpt-6.1.H", {}],
@@ -304,7 +285,7 @@ describe("drawnShapeIds", () => {
     const main = new Set(["3-86-vpt-6.1.H", "3-86-vpt-8.3.H"]);
 
     test("says nothing about a shape nothing has looked at", () => {
-      // The stop-board case: it fetches no shapes, so every row used to read as an alternative.
+      // The stop-board case: it fetches no shapes.
       assert.equal(isMainShape("3-86-vpt-7.1.H", details, main), undefined);
       assert.equal(isMainShape("3-86-vpt-6.1.H", new Map(), main), undefined);
       assert.equal(isMainShape("3-86-vpt-6.1.H", null, main), undefined);
@@ -322,8 +303,7 @@ describe("drawnShapeIds", () => {
     });
 
     test("treats a variant's reissues as one service", () => {
-      // PTV reissues a path per service period; the filters pass the whole group. Any member being
-      // main makes the variant main, so a row cannot disagree with the board beside it.
+      // The filters pass a variant's whole group of reissues; any main member makes it main.
       assert.equal(
         isMainShape(["3-86-vpt-5.6.H", "3-86-vpt-6.1.H"], details, main),
         true,

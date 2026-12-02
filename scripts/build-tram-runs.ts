@@ -4,9 +4,8 @@
 //   pnpm build:tram-runs --hours 40          a longer window
 //   pnpm build:tram-runs --rebuild           clear the table first
 //
-// The expensive pass, deliberately kept out of the request path: a day of the network is ~7,000 runs and
-// each is matched both directions. Re-run it after any change to the splitting or matching logic — the
-// table is a cache of a derivation, and stale rows would be worse than none.
+// Kept out of the request path: a day is ~7,000 runs, each matched both directions. Re-run after any change
+// to the splitting or matching logic; the table caches a derivation, and stale rows are worse than none.
 import { buildTripRuns } from "@/app/api/tram-index";
 import { tramDb } from "@/app/lib/tram-db";
 import { getTimestamp } from "@/app/lib/timestamp";
@@ -46,8 +45,7 @@ async function main() {
     console.info(
       `${getTimestamp()}   service day ${row.day || "(unmatched)"}: ${row.runs} runs, ${row.unmatched} unmatched`,
     );
-  // The block digests are cached with a long TTL and memory-cache holds a timer per entry, so the process
-  // would otherwise idle for half an hour after the work is done.
+  // memory-cache holds a timer per long-TTL block digest, which would idle the process for half an hour.
   process.exit(0);
 }
 

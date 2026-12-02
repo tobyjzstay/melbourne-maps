@@ -3,31 +3,24 @@
 import React from "react";
 import { MODES } from "@/app/lib/modes";
 
-// Trip-assignment debug view: WHICH TRIP EACH VEHICLE IS ON and whether that assignment holds up.
+// Trip-assignment debug view: which trip each vehicle is on and whether that assignment holds up. Every
+// marker's trip id comes from GTFS-R, so the table is sorted by the three ways it can fail:
 //
-// It used to be about TramTracker — a match score per tram, and a chart drawing TramTracker's predicted
-// stop times against the scheduled trips so a bad MATCH looked wrong. There is no matching left to score:
-// every marker's trip id is stated by GTFS-R, and nothing in the app searches for a trip to attach to a
-// vehicle. So the question became "does the assignment hold up", which has three failure modes, and the
-// table is sorted by them:
+//   · the trip id is not in the static feed at all (no timetable, stops or shape);
+//   · it exists but has no plan for the feed's service date (the stale-static case);
+//   · it has a plan but nothing could be placed from it.
 //
-//  · the trip id is not in the static feed at all — no timetable, no stops, no shape;
-//  · it exists but has no plan for the service date the feed stated (the stale-static case);
-//  · it has a plan but nothing could be placed from it.
-//
-// The chart is the other half, and it still works the way it did: a time–space (Marey) plot where every
-// scheduled trip in the window is a faint line and every live vehicle a thick one, drawn from the feed's
-// own predictions for its trip — the timetable shifted by the delay GTFS-R states, per stop where it
-// states one. A vehicle running to time sits on its own dashed scheduled line; parallel-but-offset is a
-// vehicle running late, and a line crossing its neighbours is one whose predictions disagree with the
-// order of the route.
+// The chart is a time–space (Marey) plot: every scheduled trip in the window a faint line, every live vehicle
+// a thick one from the feed's predictions (the timetable shifted by GTFS-R's per-stop delay). A vehicle on
+// time sits on its own dashed scheduled line; parallel-but-offset is late; a line crossing its neighbours has
+// predictions out of route order.
 
 type Point = [number, number];
 
 type Call = {
   name: string;
-  predicted: number | null;
-  scheduled: number;
+  predictedAtMs: number | null;
+  scheduledAtMs: number;
   seq: number;
 };
 
@@ -48,8 +41,8 @@ type FleetRow = {
   startDate: string | null;
   startTime: string | null;
   tripId: string | null;
-  tripKnown: boolean;
-  tripToday: boolean;
+  tripInStaticFeed: boolean;
+  tripRunsOnServiceDate: boolean;
   unschedulable: boolean;
 };
 
@@ -86,18 +79,17 @@ type Payload = {
 };
 
 type RouteOption = {
-  /** The app's mode key — see Feed. Null for a route the route table has no feed for. */
+  /** The app's mode key (see Feed); null for a route with no feed in the route table. */
   feed: string | null;
   id: string;
-  /** The full name, which is what tells two same-named routes apart — see the label below. */
+  /** Tells two same-named routes apart (see the label below). */
   longName: string | null;
   name: string;
   vehicles: number;
 };
 
-// One colour per vehicle on the chart, reusing the theme's tram-route palette — it exists to tell a
-// dozen lines of one family apart, which is this. The scheduled trips take the pattern greens so they
-// read as one group: the timetable, not a vehicle.
+// One colour per vehicle, from the theme's tram-route palette (built to tell a dozen lines of one family
+// apart). Scheduled trips take the pattern greens so they read as one group.
 const VEHICLE_COLORS = [
   5, 6, 86, 96, 59, 75, 19, 109, 30, 12, 35, 48, 64, 57, 67, 1, 70, 78, 82, 11,
   72, 3, 58, 16,
@@ -107,23 +99,20 @@ const PATTERN_COLORS = [1, 2, 3, 4, 5, 6, 7].map(
 );
 
 const W = 1000;
-// Room down both sides for stop names — outbound on the left, inbound on the right — and a row pitch
-// that keeps them legible. The plot grows with the axis instead of squeezing 80 rows into a fixed height.
+// Room both sides for stop names (outbound left, inbound right); the plot grows with the axis rather than
+// squeezing 80 rows into a fixed height.
 const PAD = { bottom: 28, left: 210, right: 210, top: 16 };
 const ROW_PITCH = 11;
 const MIN_PLOT_H = 420;
-/** Time-axis steps to choose between, in minutes, and the narrowest gap two labels may sit at (viewBox
- *  units — an hh:mm label is about 26 of them). A fixed step was unreadable at a long window: the step
- *  is chosen from the window instead. */
+/** Time-axis steps in minutes, chosen from the window, and the narrowest gap two labels may sit at
+ *  (viewBox units; an hh:mm label is about 26). */
 const TICK_STEPS_MIN = [5, 10, 15, 30, 60, 120, 180, 360, 720];
 const MIN_TICK_GAP = 44;
 
-/** A vehicle's points, split into the runs they belong to.
- *
- *  A run progresses ONE WAY along the axis — down it outbound, up it inbound, since both directions share
- *  one row per place — so a run ends where a step goes against the direction that run established. Only a
- *  step where TIME ADVANCES decides anything: a timetable routinely gives adjacent stops the same minute,
- *  and treating those ties as direction changes shredded every inbound line into a sawtooth. */
+/** A vehicle's points, split into runs. A run moves one way along the shared axis (down outbound, up
+ *  inbound), so it ends where a step goes against its direction. Only a step where time advances counts:
+ *  timetables give adjacent stops the same minute, and treating ties as reversals shredded inbound lines
+ *  into a sawtooth. */
 function splitRuns(pts: Point[]): Point[][] {
   const runs: Point[][] = [];
   let current: Point[] = [];
@@ -155,7 +144,7 @@ const hhmm = (ms: number) =>
     timeZone: "Australia/Melbourne",
   });
 
-/** Minutes, signed, as a delay reads: "+3m" late, "−1m" early. */
+/** Minutes, signed as a delay reads: "+3m" late, "−1m" early. */
 const mins = (ms: number | null) => {
   if (ms == null) return "—";
   const minutes = Math.round(ms / 60_000);
@@ -163,16 +152,15 @@ const mins = (ms: number | null) => {
   return `${minutes > 0 ? "+" : "−"}${Math.abs(minutes)}m`;
 };
 
-/** What is wrong with this row's assignment, worst first — the same order the server sorts by. */
+/** What is wrong with this row's assignment, worst first, in the server's sort order. */
 function verdict(row: FleetRow): { label: string; notable: boolean } {
   if (!row.tripId) return { label: "no trip", notable: true };
-  if (!row.tripKnown) return { label: "unknown to GTFS", notable: true };
-  if (!row.tripToday) return { label: "not running today", notable: true };
+  if (!row.tripInStaticFeed) return { label: "unknown to GTFS", notable: true };
+  if (!row.tripRunsOnServiceDate) return { label: "not running today", notable: true };
   if (row.unschedulable) return { label: "no position from plan", notable: true };
   return { label: "ok", notable: false };
 }
 
-/** What placed it, in the words the merge uses. */
 const SOURCE_LABEL: Record<string, string> = {
   fix: "reported fix",
   schedule: "timetable",
@@ -209,9 +197,8 @@ export default function TripAssignmentDebug() {
     }
   }, []);
 
-  // The first load, on mount. `load` raises `loading` before awaiting, which is the synchronous set the
-  // rule is about — and the extra render is the one that is wanted here: it paints "Loading…" rather
-  // than an empty table. Same trade, and the same disable, as useStopDepartures.
+  // The first load, on mount. `load` sets `loading` synchronously, which the rule flags, but that render is
+  // wanted: it paints "Loading…" rather than an empty table. Same disable as useStopDepartures.
   React.useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load("", false);
@@ -232,8 +219,8 @@ export default function TripAssignmentDebug() {
     );
     return map;
   }, [chart]);
-  // A trip's scheduled line, as the instance NEAREST the vehicle's own first point: after midnight the
-  // same trip_id is on the chart twice, yesterday's run and today's.
+  // The scheduled instance nearest the vehicle's first point: after midnight the same trip_id is on the chart
+  // twice.
   const scheduledFor = React.useMemo(() => {
     const byId = new Map<string, Point[][]>();
     for (const trip of chart?.trips ?? []) {
@@ -257,9 +244,8 @@ export default function TripAssignmentDebug() {
     const x = (ms: number) =>
       PAD.left + ((ms - t0) / (t1 - t0)) * (W - PAD.left - PAD.right);
     const y = (index: number) => PAD.top + (index / (axisLength - 1)) * plotH;
-    // Every point, not just the in-window ones: dropping them made a line that began before the window
-    // start at the first point INSIDE it. The plot is clipped instead, so a line crosses the edge the way
-    // a Marey chart expects.
+    // Every point, not just in-window ones, so a line that began before the window crosses its edge; the plot
+    // is clipped instead.
     const poly = (pts: Point[]) =>
       pts
         .map((point) => `${x(point[0]).toFixed(1)},${y(point[1]).toFixed(1)}`)
@@ -275,8 +261,7 @@ export default function TripAssignmentDebug() {
     return { plotH, poly, ticks, x, y };
   }, [chart]);
 
-  // The modes something is running, in MODES order, with how many routes each has. Only the modes with
-  // vehicles: offering the other eight would be eight dead ends.
+  // Only modes with something running, in MODES order, with their route counts.
   const modes = React.useMemo(() => {
     const counts = new Map<string, number>();
     for (const route of data?.routes ?? [])
@@ -291,12 +276,9 @@ export default function TripAssignmentDebug() {
     const visible = (data?.routes ?? []).filter(
       (route) => !feed || route.feed === feed,
     );
-    // A route's SHORT name is not unique, and for V/Line it is not even the service: short_name is the
-    // corridor, so `aus:vic:vic-01-SWL:` (Swan Hill) and `aus:vic:vic-01-BGO:` (Bendigo) are both
-    // "Bendigo" — picking one and getting the other is exactly the confusion this dropdown was meant to
-    // remove. Where names collide, the long name is what distinguishes them ("Swan Hill - Melbourne via
-    // Bendigo"), and the id only if even that repeats. Shown ONLY where it has to be: appending it to
-    // all 292 buses would bury the number you came for.
+    // A route's short name isn't unique (V/Line's is the corridor: `vic-01-SWL` Swan Hill and `vic-01-BGO`
+    // Bendigo are both "Bendigo"). Where names collide, append the long name, and the id only if that repeats
+    // too; only there, so 292 bus numbers stay readable.
     const seen = new Map<string, number>();
     for (const route of visible)
       seen.set(route.name, (seen.get(route.name) ?? 0) + 1);
@@ -309,8 +291,8 @@ export default function TripAssignmentDebug() {
     }));
   }, [data, feed]);
 
-  /** Plot a route, and move the mode dropdown to match — a table row click picks the route directly, and
-   *  leaving the mode on something else would make the pair read as a contradiction. */
+  /** Plot a route and move the mode dropdown to match, so a table-row click can't leave the two
+   *  contradicting. */
   const plot = (route: string) => {
     const option = (data?.routes ?? []).find((entry) => entry.id === route);
     if (option?.feed) setFeed(option.feed);
@@ -342,8 +324,7 @@ export default function TripAssignmentDebug() {
           <span className="text-xs text-gray-600">Mode</span>
           <select
             className="w-56 rounded border px-2 py-1.5"
-            // Narrowing the mode drops the route with it unless it belongs to the new one: plotting a
-            // tram while the dropdown above says Bus is the contradiction this split exists to remove.
+            // Narrowing the mode drops the route unless it belongs to the new mode.
             onChange={(event) => {
               const next = event.target.value;
               setFeed(next);
@@ -426,8 +407,7 @@ export default function TripAssignmentDebug() {
           viewBox={`0 0 ${W} ${geom.plotH + PAD.top + PAD.bottom}`}
         >
           <defs>
-            {/* Lines carry their whole trip and are clipped to the plot rather than having their
-                out-of-window points dropped — see poly. */}
+            {/* Clipped, so lines can carry their whole trip (see poly). */}
             <clipPath id="plot-area">
               <rect
                 height={geom.plotH + 8}
@@ -470,8 +450,7 @@ export default function TripAssignmentDebug() {
               </text>
             </g>
           ))}
-          {/* The axis is one list of PLACES shared by both directions: an outbound vehicle runs down it
-              and an inbound one back up, so the names are mirrored rather than split. */}
+          {/* One axis of places shared by both directions: outbound runs down it and inbound back up. */}
           {chart.axisNames.map((name, index) => {
             const label = name.length > 38 ? `${name.slice(0, 37)}…` : name;
             return (
@@ -497,7 +476,7 @@ export default function TripAssignmentDebug() {
             );
           })}
           <g clipPath="url(#plot-area)">
-            {/* The timetable: every trip scheduled in the window, faint, coloured by pattern. */}
+            {/* Every trip scheduled in the window, faint, coloured by pattern. */}
             {chart.trips.map((trip, index) => (
               <polyline
                 fill="none"
@@ -508,8 +487,8 @@ export default function TripAssignmentDebug() {
                 strokeWidth={0.8}
               />
             ))}
-            {/* Each vehicle's assigned trip, dashed, in the vehicle's own colour — so the pair is
-                unambiguous and a vehicle running to time sits on its own dashes. */}
+            {/* Each vehicle's assigned trip, dashed in the vehicle's colour: a vehicle on time sits on its
+                own dashes. */}
             {chart.vehicles.map((vehicle) => {
               if (!vehicle.tripId || vehicle.pts.length === 0) return null;
               const scheduled = scheduledFor(
@@ -528,7 +507,7 @@ export default function TripAssignmentDebug() {
                 />
               );
             })}
-            {/* The vehicles themselves, from the feed's predictions for their trip. */}
+            {/* The vehicles, from the feed's predictions for their trip. */}
             {chart.vehicles.map((vehicle) =>
               splitRuns(vehicle.pts).map((run, index) =>
                 run.length < 2 ? null : (
@@ -638,10 +617,10 @@ export default function TripAssignmentDebug() {
                   ) : (
                     row.next.map((call) => (
                       <span className="mr-3 inline-block" key={call.seq}>
-                        {call.name} {hhmm(call.scheduled)}
-                        {call.predicted != null &&
-                        call.predicted !== call.scheduled
-                          ? ` → ${hhmm(call.predicted)}`
+                        {call.name} {hhmm(call.scheduledAtMs)}
+                        {call.predictedAtMs != null &&
+                        call.predictedAtMs !== call.scheduledAtMs
+                          ? ` → ${hhmm(call.predictedAtMs)}`
                           : ""}
                       </span>
                     ))

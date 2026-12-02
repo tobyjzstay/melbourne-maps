@@ -40,8 +40,8 @@ describe("packBlock / unpackBlock", () => {
   });
 
   test("compresses a block far better than its frames alone", () => {
-    // The reason for batching: successive polls of a feed are nearly identical, and a per-frame codec
-    // cannot see across them. Four near-identical frames should pack to well under four times one.
+    // Why frames are batched: successive polls are nearly identical, which a per-frame codec cannot
+    // exploit.
     const one = "x".repeat(20_000) + "vehicle-42-position";
     const four = [0, 1, 2, 3].map((i) => frame("tram-vp", i, one + i));
     const single = packBlock([four[0]]).byteLength;

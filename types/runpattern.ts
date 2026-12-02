@@ -1,18 +1,14 @@
-// A stop on a live tram's run, with scheduled + (when available) real-time
-// predicted departure. Assembled server-side from the PTV Timetable API run
-// stopping pattern.
+// A stop on a live tram's run, from the PTV Timetable API run stopping pattern.
 
 export type RunStop = {
-  /** Real-time predicted departure (ISO UTC), null when no prediction. */
+  /** ISO UTC, null when no prediction. */
   estimated: string | null;
-  /** PTV's own stop coordinates (null if the feed omitted them) — used to plot the run's stops on the
-   * map directly, without bridging PTV stop ids to GTFS stops. */
+  /** PTV's own stop coordinates (null if omitted), so the run plots without a PTV → GTFS bridge. */
   lat: number | null;
   lon: number | null;
-  /** Live platform at this stop from PTV (metro only), null when none — compared against the GTFS
-   *  scheduled platform to flag a platform change on the timeline. */
+  /** Live platform from PTV (metro only), compared with the GTFS one to flag a platform change. */
   platform: string | null;
-  /** Scheduled departure (ISO UTC), or null if unknown. */
+  /** ISO UTC. */
   scheduled: string | null;
   sequence: number;
   stopId: number;

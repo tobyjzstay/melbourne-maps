@@ -1,9 +1,6 @@
-// GetRouteStopsByRoute/{routeNo} — BOTH directions of a route in one call (~120 rows), distinguished by
-// `UpStop`, with coordinates, sequence AND the connection flags that otherwise cost a GetStopInformation
-// call each. 23 of these cover the network's ~1654 stops, so it's the richest endpoint the service has.
-//
-// Named ...Detail to distinguish it from the slim 4-field camelCase `TtRouteStop` in
-// app/api/tramtracker.ts that the offline bridge builder works in.
+// GetRouteStopsByRoute/{routeNo}: both directions of a route in one call (~120 rows, split by `UpStop`),
+// with coordinates, sequence and the connection flags that otherwise cost a GetStopInformation call
+// each. 23 calls cover the network's ~1654 stops. ...Detail tells it from ws3.ts's slim `TtRouteStop`.
 export type TtRouteStopDetail = {
   __type: string;
   Description: string;

@@ -1,18 +1,9 @@
 /**
- * Offline GTFS ingest — converts the Victorian "zip-of-zips" GTFS archive into a
- * ready-to-serve store so the runtime never parses 500 MB in memory again.
+ * Offline GTFS ingest: converts the Victorian zip-of-zips archive into data/gtfs.sqlite, indexed tables for
+ * on-demand lookups, so the runtime never parses 500 MB in memory.
  *
- * Output (all under ./data, gitignored):
- *   gtfs.sqlite            — indexed tables for on-demand lookups (stop_times by
- *                            trip_id, trips/routes/shapes by id). Handles the
- *                            565 MB bus stop_times.txt with bounded memory.
- *   blobs/*.json.gz        — pre-gzipped whole-table payloads for the bulk
- *                            endpoints (routes, stops, trips, shapes, …), byte-
- *                            for-byte the same shape the client already expects.
- *
- * Memory is bounded throughout: every large table is streamed row-by-row into
- * SQLite (batched transactions) and never held as a JS array. Derived artifacts
- * (shape_stops, main shapes) are computed with SQL, not in-memory maps.
+ * Memory is bounded: every large table (incl. the 565 MB bus stop_times.txt) is streamed row-by-row into
+ * SQLite in batched transactions, and derived artifacts are computed in SQL, not in-memory maps.
  *
  * Run:  pnpm run ingest            (downloads the archive, or reuses data/source/gtfs.zip)
  *       pnpm run ingest --zip x    (use a local archive)
@@ -49,9 +40,8 @@ import type {
   Trip,
 } from "@/types/gtfs";
 import { RouteType, WheelchairBoarding } from "@/types/gtfs";
-/** The stop as the ingest works in it: the feed's own row plus the two fields assembled here. It is
- *  stored this way and then NORMALISED into the app's `Stop` by buildStopFields, at the end of the run —
- *  so everything between here and there reads GTFS's spelling, and nothing after it does. */
+/** The feed's own row plus the two fields assembled here, normalised into the app's `Stop` by
+ *  buildStopFields at the end of the run: until then everything reads GTFS's spelling. */
 type IngestStop = GtfsStop & { feed?: string; modes?: string[] };
 import JSZip from "jszip";
 import StreamZip from "node-stream-zip";
@@ -73,8 +63,7 @@ import { buildStopFields } from "./build-stop-fields";
 
 const GTFS_URL =
   process.env.PTV_GTFS_URL ?? "https://data.ptv.vic.gov.au/downloads/gtfs.zip";
-// Abort the archive download if no bytes arrive for this long (idle/stall guard — not a total cap, so a
-// slow-but-progressing download still completes). See fetchArchive.
+// Idle guard, not a total cap: aborts only if no bytes arrive for this long (see fetchArchive).
 const DOWNLOAD_IDLE_MS = 60_000;
 const BATCH = 20_000; // rows per SQLite transaction during bulk insert
 
@@ -99,11 +88,9 @@ async function loadEnvLocal() {
   }
 }
 
-// Overlay tram-stop wheelchair accessibility from TramTracker. PTV's GTFS marks every tram
-// stop Unknown (0), so without this trams show no accessibility. TramTracker's easyAccess
-// wins; stops it doesn't cover keep their GTFS value (the fallback). A GTFS stop can map to
-// several TramTracker StopNos (2:1) — treat it accessible if ANY of its platforms is, matching
-// getTramTrackerStopInfo. Mutates stopsById in place; returns how many stops were updated.
+// PTV's GTFS marks every tram stop's wheelchair access Unknown (0), so overlay TramTracker's easyAccess;
+// uncovered stops keep their GTFS value. A GTFS stop mapping to several StopNos is accessible if any
+// platform is, matching getTramTrackerStopInfo. Mutates stopsById; returns how many were updated.
 async function enrichTramStopAccess(
   stopsById: Map<string, IngestStop>,
 ): Promise<number> {
@@ -118,7 +105,6 @@ async function enrichTramStopAccess(
     );
     return 0;
   }
-  // GTFS stop_id → accessible, OR'd across every StopNo that TramTracker has for it.
   const access = new Map<string, boolean>();
   for (const [stopNo, gtfsStopId] of Object.entries(TRAM_STOP_MAP)) {
     if (gtfsStopId == null) continue;
@@ -159,10 +145,8 @@ async function ensureArchive(explicit?: string): Promise<string> {
   }
   await mkdir(dirname(SOURCE_ZIP), { recursive: true });
   log("Downloading", GTFS_URL);
-  // The archive is large (streamed to disk, not buffered in memory). Node's fetch has no default
-  // timeout, so guard against a stalled connection with an IDLE timeout — abort only if NO bytes arrive
-  // for DOWNLOAD_IDLE_MS (bumped on every chunk), so a slow-but-progressing download is never killed,
-  // while a truly stuck one aborts instead of hanging forever.
+  // Node's fetch has no default timeout. Abort only if no bytes arrive for DOWNLOAD_IDLE_MS (bumped on every
+  // chunk), so a slow-but-progressing download is never killed.
   const ac = new AbortController();
   let idle = setTimeout(() => ac.abort(), DOWNLOAD_IDLE_MS);
   const bump = () => {
@@ -201,8 +185,8 @@ function fileLines(zip: JSZip, name: string): AsyncIterable<string> | null {
   });
 }
 
-// Most common route_type in a feed folder, as a string — the folder's canonical
-// mode (keeps each stop's mode set to one entry per folder it appears in).
+// Most common route_type in a feed folder, as a string: the folder's canonical mode (one mode per folder a
+// stop appears in).
 function modalRouteType(routes: Route[]): string {
   const counts = new Map<string, number>();
   for (const r of routes)
@@ -222,12 +206,8 @@ function modalRouteType(routes: Route[]): string {
 
 const NULLABLE = <T>(v: T | undefined): T | null => v ?? null;
 
-/** A calendar row's operating days as a bitmask: Mon=bit0 … Sun=bit6.
- *
- *  The same shape as shapes.pat_days and the client's `days & (1 << weekday)` (app/filters/status.ts,
- *  app/api/search/vehicles.ts), so one convention covers the whole pipeline. Stored instead of the seven
- *  GTFS columns, which only ever got read back to fold into exactly this; the raw fields remain in the
- *  json blob, so /api/gtfs/calendar is byte-identical. */
+/** Mon=bit0 … Sun=bit6, the same mask as the client's `days & (1 << weekday)`. Stored instead of the seven
+ *  GTFS columns; the raw fields stay in the json blob, so /api/gtfs/calendar is byte-identical. */
 const dayMask = (c: Calendar): number =>
   (c.monday ? 1 : 0) |
   (c.tuesday ? 2 : 0) |
@@ -517,16 +497,13 @@ async function ingest(archivePath: string) {
      VALUES (?, ?, ?, ?, ?, ?)`,
   );
 
-  // In-memory accumulators — all small (stops are ~31k; the shape dedup index is
-  // bounded by the number of unique geometries). Everything is written to SQLite;
-  // only the derived shape structures also become blobs.
+  // In-memory accumulators, all small (~31k stops; the shape dedup index is bounded by unique geometries).
   const stopsById = new Map<string, IngestStop>();
   const stopModes = new Map<string, Set<string>>();
-  const g: number[][] = []; // unique shape geometries
-  const s: Record<string, number> = {}; // shape_id → index into g
-  const byKey = new Map<string, number>(); // geometry key → index (dedup)
-  // Small reference tables — deduped by id across folders (agencies/levels repeat
-  // across feeds), or concatenated where there is no natural key.
+  const geometries: number[][] = []; // deduped
+  const geometryIndexByShapeId: Record<string, number> = {};
+  const geometryIndexByKey = new Map<string, number>();
+  // Deduped by id across folders (agencies/levels repeat), or concatenated where there is no natural key.
   const agencyById = new Map<string, Agency>();
   const levelById = new Map<string, Level>();
   const pathways: Pathway[] = [];
@@ -542,9 +519,8 @@ async function ingest(archivePath: string) {
   const folders = foldersOf(await outer.entries());
   log(`Found ${folders.length} feed folders:`, folders.join(", "));
 
-  // Optional synthetic feed (SRL / Melbourne Airport Rail) — a second zip-of-zips. Each folder's
-  // routes get feed = the folder name (srl/mar) rather than their route_type, like the SkyBus branch
-  // below, so route_type-900 lines still land under their own mode filter.
+  // Optional synthetic feed (SRL / Melbourne Airport Rail), a second zip-of-zips. Each folder's routes get
+  // feed = the folder name (srl/mar), like SkyBus below, so they land under their own mode filter.
   type Archive = InstanceType<typeof StreamZip.async>;
   let futureArchive: Archive | undefined;
   let futureFolders: string[] = [];
@@ -569,7 +545,7 @@ async function ingest(archivePath: string) {
     const innerBuf = await archive.entryData(`${folder}/google_transit.zip`);
     const zip = await new JSZip().loadAsync(innerBuf);
 
-    // routes.txt (small) — sets the folder's canonical mode.
+    // routes.txt sets the folder's canonical mode.
     let folderMode = "";
     {
       const lines = fileLines(zip, "routes.txt");
@@ -585,12 +561,9 @@ async function ingest(archivePath: string) {
       db.exec("BEGIN");
       for (const r of routes) {
         r.feed = folderMode as Feed; // folderMode is a route_type string or "skybus" — all valid Feed values
-        // The source tags rail replacement buses as UrbanRail (400, same as metro trains). Retag them to
-        // the GTFS extended "Rail Replacement Bus Service" (714) so a bus is typed as a bus, and give
-        // them the matching FEED so they group as their own mode rather than riding inside Metro Train —
-        // they are a different service, they are not part of the train network, and every consumer keys
-        // modes off `feed ?? route_type`. Markers: PTV's "-R:" route-id convention + the "Replacement
-        // Bus" short_name.
+        // The source tags rail replacement buses as UrbanRail (400, like metro trains). Retag them 714 ("Rail
+        // Replacement Bus Service") with a matching feed, so they group as their own mode: consumers key modes off
+        // `feed ?? route_type`. Markers: PTV's "-R:" route-id convention + the "Replacement Bus" short_name.
         if (
           r.route_id.endsWith("-R:") ||
           r.route_short_name === "Replacement Bus"
@@ -603,7 +576,6 @@ async function ingest(archivePath: string) {
       db.exec("COMMIT");
     }
 
-    // trips.txt — streamed into SQLite.
     {
       const lines = fileLines(zip, "trips.txt");
       if (lines) {
@@ -632,7 +604,7 @@ async function ingest(archivePath: string) {
       }
     }
 
-    // stops.txt — small; kept in memory (deduped by stop_id, modes accumulated).
+    // stops.txt: small, kept in memory (deduped by stop_id, modes accumulated).
     {
       const lines = fileLines(zip, "stops.txt");
       if (lines)
@@ -648,13 +620,11 @@ async function ingest(archivePath: string) {
         }
     }
 
-    // shapes.txt — streamed, grouped by shape_id (file is already grouped &
-    // sequence-ordered). Deduped in memory into g/s; rows are written after the
-    // loop, once trips are loaded and variant classification can be computed.
-    await ingestShapes(zip, g, s, byKey);
+    // shapes.txt is already grouped and sequence-ordered. Deduped in memory into g/s; rows are written once
+    // trips are loaded and variant classification can be computed.
+    await ingestShapes(zip, geometries, geometryIndexByShapeId, geometryIndexByKey);
 
-    // stop_times.txt — the big one; streamed straight into SQLite (all feeds,
-    // including the 565 MB bus file). Never held in memory.
+    // stop_times.txt: streamed straight into SQLite, never held in memory.
     {
       const lines = fileLines(zip, "stop_times.txt");
       if (lines) {
@@ -682,8 +652,7 @@ async function ingest(archivePath: string) {
       }
     }
 
-    // Small reference tables (agency/levels/pathways/transfers) — accumulate
-    // across every folder for their whole-table endpoints.
+    // Small reference tables (agency/levels/pathways/transfers), accumulated across every folder.
     {
       const ag = fileLines(zip, "agency.txt");
       if (ag)
@@ -707,8 +676,7 @@ async function ingest(archivePath: string) {
           transfers.push(r as unknown as Transfer);
     }
 
-    // calendar / calendar_dates: every feed goes into the tables, tagged with
-    // its feed folder (service_ids can repeat across feeds).
+    // Tagged with the feed folder, since service_ids repeat across feeds.
     {
       const cl = fileLines(zip, "calendar.txt");
       if (cl) {
@@ -746,19 +714,16 @@ async function ingest(archivePath: string) {
   await outer.close();
   await futureArchive?.close();
 
-  // Attach accumulated mode sets to the surviving stop records.
   for (const [id, stop] of stopsById) {
     const m = stopModes.get(id);
     if (m) stop.modes = [...m].sort();
   }
 
-  // Overlay tram-stop accessibility from TramTracker (GTFS has none for trams).
   log("Enriching tram stop accessibility from TramTracker…");
   const tramAccessUpdated = await enrichTramStopAccess(stopsById);
   log(`  tram stops updated=${tramAccessUpdated}`);
 
-  // Populate the remaining raw tables now that cross-folder derivations (stop
-  // modes) are finalised. All small, so a single transaction each.
+  // The remaining raw tables, now that cross-folder stop modes are final.
   db.exec("BEGIN");
   for (const stop of stopsById.values())
     insStop.run(
@@ -768,8 +733,7 @@ async function ingest(archivePath: string) {
       JSON.stringify(stop),
     );
   for (const a of agencyById.values())
-    // agency_id ?? agency_name mirrors agencyById's key: GTFS lets a single-agency feed omit the id,
-    // and the column is NOT NULL, so the name stands in as the identity rather than storing NULL.
+    // GTFS lets a single-agency feed omit agency_id and the column is NOT NULL, so the name stands in.
     insAgency.run(a.agency_id ?? a.agency_name, JSON.stringify(a));
   for (const l of levelById.values())
     insLevel.run(l.level_id, JSON.stringify(l));
@@ -794,43 +758,36 @@ async function ingest(archivePath: string) {
   log("Creating indexes…");
   createIndexes(db);
 
-  // Rail stop modes come from folder membership above (coarse); refine them to the
-  // route_types actually serving each stop so metro/regional/interstate platforms
-  // colour correctly at interchanges. Needs the trip index just created.
+  // Folder membership gives rail stops coarse modes; refine them to the services actually calling, so
+  // interchange platforms colour correctly. Needs the trip index just created.
   log("Reclassifying rail stop modes by service…");
-  const rc = fixRailStopModes(db);
-  log(`  rail-served stops=${rc.served}, stops updated=${rc.changed}`);
+  const railStopFixes = fixRailStopModes(db);
+  log(`  rail-served stops=${railStopFixes.served}, stops updated=${railStopFixes.changed}`);
 
-  // Fill in platform_codes the feed omits (e.g. Southern Cross metro platforms) so the Platforms list
-  // can label them. Real feed codes always win — see scripts/fix-stop-platforms.ts.
+  // Platform_codes the feed omits (e.g. Southern Cross metro platforms); see scripts/fix-stop-platforms.ts.
   log("Patching missing stop platform codes…");
-  const pp = fixStopPlatforms(db);
-  log(`  platform codes patched=${pp.patched}`);
+  const platformFixes = fixStopPlatforms(db);
+  log(`  platform codes patched=${platformFixes.patched}`);
 
-  // Rail-replacement bus stops lose their folder mode to the pass above and have no rail service to put
-  // one back, so stamp the Replacement Bus mode from the sentinel platform_code — which the platform
-  // pass has only just finished minting. See scripts/fix-replacement-bus-modes.ts.
+  // After the two passes above: the rail pass strips these stops' folder mode, and the platform pass mints
+  // the sentinel this keys off. See scripts/fix-replacement-bus-modes.ts.
   log("Stamping rail-replacement bus stop modes…");
-  const rb = fixReplacementBusModes(db);
-  log(`  replacement-bus stops stamped=${rb.stamped}`);
+  const replacementBusFixes = fixReplacementBusModes(db);
+  log(`  replacement-bus stops stamped=${replacementBusFixes.stamped}`);
 
-  // Put the handful of stops the feed publishes on the wrong side of the road back on their own track —
-  // see scripts/fix-stop-coords.ts. Applied only while the feed still carries the coordinate each entry
-  // was measured against.
+  // Stops the feed publishes on the wrong side of the road; see scripts/fix-stop-coords.ts.
   log("Fixing wrong-sided stop coordinates…");
-  const sc = fixStopCoords(db);
-  log(`  stop coordinates moved=${sc.moved}`);
+  const coordFixes = fixStopCoords(db);
+  log(`  stop coordinates moved=${coordFixes.moved}`);
 
   // ─── shape tables (geometries + per-shape classification) ───────────────────
-  // The client's {g,s} and {g,s,m} shape payloads are assembled from these at
-  // request time — no blobs. Geometries are the deduped {g} array; each shape row
-  // records its geometry index plus variant metadata.
+  // Shape payloads are assembled from these at request time. Each row is a geometry index + variant metadata.
   log("Building shape tables…");
   db.exec("BEGIN");
-  for (let i = 0; i < g.length; i++) insGeom.run(i, JSON.stringify(g[i]));
+  for (let i = 0; i < geometries.length; i++) insGeom.run(i, JSON.stringify(geometries[i]));
   db.exec("COMMIT");
 
-  const shapeStops = computeShapeStops(db); // feeds kind classification only
+  const shapeStops = computeShapeStops(db);
   const { meta, mainIds } = classifyShapes(
     db,
     shapeStops,
@@ -838,26 +795,23 @@ async function ingest(archivePath: string) {
   );
 
   db.exec("BEGIN");
-  for (const shapeId of Object.keys(s)) {
-    const mm = meta.get(shapeId);
+  for (const shapeId of Object.keys(geometryIndexByShapeId)) {
+    const shapeMeta = meta.get(shapeId);
     insShape.run(
       shapeId,
-      s[shapeId],
-      mm ? mm.route_id : null,
-      mm ? mm.trip_id : null,
-      mm ? mm.headsign : null,
-      mm ? mm.direction : null,
-      mm ? mm.kind : null,
-      mm ? mm.pattern : null,
+      geometryIndexByShapeId[shapeId],
+      shapeMeta ? shapeMeta.route_id : null,
+      shapeMeta ? shapeMeta.trip_id : null,
+      shapeMeta ? shapeMeta.headsign : null,
+      shapeMeta ? shapeMeta.direction : null,
+      shapeMeta ? shapeMeta.kind : null,
+      shapeMeta ? shapeMeta.pattern : null,
     );
   }
   db.exec("COMMIT");
 
-  // Synthetic feeds (SRL/MAR) are single alignments whose divergent branches + construction stages
-  // must ALL draw, not just the busiest pattern per direction — force every such shape to default.
-  // This used to set is_main and leave kind alone, so the two disagreed on 8 SRL shapes: is_main said
-  // draw, kind said alternative, and route-geojson derives the layer filter from kind.
-  // (`feed` lives in routes.json, not a column, so target the collected synthetic route_ids directly.)
+  // Synthetic feeds (SRL/MAR) are single alignments whose branches and construction stages must all draw, so
+  // every such shape is forced to default. `feed` lives in routes.json, not a column, hence the route_ids.
   if (syntheticRouteIds.length) {
     const placeholders = syntheticRouteIds.map(() => "?").join(",");
     const res = db
@@ -870,10 +824,8 @@ async function ingest(archivePath: string) {
 
   correctShapes(db);
 
-  // Skip edges + variant merge groups. Called here rather than left to `pnpm migrate:skips` because
-  // shapes.kind depends on it: the canonical-line rule that decides what the map draws needs to know
-  // which patterns skip stops, and a separate step is one anyone can forget — leaving the rendered set
-  // silently wrong. Still runnable standalone (see scripts/build-skips.ts).
+  // Skip edges + merge groups, here rather than left to `pnpm migrate:skips` because shapes.kind depends on
+  // them, and a separate step can be forgotten.
   log("Building skip edges and merge groups…");
   const skips = buildSkips(db);
   log(
@@ -881,9 +833,7 @@ async function ingest(archivePath: string) {
       ` (${skips.cycles} cyclic skipped) in ${skips.seconds.toFixed(1)}s`,
   );
 
-  // The stop fields that are ours, not GTFS's (direction_id, ptv_id). Needs shapes classified (a tram
-  // diversion doesn't get a direction vote) and every feed's stop_times in place. Static until the next
-  // ingest, which is the point of doing it here.
+  // Needs shapes classified (a tram diversion gets no direction vote) and every feed's stop_times in place.
   const stopFields = buildStopFields(db);
   log(
     `  stop fields direction=${stopFields.directions} (ambiguous=${stopFields.ambiguous})` +
@@ -910,14 +860,13 @@ async function ingest(archivePath: string) {
     )
     .join(", ");
   db.close();
-  log(`Done. Tables: ${counts}, geometries=${g.length}.`);
+  log(`Done. Tables: ${counts}, geometries=${geometries.length}.`);
   log(`Derived: ${meta.size} shape metas, ${mainIds.size} main shapes.`);
   log("Peak", rss());
 }
 
-// Stream one feed's shapes.txt: flush each shape as soon as the id changes,
-// deduping geometries into the shared g/s/byKey accumulators (no DB writes here —
-// the shape rows are written after the loop, once classification is possible).
+// Flushes each shape as soon as the id changes, deduping geometries into g/s/byKey. No DB writes: shape rows
+// are written once classification is possible.
 async function ingestShapes(
   zip: JSZip,
   g: number[][],
@@ -962,7 +911,6 @@ async function ingestShapes(
 }
 
 // shape_id → ordered stop_id[] for a representative trip, for every non-bus shape.
-// Computed with SQL: pick one trip per shape, then read that trip's stops.
 function computeShapeStops(db: DatabaseSync): Record<string, string[]> {
   const reps = db
     .prepare(
@@ -994,19 +942,16 @@ type ShapeMeta = {
   trip_id: string;
 };
 
-// Per-shape variant classification, computed from trips + stop_times:
-//   meta    — { route_id, trip_id, headsign, direction, kind } for shapes with trips
-//   mainIds — the most-served shape per (route_id, direction)
-// These become the shapes table's metadata/is_main columns; the client's
-// {g,s,m} payload is assembled from them at request time.
+// Per-shape variant classification from trips + stop_times:
+//   meta    — { route_id, trip_id, headsign, direction, kind, pattern } for shapes with trips
+//   mainIds — the shapes of the most-served pattern per (route_id, direction)
 function classifyShapes(
   db: DatabaseSync,
   shapeStops: Record<string, string[]>,
-  // Routes whose variants should be split by headsign as well as stop sequence (the synthetic
-  // SRL/MAR feed, where alternative alignments share stops but not headsign).
+  // Split by headsign as well as stop sequence (SRL/MAR, where alternative alignments share stops).
   futureRouteIds: Set<string>,
 ): { mainIds: Set<string>; meta: Map<string, ShapeMeta> } {
-  // Representative trip per shape (any trip is fine — stops along a shape match).
+  // Any trip is fine: stops along a shape match.
   const reps = db
     .prepare(
       `SELECT shape_id, route_id, COALESCE(direction_id, 0) AS dir, trip_id, headsign FROM trips
@@ -1020,12 +965,9 @@ function classifyShapes(
     trip_id: string;
   }>;
 
-  // Stop-pattern id per shape: hash the representative trip's ordered stop_ids and
-  // intern each distinct sequence to a small integer. Shapes that stop at the same
-  // places in the same order (PTV's reissued-per-service-period shape_ids, or two
-  // shapes that merely differ in geometry) collapse to one id; genuinely different
-  // stopping patterns (expresses, short-workings) get distinct ids. This is what the
-  // client groups variants by, so every unique stop pattern surfaces as a variant.
+  // Stop-pattern id per shape: the representative trip's ordered stop_ids, interned to a small integer. PTV's
+  // per-service-period reissues collapse to one id; expresses and short workings get their own. The client
+  // groups variants by this.
   const stopsOfTrip = db.prepare(
     `SELECT stop_id FROM stop_times WHERE trip_id = ? ORDER BY stop_sequence`,
   );
@@ -1035,18 +977,14 @@ function classifyShapes(
     tripId: string,
     headsignKey: string | null,
   ): number => {
-    // Reuse the non-bus stop lists already read for classification; query the rest
-    // (buses) on demand — indexed by trip_id, so cheap even across every bus shape.
+    // Non-bus stop lists were already read for classification; buses are queried on demand (indexed by trip_id).
     const stops =
       shapeStops[shapeId] ??
       (stopsOfTrip.all(tripId) as Array<{ stop_id: string | null }>).map(
         (r) => r.stop_id ?? "",
       );
-    // Intern the ordered stop sequence. Ids are shared across routes, but the client
-    // groups variants per route, so cross-route id reuse is harmless. Synthetic feeds
-    // (SRL/MAR) fold the headsign in (headsignKey non-null) so two alternative alignments
-    // that serve the SAME stops (SRL North's Stage 2A/2B) stay DISTINCT variants; real
-    // feeds pass null, so their same-stops reissues still collapse to one pattern.
+    // Cross-route id reuse is harmless, since the client groups variants per route. Synthetic feeds fold in the
+    // headsign so alignments serving the same stops (SRL North's Stage 2A/2B) stay distinct.
     const sig =
       headsignKey != null
         ? `${headsignKey}\x1f${stops.join(",")}`
@@ -1057,20 +995,10 @@ function classifyShapes(
   };
 
   /**
-   * THE MAIN VARIANT IS A PATTERN, NOT A SHAPE_ID.
-   *
-   * PTV reissues a route's path under a new shape_id for every service period, so one physical
-   * variant arrives as several shapes that stop at the same places in the same order. Route 86's
-   * direction 0 is four of them — 5.3.H, 6.1.H, 7.1.H and 8.3.H — each carrying all 1315 trips.
-   *
-   * This used to take the single busiest SHAPE per route+direction, with a strictly-greater test, so
-   * exactly one of those four won and the ordering of a GROUP BY decided which. The other three were
-   * `is_main = 0`, which for a tram means variantSuffix appends "a": every 86 on three quarters of
-   * the reissues was badged "86a", on a route that has no 86a.
-   *
-   * Counting by pattern instead flags ALL the shapes of the winning variant, which is what the flag
-   * has always meant. The pattern ids are interned just above and already collapse reissues — the
-   * knowledge was here, it just was not used for this.
+   * The main variant is a pattern, not a shape_id. PTV reissues a route's path under a new shape_id each
+   * service period: route 86's direction 0 is four shapes (5.3.H, 6.1.H, 7.1.H, 8.3.H), each with all 1315
+   * trips. Picking the busiest shape left three of them non-main, badged "86a". Counting by pattern makes all
+   * shapes of the winning variant main.
    */
   const patternByShape = new Map<string, number>();
   for (const r of reps)
@@ -1110,8 +1038,7 @@ function classifyShapes(
     let best: number | null = null;
     let bestTrips = -1;
     for (const [pattern, trips] of perPattern)
-      // Strictly greater still, but the ties it used to split are now summed into one entry, so a
-      // tie here is between genuinely different stopping patterns — where picking either is fine.
+      // Reissues are summed into one entry, so a tie here is between genuinely different patterns.
       if (trips > bestTrips) {
         best = pattern;
         bestTrips = trips;
@@ -1127,18 +1054,13 @@ function classifyShapes(
     mainIds.add(r.shape_id);
   }
 
-  // Resolved once: the depot list is kept as TramTracker StopNos and crosses the bridge here.
+  // The depot list is TramTracker StopNos, bridged here once.
   const depotStops = depotStopIds();
   const meta = new Map<string, ShapeMeta>();
   for (const r of reps) {
     const stops = shapeStops[r.shape_id] ?? [];
     const lastStop = stops[stops.length - 1];
-    // main is EXACTLY the shape the map draws by default, nothing else. A short working whose stops are
-    // a tail of the main run used to be classified main too — 445 shapes network-wide — but that was
-    // invisible everywhere it mattered: the server never sends those shapes (mainLine decides that), so
-    // the is_main layer filter never sees them, and variantSuffix badges them "a" like any other
-    // alternative. The one place it did show was representativeRank's tiebreaker, whose stated reason is
-    // "its geometry is already loaded" — which was false for exactly these shapes.
+    // Default is exactly the shape the map draws by default; a short working on a tail of the main run is not.
     let kind: ShapeKind;
     if (mainIds.has(r.shape_id)) kind = ShapeKind.Default;
     else if (lastStop && depotStops.has(lastStop)) kind = ShapeKind.Depot;
@@ -1157,12 +1079,9 @@ function classifyShapes(
 }
 
 // ─── Targeted geometry corrections ─────────────────────────────────────────────
-// Delete known-bad segments the feed provides. Flag them in app/lib/shape-fixes.ts.
 
-// Clean up every geometry: apply flagged segment replacements (Nicholson St spur,
-// route 96 depot detour, etc. — PTV reuses the same broken run across variants,
-// matched as a contiguous sub-sequence and swapped for a correction or deleted) and
-// drop rogue spike points.
+// Apply the segment replacements flagged in app/lib/shape-fixes.ts (Nicholson St spur, route 96 depot detour…;
+// PTV reuses one broken run across variants, matched as a contiguous sub-sequence) and drop rogue spikes.
 function correctShapes(db: DatabaseSync) {
   const rows = db.prepare(`SELECT idx, coords FROM geometries`).all() as Array<{
     coords: string;

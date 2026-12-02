@@ -1,17 +1,13 @@
-// One localStorage object for the persisted filters: the display settings plus the hidden route ids. Two
-// independent owners write their own slice — useMapSettings owns `settings`, maps.tsx owns `hiddenRoutes` —
-// so each save is a read-modify-write of the shared key (safe: localStorage is synchronous and there's no
-// cross-tab concurrency within a commit). The whole app is client-only (dynamic import, ssr:false), so
-// reading storage during a lazy initializer can't cause a hydration mismatch.
+// One localStorage object for the persisted filters. Two owners write their own slice (useMapSettings
+// `settings`, maps.tsx `hiddenRoutes`), so each save is a read-modify-write of the shared key. The app is
+// client-only (ssr:false), so reading storage in a lazy initializer can't cause a hydration mismatch.
 //
-// Bump VERSION when the stored shape changes incompatibly; an unrecognised version is ignored (falls back
-// to defaults) rather than crashing — the simplest safe "migration" for now.
+// Bump VERSION when the stored shape changes incompatibly; an unrecognised version falls back to defaults.
 const KEY = "melbourne-maps:filters";
 const VERSION = 1;
 
-// The display settings as stored: MapSettings minus the runtime-only `debugMode`, with the `networkModes`
-// Sets flattened to arrays (JSON has no Set). All fields optional so a partial/older blob still hydrates
-// (missing keys fall back to defaults in useMapSettings).
+// MapSettings minus the runtime-only `debugMode`, with `networkModes` Sets as arrays. All optional, so an
+// older blob still hydrates.
 export type StoredSettings = {
   fleetClasses: string[];
   networkModes: string[];
@@ -29,11 +25,8 @@ export type StoredSettings = {
 };
 
 type Stored = {
-  /** The modes that were ON last time — the feeds whose geometry and stops the map was drawing.
-   *
-   *  Stored so the FIRST request can ask for what this user actually has selected. It is derivable from
-   *  `hiddenRoutes`, but only once the routes have arrived (a route id says nothing about its mode on
-   *  its own), and waiting for that would either serialise the two or send a guess. */
+  /** The modes that were on last time, so the first request can ask for them. Derivable from `hiddenRoutes`
+   *  only once the routes have arrived, which would serialise the two requests. */
   activeFeeds?: string[];
   hiddenRoutes?: string[];
   settings?: Partial<StoredSettings>;
@@ -80,8 +73,7 @@ export function saveHiddenRoutes(hiddenRoutes: string[]) {
   write({ hiddenRoutes });
 }
 
-/** The modes that were on at the end of the last visit, or null for a first visit (the caller then
- *  falls back to DEFAULT_SHOWN_FEEDS — which is a default SETTING, not a thing to always fetch). */
+/** Null for a first visit; the caller then falls back to DEFAULT_SHOWN_FEEDS. */
 export function loadActiveFeeds(): string[] | null {
   return read()?.activeFeeds ?? null;
 }

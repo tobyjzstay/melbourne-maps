@@ -5,16 +5,14 @@ import type { RouteId } from "@/generated/route-ids";
 import type { VehicleMeta } from "@/types/vehicle";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
-/** Trip → shape_id, memoised across polls. The same trips reappear every 15s for the length of their
- *  run, so without this the whole fleet re-queries the trips table on every refresh. */
+/** Memoised across polls: the same trips reappear every 15s for their whole run. */
 const tripShapeCache = new Map<string, string | null>();
 
 function shapeIdForTrip(tripId: string): string | null {
   let shapeId = tripShapeCache.get(tripId);
   if (shapeId === undefined) {
     shapeId = tripShapeId(tripId);
-    // The live trip set turns over daily; clearing wholesale is enough to stop unbounded growth and
-    // costs one repopulation, the same way the feed module's own trip caches behave.
+    // The live trip set turns over daily, so clearing wholesale is enough to bound growth.
     if (tripShapeCache.size > 5_000) tripShapeCache.clear();
     tripShapeCache.set(tripId, shapeId);
   }
@@ -22,13 +20,9 @@ function shapeIdForTrip(tripId: string): string | null {
 }
 
 /**
- * Whether the feed actually published a bearing for this position.
- *
- * Mirrors feed.ts's own check, and for the same reason: `FeedMessage.decode` returns protobuf.js
- * Messages where an unset proto3 scalar reads as its default (0) through the prototype, so a plain
- * `bearing != null` would read "no heading" as due-north. Only an OWN property was really on the wire —
- * which here also means a bearing feed.ts derived from displacement, since that is written onto the
- * position directly.
+ * Mirrors feed.ts's check: protobuf.js Messages read an unset proto3 scalar as its default (0) through
+ * the prototype, so `bearing != null` would read "no heading" as due north. Only an own property was on
+ * the wire (or derived by feed.ts from displacement, which writes onto the position directly).
  */
 function hasBearing(position: transit_realtime.IPosition): boolean {
   return (
@@ -37,21 +31,16 @@ function hasBearing(position: transit_realtime.IPosition): boolean {
   );
 }
 
-/** How the client keys its vehicle map (see useVehicles) — the resolved records have to be
- *  reachable under the same key or they would simply never be found. Not feed.ts's getVehicleId, which
- *  is `vehicle.id` alone and leaves a vehicle with no id under the empty string. */
+/** How the client keys its vehicle map (see useVehicles), so resolved records are found under the same
+ *  key. Not feed.ts's getVehicleId, which leaves a vehicle with no id under the empty string. */
 function vehicleKey(vehicle: transit_realtime.IVehiclePosition): string | null {
   return vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? null;
 }
 
 /**
- * Resolve what the client used to work out for itself: each vehicle's route, variant, run length, and —
- * where nothing else could supply one — its heading.
- *
- * All of it is a pure function of the snapshot and the static feed, so it is the same for every client
- * and is computed once per refresh alongside the body it ships with. That is the point of doing it here:
- * a marker no longer waits on ~12k shapes' metadata to know which route it belongs to, and a tram no
- * longer waits on its shape's GEOMETRY to know which way it is pointing.
+ * Each vehicle's route, variant, run length and, where nothing else supplies one, its heading. A pure
+ * function of the snapshot and the static feed, so it's computed once per refresh: a marker needn't wait
+ * on ~12k shapes' metadata for its route, nor a tram on its shape's geometry for its heading.
  */
 export async function resolveVehicles(
   feed: transit_realtime.IFeedMessage,
@@ -69,9 +58,8 @@ export async function resolveVehicles(
       meta.shapeId = shapeId;
       const attribute = attributes.get(shapeId);
       if (attribute) {
-        // A shape belongs to exactly one route, so this is the vehicle's real route_id — the feed's own
-        // trip.routeId is the route NUMBER for buses and cannot be trusted. The client keeps that
-        // fallback for vehicles whose trip resolves to no shape at all.
+        // A shape belongs to exactly one route; the feed's trip.routeId is the route number for buses
+        // and can't be trusted. The client keeps it as a fallback for trips with no shape.
         if (attribute.routeId) meta.routeId = attribute.routeId as RouteId;
         if (attribute.durationSec != null)
           meta.durationSec = attribute.durationSec;
@@ -80,9 +68,8 @@ export async function resolveVehicles(
         if (attribute.variantKey) meta.variantKey = attribute.variantKey;
       }
     }
-    // The heading of last resort. Skipped entirely when the feed gave one or feed.ts derived one from
-    // displacement — those are measured headings and this is an inference from where the vehicle is
-    // standing, so it must never overwrite them.
+    // The heading of last resort, an inference from where the vehicle stands, so it never overwrites a
+    // feed or displacement-derived (measured) bearing.
     const position = vehicle.position;
     if (
       shapeId &&

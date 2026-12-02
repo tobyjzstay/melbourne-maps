@@ -16,22 +16,14 @@ import path from "node:path";
 
 // Reading the archive into the derived store, one block at a time and only once.
 //
-// The merge is the reason this isn't a plain insert. A call is refined across blocks — TramTracker keeps
-// re-predicting a stop for the whole approach, from both endpoints, and what we want to keep is the last
-// word before the tram passed. So each incoming mention either JOINS a call already in the table or opens
-// a new one, by exactly the rule the in-memory read used (recordCall): nearest call within VISIT_GAP_MS,
-// last heard wins, a clock reading may open a call but never overwrite one.
-//
-// Blocks are indexed in the order they were written, because that rule depends on it. A block already in
-// `block` is skipped, which makes this safe to run repeatedly, on a schedule, or beside the archiver.
-//
-// Sightings ride along on the same pass, by the same shape of rule — see mergeSightings. They are what a
-// block says about trams the calls cannot describe, so they come out of the same parse rather than a
-// second one.
+// Not a plain insert: TramTracker re-predicts a stop for the whole approach, so each mention either joins a
+// call already in the table or opens a new one, by the same rule as the in-memory read (recordCall). Blocks
+// are indexed in write order because that rule depends on it; an already-indexed block is skipped, so this is
+// safe to run repeatedly or beside the archiver. Sightings come out of the same parse (see mergeSightings).
 
 const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
 
-/** Every archive block on disk, oldest first — the name is the instant it opened. */
+/** Every archive block on disk, oldest first; the file name is the instant it opened. */
 export function allBlocks(): { openedAt: number; path: string }[] {
   if (!fs.existsSync(ARCHIVE_DIR)) return [];
   const out: { openedAt: number; path: string }[] = [];
@@ -54,7 +46,7 @@ export function allBlocks(): { openedAt: number; path: string }[] {
   return out.sort((a, b) => a.openedAt - b.openedAt);
 }
 
-/** A call as SQLite hands it back: booleans are integers, and the row carries its own id. */
+/** Booleans are integers, and the row carries its own id. */
 type StoredCall = {
   at: number;
   headboard: string;
@@ -68,7 +60,6 @@ type StoredCall = {
   up: number | null;
 };
 
-/** The same call in the shape the merge rule works in. */
 const asStop = (row: StoredCall): HistoryStop & { id: number } => ({
   id: row.id,
   stopId: row.stopId,
@@ -83,26 +74,17 @@ const asStop = (row: StoredCall): HistoryStop & { id: number } => ({
 });
 
 /**
- * How long a silence ends a tram's stint on a route.
- *
- * Measured, not chosen: over 47,960 gaps between consecutive fleet scans naming the same (tram, route)
- * on 2026-09-09, 46,612 were within the 2.5-minute scan interval and another 1,278 within 5 minutes (a
- * scan missed). Then a floor — ONE gap in the whole day fell between 5 and 10 minutes — and above 10
- * minutes, 70: a tram signed off, changed route, or finished for the night. Ten minutes is five missed
- * scans, and sits in the floor, so it can neither cut a stint in half nor join two.
+ * How long a silence ends a tram's stint on a route. Measured over 47,960 gaps between fleet scans naming the
+ * same (tram, route) on 2026-09-09: 46,612 within the 2.5-minute scan interval, 1,278 within 5 (a missed
+ * scan), one between 5 and 10, then 70 above 10 (signed off, changed route). Ten minutes sits in that floor.
  */
 export const SIGHTING_GAP_MS = 10 * 60_000;
 
-/** Interns a string into text_value, returning its id. */
 type Intern = (value: string) => number;
 
 /**
- * The service day an instant falls in, YYYYMMDD, as a tram day rather than a calendar one.
- *
- * 03:00 Melbourne is the boundary, so 02:00 belongs to the night before and 04:00 to the morning after.
- * Offsetting UTC by 7 hours (+10 for AEST, less the 3) puts the day break on midnight, which is what
- * toISOString then reads off. The same rule the debug/vehicle route groups calls by, written the same
- * way — and AEST-only in both places, so it is an hour out for the DST half of the year.
+ * The service day an instant falls in, YYYYMMDD, with the break at 03:00 Melbourne: +7 hours (AEST's +10,
+ * less 3) moves it onto UTC midnight. AEST-only, so an hour out during DST.
  */
 export function serviceDayOf(at: number): string {
   return new Date(at + 7 * 3_600_000)
@@ -112,17 +94,12 @@ export function serviceDayOf(at: number): string {
 }
 
 /**
- * Merge one scan's worth of sightings into the store, extending stints rather than inserting rows.
+ * Merge one scan's sightings into the store, extending stints rather than inserting rows.
  *
- * Symmetric in time — it looks for a stint the scan falls within GAP of on EITHER side, not just before —
- * because blocks are not always read in order: indexWindow reads whatever a page asked for. Extending
- * backwards is then the same operation as extending forwards.
- *
- * The service day is part of the key, so a stint never straddles 03:00. Without it the fleet endpoint's
- * habit of naming a parked tram's last route all night ran three days of tram 6030 together.
- *
- * The stint's up/headboard/at_layover are the LAST scan's word, so an out-of-order read of an older scan
- * must not overwrite them; that is what the CASE guards do.
+ * Looks for a stint within the gap on either side, because indexWindow reads blocks out of order. The service
+ * day is in the key so a stint never straddles 03:00 (the fleet endpoint names a parked tram's last route all
+ * night, which ran three days of tram 6030 together). The stint's up/headboard/at_layover are the latest
+ * scan's word; the CASE guards stop an older scan overwriting them.
  */
 export function mergeSightings(
   db: DatabaseSync,
@@ -192,10 +169,8 @@ export function mergeSightings(
   }
 }
 
-/** Turn strings into text_value ids, remembering what it has already looked up.
- *
- *  The map's lifetime is one call, which is the right one: long enough that a block's ~2,000 mentions of
- *  "96" cost one lookup, short enough that it cannot go stale against the table. */
+/** The cache lives for one call: a block's ~2,000 mentions of "96" cost one lookup, and it can't go stale
+ *  against the table. */
 export function interner(db: DatabaseSync): Intern {
   const findText = db.prepare("SELECT id FROM text_value WHERE value = ?");
   const addText = db.prepare("INSERT INTO text_value (value) VALUES (?)");
@@ -211,16 +186,11 @@ export function interner(db: DatabaseSync): Intern {
 }
 
 /**
- * Read one block into the store — its calls and its sightings both. Returns how many calls it contributed.
- *
- * Everything the block says about a (tram, route, stop) is merged against what the table already holds
- * for that key, so a block landing after its neighbours still refines rather than duplicates. The whole
- * block is one transaction: a half-indexed block would be worse than an unindexed one, since the ledger
- * is what stops it being read twice.
- *
- * Returns 0 without doing anything if the block was already in the ledger, which is what makes the
- * sighting counts honest: extending a stint is an increment, not a merge, so a block read twice would
- * count its scans twice. The backfill has the same guard in block.sightings.
+ * Read one block's calls and sightings into the store; returns how many calls it contributed. Each call
+ * merges against what the table already holds for its (tram, route, stop), so a block landing after its
+ * neighbours refines rather than duplicates. One transaction, since the ledger is what stops a block being
+ * read twice. Returns 0 for a block already in the ledger: a stint's scan count is an increment, so a re-read
+ * would double it.
  */
 export function indexBlock(file: string, openedAt: number): number {
   const db = tramDb();
@@ -232,9 +202,7 @@ export function indexBlock(file: string, openedAt: number): number {
       WHERE vehicle_no = ? AND route_no = ? AND stop_id = ?
         AND at BETWEEN ? AND ?`,
   );
-  // Writers go to call_row, not the call view: a SQLite view is read-only. The five text columns are
-  // keys into text_value, so each string is turned into its id first — inserting the string if this is
-  // the first time it has been seen.
+  // Writes go to call_row (the call view is read-only), whose text columns are text_value ids.
   const intern = interner(db);
   const sightings = sightingsInBlock(file);
 
@@ -247,10 +215,9 @@ export function indexBlock(file: string, openedAt: number): number {
       WHERE id = ?`,
   );
 
-  // BEGIN IMMEDIATE, and the ledger row claimed before any work: the dev server indexes on demand (see
-  // indexWindow) while pnpm index:trams runs on a timer, so both can find the same fresh block pending.
-  // Merging its calls twice is harmless — they merge by key — but a stint's scan count is an INCREMENT,
-  // and would come out doubled. Taking the write lock up front makes the claim the thing that decides.
+  // BEGIN IMMEDIATE and claim the ledger row before any work: the dev server (indexWindow) and pnpm
+  // index:trams can both find the same fresh block pending, and a stint's scan count is an increment that
+  // would come out doubled.
   db.exec("BEGIN IMMEDIATE");
   try {
     const claim = db
@@ -271,8 +238,8 @@ export function indexBlock(file: string, openedAt: number): number {
         call.at - VISIT_GAP_MS,
         call.at + VISIT_GAP_MS,
       ) as StoredCall[];
-      // recordCall decides; the table is then made to agree with what it decided. Putting the rows we
-      // already have through the same function is what keeps ONE rule for the merge instead of two.
+      // Existing rows go through recordCall too, so there is one merge rule, and the table is made to agree
+      // with it.
       const before = existing.map(asStop);
       const working = before.map((row) => ({ ...row }));
       recordCall(
@@ -335,10 +302,7 @@ export function indexBlock(file: string, openedAt: number): number {
 }
 
 /**
- * Index every block not already read. Returns what it did.
- *
- * `limit` bounds one pass so a backfill can be watched rather than waited on; without it, everything
- * outstanding is read.
+ * Index every block not already read. `limit` bounds one pass so a backfill can be watched.
  */
 export function indexArchive(limit = Infinity): {
   blocks: number;
@@ -381,11 +345,9 @@ export function indexWindow(from: number, to: number): number {
 }
 
 /**
- * Every tram the store saw between `from` and `to`, with the stops it was predicted at.
- *
- * The same answer readTramHistoryFromBlocks gives, from a table instead of 300 compressed blocks. The
- * window is indexed first, so a page asking for "up to now" picks up whatever the archiver has written
- * since the last read — the store stays current without anything having to remember to refresh it.
+ * Every tram the store saw between `from` and `to`; the same answer as readTramHistoryFromBlocks from a table
+ * instead of ~300 compressed blocks. The window is indexed first, so a read picks up whatever the archiver
+ * has written since.
  */
 export function readTramHistory(
   from: number,
@@ -424,23 +386,15 @@ export function readTramHistory(
 }
 
 /**
- * The archive as it stood AT an instant: every call we had HEARD by `at`, for runs active in the window
- * before it.
+ * The archive as it stood at an instant: every call heard by `at`, for runs active in the window before it.
+ * One accessor so no two readers describe one moment differently.
  *
- * The single accessor for "what did we know then", shared by the replayed sweep and the debug pages so
- * they cannot describe one moment differently. The distinction it exists for is between the two times a
- * call carries: `heard_at`, when TramTracker told us, and `at`, the minute it predicted. Filtering on the
- * PREDICTED time — which is what readTramHistory does, and what a window over recorded history wants —
- * silently drops every prediction about the future, so a replay built from it saw a tram's run only up to
- * the instant and nothing ahead of it. Tram 2075's stop timeline lost its whole forward half that way:
- * 52 stops, the last of them 30 seconds before the instant.
+ * Filters on heard_at, not the predicted `at` (as readTramHistory does): that dropped every prediction about
+ * the future, so tram 2075's replayed timeline lost its whole forward half. No upper bound on `at` for the
+ * same reason.
  *
- * There is no upper bound on the predicted time for the same reason. A tram told us at 19:59 where it
- * would be at 20:06, and at 20:01 that is exactly what we knew.
- *
- * One loss is unavoidable and worth stating: `call` keeps the LAST word about each stop, so a stop whose
- * final prediction arrived after `at` is absent here rather than showing the earlier one we did have.
- * The store cannot answer otherwise, and a stop we are unsure of is better dropped than back-dated.
+ * `call` keeps only the last word per stop, so a stop whose final prediction arrived after `at` is absent
+ * rather than showing the earlier one.
  */
 export function readTramHistoryAsAt(
   at: number,
@@ -480,12 +434,8 @@ export function readTramHistoryAsAt(
 }
 
 /**
- * Build the trip rows for a window and store them.
- *
- * This is the expensive pass — every run in the window is matched, twice over (both directions), and a
- * day of the network is around 7,000 of them. It is kept out of the request path entirely: the table it
- * writes is what the fleet-wide view reads, and rebuilding is a deliberate act (pnpm build:tram-runs)
- * rather than something a page can trigger by being opened.
+ * Build and store the trip rows for a window. The expensive pass (~7,000 runs a network day, each matched in
+ * both directions), so it stays out of the request path: run it with pnpm build:tram-runs.
  */
 export async function buildTripRuns(
   from: number,

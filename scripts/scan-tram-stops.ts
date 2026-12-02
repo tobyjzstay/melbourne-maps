@@ -1,16 +1,10 @@
-// Poll EVERY stop TramTracker serves and keep the raw boards.
+// Poll every stop TramTracker serves and keep the raw boards.
 //
 //   pnpm scan:tram-stops            one scan, written to data/tram-stop-scans/
 //
-// This is the ground truth the curated TRAM_SWEEP_STOPS list is measured against: with every stop polled
-// at one moment, whatever trams exist are in here, so any tram a smaller list misses is a real miss and
-// not an artefact of when it ran. The raw board rows are kept rather than a summary — the interesting
-// questions (does this stop set see every tram? how many sightings does it give each one? how far back
-// does a board reach?) all get asked of the same scan afterwards, and re-scanning to answer a new one
-// would compare against a different network.
-//
-// Cost is ~1650 calls, about 15s at CONCURRENCY 8. That's five times a normal sweep, so it's a tool run
-// deliberately, not something the app does.
+// The ground truth TRAM_SWEEP_STOPS is measured against: with every stop polled at one moment, a tram a
+// smaller list misses is a real miss. Raw rows are kept so new questions are asked of the same scan
+// rather than a different network. ~1650 calls, ~15s at CONCURRENCY 8: five times a sweep, so by hand.
 import {
   ttGetNextPredictedRoutesCollection,
   parseDotNetDate,
@@ -39,12 +33,12 @@ export type ScanSighting = {
 };
 
 export type StopScan = {
-  /** StopNo → its board, in the order TramTracker returned it. Empty array = the board answered with
-   *  nothing (a terminus platform, or simply no tram due); a stop that ERRORED is in `failed` instead. */
+  /** StopNo → its board, in TramTracker's order. Empty means the board answered with nothing; a stop that
+   *  errored is in `failed` instead. */
   boards: Record<string, ScanSighting[]>;
   durationMs: number;
   failed: number[];
-  /** ISO UTC — every board in one scan is within a few seconds of this. */
+  /** ISO UTC; every board in one scan is within a few seconds of this. */
   scannedAt: string;
   stopsFailed: number;
   stopsPolled: number;
@@ -71,8 +65,7 @@ async function pool<T, R>(
 
 export async function scanAllStops(): Promise<StopScan> {
   const started = Date.now();
-  // The directory is every stop TramTracker files under a route — which is the network as IT sees it,
-  // the right universe for "did a smaller list miss anything".
+  // The network as TramTracker sees it: the right universe for "did a smaller list miss anything".
   const { points } = await getTramDirectory();
   const stopNos = [...points.keys()].sort((a, b) => a - b);
   const failed: number[] = [];
@@ -116,8 +109,7 @@ export function listScans(): string[] {
 async function main() {
   const scan = await scanAllStops();
   fs.mkdirSync(SCAN_DIR, { recursive: true });
-  // Named by the instant it describes, so scans sort chronologically and none overwrites another —
-  // comparing two times of day is the obvious next question and it needs both to still exist.
+  // Named by the instant it describes, so scans sort chronologically and none overwrites another.
   const file = path.join(
     SCAN_DIR,
     `${scan.scannedAt.replace(/[:.]/g, "-")}.json.gz`,

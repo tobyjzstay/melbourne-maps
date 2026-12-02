@@ -7,9 +7,8 @@ import {
   storedPoints,
 } from "./arcs";
 
-// Route geometry is stored as references to shared runs of coordinates, so the same track is held once
-// however many routes drive over it and however many weekly feeds re-cut it. The property that has to
-// hold above all others: whatever goes in comes back out unchanged, no matter what was stored before it.
+// The property above all others: whatever polyline goes in comes back out unchanged, whatever was stored
+// before it.
 describe("arc store", () => {
   /** [lat, lon, …] from a compact "x,y x,y" spec, so the cases below read as shapes. */
   const line = (spec: string): number[] =>
@@ -46,9 +45,8 @@ describe("arc store", () => {
     assert.deepEqual(resolvePolyline(store, back), line("0,2 0,1 0,0"));
   });
 
-  // Arcs meet end-to-end, so an arc boundary costs one duplicated point — the join belongs to both
-  // sides. That is the whole overhead of the scheme, and the cases below count it explicitly rather
-  // than pretending sharing is free.
+  // Arcs meet end-to-end, so each arc boundary costs one duplicated join point; the cases count it
+  // explicitly.
   //
   // Swanston Street: several routes share the middle and peel off at each end.
   test("a shared middle is stored once, the tails and joins separately", () => {
@@ -61,8 +59,8 @@ describe("arc store", () => {
       ...shared,
       ...line("0,13 0,14"),
     ]);
-    // The new tail is two points; the other two are joins — one where the first line was split to free
-    // the shared middle, one where the new tail meets it. The shared middle itself is not copied.
+    // The new tail is two points; the other two are joins (where the first line was split, and where the
+    // new tail meets the middle).
     assert.equal(storedPoints(store) - before, 4);
   });
 
@@ -90,8 +88,7 @@ describe("arc store", () => {
     );
   });
 
-  // A split has to leave the ids already handed out working, or last week's shapes break when this
-  // week's arrives. They are forwarded rather than rewritten.
+  // Last week's shapes must survive this week's splits: old ids are forwarded rather than rewritten.
   test("ids issued before a split still resolve afterwards", () => {
     const store = createArcStore();
     const original = addPolyline(store, line("0,0 0,1 0,2 0,3"));
@@ -105,8 +102,7 @@ describe("arc store", () => {
     const branch = addPolyline(store, line("0,1 1,1 2,1"));
     assert.deepEqual(resolvePolyline(store, trunk), line("0,0 0,1 0,2 0,3"));
     assert.deepEqual(resolvePolyline(store, branch), line("0,1 1,1 2,1"));
-    // The trunk is untouched — the branch leaves it at a point, so there is nothing to cut. The branch
-    // costs its own two points plus the junction it starts from.
+    // The branch leaves the trunk at a point, so nothing is cut: its own two points plus the junction.
     assert.equal(storedPoints(store), 7);
   });
 

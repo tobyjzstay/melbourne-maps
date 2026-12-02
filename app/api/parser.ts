@@ -14,10 +14,8 @@ export enum Filename {
   Trips = "trips",
 }
 
-// Streams one CSV table row-by-row, yielding a coerced object per data line.
-// Holds only a single row at a time — the ingest pipeline relies on this to keep
-// memory bounded when parsing multi-hundred-MB tables (e.g. bus stop_times.txt).
-// Note: does NOT validate (validation needs the full table); parseTable does.
+// Holds one row at a time, keeping ingest memory bounded on multi-hundred-MB
+// tables (bus stop_times.txt). Does not validate; parseTable does.
 export async function* parseRows(
   filename: Filename,
   lines: AsyncIterable<string>,

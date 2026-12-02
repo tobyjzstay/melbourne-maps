@@ -32,8 +32,8 @@ const stopMap = new Map<string, Stop>(
     } as Stop,
   ]),
 );
-// The helper takes a resolver now, not the map itself — a timeline's stops are fetched per selection, so
-// the stop map alone would miss any whose mode is switched off.
+// A resolver, not the stop map: a timeline's stops are fetched per selection, and the map would miss any
+// whose mode is switched off.
 const stopFor = (id: string | null | undefined) =>
   id ? stopMap.get(id) : undefined;
 const ids = (rows: TimelineStop[]) =>
@@ -148,7 +148,7 @@ describe("applyTramTrackerPattern", () => {
 
   test("drops the passed-through stop and the tail alike", () => {
     // "b" is passed without stopping and "d"/"e" are never reached: TramTracker named none of them, and
-    // the timeline no longer distinguishes the two cases.
+    // the timeline treats both the same.
     const rows = [row("a"), row("b"), row("c"), row("d"), row("e")];
     assert.equal(
       ids(applyTramTrackerPattern(rows, tt("a", "c"), stopFor)),

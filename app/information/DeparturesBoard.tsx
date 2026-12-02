@@ -49,96 +49,65 @@ export function DepartureRow({
   now,
 }: {
   d: StopDeparture;
-  // Suppress the accessibility glyph. Every row on a VEHICLE's own service list is that same vehicle, so
-  // the glyph just repeats the accessibility already stated in the panel's info chip, once per row.
-  // A route or stop list still shows it — there the rows are different vehicles.
+  // On a vehicle's own service list every row is that vehicle, so the glyph would repeat the panel's info chip
+  // once per row. Route and stop lists keep it: their rows are different vehicles.
   hideAccessibility?: boolean;
   mainShapeIds: Set<string> | null | undefined;
   now?: number;
   onSelect: (d: StopDeparture) => void;
-  // Already-departed row (Services trip list): greyed. rowRef targets the "next" row for auto-scroll.
+  // Already departed (Services trip list): greyed. rowRef targets the next row for auto-scroll.
   passed?: boolean;
-  // Platform badge context. "station" → always show (platform varies per row). "single" → show only when
-  // the service moved platform (else redundant with the board you're on). Undefined (e.g. the Services
-  // section) → never show; platform is a departures-board concept, not a trip-list one.
+  // "station" → always show (platform varies per row). "single" → only when the service moved platform.
+  // Undefined (the Services section) → never: platform is a departures-board concept.
   platformMode?: "station" | "single";
   routeMap: Map<string, Route> | null | undefined;
   rowRef?: React.Ref<HTMLLIElement>;
   shapeDetails: Map<string, ShapeDetail> | null | undefined;
-  // Show the status dot before the time (Services / Departures / Arrivals — same rules everywhere):
-  //   LIVE      — a real-time vehicle POSITION matches this trip: exactly the vehicle a click pins
-  //               (the assigned vehicle if it's on the live map, even mid a different trip it hasn't
-  //               finished, else a positioned vehicle currently reporting this trip).
-  //   SCHEDULED — the journey is ongoing (now within [origin, origin+duration]) but no live position.
-  //   none      — otherwise (not started yet, or already completed).
-  // `now` (ms, ticked by the parent) drives the ongoing check.
+  // The status dot before the time, the same rules on every list: LIVE when a real-time position matches this
+  // trip (exactly the vehicle a click pins), SCHEDULED when the journey is ongoing (now within [origin,
+  // origin + duration]) with no live position, else none. `now` (ms, ticked by the parent) drives "ongoing".
   statusDot?: boolean;
-  // Live vehicle id per GTFS trip_id — lets a row resolve the same vehicle a click would open
-  // (arrivals are PTV terminus rows with no vehicleRef, but often match a live vehicle by trip).
+  // So a row resolves the vehicle a click would open (arrivals are PTV terminus rows with no vehicleRef, but
+  // often match a live vehicle by trip).
   tripVehicleId: Map<string, string> | null | undefined;
 }) {
   const vehicleMap = React.useContext(VehicleContext);
-  // Trams the sweep placed rather than the feed: really running, but their position is interpolated
-  // between the stop they left and the one they're predicted at, never reported. See below.
+  // Sweep-placed trams: really running, but interpolated between stops, never reported.
   const approximateIds = React.useContext(ApproximateVehiclesContext);
   const layoverIds = React.useContext(LayoverVehiclesContext);
   const predictedIds = React.useContext(PredictedVehiclesContext);
   const ghostIds = React.useContext(GhostVehiclesContext);
   const observedIds = React.useContext(ObservedVehiclesContext);
   const route = routeMap?.get(d.routeId);
-  // Steps with the row's own text: 14px text keeps the lg badge, 12px keeps md.
+  // Steps with the row's text: 14px text keeps the lg badge, 12px md.
   const iconSize = useRowIconSize();
   const meta = d.shapeId ? shapeDetails?.get(d.shapeId) : undefined;
-  // Variant suffix (e.g. tram "a"/"d"): the source's explicit suffix first (a TramTracker RouteNo
-  // states the running variant outright), then the SERVER's verdict on the row's shape, and only then
-  // the local shapeDetails lookup.
-  //
-  // The server's answer is the one the map markers and the filter's variant rows use. Deriving it here
-  // instead meant asking `shapeDetails`, which is lazily filled — so an arrival whose shape had not
-  // been fetched came back "not judged" and rendered as the bare route: stop 1022's route-67 arrivals
-  // read "67" against a "67a" everywhere else, on a shape the server calls isMain: false.
+  // Variant suffix: the source's explicit suffix (a TramTracker RouteNo states the variant), then the server's
+  // verdict on the row's shape, which the markers and filter rows use, and only then the lazily filled
+  // shapeDetails, which left stop 1022's unfetched route-67 arrivals reading "67" against "67a" elsewhere.
   const isMain = d.isMain ?? isMainShape(d.shapeId, shapeDetails, mainShapeIds);
   const suffix = route
     ? (d.suffix ??
       variantSuffix(d.variantKind ?? meta?.kind, route.type, isMain))
     : "";
-  // The vehicle key a click resolves: the row's own assigned vehicle (vehicleRef/number).
   const vehicleKey =
     d.vehicleRef ?? (d.vehicleNo != null ? String(d.vehicleNo) : null);
-  // Accessibility from the physical vehicle's fleet class, for any mode — getFleet resolves
-  // tram/metro/V-Line from the raw vehicle id. Falls back to the live vehicle matched by trip so a
-  // clickable arrival shows the same accessibility its info card would. Same source the panel uses.
+  // Accessibility from the physical vehicle's fleet class (getFleet resolves any mode from the raw id), falling
+  // back to the live vehicle matched by trip, so an arrival shows what its info card would.
   const fleetId =
     vehicleKey ?? (d.tripId ? tripVehicleId?.get(d.tripId) : null);
   const accessible = !!fleetId && !!getFleet(d.routeType, fleetId)?.accessible;
 
-  // LIVE = a click would pin a live vehicle position (mirrors onSelectDeparture): the assigned vehicle
-  // is on the live map (any current trip — it may still be finishing a prior run before this one), OR
-  // a positioned vehicle is currently reporting this trip. A mere real-time estimate does NOT count —
-  // there must be a position to show.
-  //
-  // A row flagged `future` is excluded: it names a vehicle that IS on the map, but on another trip — a
-  // tram's own later runs are listed beside its current one, and marking them live said the tram was
-  // somehow already running all three.
-  //
-  // A TramTracker-placed tram is excluded too, on either route into this: there IS a marker to pin, but
-  // its position was inferred from the next stop's prediction, not reported, so calling it live overstates
-  // what we know. Such a row falls through to the RUNNING ring when the timetable says the service is
-  // mid-journey — "we infer it" rather than "we can see it", the distinction the ring already draws — and
-  // to no dot at all when it has no schedule to be mid-journey against. Matches the translucent marker the
-  // map draws and the running ring the vehicle search rows show.
+  // LIVE means a click would pin a live position (mirrors onSelectDeparture): the assigned vehicle is on the
+  // map (perhaps still finishing a prior run), or a positioned vehicle reports this trip. An estimate alone
+  // doesn't count. `future` rows (a tram's own later runs) are excluded, as is a TramTracker-placed tram,
+  // whose position is inferred: it falls through to the RUNNING ring when the timetable says it's mid-journey,
+  // matching its translucent marker.
   const tripVehicle = d.tripId != null ? tripVehicleId?.get(d.tripId) : null;
-  /** The key this id is actually held under on the map, or null if it is not there at all.
-   *
-   *  GHOSTS ARE KEYED BY TRIP, not by fleet number — `sched:<tripId>`, see ghostKey — because there is
-   *  no vehicle to name them after. An id that looks absent may simply be wearing its ghost key, and
-   *  route 30 is the case that shows it: nothing reports its trams, so every one of its services is a
-   *  ghost and this lookup missed all of them. The row then had NO evidence at all and fell back to
-   *  its timetable, showing the grey Scheduled dot while the filter row — which reads the same
-   *  vehicle through the map's own keys — showed Running for the same service.
-   *
-   *  It also tightens `tripVehicle`, which was never checked against the map: a trip whose vehicle had
-   *  gone produced a key that resolved to nothing, with the same silent fallback. */
+  /** The key this id is held under on the map, or null. Ghosts are keyed by trip (see ghostKey): route 30's
+   *  trams don't report, so every service is a ghost, and a bare lookup left the row on its grey Scheduled dot
+   *  while the filter row showed Running. Also checks `tripVehicle` against the map, whose vehicle may have
+   *  gone. */
   const onMap = (id: string | null | undefined) =>
     id == null
       ? null
@@ -147,22 +116,14 @@ export function DepartureRow({
         : vehicleMap?.has(ghostKey(id))
           ? ghostKey(id)
           : null;
-  // The live vehicle behind this row, by either route into it: the departure's own vehicle id, or the
-  // one currently running its trip.
-  // The trip itself is the third way in, and the only one a GHOST answers to: toPosition gives a ghost
-  // no `vehicle` at all ("nothing is reporting this trip, so there is no vehicle to name"), so
-  // tripVehicleId — which keys off vehicle.id — skips every one of them. Route 5's four predicted
-  // trips were invisible to this row for exactly that reason, while the filter panel, which works from
-  // shape ids rather than vehicle ids, could see them.
+  // The departure's own vehicle, the one running its trip, or the trip itself: the only way in for a ghost,
+  // which toPosition gives no `vehicle`, so tripVehicleId (keyed off vehicle.id) skips it. Route 5's four
+  // predicted trips were invisible here for that reason.
   const liveKey = onMap(vehicleKey) ?? onMap(tripVehicle) ?? onMap(d.tripId);
-  // What that vehicle is evidence of, by the same classifier the map's dots and the search rows use — so
-  // a service row cannot call a vehicle live after the route row has discounted its fix as stale.
-  //
-  // `future` rows are a vehicle's LATER runs: it is live, but not on this trip yet, so it lends this row
-  // no evidence at all and never reaches the classifier.
+  // Classified as the map's dots and the search rows are, so a service row can't call a vehicle live after
+  // the route row discounted its fix as stale. `future` rows lend no evidence.
   const liveVehicle = liveKey != null ? vehicleMap?.get(liveKey) : null;
-  // `now` is the board's own ticker, not the wall clock: reading the clock during render is impure, and
-  // a row without one simply has no instant to judge a fix's age against.
+  // The board's ticker, not the wall clock: reading the clock in render is impure.
   const seen =
     !d.future && liveKey != null && liveVehicle && now != null
       ? vehicleEvidence(
@@ -178,9 +139,8 @@ export function DepartureRow({
             sweptLive: approximateIds.has(liveKey),
             atLayover: layoverIds.has(liveKey),
             approximate: approximateIds.has(liveKey),
-            // approximateIds holds BOTH a timetable placement and a TramTracker estimate, and those are
-            // opposite claims — see vehicleEvidence. Without these two a predicted position read as a
-            // sighting here while the filter panel, which has them, called it Status.RUNNING.
+            // approximateIds holds both timetable placements and TramTracker estimates, opposite claims (see
+            // vehicleEvidence). Without these a predicted position read as a sighting here but RUNNING in the filter.
             predicted: predictedIds.has(liveKey),
             ghost: ghostIds.has(liveKey),
             observed: observedIds.has(liveKey),
@@ -189,15 +149,11 @@ export function DepartureRow({
           VEHICLES.staleSeconds,
         )
       : null;
-  // Ongoing = the TIMETABLE says the service is mid-journey now: started (past its origin) and not yet
-  // ended, i.e. now ∈ [start, end]. A real-time prediction does NOT count — a TramTracker estimate is an
-  // upcoming-arrival forecast, not proof the run has begun. For a Departures/Arrivals row
-  // `originScheduled` is the trip's first stop; for a Services row (no originScheduled) `scheduled`
-  // already IS the trip's start. `endScheduled` is this trip's own terminus time — preferred over
-  // start + meta.duration, whose representative-shape duration misfires for a merged variant's longer/
-  // shorter trips (e.g. showing a still-running service as finished). Unknown end ⇒ not-yet-ended (a
-  // board only lists upcoming stops, so it can't have finished). A dummy TramTracker row with no matched
-  // trip has neither origin nor end, so it can't be shown mid-journey — correctly, it gets no dot.
+  // Ongoing: the timetable says the service is mid-journey (a TramTracker estimate forecasts an arrival, it
+  // doesn't prove the run began). `originScheduled` is the first stop on a Departures/Arrivals row; on a
+  // Services row `scheduled` already is. `endScheduled` beats start + meta.duration, whose representative
+  // duration misfires for a merged variant's longer/shorter trips. Unknown end ⇒ not ended (a board lists
+  // only upcoming stops). A TramTracker row with no matched trip has neither, so no dot.
   const startMs = Date.parse(d.originScheduled ?? d.scheduled);
   const endMs = d.endScheduled
     ? Date.parse(d.endScheduled)
@@ -207,14 +163,12 @@ export function DepartureRow({
   const started = now != null && now >= startMs;
   const ended = endMs != null && now != null && now >= endMs;
   const ongoing = started && !ended;
-  // `unscheduled` is the server's own verdict — whether this trip's service_id is in the active calendar
-  // — which is a stronger answer than the variant-level "does this pattern run today" the filter panel
-  // has to settle for.
+  // `unscheduled` is the server's verdict (is the trip's service_id in the active calendar), stronger than the
+  // filter panel's "does this pattern run today".
   const dotStatus = !statusDot
     ? null
     : statusOf({
-        // SPREAD, not field by field: naming them meant `unplaced` was silently dropped when it was
-        // added, and this row showed a different dot from the filter row for the same service.
+        // Spread, not field by field: naming them silently dropped `unplaced` when it was added.
         ...seen,
         scheduled: !d.unscheduled,
         runningNow: ongoing,
@@ -222,9 +176,8 @@ export function DepartureRow({
   const select = () => onSelect(d);
   return (
     <li
-      // px-2 re-insets the content to line up with the padded header; the fill spans full-width
-      // because the <ol> is bled past the container p-2 (-mx-2 there).
-      // min-h-8 py-1 for a finger / compact:min-h-6 compact:py-0.5 for a mouse — same rule across every list row.
+      // px-2 re-insets the content to the padded header; the fill spans the bled (-mx-2) <ol>. One list row tall
+      // (--list-row-h), as every list row.
       className={`group flex min-h-(--list-row-h) py-1 compact:py-0.5 cursor-pointer items-center gap-1 rounded px-2 hover:bg-hover focus:bg-focus ${passed ? "text-scheduled" : ""}`}
       onClick={select}
       onKeyDown={(e) => {
@@ -239,7 +192,7 @@ export function DepartureRow({
     >
       {route && <RouteIcon route={route} size={iconSize} suffix={suffix} />}
       <Marquee className="min-w-0 flex-1 font-semibold text-sm compact:text-xs">
-        {/* Parse the headsign like everywhere else — strips the tram " - Stop N" suffix (see getName). */}
+        {/* Strips the tram " - Stop N" suffix (see getName). */}
         {(d.destination && getName(d.routeType, d.destination)) ||
           d.routeNumber}
       </Marquee>
@@ -247,13 +200,11 @@ export function DepartureRow({
         <Icon icon={Accessibility} label="Accessible" />
       )}
       {(() => {
-        // Platform badge only on departures boards (platformMode set) — never in the Services trip list.
+        // Departures boards only (platformMode set), never the Services trip list.
         if (!d.platform || !platformMode) return null;
-        // Platform moved on the day when the live platform differs from the scheduled one.
         const changed =
           !!d.scheduledPlatform && d.platform !== d.scheduledPlatform;
-        // Station board: always show (platform varies per row). Single-platform board: only when moved —
-        // otherwise every row just repeats the board's own platform.
+        // A single-platform board shows it only when moved; otherwise every row repeats the board's platform.
         if (platformMode === "single" && !changed) return null;
         return (
           <Badge
@@ -269,13 +220,9 @@ export function DepartureRow({
         );
       })()}
       <StopTimes
-        // An UNSCHEDULED run has no timetable slot today, so it has no scheduled time to print. The one
-        // on the row is the trip's static origin, anchored by getTripOrigins to the service day the run
-        // falls on — which for a service that isn't running at all is a confident, entirely fictional
-        // departure — the stop timeline
-        // already refuses to print those (see matchedServiceDate, gated on the same flag) and this is the
-        // same claim in the same panel. The row still shows: there IS a vehicle out there, and its live
-        // estimate, when it has one, is a real observation and prints as normal.
+        // An unscheduled run has no timetable slot today, so no scheduled time: the row's is the trip's static
+        // origin on the run's service day, a confident fictional departure. The stop timeline refuses those too
+        // (see matchedServiceDate). The row and its live estimate still show.
         dot={
           dotStatus !== undefined ? <StatusDot status={dotStatus} /> : undefined
         }
@@ -288,27 +235,22 @@ export function DepartureRow({
   );
 }
 
-// Shared board presentation for both a single stop and a whole station: split into Departures
-// (boardable here) and Arrivals (drop-off-only, terminating here). Each heading stays fixed while
-// its rows scroll. Fed pre-fetched rows so the same view serves a stop or a merged station board.
+// Shared by a single stop and a whole station: Departures (boardable here) and Arrivals (drop-off-only,
+// terminating here), each heading fixed while its rows scroll.
 type ViewProps = {
   activeTab?: string;
-  // Optional "Connections" content — when present (merged layouts) it becomes the last tab; on desktop
-  // it is rendered separately by the info panel and left undefined here.
+  // A last tab in the merged layouts; desktop renders it separately in the info panel.
   connections?: React.ReactNode;
-  // Optional "Disruptions" content — a last tab in the merged layouts (desktop renders it as the info
-  // panel's Hatch accordion instead). The host owns the tab selection (its Hatch banner switches to it),
-  // so it's a CONTROLLED tab: `activeTab` forces the shown tab and `onTabChange` reports every switch.
+  // A last tab in the merged layouts (desktop: the info panel's Hatch accordion). Controlled by the host,
+  // whose Hatch banner switches to it: `activeTab` forces the tab, `onTabChange` reports every switch.
   disruptions?: React.ReactNode;
-  // Shared "main route" set — keeps the departure icon's suffix consistent with the filter.
+  // Keeps the departure icon's suffix consistent with the filter.
   mainShapeIds: Set<string> | null | undefined;
   onTabChange?: (tab: string) => void;
-  // Optional "Platforms" content (station selection) — same deal: a last tab in the merged layouts,
-  // rendered as its own section on desktop.
+  // Station selection: a last tab in the merged layouts, its own section on desktop.
   platforms?: React.ReactNode;
   routeMap: Map<string, Route> | null | undefined;
-  // Shape metadata (shape_id → meta) — supplies each departure's variant role (meta.kind) so its icon
-  // shows the route variant (e.g. tram "a"/"d").
+  // Supplies each departure's variant role (meta.kind), so its icon shows the variant (e.g. tram "a"/"d").
   shapeDetails: Map<string, ShapeDetail> | null | undefined;
 };
 
@@ -328,39 +270,29 @@ function DeparturesView({
   stationBoard,
 }: ViewProps & {
   loading: boolean;
-  // A schedule-first response is showing while the live board builds in the background. Distinct from
-  // `loading` (nothing to show yet) — there ARE rows, they're just not the final times — but for the
-  // heading spinner both mean the same thing: what's below isn't settled.
+  // A schedule-first response showing while the live board builds. Unlike `loading` there are rows, but for
+  // the heading spinner both mean what's below isn't settled.
   pending?: boolean;
-  // Identity of the selected stop/station — resets a manual divider split when the selection changes.
+  // Resets a manual divider split when the selection changes.
   resetKey: string;
   rows: StopDeparture[];
-  // A whole-station board (platform varies per row) → always show the platform; a single-platform board
-  // shows it only when the service has been moved to a different platform (else it's redundant).
+  // Always show the platform (it varies per row); a single-platform board shows it only when moved.
   stationBoard?: boolean;
 }) {
-  // Live-vehicle-aware selection lives here (not the host panel) so per-poll vehicle updates re-render
-  // just this board, keeping the (memoised) info panel off the poll path.
+  // Here, not in the host panel, so per-poll vehicle updates re-render just this board and keep the
+  // memoised info panel off the poll path.
   const { tripVehicleId, onSelectDeparture } = useSelectDeparture();
-  // Either kind of in-flight state spins the section headings — see the `pending` note above.
   const busy = loading || !!pending;
 
-  /** Keep the placeholder spinning until the answer is SETTLED, rather than calling an unfinished board
-   *  empty.
-   *
-   *  `loading` covers only the first request. The server also answers schedule-first — `pending: true`
-   *  with whatever it has while it builds the live board — and the client re-polls 2s later. So a cold
-   *  stop whose provisional answer carries no rows yet went spinner → "No upcoming services" → the list,
-   *  announcing that nothing runs here and taking it back two seconds later.
-   *
-   *  Rows that HAVE arrived still show immediately while pending; that is the point of schedule-first.
-   *  This only governs the empty case, which is the one a provisional answer cannot speak for. */
+  /** The server answers schedule-first (`pending: true` while it builds the live board) and the client
+   *  re-polls 2s later, so a cold stop went spinner → "No upcoming services" → the list. Arrived rows still
+   *  show while pending; this only governs the empty case, which a provisional answer can't speak for. */
   const unsettled = loading || (!!pending && rows.length === 0);
   const departures = rows.filter((d) => !d.dropOffOnly);
   const arrivals = rows.filter((d) => d.dropOffOnly);
 
-  // Departures (primary) fills; Arrivals (secondary) is capped but grows past the cap into any space
-  // Departures doesn't need, until the user drags the divider between them. See useResizableSecondary.
+  // Departures (primary) fills; Arrivals (secondary) is capped but grows into space Departures doesn't
+  // need, until the user drags the divider. See useResizableSecondary.
   const bodyRef = React.useRef<HTMLDivElement>(null);
   const departuresRef = React.useRef<HTMLDivElement>(null);
   const arrivalsRef = React.useRef<HTMLDivElement>(null);
@@ -377,30 +309,22 @@ function DeparturesView({
     resetKey,
   );
 
-  // Reset every list to the top when the selection changes (switching between stops, or between a parent
-  // station's platforms). The scroll containers persist across the content swap — same DOM node, new rows —
-  // so a scrolled position would otherwise carry into the new stop. Layout effect so there's no flash of the
-  // old offset before the reset.
+  // Back to the top when the selection changes: the scroll containers persist across the swap (same node,
+  // new rows). A layout effect, so the old offset never flashes.
   React.useLayoutEffect(() => {
     bodyRef.current
       ?.querySelectorAll<HTMLElement>("[data-snap-list]")
       .forEach((el) => (el.scrollTop = 0));
   }, [resetKey]);
 
-  // The app clock, ticked, drives the SCHEDULED (ongoing) dot — same as the Services board.
+  // Ticked, for the SCHEDULED (ongoing) dot, as in the Services board.
   const now = useNow(30_000);
 
-  // On the merged layouts (tablet + mobile sheet) swap the draggable Departures/Arrivals split for tabs,
-  // plus a "Connections" tab last when the info panel supplies one.
-  // WIDTH, not density — deliberately not the `compact` switch, despite what this used to be called.
-  // The question here is whether there is room to stack Departures over Arrivals, and only the desktop
-  // layout has it; a touch desktop has just as much room as a mouse one. Renamed because `compact` now
-  // means "mouse-sized controls" everywhere else in the app, and two different questions under one name
-  // in one file is how they end up conflated.
+  // The merged layouts (tablet, mobile sheet) swap the draggable split for tabs. Width, not the `compact`
+  // density switch: only the desktop layout has room to stack Departures over Arrivals, touch or not.
   const narrow = useLayoutMode() !== "desktop";
-  // The tab is controlled when the host passes `activeTab` (its Hatch banner drives the Disruptions tab);
-  // otherwise it's internal. Either way `setTab` updates the internal fallback AND reports via onTabChange,
-  // so the host can clear its Hatch selection when the user picks another tab.
+  // Controlled when the host passes `activeTab`, else internal. `setTab` updates the fallback and reports via
+  // onTabChange either way, so the host can clear its Hatch selection.
   const [tabInternal, setTabInternal] = React.useState<string>("departures");
   const tab = activeTab ?? tabInternal;
   const setTab = (next: string) => {
@@ -450,8 +374,8 @@ function DeparturesView({
   );
 
   return (
-    // data-snap="sections": in the merged sheet the mid snap measures from here (below any Hatch banner the
-    // host renders above the board) so a full 5 rows show at mid instead of the banner eating into them.
+    // data-snap="sections": the merged sheet's mid snap measures from here, below any Hatch banner, so a full
+    // 5 rows show at mid.
     <div
       className="flex min-h-0 flex-1 flex-col gap-2"
       data-snap="sections"
@@ -481,8 +405,8 @@ function DeparturesView({
             <ol
               className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
               data-snap-list
-              // Merged tabs are the bare (mobile/tablet) layout — 8px trailing space, matching the other
-              // lists (StopTimeline / ServicesBoard). The desktop split below gets none.
+              // 8px trailing space on the merged tabs, matching StopTimeline / ServicesBoard. The desktop split gets
+              // none.
               style={{ paddingBottom: "8px" }}
             >
               {active.rows.map(row)}
@@ -493,9 +417,8 @@ function DeparturesView({
         </>
       ) : (
         <>
-          {/* Each board renders only when it has services. Departures (primary) fills the panel and
-              scrolls; Arrivals (secondary) sizes to its content but is capped at h-40 — unless
-              Departures is short, in which case it grows past the cap into the freed space. */}
+          {/* Each board renders only when it has services. Departures fills and scrolls; Arrivals sizes to its
+              content, capped at h-40 unless Departures is short. */}
           {departures.length > 0 && (
             <Section
               className="min-h-0 flex-1"
@@ -503,7 +426,7 @@ function DeparturesView({
               style={departuresStyle}
             >
               <Heading loading={busy}>Departures</Heading>
-              {/* -mx-2: bleed the list past the container p-2 so rows fill full-width. */}
+              {/* -mx-2 bleeds the list past the container p-2 so rows fill full-width. */}
               <ol
                 className="-mx-2 min-h-0 flex-1 overflow-y-auto pr-1"
                 data-snap-list
@@ -512,14 +435,14 @@ function DeparturesView({
               </ol>
             </Section>
           )}
-          {/* Draggable divider only when there's overflow to redistribute; otherwise a plain gap. */}
+          {/* A draggable divider only when there's overflow to redistribute. */}
           {departures.length > 0 &&
             arrivals.length > 0 &&
             arrivalsResizable && (
               <Separator onPointerDown={arrivalsDividerProps.onPointerDown} />
             )}
           {arrivals.length > 0 && (
-            // With no Departures above, Arrivals is the only content and fills the panel itself.
+            // With no Departures above, Arrivals fills the panel itself.
             <Section
               className={
                 departures.length > 0 ? "min-h-0 shrink-0" : "min-h-0 flex-1"
@@ -542,7 +465,7 @@ function DeparturesView({
   );
 }
 
-// Departures board for a bare stop selection.
+// A bare stop selection's board.
 export const DeparturesBoard = React.memo(function DeparturesBoard({
   stopId,
   stopNo,
@@ -560,7 +483,7 @@ export const DeparturesBoard = React.memo(function DeparturesBoard({
   );
 });
 
-// Merged departures board across all platforms of a rail station (station selection).
+// All platforms of a rail station, merged.
 export const StationDeparturesBoard = React.memo(
   function StationDeparturesBoard({
     stopIds,

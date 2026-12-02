@@ -1,19 +1,15 @@
-// GetNextPredictionsForStop.ashx?stopNo={n}&routeNo={r}&isLowFloor={bool} — the board for one stop.
-//
-// The ws3 equivalent is GetNextPredictedRoutesCollection, and this returns strictly more: `Latitude`,
-// `Longitude` and `AVMTimestamp` place the tram itself, which ws3 never did, and `TramClass` and
-// `OccupancyLevel` are likewise new. That makes this the only public source of a tram POSITION keyed by
-// fleet number outside GTFS-R, which reports about a third of the fleet.
+// GetNextPredictionsForStop.ashx?stopNo={n}&routeNo={r}&isLowFloor={bool}: the board for one stop.
+// Strictly more than ws3's GetNextPredictedRoutesCollection: `Latitude`, `Longitude` and `AVMTimestamp`
+// place the tram itself, the only public fleet-numbered position outside GTFS-R (which reports about a
+// third of the fleet).
 import type { TtAshxDisruptionMessage, TtAshxDotNetDate } from "./common";
 
-/** GTFS-R's occupancy vocabulary, as this service spells it. Every sample so far reads
- *  "NO_DATA_AVAILABLE" — the same nothing the public GTFS-R feed carries (see the occupancy memo). */
+/** GTFS-R's occupancy vocabulary. Every sample so far reads "NO_DATA_AVAILABLE". */
 export type TtAshxOccupancyLevel = string;
 
 export type TtAshxPrediction = {
   AirConditioned: boolean;
-  /** The tram's own position clock, as a LOCAL ISO string with no zone — "2026-09-29T23:35:32.743",
-   *  Melbourne time. Not a .NET date, unlike PredictedArrivalDateTime beside it. */
+  /** A local ISO string with no zone, Melbourne time ("2026-09-29T23:35:32.743"). Not a .NET date. */
   AVMTimestamp: string;
   Destination: string;
   DisplayAC: boolean;
@@ -26,11 +22,8 @@ export type TtAshxPrediction = {
   InternalRouteNo: number;
   IsLowFloorTram: boolean;
   IsTTAvailable: boolean;
-  /** Where the tram is, WGS84. Absent from every ws3 response.
-   *
-   *  ZERO ON A ROW WITH NO TRAM. A board carries scheduled rows the operator has not assigned a tram to
-   *  yet, and those arrive as VehicleNo 0 with TramClass "" and 0,0 here — null island, not the Gulf of
-   *  Guinea. Test VehicleNo before believing a position. */
+  /** WGS84. 0,0 on a scheduled row with no tram assigned yet (VehicleNo 0, TramClass ""), so test
+   *  VehicleNo before believing a position. */
   Latitude: number;
   Longitude: number;
   OccupancyLevel: TtAshxOccupancyLevel;
@@ -42,6 +35,6 @@ export type TtAshxPrediction = {
   TramClass: string;
   /** Observed 0 on every row: this service names no trip. */
   TripID: number;
-  /** Fleet number, or 0 on a scheduled row no tram is assigned to yet — see Latitude. */
+  /** Fleet number, or 0 on a scheduled row no tram is assigned to yet. */
   VehicleNo: number;
 };

@@ -1,10 +1,8 @@
 import { join } from "node:path";
 
 // ─── Shared layout for the pre-built GTFS store ────────────────────────────────
-// The ingest script (scripts/ingest-gtfs.ts) builds a single SQLite database
-// offline; the API handlers query it at runtime. Everything the client needs —
-// including the derived shape structures — now lives in SQLite (no blob files).
-// Everything lives under ./data (gitignored).
+// The ingest script (scripts/ingest-gtfs.ts) builds a single SQLite database offline; the API
+// handlers query it at runtime. Everything lives under ./data (gitignored).
 
 export const DATA_DIR =
   process.env.GTFS_DATA_DIR ?? join(process.cwd(), "data");
@@ -14,29 +12,23 @@ export const SOURCE_ZIP = join(DATA_DIR, "source", "gtfs.zip");
 // zips like the PTV archive (srl/google_transit.zip, mar/google_transit.zip); ingested if present.
 export const FUTURE_ZIP = join(DATA_DIR, "source", "future.zip");
 
-// Pre-built OSM tram track layout, gzipped. Generated offline by
-// scripts/build-tram-tracks.ts so /api/tram-track serves it instantly instead of
-// hitting Overpass at runtime (which is slow and often busy). Missing → live fetch.
+// Pre-built OSM tram track layout, gzipped (scripts/build-tram-tracks.ts), so /api/tram-track
+// needn't hit Overpass at runtime (slow and often busy). Missing → live fetch.
 export const TRAM_TRACK_PATH = join(DATA_DIR, "tram-track.json.gz");
 
-// Pre-built OSM heavy-rail track network, gzipped. Generated offline by
-// scripts/build-rail-tracks.ts so /api/rail-track serves it instantly instead of
-// hitting Overpass at runtime (a slow whole-of-Victoria query). Missing → live fetch.
+// Pre-built OSM heavy-rail network, gzipped (scripts/build-rail-tracks.ts); a runtime Overpass
+// query for all of Victoria is slow. Missing → live fetch.
 export const RAIL_TRACK_PATH = join(DATA_DIR, "rail-track.json.gz");
 
-// Pre-built GTFS-stop ↔ TramTracker-stop bridge, gzipped. Generated offline by
-// scripts/build-tram-stops.ts (matches TramTracker's stop directory to GTFS tram
-// stops by coordinates), so TramTracker predictions can be mapped to GTFS stops at
-// runtime. Missing → TramTracker features fall back to PTV.
+// GTFS-stop ↔ TramTracker-stop bridge, gzipped (scripts/build-tram-stops.ts, matched by
+// coordinates). Missing → TramTracker features fall back to PTV.
 export const TRAM_STOPS_PATH = join(DATA_DIR, "tram-stops.json.gz");
 
-// Per-stop TramTracker detail (accessibility, fare zone, shelter, connecting services),
-// keyed by TramTracker StopNo, gzipped. Generated offline by scripts/build-tram-stop-info.ts
-// from GetStopInformation. Missing → the stop panel simply omits the extra detail.
+// Per-stop TramTracker detail keyed by StopNo, gzipped (scripts/build-tram-stop-info.ts, from
+// GetStopInformation). Missing → the stop panel omits the extra detail.
 export const TRAM_STOP_INFO_PATH = join(DATA_DIR, "tram-stop-info.json.gz");
 
-// Feed folders inside the outer zip-of-zips. Folder 4 is metropolitan+regional
-// bus (its stop_times.txt alone is ~565 MB); folder 11 is SkyBus, which shares
-// route_type 3 with regular buses so it gets a synthetic feed key.
+// Feed folders inside the outer zip-of-zips. Folder 4 is metro+regional bus (its stop_times.txt
+// alone is ~565 MB); folder 11 is SkyBus, which shares route_type 3 with buses, hence its own key.
 export const BUS_FOLDER = "4";
 export const SKYBUS_FOLDER = "11";

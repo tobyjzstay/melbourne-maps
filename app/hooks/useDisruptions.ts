@@ -3,43 +3,34 @@ import { Disruption } from "@/types/disruptions";
 import { tryFetch } from "../util";
 
 /**
- * Disruptions, in the two shapes the app actually asks for them.
+ * Disruptions, in the two shapes the app asks for:
  *
- *  · WHICH ROUTES HAVE ONE — a Set of route ids from /api/sync, for the badge on a filter row and the
- *    hatch on a selected line. Active only; see SyncSections.disruptions.
- *  · WHAT THEY SAY — fetched per selection from /api/disruptions when a panel opens.
- *
- * It used to be one thing: the whole 211 KB of alert text on everyone's sync poll, indexed on the
- * client by route, stop and route type. Two of those three indexes answered a boolean and the third
- * had no readers at all.
+ *  · Which routes have one: a Set of route ids from /api/sync, for a filter row's badge and a
+ *    selected line's hatch. Active only; see SyncSections.disruptions.
+ *  · What they say: fetched per selection from /api/disruptions when a panel opens.
  */
 
-/** Route ids with an ACTIVE disruption. Provided from the sync poll — see useSync. */
+/** Route ids with an active disruption, provided from the sync poll (see useSync). */
 export const DisruptedRoutesContext = React.createContext<Set<string>>(
   new Set(),
 );
 
-/** Shared empty list so undisrupted selections all get the same reference. */
+/** Shared so undisrupted selections all get the same reference. */
 export const NO_DISRUPTIONS: Disruption[] = [];
 
 /**
- * The disruptions informing one selection — route, stops, or both.
+ * `stopIds` should include a platform's `parent_station`: rail alerts name the parent station
+ * (location_type=1), not the platform.
  *
- * `stopIds` should include a platform's `parent_station` as well as its own id: rail alerts name the
- * parent station (location_type=1), not the platform. Only the caller knows which stops its selection
- * stands for, which is why this does not try to work it out.
- *
- * Keyed by the request itself, so a stale answer can never be read against a new selection — the same
- * guard the departure and run hooks use. A changed key renders the empty list until the fetch lands,
- * rather than briefly showing the previous selection's alerts.
+ * Keyed by the request, so a stale answer is never read against a new selection: a changed key
+ * renders the empty list until the fetch lands rather than the previous selection's alerts.
  */
 export function useSelectionDisruptions(
   routeId: string | null | undefined,
   stopIds: (string | undefined)[],
 ): Disruption[] {
-  // Deduped and sorted, so the same stops arriving in a different order are the same request — the
-  // callers build these lists inline (a platform plus its parent station), so the array identity
-  // changes every render while the question does not. The KEY is what everything below depends on.
+  // Deduped and sorted, so the same stops in a different order are the same request. Callers build
+  // these lists inline, so the array identity changes every render; everything below keys on `key`.
   const stops = [...new Set(stopIds.filter((id): id is string => !!id))].sort();
   const key =
     routeId || stops.length ? `${routeId ?? ""}|${stops.join(",")}` : "";

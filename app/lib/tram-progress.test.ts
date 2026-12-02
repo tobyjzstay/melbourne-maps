@@ -39,8 +39,8 @@ describe("legProgress", () => {
   });
 
   test("stands at the stop for the last dwell of the leg", () => {
-    // Where the stand goes is the whole finding: at the FAR end (stated time = departure), not the near
-    // end. Measured, a near-end stand put the marker 51-74 m behind the real tram.
+    // The stand goes at the far end (stated time = departure): a near-end stand put the marker 51-74 m
+    // behind the real tram.
     assert.equal(legProgress(prev, next, 0, at(46)), 1);
     assert.equal(legProgress(prev, next, 0, at(59)), 1);
     assert.equal(DWELL_MS, at(15));
@@ -71,7 +71,7 @@ describe("legProgress", () => {
     assert.equal(legProgress(prev, next, 0, at(50)), 1); // ...and already at the stop
     const handed = currentLeg(plan, 0, at(61));
     assert.equal(handed?.prev?.stopNo, 2);
-    // A second into the new leg, so barely under way — 1s of a 45s run.
+    // 1s of a 45s run.
     assert.equal(
       Number(legProgress(handed!.prev!, handed!.next, 0, at(61)).toFixed(3)),
       0.022,
@@ -287,9 +287,8 @@ describe("currentRunEstimates", () => {
   });
 
   test("6057: drops the previous leg's stops from the top of the list", () => {
-    // Route 30's legs are stop-disjoint, so the leg the tram just finished contributes stops the current
-    // trip cannot place — and they sort earliest. Docklands #D1 and Central Pier #D2 (the inbound
-    // records, 20981/18183) came before the outbound run's own first stop.
+    // Route 30's legs are stop-disjoint, so the leg just finished leaves stops the current trip can't
+    // place, and they sort earliest: Docklands #D1 and Central Pier #D2 (inbound records 20981/18183).
     const estimates = [
       due("20981", 48), // previous leg, no position on this trip
       due("18183", 51), // previous leg, no position on this trip
@@ -308,8 +307,8 @@ describe("currentRunEstimates", () => {
   });
 
   test("keeps an unplaced stop AFTER the run's first placed one (a short-working tail)", () => {
-    // The counterpart to the case above: the tail beyond the pattern's end is the tram's own, and must
-    // survive. Only stops ahead of the run's first placed stop are previous-leg leftovers.
+    // The tail beyond the pattern's end is the tram's own and must survive. Only stops ahead of the run's
+    // first placed stop are previous-leg leftovers.
     const estimates = [due("a", 10), due("b", 12), due("tail", 15)];
     const kept = currentRunEstimates(estimates, on({ a: 3, b: 4 }));
     assert.deepEqual(
@@ -324,10 +323,9 @@ describe("currentRunEstimates", () => {
   });
 });
 
-// Route 30's two legs share NOT ONE of their ten stop ids, so once the history crosses the turnaround
-// every new prediction is unplaceable by the trip — indistinguishable, by position alone, from the
-// short-working tail the rule above deliberately keeps. Tram 6021 listed St Vincents → Docklands and then
-// the whole way back, twenty rows for a ten-stop run. The next run's own stops are what separate them.
+// Route 30's two legs share none of their ten stop ids, so past the turnaround every prediction is
+// unplaceable, like the short-working tail kept above. Tram 6021 listed twenty rows for a ten-stop run;
+// the next run's own stops separate them.
 describe("currentRunEstimates — a later run's stops", () => {
   const OUTBOUND = [
     "18052",
@@ -371,7 +369,7 @@ describe("currentRunEstimates — a later run's stops", () => {
   });
 
   test("without the next run's stops it still appends the whole leg", () => {
-    // The behaviour being fixed — kept as the record of why the extra argument exists.
+    // The pre-fix behaviour, pinned to show why the extra argument exists.
     const kept = currentRunEstimates(estimates, positionOf).map(
       (e) => e.stopId,
     );
@@ -379,8 +377,8 @@ describe("currentRunEstimates — a later run's stops", () => {
   });
 
   test("keeps a short-working tail, which is the case that looks the same", () => {
-    // Unplaced stops trailing the run, but NOT belonging to a later run: the tram continuing past the
-    // pattern's end. These must survive — dropping them is what this rule exists to avoid.
+    // Unplaced stops trailing the run that are not a later run's: the tram continuing past the pattern's
+    // end. These must survive.
     const withTail = [
       ...estimates.slice(0, 10),
       { stopId: "99001", estimated: "2026-09-11T10:21:00Z" },
@@ -393,8 +391,7 @@ describe("currentRunEstimates — a later run's stops", () => {
   });
 
   test("a later-run stop the current trip also serves is not a cut point", () => {
-    // Loop routes where the legs DO share stops: the trip can place it, so it is this run's, and cutting
-    // there would truncate a run mid-way.
+    // Loop routes where the legs share stops: the trip places it, so it is this run's.
     const shared = new Set([...RETURN, "18049"]); // 18049 is on the outbound trip
     const kept = currentRunEstimates(estimates, positionOf, shared).map(
       (e) => e.stopId,
@@ -412,10 +409,9 @@ describe("currentRunEstimates — a later run's stops", () => {
   });
 });
 
-// Route 58 turns at the top of Peel St, so Queensberry St and Victoria St are the second and third stops
-// of consecutive runs. TramTracker's plan keeps going past the turnaround, and because the stop history
-// is keyed by stop id, the next run's entry for those two OVERWROTE the current run's — putting the next
-// run's 21:08 and 21:09 on tram 2116's first two rows while the rest of its run read a consistent +7.
+// Route 58 turns at the top of Peel St, so Queensberry St and Victoria St are the second and third
+// stops of consecutive runs. The stop history is keyed by stop id, so the next run's entries
+// overwrote the current run's: tram 2116's first two rows read 21:08/21:09 while the rest read +7.
 describe("runPlanEnd", () => {
   // The current run walks the trip: seq 1, 2, 3, … then the plan turns round and starts again at 2.
   const THIS_RUN = [1, 2, 3, 4, 7, 9, 12, 18, 24, 29];
@@ -444,7 +440,7 @@ describe("runPlanEnd", () => {
   });
 
   test("a plan with no assigned trip is left whole", () => {
-    // No trip means no positions at all, so there is nothing to walk — the list stands.
+    // No trip means no positions, so the list stands.
     assert.equal(runPlanEnd([undefined, undefined, undefined]), 3);
   });
 
@@ -457,17 +453,16 @@ describe("runPlanEnd", () => {
   });
 });
 
-// A tram the map should not draw because it has not started: nothing TramTracker knows about it is
-// behind it, and its first call is still minutes away. The sibling of TramTracker's own AtLayover flag —
-// see awaitingRunStart, and layoverIds, which unions the two.
+// Not yet started: nothing behind it and its first call minutes away. The sibling of TramTracker's own
+// AtLayover flag (layoverIds unions the two).
 describe("awaitingRunStart", () => {
   const NOW = Date.parse("2026-09-11T10:01:00Z"); // 20:01 Melbourne
   const at = (minutes: number) => ({
     estimated: new Date(NOW + minutes * 60_000).toISOString(),
   });
 
-  // Tram 6045 at 20:01: no plan, no stop behind it, first call 13.6 minutes away. It sat on the map at
-  // Docklands Stadium looking like a running tram for a quarter of an hour.
+  // Tram 6045 at 20:01: no plan, no stop behind it, first call 13.6 minutes away. It sat at Docklands
+  // Stadium looking like a running tram for a quarter of an hour.
   test("6045: a board sighting minutes away, with nothing behind it", () => {
     assert.equal(
       awaitingRunStart([], new Date(NOW + 13.6 * 60_000).toISOString(), NOW),
@@ -527,10 +522,9 @@ describe("awaitingRunStart", () => {
   });
 });
 
-// A single step back is a transposition, not a turnaround. Tram 2075's inbound run held one — Through Rd
-// at 19:05:00 before Union Rd at 19:05:12, a pair TramTracker's own names and coordinates disagree on —
-// and cutting there reduced a 58-stop run to its first six, so the stop timeline showed two minutes of a
-// journey that took an hour.
+// A single step back is a transposition, not a turnaround. Tram 2075 had Through Rd at 19:05:00 before
+// Union Rd at 19:05:12 (TramTracker's names and coordinates disagree), and cutting there reduced a
+// 58-stop run to its first six.
 describe("runPlanEnd — one step back is not a turnaround", () => {
   test("2075: a lone transposition is passed over", () => {
     assert.equal(runPlanEnd([0, 1, 2, 4, 3, 5, 6, 7]), 8);
@@ -572,9 +566,8 @@ describe("driftGain", () => {
   });
 
   test("driftGain — tracks the measured autocorrelations", () => {
-    // Measured on archived fixes: 0.80 at 45s, 0.64 at 90s, 0.45 at 135s. The curve has to hit 1 at 0
-    // and 0 at STALE as well, so it cannot pass through all three exactly — 0.05 is the slack that
-    // costs, and the fit is much tighter than a straight line (out by up to 0.20) manages.
+    // Measured on archived fixes: 0.80 at 45s, 0.64 at 90s, 0.45 at 135s. The curve must also hit 1 at 0
+    // and 0 at STALE, so 0.05 of slack (a straight line is out by up to 0.20).
     for (const [age, measured] of [
       [45, 0.8],
       [90, 0.64],
@@ -597,8 +590,7 @@ describe("driftGain", () => {
   });
 
   test("driftGain — corrects harder than the flat 0.6 it replaced while a fix is fresh", () => {
-    // Most fixes are: the median is 27s old at publication. Past ~100s it is the more cautious of the
-    // two, which is the point of making it depend on the age at all.
+    // The median fix is 27s old at publication. Past ~100s it is the more cautious of the two.
     assert.ok(driftGain(27, STALE) > 0.9);
     assert.ok(driftGain(60, STALE) > 0.6);
     assert.ok(driftGain(120, STALE) < 0.6);
@@ -632,8 +624,7 @@ describe("nextDispute", () => {
   });
 
   test("nextDispute — no comparison clears it too, rather than holding it", () => {
-    // A demotion draws the reported position, so it must not outlive the evidence: a tram that loses
-    // its fix goes back to its estimate rather than keeping a position nothing can confirm.
+    // A demotion draws the reported position, so a tram that loses its fix goes back to its estimate.
     assert.deepEqual(nextDispute(null, 4), { disputed: false, strikes: 0 });
   });
 
@@ -643,8 +634,8 @@ describe("nextDispute", () => {
   });
 
   test("nextDispute — the threshold is the one positionDrift refuses to convert", () => {
-    // The same number, deliberately: past it the two sources are not disagreeing about timing at all,
-    // so there is nothing to convert and something to doubt.
+    // The same number on purpose: past it the sources aren't disagreeing about timing, so there is
+    // nothing to convert and something to doubt.
     assert.equal(nextDispute(DRIFT_MAX_METRES, 1).strikes, 0);
     assert.equal(positionDrift(DRIFT_MAX_METRES + 1, 300, 60_000, 0.6), null);
     assert.equal(nextDispute(DRIFT_MAX_METRES + 1, 1).disputed, true);
@@ -664,7 +655,7 @@ describe("positionDrift", () => {
   // A 300 m leg scheduled to take 60s — 5 m/s, so 100 m of error is 20s of clock.
   const LEG_M = 300;
   const LEG_MS = 60_000;
-  // The gain is the caller's business now (see driftGain); these pin the conversion, so they state one.
+  // The gain comes from the caller (see driftGain); these pin the conversion with a fixed one.
   const GAIN = 0.6;
 
   test("converts metres of error into milliseconds of plan drift", () => {
@@ -721,8 +712,8 @@ describe("positionDrift", () => {
   });
 
   test("converges from a fresh fix too, where the gain is near 1", () => {
-    // The age curve corrects much harder than the flat gain did, so the filter has to stay monotone
-    // there as well: one step at 0.91 removes most of the error rather than overshooting past it.
+    // The age curve corrects hard, so the filter must stay monotone there too: one step at 0.91 removes
+    // most of the error without overshooting.
     let residual = 100;
     const seen: number[] = [];
     for (let cycle = 0; cycle < 4; cycle++) {
@@ -822,8 +813,8 @@ describe("nextWrongLeg — is the tram driving away from the run it claims", () 
   });
 
   test("nextWrongLeg clears when no comparison was possible", () => {
-    // A tram that hasn't moved far enough to state a direction says nothing, and silence must not
-    // demote — the same rule nextDispute follows.
+    // A tram that hasn't moved far enough to state a direction says nothing, and silence must not demote
+    // (as in nextDispute).
     const first = nextWrongLeg(170, 0);
     assert.deepEqual(nextWrongLeg(null, first.strikes), {
       wrongLeg: false,

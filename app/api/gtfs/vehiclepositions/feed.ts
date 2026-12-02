@@ -28,39 +28,23 @@ import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { createHash } from "node:crypto";
 import zlib from "node:zlib";
 
-// Shared server-side state for the GTFS-R vehicle position feed. Both the route
-// handler and the background poller (started from instrumentation.ts) drive this
-// module, so the merged feed stays current whether or not a client is asking —
-// giving downstream data transformation an always-fresh snapshot to read.
+// Shared server-side state for the GTFS-R vehicle position feed, driven by both the route handler and the
+// background poller (instrumentation.ts), so the merged snapshot stays current with no client asking.
 
-/** How long a polled GTFS-R snapshot is served before another is fetched.
- *
- *  15s. The upstream feed does not move faster than this in a way we can use: a tram's own position
- *  timestamp only changes every ~45s (measured p10 29s / p50 46s / p90 62s), and its fixes arrive 79-112s
- *  stale, so polling at 5s re-downloaded a feed that had not meaningfully changed. Metro and bus update
- *  more often than trams, but not per-second either. `PTV_GTFSR_POLL_MS` still overrides it. */
+/** A tram's position timestamp only changes every ~45s (p10 29s / p90 62s) and its fixes arrive 79-112s
+ *  stale, so polling at 5s re-downloaded an unchanged feed. `PTV_GTFSR_POLL_MS` overrides it. */
 const CACHE_MS = 15_000;
 /**
- * How long a vehicle stays in the snapshot after its last report.
+ * How long a vehicle the current poll did not carry stays in the snapshot. Tied to VEHICLES.staleSeconds,
+ * past which every surface already disbelieves a fix: at one hour this served 32 extra vehicles (median age
+ * 985 s) at their last position, and the merge's `fix` tier drew them.
  *
- * TIED TO THE APP'S OWN STALENESS RULE, not picked. Past VEHICLES.staleSeconds every surface already
- * treats a fix as no longer current — the map's hide gates, the live-evidence verdict, the status
- * dots — so retaining one past that serves a position nothing downstream is willing to believe.
- *
- * It was ONE HOUR, which made this endpoint something other than a feed mirror: measured against
- * upstream it carried 133 vehicles to upstream's 101, and the 32 extra had a median age of 985 s and
- * a maximum of 2456 s — vehicles that stopped reporting forty minutes earlier, still served at their
- * last position. The merge's `fix` tier reads the same snapshot, so those were drawn on the map too.
- *
- * Applies only to vehicles the current poll did NOT carry — see merge. One upstream is still sending
- * is served whatever its age, because this endpoint mirrors the feed; the window is about how long a
- * vehicle that has gone quiet keeps its last position. At CACHE_MS = 15 s that is twelve polls' grace.
+ * Anything upstream is still sending is served whatever its age (see merge).
  */
 const FORGET_MS = VEHICLES.staleSeconds * 1000;
 const POLL_MS = Number(process.env.PTV_GTFSR_POLL_MS) || CACHE_MS;
 
-// Minimum travel between polls (metres) before we trust the displacement as a real
-// heading rather than GPS jitter. Below this we keep the vehicle's last heading.
+// Below this, displacement is GPS jitter rather than a heading, so the last heading is kept.
 const MIN_MOVE_METERS = 10;
 
 const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
@@ -69,26 +53,18 @@ const EMPTY_FEED_MESSAGE: transit_realtime.IFeedMessage = {
 };
 
 /**
- * THE SNAPSHOT LIVES ON `globalThis`, NOT IN MODULE SCOPE.
- *
- * This file gets more than one instance. `vehiclepositions/route.ts` imports it as "./feed" while
- * everything else uses the "@/app/..." alias, and `instrumentation.ts` is bundled apart from route
- * handlers whichever specifier it uses — so the bundler produces several copies, each with its own
- * `let`s. Only a copy whose own getBody() is called by HTTP ever fills in: the feed route's copy did,
- * so /api/gtfs/vehiclepositions looked healthy at 1169 entities while /api/vehicles' copy read
- * `getLatestFeed() === null` and drew nothing. A restart never helped, because this is structural and
- * not stale state.
- *
- * `startPolling` already guarded itself with `globalThis.__vpPolling` for exactly this reason. The
- * guard was shared; the data it guards was not. One store, so every copy sees one feed.
+ * The snapshot lives on `globalThis`, not in module scope: the bundler makes several copies of this file
+ * (route.ts imports "./feed", everything else the "@/app/..." alias, and instrumentation.ts is bundled
+ * apart), each with its own `let`s. Only a copy whose getBody() HTTP called ever filled in, so
+ * /api/gtfs/vehiclepositions showed 1169 entities while /api/vehicles' copy read null. One store, so every
+ * copy sees one feed.
  */
 type FeedState = {
   lastBody: string | null;
   lastEtag: string | null;
   lastEtagAt: number;
   lastFetchedAt: number;
-  /** The gzip of lastBody, memoised per snapshot (keyed by lastFetchedAt) so the shared body is
-   *  compressed ONCE per refresh rather than once per client request. */
+  /** Keyed by lastFetchedAt, so the shared body is compressed once per refresh, not per request. */
   lastGzip: Uint8Array<ArrayBuffer> | null;
   lastGzipAt: number;
   lastMerged: transit_realtime.IFeedMessage | null;
@@ -97,11 +73,11 @@ type FeedState = {
 };
 
 const feedGlobal = globalThis as typeof globalThis & { __vpFeed?: FeedState };
-/** `??=`, so a second instance ADOPTS the first's snapshot rather than resetting it. */
+/** `??=`, so a second instance adopts the first's snapshot rather than resetting it. */
 const state: FeedState = (feedGlobal.__vpFeed ??= {
   lastBody: null,
-  // Content-derived (not lastFetchedAt, which advances on every refresh even when the data has not
-  // moved) so it stays stable while the body does — letting a conditional poll get a 304.
+  // Content-derived, not lastFetchedAt (which advances even when the data hasn't moved), so a conditional
+  // poll gets a 304.
   lastEtag: null,
   lastEtagAt: -1,
   lastFetchedAt: 0,
@@ -171,34 +147,27 @@ async function fetchFeed(
   }
 }
 
-// Serialise the merged feed for the client, dropping each entity's top-level `id`. That id is the
-// ORIGINAL upstream trip id (PTV sets FeedEntity.id = trip id); we rewrite mislabelled V/Line and
-// absent-trip tram trips onto `vehicle.trip.tripId` in merge(), so `id` is either a duplicate of
-// tripId (~82%) or the stale pre-rematch id the client must ignore. Stripping it here — not from
-// `lastMerged` — keeps the in-memory snapshot intact for server consumers (getLatestFeed, raw-PTV
-// traceability) while shaving ~14% off the transferred payload. A key-name replacer can't be used:
-// it would also strip the nested `vehicle.vehicle.id`, which the client keys off.
+// Drops each entity's top-level `id`: that's PTV's original trip id, which merge() may have rewritten on
+// `vehicle.trip.tripId`, so it's a duplicate (~82%) or a stale id the client must ignore. Stripped here,
+// not from `lastMerged`, so server consumers keep it; saves ~14% of the payload. A key-name replacer would
+// also strip the nested `vehicle.vehicle.id`, which the client keys off.
 export function serializeForClient(
   feed: transit_realtime.IFeedMessage,
   resolved: Record<string, VehicleMeta> = {},
 ): string {
   return JSON.stringify({
     header: feed.header,
-    // What the server worked out about each vehicle — its route, variant, run length and, for the trams
-    // the feed gives no heading for, a bearing. Sent as a map beside the entities rather than folded
-    // into them so the GTFS-R shape on the wire stays exactly the feed's own. See types/vehicle.ts.
+    // A map beside the entities rather than folded in, so the GTFS-R shape on the wire stays the feed's
+    // own. See types/vehicle.ts.
     resolved,
-    // Keep only `vehicle` — the sole field a vehicle-positions FeedEntity carries. This drops the
-    // top-level `id` without mutating lastMerged. (FeedEntity.id is required in the bindings' type, so
-    // it can't be `delete`d; if we ever emit DIFFERENTIAL, is_deleted would need adding back here.)
+    // `vehicle` is the only field a vehicle-positions FeedEntity carries. (FeedEntity.id is required in the
+    // bindings' type, so it can't be `delete`d; emitting DIFFERENTIAL would need is_deleted back here.)
     entity: (feed.entity ?? []).map((e) => {
       const v = e.vehicle;
       const pos = v?.position;
       if (!v || !pos) return { vehicle: v };
-      // Trim incompressible precision on the wire (coords → 6 dp, heading → whole degrees) by
-      // serialising a rounded COPY of the position — lastMerged keeps the full-precision values that
-      // deriveBearings needs to compute headings next poll. Spreading a protobuf message copies only
-      // set fields, so an absent `bearing` stays absent rather than defaulting to 0.
+      // Coords → 6 dp, heading → whole degrees, on a copy: lastMerged keeps full precision for the next
+      // deriveBearings. Spreading a protobuf message copies only set fields, so absent `bearing` stays so.
       const position = { ...pos };
       if (position.latitude != null)
         position.latitude = roundCoord(position.latitude);
@@ -207,9 +176,8 @@ export function serializeForClient(
       if (position.bearing != null)
         position.bearing = Math.round(position.bearing);
       const vehicle = { ...v, position };
-      // `timestamp` is a protobuf Long on the message. Spreading copies the raw Long, which JSON-serialises
-      // to {low,high,unsigned} and breaks the client's num()/Number() parse (its toNumber is gone after the
-      // round-trip). Unwrap to a plain number — the message's own toJSON did this before we bypassed it.
+      // `timestamp` is a protobuf Long, which JSON-serialises to {low,high,unsigned} and breaks the
+      // client's Number() parse. The message's own toJSON unwrapped it before we bypassed it.
       if (vehicle.timestamp != null) vehicle.timestamp = num(vehicle.timestamp);
       return { vehicle };
     }),
@@ -239,9 +207,8 @@ async function fetchAndMerge(method: string): Promise<string> {
     };
 
     state.lastMerged = merge(combined);
-    // After merge, so it reads the trip ids that will actually be published (rematched V/Line, sweep-
-    // assigned trams, reversed-leg claims already dropped) — resolving before any of that would
-    // attribute vehicles to runs the snapshot goes on to disown.
+    // After merge, so it resolves the trip ids actually published (rematched V/Line, sweep-assigned trams,
+    // reversed-leg claims dropped).
     const body = serializeForClient(
       state.lastMerged,
       await resolveVehicles(state.lastMerged),
@@ -255,10 +222,7 @@ async function fetchAndMerge(method: string): Promise<string> {
   }
 }
 
-/**
- * Fetch every configured upstream feed, merge into the retained snapshot, and
- * return the JSON body. Concurrent callers coalesce onto a single upstream fetch.
- */
+/** Concurrent callers coalesce onto a single upstream fetch. */
 export function refresh(method = "GET"): Promise<string> {
   state.pending ??= fetchAndMerge(method).finally(() => {
     state.pending = null;
@@ -266,7 +230,7 @@ export function refresh(method = "GET"): Promise<string> {
   return state.pending;
 }
 
-/** Serve the merged feed as a JSON body, refreshing only if the snapshot is stale. */
+/** Refreshes only if the snapshot is stale. */
 export function getBody(method = "GET"): Promise<string> {
   if (state.lastBody && Date.now() - state.lastFetchedAt < CACHE_MS)
     return Promise.resolve(state.lastBody);
@@ -274,27 +238,24 @@ export function getBody(method = "GET"): Promise<string> {
 }
 
 /**
- * gzip of the current snapshot, for clients that accept it. Memoised per snapshot, so we compress once
- * per 5s refresh regardless of how many clients poll. Sync gzip: it briefly blocks the event loop, but
- * only on the first gzip request after each refresh (~tens of ms for this body), which is a fair trade
- * for not re-compressing per request. The route falls back to the identity body for non-gzip clients.
+ * Memoised per snapshot, so we compress once per refresh however many clients poll. Sync gzip briefly
+ * blocks the event loop (~tens of ms), only on the first gzip request after each refresh.
  */
 export async function getGzipBody(
   method = "GET",
 ): Promise<Uint8Array<ArrayBuffer>> {
   const body = await getBody(method);
   if (state.lastGzip && state.lastGzipAt === state.lastFetchedAt) return state.lastGzip;
-  // Copy into a fresh ArrayBuffer-backed Uint8Array — a valid Response BodyInit (Buffer, and views over
-  // node's pooled ArrayBufferLike, aren't). One ~50KB copy per snapshot, not per request.
+  // A fresh ArrayBuffer-backed Uint8Array is a valid Response BodyInit (Buffer and views over node's pooled
+  // ArrayBufferLike aren't). One ~50KB copy per snapshot.
   state.lastGzip = new Uint8Array(zlib.gzipSync(body));
   state.lastGzipAt = state.lastFetchedAt;
   return state.lastGzip;
 }
 
 /**
- * A strong ETag for the current snapshot (quoted sha1 of the body), memoised per snapshot. Encoding-
- * agnostic: it hashes the identity body, and `Vary: Accept-Encoding` keeps gzip/identity cache entries
- * apart. Lets the route answer a matching If-None-Match with 304 instead of resending the body.
+ * Quoted sha1 of the identity body, memoised per snapshot; `Vary: Accept-Encoding` keeps gzip/identity
+ * cache entries apart.
  */
 export async function getEtag(method = "GET"): Promise<string> {
   const body = await getBody(method);
@@ -304,15 +265,12 @@ export async function getEtag(method = "GET"): Promise<string> {
   return state.lastEtag;
 }
 
-/** The latest merged feed message, for in-process consumers (e.g. transforms). */
+/** For in-process consumers. */
 export function getLatestFeed(): transit_realtime.IFeedMessage | null {
   return state.lastMerged;
 }
 
-/**
- * Start polling upstream every POLL_MS so the merged feed stays fresh with no
- * client request required. Idempotent, and a no-op when no feeds are configured.
- */
+/** Idempotent, and a no-op when no feeds are configured. */
 export function startPolling(): void {
   const globalState = globalThis as typeof globalThis & {
     __vpPolling?: boolean;
@@ -351,25 +309,17 @@ export function startPolling(): void {
 }
 
 /**
- * Fill in `position.bearing` for fresh entities that arrive without one, derived
- * from the displacement since the vehicle's last known position. An upstream
- * bearing is always kept (0 is a valid due-north value, not "unset"). When the
- * vehicle has barely moved we carry forward its previous heading instead of
- * snapping to a jittery one.
- */
-/**
- * Whether the feed actually carries a bearing for this position.
- *
- * `FeedMessage.decode` returns protobuf.js Message instances where an unset
- * proto3 scalar reads as its default (0) via the prototype — so a plain
- * `bearing != null` check treats "no heading" as due-north. Only a bearing that
- * is an *own* property was genuinely present on the wire.
+ * `FeedMessage.decode` returns protobuf.js Messages where an unset proto3 scalar reads as its default (0)
+ * via the prototype, so `bearing != null` would read "no heading" as due north. Only an own property was
+ * on the wire.
  */
 function providedBearing(pos: transit_realtime.IPosition): number | null {
   if (!Object.prototype.hasOwnProperty.call(pos, "bearing")) return null;
   return pos.bearing ?? null;
 }
 
+/** Fill in `position.bearing` for entities that arrive without one, from the displacement since the
+ *  vehicle's last position. An upstream bearing is always kept (0 is due north, not "unset"). */
 function deriveBearings(
   fresh: transit_realtime.IFeedEntity[],
   prevById: Map<string, transit_realtime.IFeedEntity>,
@@ -395,25 +345,22 @@ function deriveBearings(
       );
       pos.bearing = ((deg % 360) + 360) % 360;
     } else {
-      // ~Stationary: keep the last derived heading rather than snapping to jitter.
+      // ~Stationary: keep the last heading rather than snapping to jitter.
       const prev = providedBearing(prevPos);
       if (prev != null) pos.bearing = prev;
     }
   }
 }
 
-/** How far a tram must have travelled between two reported positions before that travel states a
- *  DIRECTION. Below it the displacement is GPS jitter and a bearing taken from it means nothing; 100 m is
- *  about a minute and a half of a Melbourne tram, and the feed's fixes are ~90 s apart anyway. Well above
- *  deriveBearings' own MIN_MOVE_METERS, which only has to beat jitter to be worth drawing. */
+/** Below this, travel between two reported positions states no direction. 100 m is about a minute and a
+ *  half of tram travel; fixes are ~90 s apart anyway. Well above MIN_MOVE_METERS, which only has to beat
+ *  jitter to be worth drawing. */
 const WRONG_LEG_MIN_MOVE_METRES = 100;
 
-/** Consecutive wrong-leg readings per tram — see nextWrongLeg. Module-level like the rest of this file's
- *  poll-to-poll state (lastMerged, tramMatchCache); the strike only has to survive between polls. */
+/** Consecutive wrong-leg readings per tram (see nextWrongLeg); only has to survive between polls. */
 const wrongLegStrikes = new Map<string, number>();
 
-/** Trip → its shape's path, memoised. shapePath already caches by shape_id; this saves the trips lookup
- *  that finds it, which would otherwise run per tram per poll. */
+/** shapePath already caches by shape_id; this saves the per-tram-per-poll trips lookup. */
 const tripShapeCache = new Map<string, string | null>();
 
 function shapeForTrip(tripId: string): ReturnType<typeof shapePath> {
@@ -426,43 +373,22 @@ function shapeForTrip(tripId: string): ReturnType<typeof shapePath> {
   return shapeId ? shapePath(shapeId) : null;
 }
 
-/** A TRAM TRAVELLING THE OTHER WAY DOESN'T ASSERT THIS RUN.
+/** A tram travelling the other way doesn't assert this run.
  *
- *  The feed's tram-to-trip binding is the weakest claim either source makes, and when it is wrong it is
- *  usually inverted — the tram tagged with the return leg, so its marker, its stop list and its Services
- *  board all describe a journey it is not making. The sweep used to overrule those outright, having
- *  matched the tram's whole TramTracker stop pattern; with TramTracker unavailable nothing does.
+ *  The feed's tram-to-trip binding is the weakest claim either source makes, and when wrong it's usually
+ *  inverted (the return leg). So the tram's travel between two reported positions is compared with the
+ *  claimed trip's shape direction where it has reached; opposed by more than
+ *  VEHICLES.reversedBearingDegrees twice running (nextWrongLeg), the trip claim goes. The route stays, so
+ *  it still draws on the right line; the trip draws as a vehicle-less ghost. Skipped for a sweep-assigned
+ *  trip, which is better evidenced.
  *
- *  So the tram is asked to corroborate the claim itself, the only way it can: by where it is going. Its
- *  travel between two reported positions is compared with the direction of the claimed trip's own shape
- *  at the point it has reached, and a heading opposed by more than VEHICLES.reversedBearingDegrees means
- *  the run being claimed is the other one. Twice running (nextWrongLeg) and the trip claim goes.
+ *  Scored against the archive (11 Sep PM peak, 12 Sep AM peak; truth = forward travel over the next ten
+ *  minutes): 9 true drops to 2 false, at 6% recall (it needs 100 m of travel between polls twice). That
+ *  trade suits a rule that removes information; 3-6 strikes and 3/5-minute baselines were all worse.
  *
- *  The trip, not the entry. Its ROUTE is untouched — that part was never in doubt, and the tram keeps
- *  drawing on the right line — exactly as the duplicate-trip case below leaves the loser. What it stops
- *  doing is naming a service, so nothing downstream builds a stop list, a timeline or a Services board
- *  from a run the tram is driving away from. The trip itself keeps its own predictions and draws as a
- *  vehicle-less ghost, which is the honest picture: the service is running, we just cannot say this tram
- *  is on it.
- *
- *  Skipped for a trip the SWEEP assigned — that claim is better evidenced than this test, and it is the
- *  one this exists to stand in for.
- *
- *  SCORED AGAINST THE ARCHIVE (11 Sep PM peak, 2h, and 12 Sep AM peak, 1.5h; truth = whether the tram
- *  went on to travel FORWARD along the claimed run over the next ten minutes): 9 true drops against 2
- *  false ones, so it is right about 4 times in 5 when it fires — and it fires rarely, on two trams per
- *  two-hour window. Recall is 6%: most inverted claims are never judged at all, because the rule wants
- *  100m of travel between consecutive polls twice running and a tram in traffic rarely gives it. That
- *  trade is the right way round for a rule that REMOVES information, and it was chosen rather than
- *  assumed — a sweep of the alternatives (3 to 6 strikes, and baselines of 3 and 5 minutes instead of
- *  the previous poll) lost precision or recall or both at every setting.
- *
- *  The false positives are one tram, and one shape of mistake: 2070 on 12 Sep was four minutes late
- *  finishing its previous run, so it approached its next run's terminus BACKWARDS along that run's own
- *  shape for three minutes before turning and leaving forwards. Its trip claim was right; it just had
- *  not started it yet. isPhantom does not catch this (the nominal start time had passed), and no cheap
- *  test separates it from a tram genuinely running the other leg — 6059 on 11 Sep did the same thing for
- *  ten minutes and never turned. Two strikes is the line between them, imperfectly. */
+ *  The false positives are one shape of mistake: tram 2070, four minutes late off its previous run, ran
+ *  backwards along its next run's shape for three minutes before turning. 6059 did the same for ten minutes
+ *  and never turned, so nothing cheap separates them. */
 function dropReversedTramTrips(
   entities: transit_realtime.IFeedEntity[],
   prevById: Map<string, transit_realtime.IFeedEntity>,
@@ -483,21 +409,16 @@ function dropReversedTramTrips(
     );
     wrongLegStrikes.set(String(tramNo), strikes);
     if (!wrongLeg) continue;
-    // `null`, like the duplicate-trip loser below — `delete` would leave protobuf's own default ("")
-    // showing through the message's prototype, which reads as a trip id that happens to be empty.
+    // `null`, not `delete`, which would leave protobuf's default ("") showing through the prototype.
     trip.tripId = null;
-    // The same signal the sweep's own override raises, and for the same reason: an entry we have just
-    // caught describing the wrong run is not one to trust about position either (see tripWasReplaced).
+    // An entry caught describing the wrong run isn't trusted about position either (see tripWasReplaced).
     noteTripReplaced(String(tramNo));
   }
 }
 
-/** Degrees between where this tram is GOING and where the claimed run goes at the point it has reached.
- *  Null where there is nothing to compare: no previous position, too little travel to have a direction,
- *  no shape for the trip, or a position too far off that shape to be about it.
- *
- *  Exported so the archive harness can score the rule against TramTracker's own answer for the same
- *  tram at the same instant, without re-implementing the comparison it is scoring. */
+/** Degrees between where this tram is going and where the claimed run goes at the point it has reached.
+ *  Null with no previous position, too little travel, no shape, or a position too far off the shape.
+ *  Exported so the archive harness can score the rule without re-implementing it. */
 export function wrongLegDiff(
   tramNo: string,
   position: transit_realtime.IPosition,
@@ -518,7 +439,7 @@ export function wrongLegDiff(
   const shape = shapeForTrip(tripId);
   if (!shape) return null;
   const foot = projectOnPath(to, shape.path, shape.cum);
-  // Off the run entirely: that is a different complaint, and this one has nothing to say about it.
+  // Off the run entirely: a different complaint.
   if (!foot || foot.offset > MAX_FIX_OFFSET_METRES) return null;
   const runBearing = bearingAtDistance(shape.path, shape.cum, foot.along);
   if (runBearing == null) return null;
@@ -556,11 +477,9 @@ function merge(
     }
   }
 
-  // The window applies ONLY to vehicles this poll did not carry. Anything upstream is actively
-  // sending passes through however old its own timestamp is — that is what makes this a mirror of the
-  // feed rather than an opinion about it, and judging staleness is the map's job, which it already
-  // does (VEHICLES.staleSeconds, the hide gates, live-evidence). Applying the window to everything
-  // dropped 14 vehicles upstream was still publishing.
+  // Only vehicles this poll did not carry: anything upstream is sending passes through however old, making
+  // this a mirror of the feed (judging staleness is the map's job). Applying it to everything dropped 14
+  // vehicles upstream was still publishing.
   const carried = new Set(
     (feedMessage.entity ?? []).flatMap(({ vehicle }) => {
       const id = vehicle ? getVehicleId(vehicle) : "";
@@ -575,19 +494,15 @@ function merge(
 
   const entity = Array.from(byVehicleId.values());
   rematchTripIds(entity);
-  // Trams need an async TramTracker lookup, so we can't match them in this sync pass: a background
-  // refresh (kicked off here, never awaited) fills tramMatchCache, and applyTramMatches rewrites from
-  // it. Order matters — refresh reads the still-original (absent) trip_ids to key the cache, then apply
-  // overwrites them from a previous poll's result (so a newly-seen absent tram lights up a poll later).
+  // Trams need an async TramTracker lookup, so a background refresh (never awaited) fills tramMatchCache
+  // and applyTramMatches rewrites from it. Order matters: refresh keys the cache off the original
+  // trip_ids, then apply overwrites them from a previous poll's result (a new tram lights up a poll late).
   void refreshTramMatches(entity);
   applyTramMatches(entity);
-  // After the rewrites, so it judges the claim that will actually be published — and so a trip the sweep
-  // assigned is already in place to be recognised and left alone.
+  // After the rewrites, so it judges the claim actually published and recognises sweep-assigned trips.
   dropReversedTramTrips(entity, prevById);
-  // Hand the sweep this poll's reported tram positions — after applyTramMatches, so a tram whose entry was
-  // rewritten (or flagged via noteTripReplaced) is already marked by the time the sweep reads it. Published
-  // rather than pulled because this module imports the sweep, so the sweep cannot import it back; the
-  // boards travel the same way (see tram-boards).
+  // After applyTramMatches, so a rewritten or flagged tram is marked by the time the sweep reads it.
+  // Pushed, not pulled, because this module imports the sweep (as the boards are, see tram-boards).
   const fixes = new Map<string, TramFix>();
   for (const item of entity) {
     const vehicle = item.vehicle;
@@ -614,13 +529,9 @@ function merge(
   };
 }
 
-// PTV occasionally stamps a live vehicle with a mislabelled trip_id (notably V/Line: an EXPIRED trip
-// whose static schedule is stale). Rewrite it to the real trip the vehicle is running so the whole app —
-// liveShapeIds, tripShapeMap, filter variant dots, info panel, services — keys off the correct trip. This
-// is the single source of truth, so fixing it here fixes every consumer. resolveTripId only changes a
-// trip when it's unscheduled AND a unique active match exists; the 99% scheduled case is a no-op.
-//
-// Cached (keyed incl. start_date, so day-scoped) so the per-poll pass is O(vehicles) lookups after warmup.
+// PTV occasionally stamps a vehicle with a mislabelled trip_id (notably V/Line: an expired trip). Rewritten
+// here once so every consumer keys off the real trip. resolveTripId only changes an unscheduled trip with a
+// unique active match; the 99% scheduled case is a no-op. Keyed incl. start_date, so day-scoped.
 const resolvedTripCache = new Map<string, string>();
 
 function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
@@ -648,20 +559,17 @@ function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
   }
 }
 
-// PTV stamps some trams with a trip_id absent from the static feed AND mangles their start_time, so
-// resolveTripId can't fix them (it keys off start_time). Instead we recover the scheduled trip from the
-// tram's live TramTracker stops (getTramTrackerRun → matchVariantByTramRun). That's an async call, so it
-// can't run in the sync merge; refreshTramMatches (fired each poll, never awaited so it can't stall the
-// feed) fills this cache, and applyTramMatches rewrites trip_ids from it. Once rewritten, every consumer
-// — liveShapeIds/filter dots, the variant + vehicle Services boards, the info panel, the map shape —
-// keys off the real trip automatically, exactly like the V/Line/bus rematch above.
+// PTV stamps some trams with a trip_id absent from the static feed and a mangled start_time, so
+// resolveTripId can't fix them. Instead the trip is recovered from the tram's live TramTracker stops
+// (getTramTrackerRun → matchVariantByTramRun), async, via refreshTramMatches → this cache →
+// applyTramMatches.
 //
-// Keyed by `${tramNo}|${absentTripId}` so a new run (new absent trip) re-matches; the TTL bounds
-// staleness and retries a failed/absent match. A cached `null` means "checked, no match" (skip re-work).
+// Keyed by `${tramNo}|${absentTripId}` so a new run re-matches; the TTL retries a failed match. A cached
+// `null` means "checked, no match".
 const TRAM_MATCH_TTL_MS = 2 * 60_000;
 const tramMatchCache = new Map<string, { at: number; trip: string | null }>();
 
-// Rewrite absent-trip trams to their matched scheduled trip using only the cache (synchronous).
+// Synchronous: uses only the cache.
 function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
   const now = Date.now();
   for (const { vehicle } of entities) {
@@ -671,57 +579,27 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
     if (!trip || !tripId || !tramNo) continue;
     const hit = tramMatchCache.get(`${tramNo}|${tripId}`);
     if (hit?.trip && now - hit.at < TRAM_MATCH_TTL_MS) trip.tripId = hit.trip;
-    // THE SWEEP OUTRANKS THE FEED ON WHICH TRIP A TRAM IS RUNNING.
-    //
-    // The rewrite above only ever rescued trams whose trip_id is absent from the static feed; a tram
-    // carrying a trip that EXISTS was left alone, on the assumption that a vehicle_id → trip_id binding
-    // from the operator is authoritative. It frequently isn't. Measured against TramTracker's own
-    // stopping pattern for the same tram at the same moment: of 47 trams where the two sources named
-    // different trips, 46 had enough pattern to judge — the sweep's trip was supported 22 times, the
-    // feed's ZERO, and the remaining 24 fitted both equally. Every one of those 22 was a DIRECTION
-    // INVERSION, the feed placing the tram on the return leg (the route 30 case, but it is not route 30's
-    // alone — 58, 59, 70, 82, 12, 1, 48 and 109 all did it).
-    //
-    // The sweep's assignment is the stronger claim: it comes from matching the tram's whole TramTracker
-    // stop pattern against the route's variants, then settling the fleet so no two trams hold one trip.
-    // The vehicle id itself is still trusted — that is a real shared identifier, and it is what joins the
-    // two sources here. It is the feed's TRIP that is not.
+    // The sweep outranks the feed on which trip a tram is running. Of 47 trams where the two named
+    // different trips, TramTracker's stopping pattern supported the sweep's 22 times and the feed's zero
+    // (24 fitted both). All 22 were direction inversions, on routes 30, 58, 59, 70, 82, 12, 1, 48 and 109.
+    // The vehicle id is still trusted (it joins the two sources); the feed's trip isn't.
     const assigned = assignedTramTrip(tramNo);
     if (assigned?.tripId && assigned.tripId !== trip.tripId) {
       trip.tripId = assigned.tripId;
-      // Remember that this entry was wrong about the tram, so the map can decline to trust its position
-      // too — see tripWasReplaced.
+      // So the map can decline to trust this entry's position too (see tripWasReplaced).
       noteTripReplaced(tramNo);
     }
   }
 
-  // ONE TRAM PER TRIP, after the rewrites above.
+  // One tram per trip, after the rewrites. The sweep's guarantee only covers trams it assigned, so a tram
+  // it didn't can keep a trip the sweep gave someone else (03-72--88-T5-142612299 on both 123 and 220). One
+  // of the pair is wrong, so the loser drops the trip but keeps its route.
   //
-  // The sweep hands each trip to exactly one tram, but that guarantee only covers trams it assigned. A
-  // tram it has no assignment for keeps whatever the feed said — which can be a trip the sweep just gave
-  // to someone ELSE, so the rewrite creates a duplicate rather than inheriting one. Live: the sweep put
-  // 03-72--88-T5-142612299 on tram 123 while tram 220 still carried it from the feed, and 03-3-…837 was
-  // held by both 2022 and 219.
-  //
-  // A trip is run by one vehicle, so one of the pair is certainly wrong. So the other loses the trip
-  // rather than sharing it. It keeps its route (trip.routeId is untouched), so it still draws on the
-  // right line; it just no longer asserts a specific service.
-  //
-  // WHICH one loses has two answers, in order.
-  //
-  // The sweep's claim wins outright where it has one — a whole stop pattern matched and settled
-  // fleet-wide, against an unvalidated binding.
-  //
-  // Failing that (and with TramTracker unavailable that is every collision, which is why this half
-  // exists at all: the loop below found an empty owner map and quietly left both trams claiming the
-  // trip) the trip's own timetable decides, by asking which tram is nearer to where the run should be
-  // now. It is a RANKING, not a placement: the reference is the schedule alone, with no lateness applied
-  // — a sync pass cannot await the delay feed — so a late run puts both candidates equally far from it
-  // and the comparison survives an error that placing on it would not. Which is just as well, because
-  // that error is large: scored against the live feed, a tram sits a median 614m from its own run's
-  // undelayed schedule point (p90 1650m). Ranking through it still picked the right tram in 33 of 37
-  // synthetic collisions — each one a real tram against another on the same route, with the WRONG one
-  // given the fresher fix so that falling back to freshness would have scored zero.
+  // The sweep's claim wins where it has one. Otherwise (every collision when TramTracker is unavailable)
+  // the trip's undelayed timetable ranks which tram is nearer where the run should be; a sync pass can't
+  // await the delay feed. A ranking survives lateness that a placement wouldn't (median 614 m off the
+  // undelayed point): it picked the right tram in 33 of 37 synthetic collisions, each giving the wrong one
+  // the fresher fix.
   const owner = new Map<string, string>();
   for (const { vehicle } of entities) {
     const tramNo = vehicle?.vehicle?.id;
@@ -739,9 +617,8 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
       trip.tripId = null;
       continue;
     }
-    // Trams only, like the rest of this function: the collision it resolves is a tram one, the tiebreak
-    // was scored on trams, and the other modes have their own answer to a mislabelled trip
-    // (resolveTripId, which re-matches on start_time rather than dropping the claim).
+    // Trams only: the tiebreak was scored on trams, and other modes have resolveTripId (re-matching on
+    // start_time rather than dropping the claim).
     if (trip.routeId && isTramRoute(trip.routeId))
       claimants.set(trip.tripId, [
         ...(claimants.get(trip.tripId) ?? []),
@@ -756,11 +633,8 @@ function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
   }
 }
 
-/** Of the vehicles claiming one trip, the one closest to where its timetable says the run is now.
- *
- *  Straight-line to the point interpolated between the run's two current stops — the same arithmetic the
- *  schedule ghosts place on (schedulePlan + planPosition), minus the shape, which a comparison between
- *  two candidates hundreds of metres apart does not need. */
+/** Straight-line to the point between the run's two current stops: schedulePlan + planPosition minus the
+ *  shape, which comparing two candidates hundreds of metres apart doesn't need. */
 function nearestToSchedule(
   tripId: string,
   holders: transit_realtime.IVehiclePosition[],
@@ -768,10 +642,8 @@ function nearestToSchedule(
   return nearestTo(scheduledPoint(tripId, Date.now()), holders);
 }
 
-/** Where a trip's timetable puts it at `now`, or null when the schedule has nothing to say — outside the
- *  run's own span, or a trip we hold no timetable for.
- *
- *  Exported so a harness can score the tiebreak against the live feed without re-implementing it. */
+/** Null outside the run's own span, or for a trip we hold no timetable for. Exported so a harness can
+ *  score the tiebreak. */
 export function scheduledPoint(
   tripId: string,
   now: number,
@@ -799,11 +671,8 @@ export function scheduledPoint(
   };
 }
 
-/** The claimant nearest `target`, or — when the schedule can't place the run, or none of them states a
- *  position — the one seen most recently, which is the better guess at which tram is actually running it.
- *
- *  Exported for the tests: the ranking is the whole decision, and it should be checkable without a
- *  timetable behind it. */
+/** Falls back to the most recently seen when the schedule can't place the run or no claimant states a
+ *  position: the better guess at which tram is running it. Exported for the tests. */
 export function nearestTo(
   target: { latitude: number; longitude: number } | null,
   holders: transit_realtime.IVehiclePosition[],
@@ -829,8 +698,7 @@ export function nearestTo(
   return best;
 }
 
-// Fill tramMatchCache for absent-trip trams whose entry is missing/stale. Runs the TramTracker calls
-// concurrently and is never awaited by the merge, so a slow/down TramTracker can't delay the feed body.
+// Never awaited by the merge, so a slow or down TramTracker can't delay the feed body.
 async function refreshTramMatches(
   entities: transit_realtime.IFeedEntity[],
 ): Promise<void> {
@@ -847,7 +715,7 @@ async function refreshTramMatches(
       const key = `${tramNo}|${tripId}`;
       const hit = tramMatchCache.get(key);
       if (hit && now - hit.at < TRAM_MATCH_TTL_MS) continue; // fresh (match or known-none)
-      // Only trams with a trip absent from GTFS; record a "none" for everything else so it isn't retried.
+      // Records a "none" for everything else so it isn't retried.
       if (tripExists(tripId) || !isTramRoute(routeId)) {
         tramMatchCache.set(key, { trip: null, at: now });
         continue;

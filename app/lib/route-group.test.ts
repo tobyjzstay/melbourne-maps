@@ -42,8 +42,8 @@ describe("routeIdBody", () => {
 });
 
 describe("routeGroupKeys", () => {
-  // The bug: bus 742 rendered as two separate routes because PTV wrote "Ringwood" on one contract
-  // partition and "Ringwood Station" on the other three. Same buses, same road.
+  // Regression: bus 742 rendered as two routes because PTV wrote "Ringwood" on one contract partition
+  // and "Ringwood Station" on the other three.
   test("742: groups partitions that disagree about the name", () => {
     const groups = grouping([
       route("19-742-aus-1", "Chadstone SC - Ringwood", "742"),
@@ -76,8 +76,7 @@ describe("routeGroupKeys", () => {
     );
   });
 
-  // Keying on the body ALONE would split these, which is why the two rules are unioned rather than
-  // one replacing the other.
+  // Keying on the body alone would split these, which is why the two rules are unioned.
   test("411: keeps a pair joined only by their shared name", () => {
     const groups = grouping([
       route("60-411-aus-1", "Laverton Station - Footscray", "411"),
@@ -104,8 +103,8 @@ describe("routeGroupKeys", () => {
     assert.equal(groups.length, 1);
   });
 
-  // The reason long_name was in the key at all: regional towns reuse bare route numbers. They do not
-  // collide, because a town route carries a lettered code — short_name "1" is 24 routes over 22 bodies.
+  // Why long_name was in the key: regional towns reuse bare route numbers, but with lettered codes
+  // (short_name "1" is 24 routes over 22 bodies).
   test("keeps different towns' route 1 apart", () => {
     const groups = grouping([
       route("6-Ar1-vpt-1", "Ararat West Via Brewster St, Lowe St", "1"),
@@ -186,8 +185,8 @@ describe("routeGroupKeys", () => {
 describe("pickRepresentative", () => {
   const name = (member: { long: string }) => member.long;
 
-  // 742 is three ids saying "Ringwood Station" against one saying "Ringwood", and the group shows one
-  // name now — first-seen picked the odd one out because 19- sorts first.
+  // 742 is three ids saying "Ringwood Station" against one "Ringwood"; first-seen picked the odd one
+  // out because 19- sorts first.
   test("742: takes the name most partitions agree on", () => {
     const members = [
       { id: "19-742", long: "Chadstone SC - Ringwood" },

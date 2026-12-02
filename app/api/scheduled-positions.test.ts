@@ -4,8 +4,8 @@ import { anchorGain } from "./scheduled-positions";
 
 describe("anchorGain", () => {
   test("anchorGain — a fresh fix keeps its measured weight, not all of it", () => {
-    // V/Line residuals hold whole; a bus's nearly so; metro's are half quantisation noise, and a
-    // least-squares gain says to take only the half that is real.
+    // V/Line residuals hold whole; a bus's nearly so; metro's are half quantisation noise, so a
+    // least-squares gain takes only the half that is real.
     assert.equal(anchorGain("vline", 0), 1);
     assert.ok(Math.abs(anchorGain("bus", 0) - 0.95) < 1e-9);
     assert.ok(Math.abs(anchorGain("metro", 0) - 0.55) < 1e-9);

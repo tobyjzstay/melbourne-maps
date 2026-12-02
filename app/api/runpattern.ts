@@ -11,9 +11,8 @@ import cache from "memory-cache";
 import { PTV_TRAM_ROUTE_TYPE, ptvGet } from "./ptv";
 
 // ─── Timezone helpers ──────────────────────────────────────────────────────
-// GTFS-R run times are Melbourne wall-clock (and may exceed 24h for
-// after-midnight runs). PTV returns UTC. We convert in both directions with
-// Intl so DST is handled without a date library.
+// GTFS-R run times are Melbourne wall-clock (may exceed 24h after midnight); PTV returns UTC. Intl
+// handles DST without a date library.
 
 const MELB = "Australia/Melbourne";
 
@@ -73,8 +72,7 @@ function melbLocalToUtc(
 }
 
 // ─── Cached static lookups ─────────────────────────────────────────────────
-// Routes/directions/stops change rarely; cache for a day to keep the bridge to
-// a couple of live calls (departures + pattern) per request.
+// Cached for a day, keeping the bridge to a couple of live calls (departures + pattern) per request.
 const DAY = 86_400_000;
 
 async function getRoutesForMode(ptvRouteType: number): Promise<PtvRoute[]> {
@@ -119,26 +117,20 @@ async function getOriginStop(
 }
 
 // ─── Coherence guard ───────────────────────────────────────────────────────
-// We hold two independent descriptions of the same service — PTV's run pattern and our own GTFS
-// timetable — and they have to agree about WHEN it runs. Measured over 46 live services across trams,
-// metro, V/Line, bus and coach, they agree exactly: the median stop-by-stop residual was 0 minutes every
-// time. Individual stops drift (up to 3 on V/Line, 1 on bus), the middle of the distribution does not.
-//
-// So a pattern sitting minutes away from the timetable is not a late service. It is the wrong run, or the
-// right run anchored to the wrong stop — the City Loop realignment slid every stop of the 20:25 Frankston
-// back 21 minutes, and the panel calmly described a train that had already left Flinders Street. A
-// uniform offset across 28 stops is not a shape delay takes, which is exactly why this is worth checking.
+// PTV's run pattern and our GTFS timetable must agree about when a service runs: over 46 live services
+// the median stop-by-stop residual was 0 minutes every time (single stops drift up to 3 on V/Line). So a
+// uniform offset is not lateness but the wrong run, or the right run anchored to the wrong stop (the City
+// Loop realignment once slid the 20:25 Frankston back 21 minutes).
 const GUARD_TOLERANCE_MS = 3 * 60_000;
-// Below this the median is noise, not a measurement — a two-stop overlap tells us nothing.
+// Below this the median is noise: a two-stop overlap tells us nothing.
 const MIN_GUARD_STOPS = 3;
 
 /**
- * How far the resolved pattern sits from the GTFS trip's own timetable, in ms, or null when too few
- * stops overlap to say. Positive means PTV is later than the schedule.
+ * How far the resolved pattern sits from the GTFS trip's own timetable, in ms, or null when too few stops
+ * overlap to say. Positive means PTV is later than the schedule.
  *
- * The median rather than the mean, for two reasons: a loop service visits a stop twice and the schedule
- * map keeps one of the two times, and PTV occasionally disagrees about a single stop. Both are outliers
- * a mean would spread over the whole pattern; what we are looking for is the bulk shift.
+ * The median, because a loop service visits a stop twice (the schedule map keeps one time) and PTV
+ * occasionally disagrees about a single stop; a mean would spread those over the whole pattern.
  */
 export function patternOffsetMs(
   stops: RunStop[],
@@ -161,24 +153,23 @@ export function patternOffsetMs(
 // ─── Bridge ────────────────────────────────────────────────────────────────
 
 /**
- * Resolve a live tram (GTFS-R route number + headsign + run start) to its PTV
- * Timetable run stopping pattern with scheduled + real-time departures.
+ * Resolve a live run (GTFS-R route number + headsign + run start) to its PTV Timetable stopping pattern
+ * with scheduled + real-time departures.
  *
- * The GTFS-R trip_id doesn't map to a Timetable run_ref, so we bridge on:
- * route number → direction (by headsign) → origin stop → the departure at the
- * run's start time (queried with date_utc so past starts are still returned) →
- * run_ref → pattern. The start time is a strong key, so the match is unique.
+ * The GTFS-R trip_id doesn't map to a run_ref, so we bridge: route number → direction (by headsign) →
+ * origin stop → the departure at the run's start time (date_utc, so past starts are still returned) →
+ * run_ref → pattern.
  */
 export async function resolveRunPattern(params: {
   headsign: string;
-  // The GTFS trip's own origin as a PTV stop id. Preferred over PTV's canonical direction origin for the
-  // start-time match: a City Loop metro run's PTV origin (e.g. Southern Cross) isn't where the GTFS trip
-  // starts (Flinders St), so matching at the canonical origin missed ~half of metro runs.
+  // Preferred over PTV's canonical direction origin for the start-time match: a City Loop metro run's PTV
+  // origin (e.g. Southern Cross) isn't where the GTFS trip starts (Flinders St), which missed ~half of
+  // metro runs.
   originPtvId?: number | null;
   ptvRouteType?: number;
   routeNumber: string;
-  // The GTFS trip's own scheduled times (GTFS local "HH:MM:SS", may exceed 24h) keyed by PTV stop id,
-  // for the coherence guard below. Absent for live-only trips with no static timetable to check against.
+  // GTFS local "HH:MM:SS" (may exceed 24h) keyed by PTV stop id, for the coherence guard. Absent for
+  // live-only trips.
   schedule?: Map<number, string> | null;
   startDate: string;
   startTime: string;
@@ -193,9 +184,8 @@ export async function resolveRunPattern(params: {
     schedule = null,
   } = params;
 
-  // Trams/buses match on route_number ("19", "109"); V/Line lines have no number in
-  // the PTV feed, so their GTFS short_name (the line name, e.g. "Geelong") matches
-  // the PTV route_name instead. Try number first, then name (exact → prefix).
+  // V/Line lines have no number in the PTV feed, so their GTFS short_name (e.g. "Geelong") matches the
+  // PTV route_name instead. Number first, then name (exact → prefix).
   const routes = await getRoutesForMode(ptvRouteType);
   const want = routeNumber.trim().toLowerCase();
   const byName = (pred: (name: string) => boolean) =>
@@ -207,8 +197,7 @@ export async function resolveRunPattern(params: {
   if (!route) return null;
 
   const directions = await getDirections(route.route_id);
-  // Prefer the direction whose name matches the headsign; fall back to scanning
-  // all directions (headsigns and direction names don't always match exactly).
+  // Headsigns and direction names don't always match exactly, so fall back to all directions.
   const preferred = directions.filter(
     (d) => d.direction_name.trim() === headsign.trim(),
   );
@@ -216,22 +205,18 @@ export async function resolveRunPattern(params: {
 
   const { utc, hm } = melbLocalToUtc(startDate, startTime);
   const target = utc.getTime();
-  // Query a few minutes before the start so the origin departure is included.
+  // A few minutes before the start, so the origin departure is included.
   const dateUtc = new Date(target - 10 * 60_000).toISOString();
-  // A run departs the origin at the same wall-clock time every day, so matching on
-  // HH:MM alone can bind to the wrong day. Match the origin departure closest to the
-  // expected instant and reject any that's a different day (≥ 6h skew); keep its
-  // scheduled instant to realign the pattern below.
+  // A run departs at the same wall-clock time every day, so HH:MM alone can bind to the wrong day: take
+  // the origin departure closest to the expected instant and reject a ≥ 6h skew.
   const MAX_SKEW_MS = 6 * 3_600_000;
 
   let runRef: string | null = null;
   let originScheduledUtc: string | null = null;
-  // WHICH stop that scheduled time belongs to. Needed by the realignment below, which used to assume it
-  // was the pattern's first — true only when the run starts where the GTFS trip does.
+  // The realignment needs this: the run doesn't always start where the GTFS trip does.
   let matchedStopId: number | null = null;
   for (const dir of candidates) {
-    // Match the origin departure at the GTFS trip's own first stop (aligns with startTime); fall back to
-    // PTV's canonical direction origin when we don't have the GTFS stop (V/Line live-only trips).
+    // Falls back to PTV's canonical direction origin without the GTFS stop (V/Line live-only trips).
     const originStopId =
       originPtvId ??
       (await getOriginStop(route.route_id, dir.direction_id, ptvRouteType))
@@ -270,18 +255,11 @@ export async function resolveRunPattern(params: {
   const sortedDeps = (pattern.departures ?? [])
     .slice()
     .sort((a, b) => a.departure_sequence - b.departure_sequence);
-  // PTV's pattern/run endpoint (unlike departures) isn't date-aware: it returns the
-  // run's *next* occurrence, so a run viewed after it has finished comes back a whole
-  // day (or more) ahead — every stop's scheduled time lands in the future and the
-  // timeline's "closest to now" logic snaps to the first stop. Realign the pattern to
-  // the day we asked for by shifting every time by the origin's known offset.
-  // Anchored on the stop we MATCHED at, not the pattern's first. Those differ whenever the run starts
-  // somewhere the GTFS trip doesn't — every City Loop metro service, where PTV's run begins at Southern
-  // Cross and the GTFS trip begins at Flinders Street twenty-one minutes later. Taking sortedDeps[0] then
-  // computed the shift between two DIFFERENT stops and slid the whole pattern by the gap between them:
-  // the 20:25 Frankston came back with Southern Cross at 20:25 and Flinders at 20:46, so the panel's stop
-  // timeline ran twenty-one minutes behind the service it was describing while GTFS-R had the train three
-  // minutes late and already past Hawksburn.
+  // PTV's pattern/run endpoint (unlike departures) isn't date-aware: it returns the run's next
+  // occurrence, so a finished run comes back a day or more ahead. Realign by the origin's known offset.
+  // Anchored on the stop we matched at, not the pattern's first: on City Loop metro services PTV's run
+  // begins at Southern Cross, 21 minutes before the GTFS trip begins at Flinders Street, and anchoring on
+  // sortedDeps[0] ran the whole timeline 21 minutes behind.
   const patternOrigin =
     (matchedStopId != null
       ? sortedDeps.find((d) => d.stop_id === matchedStopId)

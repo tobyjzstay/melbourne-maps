@@ -2,29 +2,19 @@ import type { VehicleDynamic, VehiclePlacementSource } from "@/types/vehicles";
 import { roundCoord } from "./geo";
 
 /**
- * WHICH SOURCE GETS TO SAY WHERE A VEHICLE IS.
+ * Which source gets to say where a vehicle is: GTFS-R fixes, the TramTracker sweep and the schedule
+ * pass overlap on the same fleet and disagree. Done once on the server (it was a useMemo over three
+ * payloads on unsynchronised timers, so the marker depended on timer phase). Pure and typed on its own
+ * inputs, so the precedence is testable without a feed.
  *
- * Three sources overlap on the same fleet and disagree, and this is the one place that resolves them.
- * It lived in a 265-line useMemo in app/map/maps.tsx, which meant the rules were applied to three
- * payloads arriving on three unsynchronised 15s timers — so which marker you got depended on timer
- * phase — and that every client re-derived an answer identical for all of them.
- *
- * Pure, and typed on its own inputs rather than on protobuf and sweep types, so the precedence can be
- * tested without a feed. The plumbing that adapts the real sources is the caller's.
- *
- * THE ORDER IS LOAD-BEARING AND MEASURED. Each step may only overwrite what an earlier one has not
- * claimed, so reordering them silently changes which source wins:
- *
- *   1. the sweep's tram estimates   — 125m median error against the reported fix's 318m
- *   2. the schedule's placements    — only where the fix is stale; ~300m (bus) to ~500m (metro)
- *   3. the reported fix             — whatever is left
- *   4. the schedule's ghosts        — trips GTFS-R predicts with nothing reporting them
+ * The order is load-bearing: reported fixes are the floor, the sweep only names trams, schedule
+ * placements replace fixes, and ghosts fill trips nothing reports.
  */
 
 /** A GTFS-R reported position, reduced to what the merge needs. */
 export type FeedFix = {
   bearing?: number;
-  /** Fleet number, falling back to trip id — the key every source agrees on. */
+  /** Fleet number, falling back to trip id: the key every source agrees on. */
   id: string;
   latitude?: number;
   longitude?: number;
@@ -33,20 +23,18 @@ export type FeedFix = {
   tripId?: string;
 };
 
-/** A tram TramTracker has placed from its stop boards. */
 export type SweptTram = {
   bearing?: number;
-  /** A reported fix that passed every test we have for it has put this estimate more than two stops
-   *  from where we drew it, twice running (see nextDispute in the sweep). The two then swap roles. */
+  /** A trusted fix has put this estimate more than two stops from where we drew it, twice running (see
+   *  nextDispute in the sweep). */
   disputed?: boolean;
-  /** The sweep's own verdict on the feed's position for this tram — heading, sideways distance from
-   *  our line, and agreement to within two stops. NOT freshness: route 30's entries are perfectly
-   *  fresh and carry the reverse leg, so freshness alone marked junk as observed. */
+  /** The sweep's verdict on the feed's position (heading, sideways distance, agreement within two
+   *  stops). Not freshness: route 30's fresh entries carry the reverse leg. */
   fixTrusted?: boolean;
   fleetNumber: string;
   latitude?: number;
   longitude?: number;
-  /** atLayover or awaitingRun — TramTracker's own flag, and the same state it does not flag. */
+  /** atLayover or awaitingRun: TramTracker's flag, or the same state it doesn't flag. */
   parked?: boolean;
   routeId?: string | null;
   tripId?: string;
@@ -55,8 +43,7 @@ export type SweptTram = {
 /** One placement from the schedule pass (app/api/scheduled-positions.ts). */
 export type Placement = {
   anchored?: boolean;
-  /** NULL where the geometry could not give a tangent — see ScheduledPosition.bearing. `row` drops a
-   *  null rather than rounding it, so the vehicle reaches the client with no bearing at all and its
+  /** null where the geometry gives no tangent (see ScheduledPosition.bearing); `row` drops it, so the
    *  marker draws without an arrow. */
   bearing: number | null;
   delayMs: number;
@@ -64,48 +51,43 @@ export type Placement = {
   longitude: number;
   observed?: boolean;
   onShape: boolean;
-  /** `vehicle` is placed from a reporting vehicle's own trip; `trip` is a service GTFS-R predicts
-   *  stops for with nothing reporting it at all. */
+  /** `vehicle` is placed from a reporting vehicle's own trip; `trip` is a service GTFS-R predicts stops
+   *  for with nothing reporting it. */
   source: "trip" | "vehicle";
   tripId: string;
-  /** Absent for a `trip` placement, which by definition has no vehicle. */
   vehicleId?: string;
 };
 
 export type MergeInput = {
   fixes: FeedFix[];
-  /** When the schedule placements are current to, seconds. */
+  /** Seconds. */
   placedAt?: number;
   placements: Placement[];
-  /** Vehicle ids whose run the schedule pass judged to be over. */
   scheduleEnded?: Iterable<string>;
-  /** Vehicle ids the schedule pass judged to be sitting at a layover. Unioned with the sweep's own
-   *  flag, because a vehicle is parked whichever source noticed. */
+  /** Unioned with the sweep's own flag: parked whichever source noticed. */
   scheduleParked?: Iterable<string>;
-  /** Vehicle ids the schedule pass could find no usable schedule for. */
   scheduleUnschedulable?: Iterable<string>;
-  /** When the sweep's positions were RECOMPUTED (every 15s), not when the boards behind them were
-   *  read (every 30s). A marker stamped with the board read sat visibly moving while its own badge
-   *  aged past half a minute. */
+  /** When the sweep's positions were recomputed (every 15s), not when its boards were read (every
+   *  30s); a board-read stamp aged past half a minute on a visibly moving marker. */
   sweptAt?: number;
   trams: SweptTram[];
 };
 
-/** A merged position, plus the position it SUPERSEDED. Nothing is drawn from `companion` — it is the
- *  merge's own record of what each tier beat, which is how the precedence tests read the decision, and
- *  how the schedule tier recovers the fix's timestamp for `reportedAt`. It stops at the snapshot. */
+/** A merged position. `companion` is the position it superseded: what the precedence tests read, and
+ *  where the schedule tier gets the fix's timestamp for `reportedAt`. */
 export type MergedVehicle = VehicleDynamic & {
-  /** The OTHER source's position for this same vehicle — the reported fix under an estimate, or the
-   *  estimate under a fix that has disputed it. Drawn only for the selected vehicle, where the whole
-   *  point is to show the gap between observation and estimate rather than describe it. */
+  /** The other source's position for this vehicle, drawn only for the selected vehicle to show the gap
+   *  between observation and estimate. */
   companion?: VehicleDynamic;
-  /** The trip this placement belongs to, for the ghosts that have no vehicle to name. */
+  /** For ghosts, which have no vehicle to name. */
   tripId?: string;
 };
 
-const placed = (fix: FeedFix) =>
+const hasCoordinates = (fix: FeedFix) =>
   fix.latitude != null && fix.longitude != null;
 
+/** Rounds every row's coordinates (COORD_DP, ~0.11 m): the one constructor every row passes
+ *  through, `companion` included. Unrounded positions went out at 13-15 decimal places. */
 function row(
   id: string,
   source: VehiclePlacementSource,
@@ -125,30 +107,13 @@ function row(
     timestamp: at.timestamp,
     placement: { source },
     ...extra,
-    // After `extra`, so a caller cannot reintroduce the full float by passing its own. Whole ms: the
-    // lateness is derived from minute-resolution timetables, so the fractional part is an artefact of
-    // the arithmetic and ten digits of it are shipped per vehicle, every tick.
+    // After `extra`, so a caller can't reintroduce the full float. Whole ms: lateness comes from
+    // minute-resolution timetables, so the fraction is an arithmetic artefact shipped every tick.
     ...(extra.delayMs != null ? { delayMs: Math.round(extra.delayMs) } : {}),
   };
 }
 
-/**
- * EVERY ROW IS ROUNDED HERE, once, for every source.
- *
- * COORD_DP is 6 — about 0.11 m, finer than GPS — and its own comment names live vehicle positions as
- * one of the things it governs. The old /api/gtfs/vehiclepositions did this in serializeForClient;
- * replacing that endpoint dropped it, and positions went out at 13-15 decimal places, which is nine
- * incompressible digits per coordinate and two coordinates per vehicle.
- *
- * In the merge rather than at serialisation because this is the one constructor every row passes
- * through — including the superseded `companion`, which is built the same way.
- */
-
-/**
- * Resolve the three sources into one position per vehicle.
- *
- * Returns rows in no particular order; the caller keys them.
- */
+/** Resolve the three sources into one position per vehicle, in no particular order. */
 export function mergeVehicles({
   fixes,
   trams,
@@ -164,11 +129,11 @@ export function mergeVehicles({
   const merged = new Map<string, MergedVehicle>();
   const fixById = new Map<string, FeedFix>();
 
-  // 3, done first so the later passes can overwrite it: a reported position is the floor, not the
-  // preference. A fix with no coordinates is not a position at all and never becomes a row.
+  // Reported fixes first, as the floor the later passes overwrite. A fix with no coordinates never
+  // becomes a row.
   for (const fix of fixes) {
     fixById.set(fix.id, fix);
-    if (!placed(fix)) continue;
+    if (!hasCoordinates(fix)) continue;
     merged.set(
       fix.id,
       row(
@@ -180,41 +145,30 @@ export function mergeVehicles({
           longitude: fix.longitude as number,
           timestamp: fix.timestamp ?? 0,
         },
-        // A reported position IS the observation, so it is solid by construction.
         { observed: true, ...(fix.tripId ? { tripId: fix.tripId } : {}) },
       ),
     );
   }
 
-  // 1. THE SWEEP, FOR IDENTITY ONLY. TramTracker is asked WHICH tram is on a trip and never WHERE it
-  // is: a board sighting advanced along a stop plan by a clock is a prediction, and when the plan is
-  // wrong the marker is wrong by hundreds of metres with nothing to correct it (9% of trams were being
-  // interpolated along a leg their own matched trip does not contain). Positions stay with the tiers
-  // that have something measured or timetabled behind them.
-  //
-  // WHAT THE NAME BUYS is the difference between a trip and a tram. A trip nothing reports is a ghost:
-  // a timetable claim with nobody on it, and it reads as SCHEDULED. The same trip with a fleet number
-  // against it is a vehicle we can name and cannot place — Status.RUNNING — which is a stronger and
-  // truer claim, and it is most of the tram fleet, the GTFS-R tram feed carrying only a fraction of it.
+  // The sweep, for identity only: TramTracker says which tram is on a trip, never where. A board
+  // sighting advanced along a stop plan by a clock is wrong by hundreds of metres when the plan is (9%
+  // of trams were on a leg their matched trip doesn't contain). A named trip is Status.RUNNING rather
+  // than a SCHEDULED ghost: most of the tram fleet, since the GTFS-R tram feed carries a fraction.
   const tramByTrip = new Map<string, string>();
   for (const tram of trams) {
     if (tram.parked) parked.add(tram.fleetNumber);
-    // A parked tram is between runs: its marker is hidden, so naming a trip after it would resurrect it.
+    // A parked tram's marker is hidden, so naming a trip after it would resurrect it.
     if (tram.parked || !tram.tripId) continue;
     tramByTrip.set(tram.tripId, tram.fleetNumber);
   }
 
-  // 2. THE SCHEDULE, for everything the sweep does not speak for. A vehicle placement REPLACES a
-  // reported position unconditionally: it waited for the fix to go stale until the placement learned
-  // to carry that fix forward (see anchor()), at which point waiting only meant drawing the worse of
-  // the two for three minutes. Measured against the next reported fix the placement is closer at
-  // every quantile, not just the median — p50 194m against 360m for metro, 169m against 232m for a
-  // bus, 335m against 1375m for V/Line.
+  // The schedule replaces a reported position unconditionally, since a placement carries its fix
+  // forward (see anchor()). Against the next reported fix it is closer at every quantile: p50 194m vs
+  // 360m metro, 169m vs 232m bus, 335m vs 1375m V/Line.
   for (const placement of placements) {
     if (placement.source !== "vehicle" || !placement.vehicleId) continue;
     const held = merged.get(placement.vehicleId);
-    // A tram's row is the sweep's business, and a placement for a vehicle the feed has dropped
-    // entirely has nothing to attach to.
+    // A placement for a vehicle the feed has dropped has nothing to attach to.
     if (!held || held.placement.source === "tracker") continue;
     merged.set(placement.vehicleId, {
       ...row(
@@ -235,27 +189,22 @@ export function mergeVehicles({
         },
       ),
       companion: held,
-      // WHAT THE HIDE GATES COUNT FROM. Their question is whether the vehicle has gone quiet, and the
-      // row's own timestamp can no longer answer it — it is the recompute, fresh by construction.
-      // Without this, promoting the placement silently switches off the finished-run cutoff for every
-      // vehicle on the map.
+      // The hide gates ask whether the vehicle has gone quiet, which this row's recompute timestamp
+      // can't answer; without it the finished-run cutoff is off for every promoted vehicle.
       ...(held.timestamp > 0 ? { reportedAt: held.timestamp } : {}),
     });
   }
 
-  // 4. THE GHOSTS: GTFS-R is predicting this trip's stops while nothing reports running it, so the
-  // placement is the only thing there is to draw. Keyed by TRIP — there is no vehicle to name, and
-  // giving it a fabricated fleet number sent everything downstream looking for rolling stock.
+  // Ghosts: GTFS-R predicts this trip's stops while nothing reports running it. Keyed by trip; a
+  // fabricated fleet number sent everything downstream looking for rolling stock.
   for (const placement of placements) {
     if (placement.source !== "trip") continue;
     if (merged.has(placement.tripId)) continue;
-    // NAMED BY THE SWEEP where it can. Only when that fleet number is not already a row: the feed may
-    // be reporting the same tram on a different trip, and re-keying this placement onto it would
-    // overwrite a measured position with a timetabled one.
+    // Named by the sweep, unless that fleet number is already a row: the feed may report the same tram
+    // on a different trip, and re-keying would overwrite a measured position with a timetabled one.
     const named = tramByTrip.get(placement.tripId);
     const id = named && !merged.has(named) ? named : placement.tripId;
-    // `trip` is the ghost — nobody on it. `schedule` is a named vehicle the timetable placed, which is
-    // what the sweep's identity upgrades it to. See vehicleEvidence for what each one claims.
+    // `trip` is a ghost, `schedule` a named vehicle the timetable placed (see vehicleEvidence).
     const anonymous = id === placement.tripId;
     merged.set(
       id,
@@ -277,9 +226,8 @@ export function mergeVehicles({
     );
   }
 
-  // The STATE flags are applied last and across every source, so a tram standing at Melbourne
-  // University is flagged whichever source placed it. They are orthogonal to each other and to the
-  // placement — the map's hide gates read them, and a vehicle can be more than one at once.
+  // State flags last and across every source, so a vehicle is flagged whichever source placed it.
+  // They are independent: the map's hide gates read them and a vehicle can carry several.
   for (const [id, vehicle] of merged) {
     if (parked.has(id))
       vehicle.placement = { ...vehicle.placement, parked: true };
@@ -291,8 +239,8 @@ export function mergeVehicles({
   return dropSupersededConsists([...merged.values()]);
 }
 
-/** The M/T car numbers in a rail consist's id — "1635T-869M-870M" is three cars. Bus, tram and V/Line
- *  ids have no such segment, so they yield nothing and are never deduped. */
+/** The M/T car numbers in a rail consist's id ("1635T-869M-870M" is three cars). Other ids yield none
+ *  and are never deduped. */
 function carsOf(id: string): string[] {
   return id
     .toUpperCase()
@@ -301,18 +249,13 @@ function carsOf(id: string): string[] {
 }
 
 /**
- * A PHYSICAL RAIL CAR CANNOT BE IN TWO CONSISTS AT ONCE, yet the feed briefly reports both while a
- * unit couples or decouples — a 3-car "…-869M-870M" and the 6-car it has just joined. Both are
- * distinct vehicle ids, so nothing upstream of here separates them and the map drew the same train
- * twice, in two places.
+ * The feed briefly reports a car in two consists while a unit couples or decouples (a 3-car
+ * "…-869M-870M" and the 6-car it just joined), so the map drew the train twice. For each shared car
+ * the freshest report wins (newest observation, then larger consist, then id); a consist losing any
+ * car is dropped whole.
  *
- * For each shared car the freshest report wins: newest observation, then the larger consist, then the
- * id for stability. A consist superseded on ANY of its cars is dropped whole — a half-claimed consist
- * is not a train that exists.
- *
- * Ranked on `reportedAt ?? timestamp`, so it is the underlying OBSERVATION that decides and not the
- * recompute stamp an estimate carries: every schedule placement shares one of those, which would make
- * the comparison a coin-toss decided by consist size.
+ * Ranked on `reportedAt ?? timestamp`, the underlying observation: every schedule placement shares
+ * one recompute stamp, which would leave consist size to decide.
  */
 function dropSupersededConsists(vehicles: MergedVehicle[]): MergedVehicle[] {
   const cars = new Map<string, string[]>();

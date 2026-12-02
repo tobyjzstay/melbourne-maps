@@ -1,24 +1,17 @@
 export type ModeColor = (typeof COLORS)["mode"][keyof (typeof COLORS)["mode"]];
 
-// A stop on the map, worked back from its TOTAL diameter — the number that actually matters, since it is
-// both the tap target and (PTV MSG p.167) the stop label's font height.
-//
-// The spec fixes the shape: a hollow circle whose ring is 1/3 of the white fill's diameter. So
-// D = fill + 2·(fill/3) = fill·5/3, and inverting that:
+// A stop circle derived from its total diameter, which is both the tap target and (PTV MSG p.167) the
+// stop label's font height. The spec's ring is 1/3 of the white fill's diameter, so D = fill·5/3:
 //
 //     fill = 3D/5      ring = D/5      MapLibre's circle-radius = fill/2 = 3D/10
-//
-// Every value below is therefore a consequence of one number, instead of two hand-tuned multiples of
-// STROKE.route that happened to be in the right ratio.
 export function stopCircle(diameter: number) {
   return {
     diameter,
     fill: (3 * diameter) / 5,
     ring: diameter / 5,
     radius: (3 * diameter) / 10,
-    // PTV MSG again: the stop's font height IS the circle diameter. Part of the derived set so that
-    // anything labelling a stop-like thing can share it — a rail station is a CLUSTER of stops, and its
-    // name label used to be a hardcoded 12 sitting beside these 12.5s (see rail-stations.tsx).
+    // PTV MSG: the stop's font height is the circle diameter. Here so other stop-like labels (a rail
+    // station's name, see rail-stations.tsx) can share it.
     label: diameter,
   };
 }
@@ -43,10 +36,8 @@ export const MAP = {
   },
   stroke: {
     selected: 2.5 * STROKE.route,
-    // Two sizes, keyed on the same density switch as everything else (isCompact). A finger needs a bigger
-    // target than 12.5px — the circle IS the hit area, there is no wider invisible one — while a mouse
-    // keeps the size the map was drawn around, so a desktop map is unchanged. The label follows the
-    // diameter, per the spec above, so text scales with it.
+    // Keyed on the density switch (isCompact): the circle is the hit area (no wider invisible one), so a
+    // finger gets 16px while a mouse keeps 12.5px. The label follows the diameter.
     stop: {
       compact: stopCircle(STROKE.route * 2.5), // 12.5px — what the map has always used
       roomy: stopCircle(16),
@@ -88,17 +79,13 @@ export const MAP = {
       gap: 1.25 * STROKE.route,
     },
   },
-  // The "you are here" dot: a filled circle with a white ring, plus a translucent halo the size of the
-  // fix's own accuracy. Radii in px, which is what MapLibre's circle-radius wants (the halo is the one
-  // part measured on the GROUND instead — see accuracyRing in app/map/user-location.tsx).
-  //
-  // 6 + 2 is a 16px dot overall, the same diameter as a roomy (touch) stop circle: this is a marker a
-  // finger has to find on a map full of 16px circles, so it is sized like one rather than guessed at.
+  // The "you are here" dot: a filled circle with a white ring and a translucent accuracy halo. Radii in
+  // px (the halo is measured on the ground, see accuracyRing in app/map/user-location.tsx). 6 + 2 is a
+  // 16px dot, the size of a touch stop circle, so a finger can find it among them.
   location: {
     dot: 6,
     ring: 2,
-    // Faint enough to read the map through — the halo says "somewhere in here", so it covers ground the
-    // user still has to see. Same weight as a station hull's shading (MAP.station.fillOpacity).
+    // Faint enough to read the map through; same weight as a station hull (MAP.station.fillOpacity).
     haloOpacity: 0.15,
   },
   text: {
@@ -109,20 +96,12 @@ export const MAP = {
   },
   zoom: {
     default: 14,
-    // How close a FOCUS gets — a stop, a vehicle, the user's own dot, a station, a search result. Used
-    // two ways, and the same number for both: as the target of a point focus (`max(current, this)`, so
-    // it zooms in but never pulls back) and as the cap on a bounds fit (which zooms out as far as the
-    // box needs, and is only stopped from going closer than this).
+    // How close a focus gets (stop, vehicle, user dot, station, search result): the target of a point
+    // focus (`max(current, this)`, never pulling back) and the cap on a bounds fit.
     //
-    // Split by POINTER, like MAP.stroke.stop and --panel-width, and for the same reason: a phone is
-    // showing the same scene through a fifth of the glass. 16 puts you a couple of streets from the
-    // thing you focused, which is right when the map is a window and wrong when it is a porthole — on a
-    // phone that is a street name and not much else, so a finger gets two levels of context back. Read
-    // through focusZoom() in useLayoutMode, which picks at call time so it follows a resize.
-    //
-    // One pair rather than one per kind: these were four separate entries (stop / vehicle / location /
-    // bounds) that never once disagreed, and having four of them is how the bounds cap quietly drifted
-    // to 17. Split it again when something actually needs to differ.
+    // Split by pointer like MAP.stroke.stop: on a phone 16 shows a street name and not much else, so a
+    // finger gets two levels of context back. Read through focusZoom() in useLayoutMode, which follows a
+    // resize. One pair for every kind of focus: four separate entries let the bounds cap drift to 17.
     focus: {
       compact: 16,
       roomy: 15,
@@ -136,46 +115,31 @@ export const MAP = {
 } as const;
 
 export const VEHICLES = {
-  // In step with the server's GTFS-R cache (CACHE_MS in vehiclepositions/feed.ts): asking faster than the
-  // snapshot is refreshed just re-downloads the same feed.
+  // In step with the server's GTFS-R cache (CACHE_MS in vehiclepositions/feed.ts); faster just
+  // re-downloads the same snapshot.
   pollIntervalMs: 15_000,
   staleSeconds: 180,
   hideSeconds: 300,
   animationMs: 1000,
-  /** Degrees of tilt for a 3D view, measured from straight down — the same convention Google's `tilt`
-   *  uses, so the numbers are comparable.
-   *
-   *  47.5 because that is where Google's own vector-map examples sit, and their 3D Maps samples cap a
-   *  restricted camera at 55. 60 (the previous value, and MapLibre's classic ceiling) is steeper than
-   *  either: enough that the horizon starts to crowd the frame and the stops nearest the camera bunch
-   *  together. Google's real limit is zoom-dependent and clamped rather than a fixed number, so this is
-   *  a house choice anchored to their published values, not a constraint.
-   *
-   *  Shared by the two ways in — the locate button's heading-up and the Focus button's
-   *  along-the-vehicle view — so they land identically. */
+  /** Degrees of tilt for a 3D view, from straight down (Google's `tilt` convention). 47.5 is where
+   *  Google's vector-map examples sit (their 3D samples cap at 55); 60 crowded the horizon and bunched
+   *  the nearest stops. Shared by the locate button's heading-up and the Focus button's
+   *  along-the-vehicle view, so they land identically. */
   threeDPitch: 47.5,
-  // How far a reported heading may differ from the direction a tram's matched stop pattern has it going
-  // before the feed entry is taken to describe the OPPOSITE leg (see the distrust rules in maps.tsx).
-  // Live, 227 trams reported both headings: the median disagreement is 3° and 28 exceed 120°, with only
-  // two anywhere in the 90–120° band — the two populations barely touch, so the threshold sits in the
-  // gap. Well clear of the ~90° a tram can legitimately show mid-corner, or on a leg whose bearing is
-  // taken across a curve.
+  // How far a reported heading may differ from the tram's matched stop pattern before the feed entry is
+  // taken to describe the opposite leg (see the distrust rules in maps.tsx). Of 227 live trams reporting
+  // both, the median disagreement was 3° and 28 exceeded 120°, with only two in 90–120°; well clear of
+  // the ~90° a tram can show mid-corner.
   reversedBearingDegrees: 120,
-  // How far a TramTracker estimate may sit from a reported position before distance alone condemns the
-  // feed entry — on top of however far the tram could have moved since the fix (see the divergence test
-  // in maps.tsx).
+  // A floor on how far a TramTracker estimate may sit from a reported position before distance alone
+  // condemns the feed entry, on top of how far the tram could have moved since the fix (see the
+  // divergence test in maps.tsx).
   //
-  // This floor exists because the estimate has its OWN error: it interpolates along the leg between two
-  // stops, so even a perfect fix lands a few hundred metres from it. Without a floor the allowance is
-  // proportional to the age of the fix, which makes the test BACKWARDS — a fresh fix gets almost no
-  // allowance and is condemned, and the feed is only believed once it is nearly stale. Measured live:
-  // otherwise-healthy trams sit a median 286m and a p75 524m from their estimate, while the allowance
-  // reaches 455m only at a fix age of ~102s. So every fresh update flipped the marker onto the estimate
-  // and it flipped back as the fix aged.
-  //
-  // 800m sits above that p75 and well under the p50 gap of trams the wrong-leg and wrong-trip tests
-  // catch (1441m), which are the entries this is really meant to reject — and those two tests judge them
-  // on direction and identity rather than distance, so they don't need this one to be tight.
+  // The estimate has its own error (interpolated between two stops), so an allowance proportional to fix
+  // age alone condemned every fresh fix: healthy trams sit a median 286m and p75 524m from their
+  // estimate, while the allowance reached 455m only at ~102s. 800m is above that p75 and well under the
+  // 1441m median of the wrong-leg/wrong-trip entries, which those tests catch on direction and identity
+  // anyway.
   estimateSlackMetres: 800,
 } as const;
 
@@ -194,8 +158,8 @@ export const COLORS = {
     regionalTrain: "#7f0d82", // --color-regional-train
     bus: "#ff8200", // --color-bus
     regionalBus: "#ff8200", // --color-bus
-    // The alert orange, not a bus orange: a replacement bus exists because something is disrupted, and
-    // the map already paints its stops with this (see isRailReplacementStop).
+    // The alert orange, not a bus orange: a replacement bus means something is disrupted, and its stops
+    // already use it (see isRailReplacementStop).
     replacementBus: "#fe5000", // --color-alert-disruption
     coach: "#a57fb2", // --color-regional-coach
     skybus: "#ed1c24", // --color-skybus
@@ -231,38 +195,28 @@ export const COLORS = {
     color: "#d92b26", // --color-ptv-red
     text: "#ffffff", // --color-ptv-white
   },
-  // The user's own position. Deliberately NOT the metro-train blue (#0072ce) every other blue thing on
-  // this map is: the dot has to read as "me", not as a train line running through wherever I stand.
+  // Deliberately not the metro-train blue (#0072ce): the dot has to read as "me", not as a train line.
   location: "#2c5097", // --color-safety-blue
   white: "#ffffff", // --color-ptv-white
   black: "#000000", // --color-ptv-black
   night: "#041c2c", // --color-night-network
   stale: "#d7d2cb", // --color-ptv-light-warm-grey
-  // The standard muted grey — what --color-scheduled and --color-subheading alias. For map paint, which
-  // cannot read a CSS variable, so the literal lives here beside the other canvas colours.
+  // The standard muted grey (--color-scheduled and --color-subheading alias it), as a literal for map
+  // paint, which can't read CSS variables.
   muted: "#707372", // --color-ptv-mid-grey
 } as const;
 
 /**
- * How often /api/sync rebuilds the batch behind it.
- *
- * Every section is read from a SERVER-SIDE POLLER with a cadence of its own, so rebuilding faster
- * than the quickest of those can only re-hash an answer none of them can have changed yet. The batch
- * is therefore held for `batchMs` and the same one answers every request inside that window — the
- * arrangement /api/gtfs/vehiclepositions and the TramTracker sweep already use.
- *
- * The MINIMUM, not the average: a longer window would hold back whichever source is quickest, and
- * `routes` is much quicker than `disruptions`.
- *
- * Shared with the client, which schedules its next request against the batch's own build time rather
- * than a fixed interval of its own — see useSync.
+ * How often /api/sync rebuilds its batch. Every section reads a server-side poller with its own cadence,
+ * so the batch is held for `batchMs` and the same one answers every request inside it. The minimum, not
+ * the average, so the quickest source (`routes`) isn't held back. The client schedules its next request
+ * against the batch's build time (see useSync).
  */
 const SYNC_SOURCE_MS = {
   /** Both alert sources cache for a minute (CACHE_MS in servicealerts/feed.ts and ptv.ts). */
   disruptions: 60_000,
-  /** The merged vehicle snapshot it reads (TTL_MS in api/vehicles/snapshot.ts) turns over every 2s,
-   *  but the dots are a per-ROUTE summary: a route does not start or stop being run inside a few
-   *  seconds, and the client's own vehicle poll is what moves faster than this. */
+  /** The vehicle snapshot (TTL_MS in api/vehicles/snapshot.ts) turns over every 2s, but a route doesn't
+   *  start or stop being run inside a few seconds; the client's own vehicle poll is what moves faster. */
   routes: 15_000,
 } as const;
 
@@ -272,73 +226,25 @@ export const SYNC = {
 };
 
 /**
- * TRAMTRACKER IS AN IDENTITY SOURCE, NOT A POSITION ONE.
+ * Kill switch for every TramTracker call (ws3 and the ashx twin).
  *
- * It was switched off entirely, and the reason stands for POSITIONS: those are predictions, not
- * observations — a stop-board sighting advanced along a plan by a clock. In aggregate they measure
- * closer than the reported fix (p50 125 m against 318 m), but when the plan behind one is wrong the
- * marker is wrong by hundreds of metres with nothing to correct it — the dispute mechanism needs a fix
- * within MAX_FIX_OFFSET_METRES of our own estimate, and one further out is discarded as "another
- * street" AND clears the strike count, so the worse the estimate the more certainly it is protected.
- * Measured on one snapshot: 9% of trams were being interpolated along a leg their own matched trip does
- * not contain. The merge therefore takes the fleet number and the matched trip from a sighting and
- * DROPS its coordinates (see app/api/vehicles/snapshot.ts, where the stripping happens).
+ * TramTracker is an identity source, not a position one: its positions are predictions (a board sighting
+ * advanced along a plan), and when the plan is wrong nothing corrects them (9% of trams in one snapshot
+ * were interpolated along a leg their matched trip doesn't contain). So the merge takes the fleet number
+ * and matched trip and drops the coordinates (see app/api/vehicles/snapshot.ts). That turns a ghost
+ * (SCHEDULED) into a tram we can name but not place (RUNNING). The cost is a standing poll of the boards
+ * (SWEEP_TTL_MS); everything degrades rather than breaks when it is down.
  *
- * WHAT THAT BUYS is the difference between a trip and a tram. The GTFS-R tram feed carries a fraction
- * of the fleet, so most running trams reach the merge only as a timetable placement for a trip nobody
- * is reporting — a ghost, which claims no more than the timetable and draws the SCHEDULED dot. Naming
- * the tram on it makes it a vehicle we can identify and cannot place, which is Status.RUNNING: a
- * stronger claim, and a true one.
- *
- * THE COST is upstream load. A sweep reads the boards (SWEEP_TTL_MS) whether or not anything asks, so
- * this is a standing poll against TramTracker rather than the per-stop calls the departures board
- * already makes. Everything downstream still degrades rather than breaks when it is unavailable — it
- * went down for a day on 29 Sep 2026 — because the sweep is caught like any other tier.
- */
-/**
- * ON, under test as of 13 Oct 2026 — the question being whether the outage was ever ours.
- *
- * It was switched off earlier today because every TramTracker fetch from this machine hung: both hosts
- * resolve (every *.tramtracker.com.au name is the single IP 203.176.103.165) and then accept no TCP
- * connection at all, 20s to a silent timeout, while yarratrams.com.au on a different IP answered in
- * 21ms and PTV in 133ms.
- *
- * WHAT SAYS IT IS NOT THE SERVICE: TransportVic2's live board was serving TramTracker predictions at
- * the same moment — its code destructures `{ responseObject }` with no fallback, so a failed call would
- * break the page rather than degrade it, and the page rendered a full set of departures. The service is
- * up. A documented restriction on non-Australian IPs (from 26 Feb 2024) and the fact that one
- * geolocation database places this ISP's range in Bangladesh — while ipinfo and Cloudflare both read it
- * correctly as Melbourne — make an IP-level filter the likely reading. A blackholed handshake is what a
- * filter looks like; a dead service sends a prompt RST.
- *
- * CONFIRMED 13 Oct 2026: boards come back over an Australian mobile hotspot, from the same machine,
- * minutes after the fixed-line connection was still being dropped. So it is the source address, and
- * the service was never the problem. Note which egresses fail: a VPN'd fixed line is blackholed, and a
- * datacentre host is actively refused on 443 (ECONNREFUSED) rather than dropped — while a consumer
- * carrier range is served. That reads as range-based filtering of non-carrier addresses, which means
- * DEPLOYING THIS ANYWHERE WITH A HOSTING IP WILL HIT THE SAME WALL. Sanctioned access is being pursued
- * (DTP's PT Data Program for the feeds, the tramTRACKER app team for an application id).
- *
- * TRAMTRACKER_TIMEOUT_MS below bounds the damage at ~10s a board when it is blocked, instead of the
- * 23-26s that made a clicked stop spin forever — slow, but it settles.
+ * Upstream filters by source address: hosting and datacentre IPs are blackholed or refused on 443 while
+ * consumer carrier ranges are served, so a deployment on a hosting IP will hit the same wall. History in
+ * git log.
  */
 export const TRAMTRACKER_ENABLED = true;
 
 /**
- * How long any single TramTracker fetch may take before it is abandoned.
- *
- * THE MISSING GUARD. There was none, so an unreachable host cost the OS connect timeout (~20s),
- * several times over: orAshx tries ws3 and then the ashx twin, and the ashx half retried once more
- * after a pause. Measured on one stop board: 22.6s, then 25.9s on the next attempt. The departures
- * route awaits that beside a 489ms PTV call, so a cold stop took 23s to build, and every client
- * re-ask inside that window got the schedule back flagged `pending` — the spinner that never settled.
- *
- * A blocked board now costs about 2x this (ws3, then ashx; the ashx retry is skipped on a timeout
- * because a host that will not complete a handshake in 5s will not complete one a second later), so
- * ~10s worst case against the 23-26s measured. Still slow, but bounded and under the poll interval.
- *
- * 5s is generous on purpose: a healthy board answers in well under a second, and tram-detective has
- * run for years on a 1s connect / 10s total ceiling. This cannot turn a slow-but-working service into
- * a failure; it exists to tell "unreachable" from "slow" in seconds rather than half a minute.
+ * How long any single TramTracker fetch may take before it is abandoned. Without it an unreachable host
+ * cost the OS connect timeout (~20s) per attempt, and orAshx tries ws3 then ashx: one stop board took
+ * 22.6s and 25.9s, and the departures board spun forever. Now a blocked board costs ~10s. A healthy board
+ * answers in well under a second, so 5s only separates "unreachable" from "slow".
  */
 export const TRAMTRACKER_TIMEOUT_MS = 5_000;

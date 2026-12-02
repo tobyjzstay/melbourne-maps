@@ -3,9 +3,8 @@ import test from "node:test";
 import { runDirection, splitRecordedRuns } from "./tram-runs";
 import type { HistoryStop } from "./tram-history";
 
-// The splitter is the whole basis of reading a day back out of the archive: get the boundaries wrong and
-// every run downstream is a fragment or a merge, and neither can be matched or tagged. Positions are
-// injected, so these cases are the rule itself rather than any particular route's stop list.
+// Positions are injected, so these cases test the splitting rule itself rather than any route's stop
+// list.
 
 const positions = (order: string[]) => {
   const map = new Map(order.map((stopId, index) => [stopId, index]));
@@ -147,16 +146,15 @@ test("splitRecordedRuns leaves unplaceable stops in the run they arrived in", ()
 });
 
 // Stops sharing a predicted minute carry no order between them, so neither the run's direction nor its
-// end may be read off a pair of them. Tram 2075's turnaround on route 70 is the case: its inbound leg
-// arrived three-to-a-minute, ASCENDING the outbound axis inside each minute while descending it overall.
+// end may be read off a pair of them. Tram 2075's inbound leg on route 70 arrived three-to-a-minute,
+// ascending the outbound axis inside each minute while descending overall:
 //
 //   19:02  pos 59        <- the terminus, end of the outbound run
 //   19:03  pos 56 57 58  <- one minute, ascending
 //   19:04  pos 54 55     <- one minute, ascending
 //   19:05  pos 52 53 …   <- and on down
 //
-// The splitter learned "climbing" from the 56→57→58 tie group, then read each genuinely-further-back
-// minute as another reversal: one inbound run became three, of 3, 2 and 49 stops.
+// Reading "climbing" off the 56→57→58 tie split one inbound run into three (3, 2 and 49 stops).
 test("2075: a tie group neither sets the direction nor ends the run", () => {
   const axis = Array.from({ length: 60 }, (_, index) => `p${index}`);
   const runs = splitRecordedRuns(

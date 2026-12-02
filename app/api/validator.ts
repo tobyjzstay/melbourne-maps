@@ -70,9 +70,7 @@ export function validate(filename: string, data: unknown[]): void {
 }
 
 // ─── Generic assertion helpers ────────────────────────────────────────────────
-// Each helper iterates every item in `data` and checks the given key.
-// When optional = false (default), an undefined/null value warns.
-// When optional = true, undefined/null is silently skipped.
+// optional = false (default): an undefined/null value warns. optional = true: it is skipped.
 
 export function assertText<T>(data: T[], key: keyof T, optional = false): void {
   for (const item of data) {
@@ -110,8 +108,7 @@ export function assertUniqueId<T>(
   }
 }
 
-// For numeric enums, Object.values() includes both the string keys (from the
-// reverse mapping) and the numeric values. Filter to numbers only.
+// Object.values() of a numeric enum includes the reverse-mapped keys; keep only the numbers.
 export function assertEnum<T>(
   data: T[],
   key: keyof T,

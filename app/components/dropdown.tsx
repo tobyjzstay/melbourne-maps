@@ -4,16 +4,12 @@ import { createPortal } from "react-dom";
 import { cn } from "../lib/cn";
 import { Icon } from "./Icon";
 
-/** The mechanics both dropdowns share — Select (one value) and MultiSelect (several).
+/** The mechanics both dropdowns share: Select (one value) and MultiSelect (several). Custom because there
+ *  is no native multi-select dropdown (`<select multiple>` is an always-open list box), and the single one
+ *  follows so the two read as one control.
  *
- *  They are custom rather than native because there is no native multi-select dropdown: `<select
- *  multiple>` renders an always-open list box, not a popup. Once one control had to be built by hand the
- *  other followed it, so the two read as one control with two behaviours rather than as a native field
- *  beside a hand-made one.
- *
- *  The panel is PORTALLED to the body and positioned from the field's own rect. Its natural home — a
- *  child of the field — is inside the filter row's `overflow-hidden` wrapper (the one the collapse
- *  animation needs), which clipped it to a sliver. */
+ *  The panel is portalled to the body and positioned from the field's rect: as a child of the field it sat
+ *  inside the filter row's `overflow-hidden` collapse wrapper and was clipped to a sliver. */
 export function useDropdown() {
   const [open, setOpen] = React.useState(false);
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -21,7 +17,7 @@ export function useDropdown() {
   const panelRef = React.useRef<HTMLDivElement>(null);
   const [rect, setRect] = React.useState<DOMRect | null>(null);
 
-  // Follow the field while the panel is open: the sheet it lives in can scroll or resize under it.
+  // Follow the field while open: the sheet it lives in can scroll or resize under it.
   React.useEffect(() => {
     if (!open) return;
     const place = () =>
@@ -35,13 +31,12 @@ export function useDropdown() {
     };
   }, [open]);
 
-  // Close on an outside click or Escape — a popover, not a dialog, so it shouldn't trap.
+  // Close on an outside click or Escape: a popover, not a dialog, so no focus trap.
   React.useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
       const target = event.target as Node;
-      // The panel is portalled, so "outside" has to count it explicitly — it is not a descendant of the
-      // field any more.
+      // The panel is portalled, so it isn't a descendant of the field and must be counted explicitly.
       if (
         !rootRef.current?.contains(target) &&
         !panelRef.current?.contains(target)
@@ -62,8 +57,7 @@ export function useDropdown() {
   return { fieldRef, open, panelRef, rect, rootRef, setOpen };
 }
 
-/** The closed field: the same grey box the text inputs use, the current value, and a chevron. Both
- *  dropdowns render this, so they are the same control until opened. */
+/** The closed field: the text inputs' grey box, the current value and a chevron. Both dropdowns render it. */
 export function DropdownField({
   chevron,
   clearLabel,
@@ -77,16 +71,15 @@ export function DropdownField({
   summary,
 }: {
   chevron: LucideIcon;
-  /** Accessible name for the clear button, where one is shown. */
   clearLabel?: string;
   disabled?: boolean;
   expanded: boolean;
   fieldRef: React.RefObject<HTMLButtonElement | null>;
   label: string;
-  /** Renders a clear X at the end of the field, as the search input has. Absent → no button. */
+  /** Renders a clear X at the end of the field, as the search input has. */
   onClear?: () => void;
   onClick: () => void;
-  /** Every value the field may show, so it can be sized to the widest of them up front. */
+  /** Every value the field may show, so it can be sized to the widest up front. */
   sizers?: string[];
   summary: string;
 }) {
@@ -105,13 +98,9 @@ export function DropdownField({
         ref={fieldRef}
         type="button"
       >
-        {/* The summary keeps clear of the X when there is one: the button owns the whole field, so the
-            gap it leaves between the text and the chevron is where that control sits.
-
-            `sizers` stacks every value the field can hold in one grid cell, all but the current one
-            invisible, so the cell is as wide as the WIDEST of them: the field doesn't resize as the value
-            changes and no value has to truncate. Measuring them in JS would reach the same width a frame
-            later and a re-render at a time. */}
+        {/* `sizers` stacks every value the field can hold in one grid cell, all but the current one
+            invisible, so the field is as wide as the widest and never resizes or truncates as the value
+            changes. Measuring in JS would land a frame and a re-render later. */}
         <span
           className={cn("grid min-w-0 flex-1 text-left", onClear && "mr-5")}
         >
@@ -128,9 +117,8 @@ export function DropdownField({
         </span>
         <Icon className="shrink-0 opacity-60" icon={chevron} />
       </button>
-      {/* Clearing is not choosing, so it is its own control rather than a row in the list: the same X
-          the search input ends with, in the same place. Positioned over the field's right edge rather
-          than nested in it — a button inside a button is invalid, and the field IS a button. */}
+      {/* Positioned over the field's right edge rather than nested: the field is a button, and a button
+          inside a button is invalid. */}
       {onClear && (
         <button
           aria-label={clearLabel}
@@ -148,8 +136,8 @@ export function DropdownField({
   );
 }
 
-/** The open panel, on the same surface as the panels it opens over (see Panel) so it reads as part of
- *  the sheet rather than as a browser menu. Width follows the field unless a caller asks otherwise. */
+/** The open panel, on the same surface as the panels it opens over (see Panel). Width follows the field
+ *  unless a caller asks otherwise. */
 export function DropdownPanel({
   children,
   className = "",
@@ -177,7 +165,7 @@ export function DropdownPanel({
   );
 }
 
-/** One option row. The check column is always laid out, selected or not, so the labels line up. */
+/** One option row. The check column is always laid out, so the labels line up. */
 export function DropdownOption({
   count,
   indent = false,
@@ -187,7 +175,7 @@ export function DropdownOption({
 }: {
   /** A muted tally after the label, in the filter list's style. */
   count?: number;
-  /** A member of a family — indented under its family row by one check column. */
+  /** A family member, indented under its family row by one check column. */
   indent?: boolean;
   label: string;
   onClick: () => void;
@@ -209,8 +197,8 @@ export function DropdownOption({
           {selected && <Icon icon={Check} />}
         </span>
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {/* The tally beside a mode in the filter list, and it steps with the density like everything
-            else in the row — a flat text-xs left it a size smaller than its own label on touch. */}
+        {/* Steps with the density like the rest of the row; a flat text-xs left it a size smaller than its
+            label on touch. */}
         {count != null && (
           <span className="shrink-0 text-sm tabular-nums opacity-80 compact:text-xs">
             {count}

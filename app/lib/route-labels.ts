@@ -3,41 +3,33 @@ import { Feed } from "@/types/feed";
 import { RouteType } from "@/types/gtfs";
 import { routeZOrder } from "./z-index";
 
-// Combined route-code labels for shared corridors: where several routes run the EXACT same segment,
-// emit ONE label showing all their codes as a row of small coloured boxes. "Shared" is exact and
-// only exact — two routes share a segment iff their polylines contain the identical vertex pair.
-// PTV reissues byte-identical geometry for routes that run the same track, so those match; routes
-// that merely run close/parallel (a bus lane beside a tram track) share no exact vertex and are
-// never grouped. No distance, angle, or tolerance of any kind is involved.
+// Combined route-code labels for shared corridors: where routes run the exact same segment, one label
+// shows all their codes as a row of coloured boxes. Shared means an identical vertex pair: PTV reissues
+// byte-identical geometry for routes on the same track, while merely parallel routes (a bus lane beside a
+// tram track) share none. No distance or angle tolerance.
 //
-// Split into two phases so a recolour (service-network / night view) is cheap:
-//   buildRouteCorridors — the geometry pass; cache it (colour-independent).
-//   labelGeoJSON        — cheap; applies per-route colours to the cached corridors.
+// Two phases, so a recolour (service-network / night view) is cheap:
+//   buildRouteCorridors: the geometry pass; cache it (colour-independent).
+//   labelGeoJSON:        applies per-route colours to the cached corridors.
 
 export type LabelSpec = { bg: string; code: string; text: string };
-// One shared-corridor run: its route set (ordered by RouteId) + geometry. Colour-independent.
+// One shared-corridor run: its route set (ordered by RouteId) + geometry.
 export type Corridor = {
   coords: [number, number][];
   owner: string;
   routeIds: string[];
 };
 
-// Max codes shown in one combined label (busier corridors truncate to the lowest RouteIds).
+// Busier corridors truncate to the lowest RouteIds.
 export const MAX_LABEL_SLOTS = 8;
 
-/** Which modes may share ONE combined label — the grouping the screen-space layout merges within.
+/** Which modes may share one combined label. Coarser than route_type: a corridor is physical track or
+ *  road, so metro, V/Line, interstate and SRL/MAR are "rail", and buses, coaches, SkyBus and
+ *  rail-replacement buses "road". By route_type, Pakenham and the Traralgon line (one pair of tracks out
+ *  of Dandenong) got two labels at one anchor and the collision pass dropped the metro code.
  *
- *  Coarser than route_type, deliberately. A corridor is a stretch of physical track or road, and the
- *  thing sharing it is a vehicle class, not a GTFS type code: metro, V/Line, interstate and the future
- *  SRL/MAR lines all run on rails, and buses, regional buses, coaches, SkyBus and rail-replacement buses
- *  all run on roads. Splitting by route_type put two labels at the SAME anchor — Pakenham and Gippsland's
- *  Traralgon share one pair of tracks out of Dandenong — and MapLibre's collision then dropped one, so
- *  the metro code simply vanished for the length of the shared run.
- *
- *  Trams keep a family of their own: they share streets with buses but are drawn on their own
- *  alignments, so a merged label would claim a corridor they don't actually share.
- *
- *  An unrecognised feed gets a family of its own, so a new mode never silently merges into another. */
+ *  Trams keep their own family: they share streets with buses but on their own alignments. An
+ *  unrecognised feed gets its own, so a new mode never silently merges. */
 export function labelFamily(route: Route): string {
   const feed = route.feed ?? String(route.type);
   // Feeds with no distinct route_type of their own.
@@ -53,27 +45,24 @@ export function labelFamily(route: Route): string {
     case RouteType.Bus:
     case RouteType.RegionalBus:
     case RouteType.RegionalCoach:
-    // Rail-replacement buses carry the METRO feed (mode grouping is by folder, not route_type), so they
-    // have to be caught here or they would merge into the very rail labels they are replacing.
+    // Rail-replacement buses carry the metro feed, so they must be caught here or merge into the rail
+    // labels they replace.
     case RouteType.ReplacementBus:
       return "road";
     default:
       return feed;
   }
 }
-// Prefix for the generated label icon ids (the styleimagemissing handler matches on it).
+// The styleimagemissing handler matches on this prefix.
 export const LABEL_ICON_PREFIX = "route-codes:";
 
-// Exact keys. A vertex is its raw [lon, lat] pair — shapes are stored at 6 dp, so two routes on one
-// track have byte-identical points and identical keys. A segment is the undirected pair of its two
-// endpoint vertices (undirected so the two travel directions of a track match).
-const vk = (lon: number, lat: number) => `${lon},${lat}`;
+// Exact keys. Shapes are stored at 6 dp, so two routes on one track have byte-identical [lon, lat]
+// vertices. A segment is the undirected pair of its endpoints, so both travel directions match.
+const vertexKey = (lon: number, lat: number) => `${lon},${lat}`;
 const sk = (a: string, b: string) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-// Geometry pass: detect shared corridors. Colour-independent, so memoise on the geometry only.
-// `keyOf` collapses routes that would show the same box — a route_id → "code|route_type" key — so a
-// corridor carrying several route_ids with the same code+type (e.g. the many 207 bus variants) shows
-// that code once. Defaults to the route_id (no collapsing) when not supplied.
+// Geometry pass, memoised on geometry only. `keyOf` (route_id → "code|route_type") collapses routes that
+// would show the same box, so the many 207 bus variants show 207 once; defaults to the route_id.
 export function buildRouteCorridors(
   features: { coords: [number, number][]; routeId: string }[],
   keyOf: (routeId: string) => string = (r) => r,
@@ -81,13 +70,12 @@ export function buildRouteCorridors(
   const z = new Map<string, number>();
   for (const f of features) z.set(f.routeId, routeZOrder(f.routeId));
 
-  // Which routes traverse each exact segment (identical endpoint pair).
   const segRoutes = new Map<string, Set<string>>();
   for (const f of features) {
     const c = f.coords;
     for (let i = 1; i < c.length; i++) {
-      const a = vk(c[i - 1][0], c[i - 1][1]);
-      const b = vk(c[i][0], c[i][1]);
+      const a = vertexKey(c[i - 1][0], c[i - 1][1]);
+      const b = vertexKey(c[i][0], c[i][1]);
       if (a === b) continue; // zero-length segment (duplicate point)
       const key = sk(a, b);
       (segRoutes.get(key) ?? segRoutes.set(key, new Set()).get(key)!).add(
@@ -101,12 +89,11 @@ export function buildRouteCorridors(
     const c = f.coords;
     if (c.length < 2) continue;
 
-    // Route set on each segment — the routes that share this exact endpoint pair. A duplicate point
-    // (zero-length segment) inherits the previous set so it doesn't split an otherwise shared run.
+    // A duplicate point (zero-length segment) inherits the previous set so it doesn't split a shared run.
     const setOf: string[][] = new Array(c.length - 1);
     for (let i = 1; i < c.length; i++) {
-      const a = vk(c[i - 1][0], c[i - 1][1]);
-      const b = vk(c[i][0], c[i][1]);
+      const a = vertexKey(c[i - 1][0], c[i - 1][1]);
+      const b = vertexKey(c[i][0], c[i][1]);
       if (a === b) {
         setOf[i - 1] = i > 1 ? setOf[i - 2] : [f.routeId];
         continue;
@@ -115,8 +102,8 @@ export function buildRouteCorridors(
       setOf[i - 1] = s ? [...s] : [f.routeId];
     }
 
-    // Group consecutive equal sets into runs; the run is emitted only by its "owner" — the
-    // lowest-RouteId route in the set — so a shared corridor is labelled once, not per route.
+    // Consecutive equal sets form runs, each emitted only by its lowest-RouteId "owner", so a corridor is
+    // labelled once.
     let runStart = 0;
     let sig = setOf[0].slice().sort().join(",");
     const flush = (endSeg: number) => {
@@ -125,8 +112,7 @@ export function buildRouteCorridors(
         (z.get(a) ?? Infinity) <= (z.get(b) ?? Infinity) ? a : b,
       );
       if (owner !== f.routeId) return; // someone else emits this run
-      // Sort by z-order, drop duplicate code+type boxes (keep the lowest-z of each), THEN cap — so
-      // duplicates never consume label slots.
+      // Dedup code+type boxes (keeping the lowest z) before capping, so duplicates never consume slots.
       const seenKey = new Set<string>();
       const routeIds = set
         .filter((r) => z.has(r))
@@ -155,9 +141,8 @@ export function buildRouteCorridors(
   return corridors;
 }
 
-// Colour pass: turn cached corridors into label features + per-icon specs. `specOf` maps a
-// routeId to its current code/colours (route colour, or the service-network / night override).
-// The icon id encodes codes+colours, so a recolour yields new ids (fresh images) while
+// Colour pass: cached corridors → label features + icon specs. `specOf` gives a route's current
+// code/colours (its own, or the service-network / night override). The icon id encodes codes+colours, so
 // unchanged colours reuse MapLibre's cached images.
 export function labelGeoJSON(
   corridors: Corridor[],

@@ -4,30 +4,18 @@
 //   pnpm gtfs:layer                       # the current data/source/gtfs.zip
 //   pnpm gtfs:layer -- --status           # what the store covers, and any gaps
 //
-// THIS STEP REGISTERS A LAYER AND INTERNS ITS JOURNEYS. Trips, membership and geometry come next.
-//
-// ─── Why the store is shaped this way ──────────────────────────────────────────────────────────────
-//
-// `pnpm ingest` deletes gtfs.sqlite and rebuilds it from one zip, so nothing there can accumulate. This
-// database is never deleted; each feed is added as a LAYER.
-//
-// What can be masked by id, and what cannot, was measured on two feeds three weeks apart:
+// Unlike gtfs.sqlite (rebuilt from one zip by `pnpm ingest`), this database is never deleted; each feed is
+// added as a layer. Id survival measured on two feeds three weeks apart:
 //
 //     route_id    100%  survive   → mask by id, newest wins
 //     stop_id     100% / 99.9%    → mask by id, newest wins
-//     service_id   93.8%          → id survives, but its DATES shift every publication
+//     service_id   93.8%          → id survives, but its dates shift every publication
 //     trip_id       0.0%          → nothing to mask against
 //     shape_id      0.0%          → nothing to mask against
 //
-// So trips and shapes cannot be layered by id at all — a feed's every trip looks new. They are interned
-// by CONTENT instead, which is where the saving actually comes from:
-//
-//   · 73-81% of trips in ONE feed share another trip's journey exactly (same stops, same times), because
-//     PTV emits one trip per journey × service window. Interning the journey collapses that.
-//   · 67-95% of a new feed's journeys already exist in the previous one.
-//   · Together: 13.19M stop_time rows → 3.34M for a single feed (1,285 MB → ~325 MB), and a year of
-//     weekly layers lands around 1.8 GB against ~65 GB stored naively.
-//   · Geometry is already proven: 12.1M points → 516k for the first feed, then 0.1% per week.
+// So trips and shapes are interned by content: 73-81% of a feed's trips share another's journey exactly
+// (PTV emits one trip per journey × service window), and 67-95% of a new feed's journeys already exist.
+// 13.19M stop_time rows → 3.34M for one feed; a year of weekly layers is ~1.8 GB against ~65 GB naively.
 
 import { SKYBUS_FOLDER } from "@/app/api/gtfs-data";
 import {
@@ -226,12 +214,9 @@ function createSchema(db: DatabaseSync) {
 }
 
 /**
- * One CSV line → its fields, honouring quotes.
- *
- * A plain split on commas is wrong for GTFS: trips.txt carries headsigns like
- * "Croydon Station (via Ridge Rd, Kilsyth)", and splitting naively truncates them at the comma. That
- * silently stored 797 trips under a headsign that was not theirs, which the membership check caught.
- * Doubled quotes inside a quoted field ("" ) are an escaped quote, per RFC 4180.
+ * One CSV line → its fields, honouring quotes. A plain comma split truncates headsigns like
+ * "Croydon Station (via Ridge Rd, Kilsyth)" (797 trips stored wrong). Doubled quotes ("") are an escaped
+ * quote, per RFC 4180.
  */
 function splitCsv(line: string): string[] {
   const out: string[] = [];
@@ -278,10 +263,8 @@ type Call = {
 };
 
 /**
- * A journey's identity: its calls in order, as (stop, arrival, departure).
- *
- * The stop_sequence NUMBERS are deliberately excluded — only their order matters. A feed that renumbers
- * 1,2,3 as 10,20,30 describes the same journey, and hashing the numbers would file it as a new one.
+ * A journey's identity: its calls in order, as (stop, arrival, departure). stop_sequence numbers are
+ * excluded, only their order matters: renumbering 1,2,3 as 10,20,30 is the same journey.
  */
 function journeyHash(calls: Call[]): string {
   const hash = createHash("sha1");
@@ -301,20 +284,15 @@ type FillStats = {
 };
 
 /**
- * Intern every trip's journey from one feed.
- *
- * Takes no layer: a journey is content, shared by every layer that contains it, so nothing here is
- * per-feed. Which layer held which journey is recorded by layer_trips, through the trip that ran it.
- *
- * Streams stop_times.txt rather than loading it — it is 341 MB for trams and 553 MB for buses, and the
- * only thing held across a whole file is one trip's calls.
+ * Intern every trip's journey from one feed. Takes no layer: a journey is content shared by every layer
+ * containing it (layer_trips records membership). Streams stop_times.txt, which is 341 MB for trams and
+ * 553 MB for buses.
  */
 async function fillJourneys(
   db: DatabaseSync,
   zipPath: string,
 ): Promise<FillStats> {
-  // Every journey already known, from this layer or any earlier one. This is the whole point: a feed's
-  // trips mostly repeat journeys the store has seen, within the feed and across feeds.
+  // Every journey already known, from this layer or any earlier one.
   const known = new Map<string, number>();
   for (const row of db.prepare("SELECT id, hash FROM journeys").iterate()) {
     const r = row as { hash: string; id: number };
@@ -370,8 +348,7 @@ async function fillJourneys(
 
     const flush = () => {
       if (current === null || calls.length === 0) return;
-      // Sorted, not trusted: the file's row order is not part of the spec, and a journey's identity is
-      // its stops IN ORDER. Hashing them as they happen to appear would make one journey look like many.
+      // The file's row order isn't part of the spec, and a journey's identity is its stops in order.
       calls.sort((a, b) => a.seq - b.seq);
       if (seen.has(current)) stats.split++;
       seen.add(current);
@@ -439,11 +416,8 @@ async function fillJourneys(
 }
 
 /**
- * Rebuild every trip in a feed from the store and compare it against the zip.
- *
- * The claim interning makes is that nothing was lost: a trip's calls can be recovered exactly from the
- * journey it was filed under. That is worth checking rather than trusting, because a hash collision or a
- * mis-sorted sequence would be invisible — the data would simply be quietly wrong for one trip.
+ * Rebuild every trip in a feed from the store and compare it against the zip, since a hash collision or a
+ * mis-sorted sequence would otherwise leave one trip quietly wrong.
  */
 async function verifyJourneys(
   db: DatabaseSync,
@@ -555,8 +529,8 @@ async function verifyJourneys(
 
 // ─── Shapes ──────────────────────────────────────────────────────────────────
 
-// Matches ingest's own cleanup, so an archived corridor is the one the app would have drawn. Without it
-// the same street would be stored twice, once corrected and once not.
+// Matches ingest's own cleanup, so an archived corridor is the one the app would have drawn (else the same
+// street is stored twice, once corrected and once not).
 const ROGUE_JUMP_METERS = 2000;
 
 type ShapeStats = {
@@ -588,8 +562,7 @@ function loadArcs(db: DatabaseSync): ArcStore {
     if (r.id > max) max = r.id;
   }
   store.nextId = max + 1;
-  // The point index is derived, not stored — rebuilding costs one pass over a few hundred thousand
-  // points and keeps the on-disk format to the two things that matter.
+  // The point index is derived, not stored: one pass over a few hundred thousand points.
   for (const [id, arc] of store.arcs)
     for (let at = 0; at < arc.length / 2; at++) {
       const key = `${arc[at * 2]},${arc[at * 2 + 1]}`;
@@ -601,14 +574,10 @@ function loadArcs(db: DatabaseSync): ArcStore {
 }
 
 /**
- * Store this feed's geometry as shared arcs, and record what the layer called each one.
- *
- * Two kinds of sharing, both measured on the real feeds: WITHIN a feed, the routes that run down
- * Swanston Street hold that run once between them (12.1M points collapse to 516k); ACROSS feeds, a
- * corridor unchanged since last week is not stored again (0.1% growth per week).
- *
- * shape_id is a per-layer LABEL, not an identity — it churns 100% between publications — so it lives on
- * layer_shapes pointing at the geometry, never on the geometry itself.
+ * Store this feed's geometry as shared arcs, and record what the layer called each one. Within a feed,
+ * routes sharing a street hold it once (12.1M points → 516k); across feeds, an unchanged corridor isn't
+ * stored again (0.1% growth per week). shape_id churns 100% between publications, so it is a per-layer
+ * label on layer_shapes, never on the geometry.
  */
 async function fillShapes(
   db: DatabaseSync,
@@ -624,12 +593,9 @@ async function fillShapes(
   );
   db.prepare("DELETE FROM layer_shapes WHERE layer_id = ?").run(layerId);
 
-  // Recorded now, written after the scan: a later polyline splits arcs an earlier one referenced, so
-  // neither the round-trip check nor the geometry dedup means anything until the splitting has settled.
-  // Only the arc ids are kept, never the coordinates. Holding every shape's points for a whole feed is
-  // 12.1 million of them on the first layer, which is what the OS killed the process over; the arc ids
-  // are a couple of dozen integers per shape. The round trip is checked afterwards by re-reading the
-  // zip, which is the same guarantee for a second streaming pass.
+  // Recorded now, written after the scan: a later polyline splits arcs an earlier one referenced. Only arc
+  // ids are kept: holding a feed's 12.1 million points is what got the process OOM-killed. The round trip is
+  // checked afterwards by re-reading the zip.
   const added: { ids: number[]; shapeId: string }[] = [];
   const stats: ShapeStats = {
     shapes: 0,
@@ -705,8 +671,8 @@ async function fillShapes(
   await outer.close();
 
   db.exec("BEGIN");
-  // Arcs split during this run retired their old ids, so every arc-id list on disk is re-flattened
-  // through those splits. Cheap, and it keeps readers free of the forwarding table entirely.
+  // Arcs split during this run retired their old ids, so every arc-id list on disk is re-flattened through
+  // those splits, keeping readers free of the forwarding table.
   const updGeom = db.prepare("UPDATE geometries SET arc_ids = ? WHERE id = ?");
   for (const row of db.prepare("SELECT id, arc_ids FROM geometries").all() as {
     arc_ids: string;
@@ -745,8 +711,7 @@ async function fillShapes(
     insShape.run(layerId, entry.shapeId, geomId);
   }
 
-  // Rewritten wholesale rather than diffed: a split retires one id and creates two, so "what changed" is
-  // most of them. Tens of thousands of short rows.
+  // Rewritten wholesale: a split retires one id and creates two, so "what changed" is most of them.
   db.prepare("DELETE FROM arcs").run();
   const insArc = db.prepare("INSERT INTO arcs (id, coords) VALUES (?, ?)");
   for (const [id, coords] of store.arcs) insArc.run(id, JSON.stringify(coords));
@@ -762,11 +727,9 @@ async function fillShapes(
 type MaskStats = { routes: number; stops: number };
 
 /**
- * Mask this feed's stops and routes over what is already held.
- *
- * The masking is written so the ANSWER does not depend on the order layers were loaded in: a definition
- * is replaced only by one from a later layer, whichever order they arrive. Loading last week's feed
- * after this week's must not roll the network back.
+ * Mask this feed's stops and routes over what is already held. A definition is replaced only by one from a
+ * later layer, whatever order they arrive in, so loading last week's feed after this week's can't roll the
+ * network back.
  */
 async function fillStopsAndRoutes(
   db: DatabaseSync,
@@ -844,8 +807,8 @@ async function fillStopsAndRoutes(
       }
     }
 
-    // routes.txt is read whole so the folder's modal route_type can be worked out before anything is
-    // written — a route's mode is a property of the folder it arrived in, not of the row.
+    // Read whole so the folder's modal route_type is known before anything is written: a route's mode is a
+    // property of the folder it arrived in, not of the row.
     const routesFile = zip.file("routes.txt");
     if (!routesFile) {
       db.exec("COMMIT");
@@ -883,8 +846,8 @@ async function fillStopsAndRoutes(
     const feed = folder === SKYBUS_FOLDER ? "skybus" : modal;
 
     for (const row of rows) {
-      // PTV files rail replacement buses in the train feed as UrbanRail. Ingest retags them so a bus is
-      // typed as a bus; the layered store has to agree or a route changes mode when it retires.
+      // PTV files rail replacement buses in the train feed as UrbanRail. Ingest retags them, and the layered
+      // store has to agree or a route changes mode when it retires.
       const replacement =
         row.route_id.endsWith("-R:") ||
         row.route_short_name === "Replacement Bus";
@@ -921,12 +884,9 @@ const DAY_COLUMNS = [
 type ServiceStats = { dates: number; services: number };
 
 /**
- * Load this feed's calendars. Per layer, and scoped by feed folder.
- *
- * Both parts matter. PER LAYER because a service_id survives 93.8% of publications while its DATES
- * shift every time — sharing the row across layers would move a timetable onto days it never ran. And
- * SCOPED BY FOLDER because an id is only unique within one: 58 ids in the 8 September feed appear in
- * several folders meaning different things.
+ * Load this feed's calendars, per layer and scoped by feed folder. Per layer because a service_id survives
+ * 93.8% of publications while its dates shift every time; scoped because an id is only unique within a
+ * folder (58 ids in the 8 September feed mean different things in different folders).
  */
 async function fillServices(
   db: DatabaseSync,
@@ -977,7 +937,7 @@ async function fillServices(
         };
         const serviceId = at("service_id");
         if (!serviceId) continue;
-        // bit0 = Monday … bit6 = Sunday, matching the mask the rest of the app already speaks.
+        // bit0 = Monday … bit6 = Sunday, the mask the rest of the app speaks.
         let days = 0;
         DAY_COLUMNS.forEach((day, bit) => {
           if (at(day) === "1") days |= 1 << bit;
@@ -1043,11 +1003,8 @@ type TripStats = {
 };
 
 /**
- * Intern this feed's trips and record which ones the layer contained.
- *
- * Re-reads stop_times to recover each trip's journey, because journeys are stored by content and nothing
- * remembers which trip produced which. That is the price of keeping the two passes separable: one extra
- * streaming read per feed.
+ * Intern this feed's trips and record which ones the layer contained. Re-reads stop_times to recover each
+ * trip's journey, as journeys are stored by content: one extra streaming read keeps the passes separable.
  */
 async function fillTrips(
   db: DatabaseSync,
@@ -1059,8 +1016,7 @@ async function fillTrips(
     const r = row as { hash: string; id: number };
     journeyIdOf.set(r.hash, r.id);
   }
-  // Trips already interned, by the tuple that identifies them. Once a previous layer is loaded, most of
-  // a feed's trips are expected to be found here rather than added.
+  // Trips already interned, by their identifying tuple. Once a previous layer is loaded, most are found here.
   const known = new Map<string, number>();
   for (const row of db
     .prepare(
@@ -1114,8 +1070,7 @@ async function fillTrips(
       await outer.entryData(`${folder}/google_transit.zip`),
     );
 
-    // Pass one: this folder's trip → journey. Held per folder rather than per feed, so the largest map
-    // alive is one mode's worth of trips instead of every mode's.
+    // Pass one: this folder's trip → journey, per folder so the largest map alive is one mode's trips.
     const hashOf = new Map<string, string>();
     const stopTimes = zip.file("stop_times.txt");
     if (stopTimes) {
@@ -1192,7 +1147,6 @@ async function fillTrips(
       const hash = hashOf.get(tripId);
       const journeyId = hash ? journeyIdOf.get(hash) : undefined;
       if (journeyId === undefined) {
-        // A trip with no stop_times describes no journey, so there is nothing to file it under.
         stats.unmatched++;
         continue;
       }
@@ -1220,8 +1174,8 @@ async function fillTrips(
         trip,
         at("shape_id") || null,
       );
-      // Now keyed on the feed's own id, so a rejection means the FEED repeated a trip_id within one
-      // publication — malformed input rather than a modelling choice of ours. Counted, never silent.
+      // Keyed on the feed's own id, so a rejection means the feed repeated a trip_id within one publication.
+      // Counted, never silent.
       if (written.changes === 0) {
         stats.collisions++;
         if (stats.collisions <= 3)
@@ -1238,11 +1192,8 @@ async function fillTrips(
 }
 
 /**
- * Every trip in a feed must appear in its layer, filed under interned content that still says what the
- * feed said: the same journey, route, service, direction and headsign.
- *
- * This is the check that interning did not merge two trips that were never the same. The journey check
- * above proves the timetable survived; this proves the trip it belonged to did.
+ * Every trip in a feed must appear in its layer, filed under content that still says what the feed said:
+ * the same journey, route, service, direction and headsign. Proves interning merged no two different trips.
  */
 async function verifyTrips(
   db: DatabaseSync,
@@ -1329,11 +1280,8 @@ async function verifyTrips(
 }
 
 /**
- * Rebuild every shape in a feed from the store and compare it against the zip.
- *
- * A second streaming pass rather than a check during the fill, because holding a whole feed's
- * coordinates to compare them later is what made the fill unrunnable. The guarantee is the same: what
- * comes back out is what went in, corrections and all.
+ * Rebuild every shape in a feed from the store and compare it against the zip. A second streaming pass, as
+ * holding a feed's coordinates for a check during the fill is what made it unrunnable.
  */
 async function verifyShapes(
   db: DatabaseSync,
@@ -1431,10 +1379,8 @@ async function verifyShapes(
   return { checked, missing, mismatched };
 }
 
-/** A registered layer: what the resolver needs, plus the label for reporting. */
 type StoredLayer = Layer & { label: string };
 
-/** The layers registered so far, in the shape the resolver wants. */
 function readLayers(db: DatabaseSync): StoredLayer[] {
   return db
     .prepare(
@@ -1461,8 +1407,7 @@ function report(db: DatabaseSync) {
   else
     for (const gap of gaps)
       log(`  GAP: ${gap.from} → ${gap.to} (no feed describes these dates)`);
-  // The rule, applied to the edges and the middle of the span, so the ordering is visible rather than
-  // asserted. These are the dates a reader would want to check by hand.
+  // The rule at the edges and middle of the span: the dates a reader would want to check by hand.
   const probes = [coverage!.from, "20260915", coverage!.to];
   log("Resolution:");
   for (const date of probes) {
@@ -1472,12 +1417,9 @@ function report(db: DatabaseSync) {
 }
 
 /**
- * What ran on a date: the whole chain, end to end.
- *
- * Resolves the layer with the date rule, works out which of that layer's services were active — weekday
- * mask, validity window, then calendar_dates exceptions applied on top — and counts the trips they ran.
- * The exceptions are not a detail: a public holiday is a removal on the weekday service and an addition
- * on the Sunday one, so ignoring them runs a full weekday timetable on Christmas Day.
+ * What ran on a date: resolves the layer, then its active services (weekday mask, validity window, then
+ * calendar_dates exceptions) and counts their trips. Ignoring exceptions runs a full weekday timetable on
+ * Christmas Day.
  */
 function tripsOnDate(
   db: DatabaseSync,
@@ -1523,7 +1465,7 @@ function tripsOnDate(
   return { layer, services: active.length, trips: trips.c };
 }
 
-/** A GTFS date is exactly YYYYMMDD. Anything else is not a date and must not bound coverage. */
+/** A GTFS date is exactly YYYYMMDD. Anything else must not bound coverage. */
 function isGtfsDate(value: string | undefined): value is string {
   return !!value && /^\d{8}$/.test(value);
 }
@@ -1560,16 +1502,13 @@ async function coverageOf(
       }
       const start = fields[cols.indexOf("start_date")];
       const end = fields[cols.indexOf("end_date")];
-      // Compared as STRINGS, so a malformed value poisons the min/max rather than being outvoted:
-      // "0" sorts below every real date. PTV's 2026-11-11 feed shipped three calendar rows in the
-      // Transport Victoria folder with start_date "0", which made the whole feed look like it covered
-      // from the beginning of time, and the chronological-order guard then refused the layer. The
-      // other seven mode folders were clean, and the previous feed had no such rows — it is upstream
-      // breakage, not a feed we should reject. Only 8-digit dates count toward coverage.
+      // Compared as strings, so a malformed value poisons the min/max: "0" sorts below every real date. PTV's
+      // 2026-11-11 feed shipped three Transport Victoria calendar rows with start_date "0", making the feed look
+      // like it covered all time, and the order guard refused it. Only 8-digit dates count.
       if (isGtfsDate(start) && (from === null || start < from)) from = start;
       if (isGtfsDate(end) && (to === null || end > to)) to = end;
     }
-    // SkyBus is a feed folder like any other here — its calendar counts toward coverage too.
+    // SkyBus's calendar counts toward coverage like any other folder's.
     void SKYBUS_FOLDER;
   }
   await outer.close();
@@ -1669,15 +1608,9 @@ async function main() {
     .prepare("SELECT id FROM layers WHERE label = ?")
     .get(label) as { id: number } | undefined;
 
-  // INGEST ORDER IS THE CHRONOLOGY. Ids are handed out as MAX(id) + 1 below, and everything downstream
-  // reads a higher id as a later feed: layerForDate picks the highest id covering a date, newestLayer()
-  // calls the highest id the current feed, and droppedShapes asks what `layer_id < newest` drew that the
-  // newest no longer does. Ingest an OLDER feed after a newer one and every one of those inverts —
-  // quietly, because nothing about the data looks wrong. A March 2025 feed would be declared current and
-  // the whole archive would report the present as missing.
-  //
-  // So it is refused rather than guarded at read time: the ordering is an invariant of the store, and
-  // the fix is to rebuild in order, which costs one command per feed and no judgement.
+  // Ingest order is the chronology: ids are MAX(id) + 1, and everything downstream reads a higher id as a
+  // later feed (layerForDate, newestLayer(), droppedShapes). An older feed ingested after a newer one would
+  // invert all of that quietly, so it is refused: the fix is to rebuild in order.
   const newest = db
     .prepare("SELECT label, covers_from FROM layers ORDER BY id DESC LIMIT 1")
     .get() as { covers_from: string; label: string } | undefined;

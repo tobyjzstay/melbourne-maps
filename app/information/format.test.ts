@@ -20,9 +20,9 @@ describe("servicePeriodStatus", () => {
   });
 
   test("19a Brunswick Rd: reports the date an expired window stopped running", () => {
-    // Route 19a's Brunswick Rd → Flinders Street pattern last ran on 26 August, while its all-time
-    // weekday mask reads "Daily" — seven one-day timetables, one per weekday. Returning null here hid the
-    // only chip that could say the days are historical, leaving "Daily" beside an empty Services board.
+    // Route 19a's Brunswick Rd → Flinders Street pattern last ran on 26 August while its weekday mask
+    // reads "Daily". Returning null hid the only chip that could say so, leaving "Daily" beside an empty
+    // board.
     assert.deepEqual(servicePeriodStatus("20260813", "20260826", "20260903"), {
       starting: false,
       ended: true,

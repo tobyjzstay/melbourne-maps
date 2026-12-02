@@ -16,20 +16,19 @@ import { ZIndexLayer } from "./z-index";
 
 const EMPTY_GEOJSON = { type: "FeatureCollection" as const, features: [] };
 
-// Routes drawn as a PTV "double line" (Master Style Guide 4.0, Mapping p.166) — a coloured line with a
-// white centre stripe, marking a different service type within a mode: the diesel Stony Point shuttle
-// and the special-event Flemington Racecourse line.
+// Routes drawn as a PTV "double line" (Master Style Guide 4.0, Mapping p.166), a coloured line with a
+// white centre stripe marking a different service type within a mode: the diesel Stony Point shuttle and
+// the special-event Flemington Racecourse line.
 export const DOUBLE_LINE_ROUTE_IDS = new Set<string>([
   "aus:vic:vic-02-STY:",
   "aus:vic:vic-02-RCE:",
 ]);
 
-// Installs every app-created source, layer, and canvas image onto the map — called once, on the map's
-// "load" event. Ordering within each z-tier is handled by insertMapLayerBefore (see layer-order).
+// Every app-created source, layer and canvas image, installed once on "load". Ordering within each z-tier
+// is insertMapLayerBefore's (see layer-order).
 export function setupMapLayers(m: maplibregl.Map) {
-  // The only base-style bit that can't be baked into static JSON: the PTV "Swamp" dot fill is a
-  // canvas-generated image. The baked style paints wetlands flat open-land green, so layering the
-  // dot pattern here reaches the same end state without any Liberty pattern flashing first.
+  // The PTV "Swamp" dot fill is a canvas image, so it can't be baked into the static style (which paints
+  // wetlands flat open-land green until this lands).
   if (!m.hasImage(SWAMP_IMAGE_ID))
     m.addImage(SWAMP_IMAGE_ID, makeSwampPattern(), { pixelRatio: 2 });
   if (m.getLayer("landcover_wetland")) {
@@ -37,8 +36,7 @@ export function setupMapLayers(m: maplibregl.Map) {
     m.setPaintProperty("landcover_wetland", "fill-opacity", 1);
   }
 
-  // 3D buildings — inserted before the first symbol layer so place/road
-  // labels from the base style remain above the extrusions.
+  // Before the first symbol layer, so base place/road labels stay above the extrusions.
   const firstSymbolId = m
     .getStyle()
     .layers.find((l) => l.type === "symbol")?.id;
@@ -59,14 +57,14 @@ export function setupMapLayers(m: maplibregl.Map) {
     firstSymbolId,
   );
 
-  // Hatch tile for alternative-service (non-main tram) lines — see routes-line-hatch below.
+  // Hatch tile for alternative-service lines; see routes-line-hatch below.
   if (!m.hasImage("route-hatch")) m.addImage("route-hatch", buildHatchImage());
-  // Routes source — data is populated once GTFS loads.
+  // Populated once GTFS loads.
   m.addSource(SOURCES.routes, {
     type: "geojson",
     data: EMPTY_GEOJSON,
   });
-  // Main route lines; visibility is controlled via setFilter.
+  // Main route lines; visibility via setFilter.
   m.addLayer(
     {
       id: LAYERS.routes.line,
@@ -86,9 +84,8 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
   );
-  // Double-line white centre (PTV MSG p.166): a white centre line of 1/3 x over the coloured
-  // line — coloured/white/coloured thirds. Marks a different service type within a mode (Stony
-  // Point, Flemington Racecourse). Filter set in the effect.
+  // Double-line white centre (PTV MSG p.166): white 1/3 x over the coloured line, giving
+  // coloured/white/coloured thirds. Filter set in the effect.
   m.addLayer(
     {
       id: LAYERS.routes.double,
@@ -107,11 +104,10 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
-  // The white centre above draws over the WHOLE double-line route's geometry — including any trunk it
-  // shares (merged onto the same nodes) with an ordinary line, where that line is what's actually shown.
-  // That made a shared line (e.g. Craigieburn under the Racecourse line) look like it had a white centre.
-  // Redraw the non-double rail lines on top of the white so it survives only where the double-line route
-  // runs alone (its own branch). Same coloured line as routes-line; filter/colour synced in the effect.
+  // The white centre draws over the double-line route's whole geometry, including a trunk merged with an
+  // ordinary line (Craigieburn under the Racecourse line looked white-centred). Redraw the non-double
+  // rail lines on top, so the white survives only where the double-line route runs alone. Filter/colour
+  // synced in the effect.
   m.addLayer(
     {
       id: LAYERS.routes.doubleCover,
@@ -130,17 +126,10 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
-  // ...and the trams back on top of that cover.
-  //
-  // Route lines stack by MODE — trams over metro over regional, and so on down MODES (see
-  // routeStackOrder) — which routes-line gets from line-sort-key. But a sort key only orders features
-  // WITHIN a layer, and the cover above is a layer: it redraws every main rail line over the whole of
-  // routes-line, so a tram crossing a railway disappeared under it. Glenhuntly, where route 67 crosses
-  // the Frankston line on the level, is the plain case.
-  //
-  // So the trams are drawn again here, above the cover. All of them, main and alternative alike: the
-  // hatch marks for the alternative ones go over this in turn (below), and their own coloured line is
-  // whichever of the two layers is on top. Filter/colour synced in the effect, like the rest.
+  // ...and the trams back on top of that cover. line-sort-key (trams over metro over regional,
+  // routeStackOrder) orders features only within a layer, and the cover is a layer, so a tram crossing a
+  // railway vanished under it (route 67 over the Frankston line at Glenhuntly). All trams, main and
+  // alternative: the alternative ones' hatch goes over this in turn. Filter/colour synced in the effect.
   m.addLayer(
     {
       id: LAYERS.routes.tram,
@@ -159,12 +148,10 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
-  // One-way route line (PTV MSG p.175): the route-coloured direction arrow along every route
-  // line, from MAP.zoom.arrow. (The white inner arrow is selected-route only.) Inserted at the
-  // BOTTOM of the POLYLINE tier so it renders UNDER the route lines — the arrow only shows where
-  // it's wider than the line (poking out beneath it), and never covers another route's line on a
-  // shared corridor. Visibility filter mirrors routes-line, set in the filter effect. sortByKey
-  // keeps the arrow stacking consistent with the lines.
+  // One-way route line (PTV MSG p.175): the route-coloured direction arrow from MAP.zoom.arrow (the white
+  // inner arrow is selected-route only). At the bottom of the POLYLINE tier, under the lines, so it shows
+  // only where wider than the line and never covers another route on a shared corridor. Visibility
+  // mirrors routes-line; sortByKey keeps stacking consistent.
   if (!m.hasImage(ARROW_IMAGE_ID))
     m.addImage(ARROW_IMAGE_ID, makeArrowImage(), {
       pixelRatio: ARROW_SS,
@@ -176,8 +163,8 @@ export function setupMapLayers(m: maplibregl.Map) {
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE),
     {
       variants: ["outer"],
-      // Main lines only, excluding future rail (single alignments — their both-way overlap would
-      // draw opposing arrows; direction shows via the white selected-route arrow instead).
+      // Main lines only, minus future rail: single alignments, whose both-way overlap would draw opposing
+      // arrows.
       filter: [
         "all",
         ["==", ["get", "is_main"], true],
@@ -186,10 +173,8 @@ export function setupMapLayers(m: maplibregl.Map) {
       sortByKey: true,
     },
   );
-  // Selected route highlight, drawn above regular lines. It has its own source
-  // (not "routes") so it can draw *any* selected shape — including the variant
-  // shapes vehicles run on, which have no shape metadata and so never become
-  // features in the routes source. Populated on selection.
+  // Selected route highlight, above regular lines. Its own source so it can draw any selected shape,
+  // including vehicle variants that are never features in the routes source.
   m.addSource(SOURCES.selectedRoute, {
     type: "geojson",
     data: EMPTY_GEOJSON,
@@ -207,10 +192,8 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.POLYLINE_SELECTED),
   );
-  // Hatch overlay for a selected non-main tram variant (an alternative service). Same
-  // "route-hatch" line-pattern as routes-line-hatch, but at the selected line-width
-  // (`selected` = 2x) — the pattern's height scales with it, so the marks match p.168 at 2x.
-  // Drawn above selected-route; only the feature carrying `hatched: true` shows it.
+  // Hatch for a selected alternative-service variant: the same "route-hatch" pattern at the selected
+  // width (2x), whose tile height scales with it. Only features with `hatched: true`.
   m.addLayer(
     {
       id: LAYERS.selectedRoute.hatch,
@@ -225,15 +208,9 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.STOP),
   );
-  // Coloured edge lines over a selected DISRUPTED line — the p.168 treatment on top of the hatch:
-  // two route-coloured lines, each 1/3 of the selected width, offset into the top and bottom thirds,
-  // capping the hatch to the centre third.
-  //
-  // The browse map used to carry the same treatment for a tram's non-main variants, which is where the
-  // "matching the base map" this once said came from. That hatch is gone: it asked the client to hold
-  // the metadata for all ~12k shapes just to know which tram shape was its route's main, and said
-  // something about the TIMETABLE that a stroke on a map is a poor way to say. The hatch now means one
-  // thing, disruption, and it is derived client-side from the alerts (see useSelection).
+  // Coloured edge lines over a selected disrupted line (p.168): two route-coloured lines, each 1/3 of the
+  // selected width, offset into the outer thirds, capping the hatch to the centre third. The hatch means
+  // only disruption, derived client-side from the alerts (see useSelection).
   for (const side of [-1, 1] as const) {
     m.addLayer(
       {
@@ -251,9 +228,8 @@ export function setupMapLayers(m: maplibregl.Map) {
       insertMapLayerBefore(m, ZIndexLayer.STOP),
     );
   }
-  // White centre stripe over a selected double-line service (p.166): Stony Point / Flemington
-  // Racecourse. Same treatment as routes-line-double, but at the selected line-width — a white centre
-  // of 1/3 the width over the coloured highlight. Only the feature carrying `double: true` shows it.
+  // White centre over a selected double-line service (p.166), as routes-line-double at the selected
+  // width. Only features with `double: true`.
   m.addLayer(
     {
       id: LAYERS.selectedRoute.double,
@@ -268,11 +244,9 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
     insertMapLayerBefore(m, ZIndexLayer.STOP),
   );
-  // Direction arrows for the selected route — the white inner arrow only, drawn ON TOP of the
-  // highlight line (above the selected tier, below stops) so it stays visible inside the line.
-  // (No outer here — the coloured arrow belongs to unselected routes; adding it would sit on top
-  // of and hide the white one, which is what made the white arrows flicker away.) The
-  // selected-route feature's coordinates are in shape (travel) order, so it points the right way.
+  // The selected route's white inner arrow, on top of the highlight (above the selected tier, below
+  // stops). No outer: the coloured arrow on top hid the white one, which is what made them flicker away.
+  // The feature's coordinates are in travel order.
   addRouteArrows(
     m,
     SOURCES.selectedRoute,
@@ -282,9 +256,8 @@ export function setupMapLayers(m: maplibregl.Map) {
     },
   );
 
-  // Combined route-code labels along shared corridors: one label per corridor listing every
-  // route's code (the icon text, sans badge), each code in its own route colour. Built into
-  // the route-labels source; visibility mirrors routes-line via setFilter on the owner.
+  // Combined route-code labels along shared corridors: one per corridor, each route's code in its own
+  // colour. Visibility mirrors routes-line via setFilter on the owner.
   m.addSource(SOURCES.routeLabels, {
     type: "geojson",
     data: EMPTY_GEOJSON,
@@ -295,13 +268,12 @@ export function setupMapLayers(m: maplibregl.Map) {
       type: "symbol",
       source: SOURCES.routeLabels,
       minzoom: MAP.zoom.label,
-      // Point placement: the label features are pre-merged, pre-positioned points computed in
-      // screen space (see the layout effect), not lines. Viewport-aligned + upright so combined
-      // labels read horizontally. allow-overlap off is a safety net for any residual overlap.
+      // Point placement: features are pre-merged points positioned in screen space (see the layout
+      // effect). allow-overlap off is a safety net for residual overlap.
       layout: {
         "icon-image": ["get", "icon"],
-        // Rotate each (pre-merged) label to its corridor's local bearing so it reads along the
-        // line; alignment "map" keeps it fixed to the track as the map moves.
+        // Rotated to the corridor's local bearing; alignment "map" keeps it fixed to the track as the map
+        // moves.
         "icon-rotate": ["get", "rotate"],
         "icon-rotation-alignment": "map",
         "icon-allow-overlap": false,

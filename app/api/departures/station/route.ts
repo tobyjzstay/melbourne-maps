@@ -10,9 +10,8 @@ const json = (body: string, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
-// Merged next-departures board for a whole rail station: one time-sorted list built from every platform's
-// schedule with a single PTV overlay (buildStationUnion). Called by the station selection in the info
-// panel. `stop_ids` is a comma-separated list of platform ids.
+// Merged next-departures board for a whole rail station: every platform's schedule with a single PTV
+// overlay (buildStationUnion). `stop_ids` is a comma-separated list of platform ids.
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const stopIds = (url.searchParams.get("stop_ids") ?? "")
@@ -31,10 +30,9 @@ export async function GET(request: Request) {
     b: typeof a,
   ) => (a.estimated ?? a.scheduled).localeCompare(b.estimated ?? b.scheduled);
 
-  // getBoard gives stale-while-revalidate + schedule-first: a cold station returns the pure GTFS schedule
-  // instantly (pending) while the single-PTV-pass overlay builds in the background, so the click never
-  // blocks on the ~1–2s (up to 6s flaky) PTV call. One station-wide overlay keeps each departure — matched
-  // by destination — on exactly one platform.
+  // A cold station returns the pure schedule instantly (pending) while the PTV overlay builds in the
+  // background, so the click never blocks on the ~1–2s (up to 6s) PTV call. One station-wide overlay keeps
+  // each departure, matched by destination, on exactly one platform.
   const result = await getBoard<StationDeparturesResponse>(
     cacheKey,
     async () => {
@@ -60,7 +58,7 @@ export async function GET(request: Request) {
     }),
   );
 
-  // See the stop board: stamped at the boundary, off a cached body.
+  // Stamped on a copy, not the cached body (as the stop board does).
   return json(
     JSON.stringify({
       ...result,

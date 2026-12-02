@@ -44,15 +44,15 @@ describe("zoomToFitSpan", () => {
   });
 
   it("zoomToFitSpan — a pair 1.5km apart in a 700px band cannot stay at the focus zoom", () => {
-    // The case that prompted the pair fit: the vehicle and the user's dot far enough apart that
-    // showing both means giving up the single-focus zoom of 16.
+    // The vehicle and the user's dot far enough apart that showing both gives up the single-focus
+    // zoom of 16.
     const needed = zoomToFitSpan(1500, 700, MELBOURNE);
     assert.ok(needed < 16, `expected to zoom out past 16, got ${needed}`);
     assert.ok(Math.abs(needed - 14.82) < 0.01, `got ${needed}`);
   });
 
   it("zoomToFitSpan — a pair 100m apart is capped by the focus zoom, not by the fit", () => {
-    // Close together, the fit would happily go past 16; Math.min with the cap is what holds it there.
+    // Close together the fit would go past 16; the Math.min with the cap holds it.
     const needed = zoomToFitSpan(100, 700, MELBOURNE);
     assert.ok(needed > 16, `expected the fit to exceed the cap, got ${needed}`);
     assert.equal(Math.min(16, needed), 16);
@@ -60,8 +60,7 @@ describe("zoomToFitSpan", () => {
 });
 
 describe("inPaddedBounds", () => {
-  // Roughly the CBD: a ~1.1km span, small enough that 25% of it is worth far less than the metre
-  // floor — which is the case the floor exists for.
+  // Roughly the CBD: a ~1.1km span, where 25% is far less than the metre floor.
   const tight = { east: 144.975, north: -37.81, south: -37.82, west: 144.955 };
   const margin = { fraction: 0.25, minMetres: 500 };
 
@@ -73,8 +72,7 @@ describe("inPaddedBounds", () => {
   });
 
   it("inPaddedBounds — one poll's travel outside a tight viewport is still inside", () => {
-    // ~300m north of the top edge: beyond 25% of the span, within the 500m floor. Mounted, so it can
-    // glide in rather than appear.
+    // ~300m north of the top edge: beyond 25% of the span, within the 500m floor, so mounted.
     assert.equal(
       inPaddedBounds({ latitude: -37.8073, longitude: 144.965 }, tight, margin),
       true,

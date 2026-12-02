@@ -4,8 +4,6 @@ import { Status } from "./status";
 import { bestStatus, statusOf } from "./status";
 
 describe("statusOf", () => {
-  // The six rules this exists to enforce, one test each, in the order they were specified.
-
   test("a GTFS-R position on a scheduled trip is LIVE", () => {
     assert.equal(statusOf({ gtfsr: true, scheduled: true }), Status.LIVE);
   });
@@ -17,8 +15,7 @@ describe("statusOf", () => {
     );
   });
 
-  // Was RUNNING (a hollow ring) until the estimate was measured against later observations and came
-  // out CLOSER than the ~100s-old fix it was ranked below — see the note in status.ts.
+  // The estimate measured closer than the ~100s-old GTFS-R fix (see status.ts).
   test("a TramTracker estimate on a scheduled trip is LIVE", () => {
     assert.equal(statusOf({ tracker: true, scheduled: true }), Status.LIVE);
   });
@@ -48,7 +45,6 @@ describe("statusOf", () => {
     assert.equal(statusOf({ scheduled: true, runningNow: false }), null);
   });
 
-  // A vehicle reporting its own position outranks a stop board predicting where one will be.
   test("a GTFS-R position wins over a TramTracker estimate", () => {
     assert.equal(
       statusOf({ gtfsr: true, tracker: true, scheduled: true }),
@@ -56,7 +52,6 @@ describe("statusOf", () => {
     );
   });
 
-  // Live evidence describes now; the timetable only fills in when there is none.
   test("live evidence wins over the timetable", () => {
     assert.equal(
       statusOf({ tracker: true, scheduled: true, runningNow: true }),
@@ -79,8 +74,6 @@ describe("statusOf", () => {
 });
 
 describe("bestStatus", () => {
-  // UNSCHEDULED outranks LIVE on purpose: a route running something off-schedule is the rarer and more
-  // interesting fact at a glance.
   test("surfaces UNSCHEDULED above LIVE", () => {
     assert.equal(
       bestStatus([Status.LIVE, Status.UNSCHEDULED]),
@@ -118,9 +111,8 @@ describe("bestStatus", () => {
   });
 });
 
-// The numbers are the wire format: /api/sync groups route ids under them (SyncSections.routes), so a
-// client holding one payload and a server building the next must agree on what "1" means. Renumbering
-// is silent — every dot in a response becomes a different dot — which is what this is here to catch.
+// /api/sync groups route ids under these numbers (SyncSections.routes), so client and server must agree
+// on what "1" means. A renumbering is silent; this catches it.
 describe("Status as a wire format", () => {
   test("keys each status to the number /api/sync sends", () => {
     assert.deepEqual(
@@ -134,19 +126,17 @@ describe("Status as a wire format", () => {
     );
   });
 
-  // The two orders are independent on purpose, and a renumbering that quietly aligned them would make
-  // bestStatus rank by the wire format instead of by importance.
+  // A renumbering that aligned the two orders would make bestStatus rank by the wire format.
   test("ranks by importance rather than by the wire numbers", () => {
     assert.equal(
       bestStatus([Status.LIVE, Status.UNSCHEDULED]),
       Status.UNSCHEDULED,
     );
-    // Which is the opposite end of the enum from where LIVE sits.
     assert.ok(Status.UNSCHEDULED > Status.LIVE);
   });
 
   test("round-trips a bucket key back to its status", () => {
-    // What useSync does to turn the payload's buckets into a route → Status lookup.
+    // As useSync turns the payload's buckets into a route → Status lookup.
     for (const status of [
       Status.LIVE,
       Status.RUNNING,

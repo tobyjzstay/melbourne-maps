@@ -29,27 +29,10 @@ import { MapContext, SelectedContext, VehicleContext } from "../map/maps";
 import { SheetContext } from "../SheetContext";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 
-// The filter panel's fixed top bar: app title, per-vehicle-overlay toggles, the
-// rail-network selector and "collapse all". Reads its toggles straight from
-// MapContext; onCollapseAll is owned by Filters (it also clears the panel's local
-// expansion state, not just context).
-//
-// `drillIn` mirrors the prop of the same name on Filters: the panel opens a mode as its own page instead
-// of expanding it in place. Both of the controls it gates used to key off the md: WIDTH, which was the
-// same thing back when only mobile drilled. It no longer is — a short tablet or desktop drills too (see
-// STACK_MIN_HEIGHT) — and there the width test got both of them backwards: a "collapse all" for an
-// accordion that cannot expand, and no way to fold away the toggle row on the panel with the least
-// vertical room to spare.
-/** Classes that are variants of one another, gathered under the name they share: A1/A2 under "A",
- *  E1/E1.5/E2 under "E", XT1/XT2 under "XT", 3VL/3VR/3VS under "3V".
- *
- *  The rule is the label's own shape rather than a hand-kept list, so a new variant joins its family by
- *  being named like one. Two steps: cluster by the label minus its last run of same-kind characters
- *  (letters or digits) — "A1"→"A", "XT1"→"XT", "3VL"→"3" — then name each cluster by what its members
- *  actually share, which is what turns that last one into "3V" rather than "3".
- *
- *  A family of one is not a family: it stays a plain row, since nesting a single option under a heading
- *  of the same name says nothing. */
+/** Classes that are variants of one another, gathered under their shared name: A1/A2 under "A",
+ *  E1/E1.5/E2 under "E", XT1/XT2 under "XT", 3VL/3VR/3VS under "3V". Clusters by the label minus its
+ *  last run of same-kind characters ("3VL"→"3"), then names each cluster by what its members share
+ *  ("3V"). A family of one stays a plain row. */
 function familiesOf(
   classes: string[],
 ): (
@@ -81,8 +64,7 @@ function familiesOf(
   );
 }
 
-// The class filter's options, grouped by the mode that runs them (MODES order, so the groups read the
-// way the mode list does) and then by class family within a mode. Computed once — the roster is static.
+// Grouped by mode (MODES order), then by class family. Computed once: the roster is static.
 const FLEET_CLASS_GROUPS = (() => {
   const byMode = getFleetClassesByMode();
   return MODES.flatMap((mode) => {
@@ -99,10 +81,9 @@ const FLEET_CLASS_GROUPS = (() => {
   });
 })();
 
-/** How many vehicles of each class are running right now, by the same route resolution the vehicle
- *  search uses: the trip's route, else the route behind its shape. A vehicle with no resolvable route
- *  has no class either — the roster is keyed by mode — so it counts towards nothing, which matches the
- *  map, where the class filter hides it. */
+/** How many vehicles of each class are running, by the vehicle search's route resolution. A vehicle
+ *  with no resolvable route has no class (the roster is keyed by mode), matching the map, where the
+ *  class filter hides it. */
 function useClassCounts(): Map<string, number> {
   const vehicleMap = React.useContext(VehicleContext);
   const { routeMap, vehicleMetaMap } = React.useContext(MapContext);
@@ -110,10 +91,8 @@ function useClassCounts(): Map<string, number> {
     const counts = new Map<string, number>();
     if (!routeMap) return counts;
     for (const [key, vehicle] of vehicleMap) {
-      // The server's own attribution, which is the vehicle's shape's route — authoritative, and here
-      // with the position rather than two lookups away through the trip→shape index and the metadata
-      // for all ~12k shapes. The feed's trip.routeId stays as the fallback it always was: real for
-      // trams and trains, the route NUMBER for buses, so only trusted when the route map knows it.
+      // The server's attribution (the vehicle's shape's route) first. The feed's trip.routeId is the
+      // route number for buses, so it's only trusted when the route map knows it.
       const routeId =
         vehicleMetaMap.get(key)?.routeId ?? vehicle.trip?.routeId ?? undefined;
       const route = routeId ? routeMap.get(routeId) : undefined;
@@ -126,6 +105,10 @@ function useClassCounts(): Map<string, number> {
   }, [vehicleMap, routeMap, vehicleMetaMap]);
 }
 
+// The filter panel's fixed top bar: app title, overlay toggles, the rail-network selector and "collapse
+// all". `drillIn` mirrors Filters' prop (modes open as their own page); it gates the Filters button and
+// "collapse all" rather than the md: width, since a short tablet or desktop drills too (see
+// STACK_MIN_HEIGHT).
 export function FilterHeader({
   onCollapseAll,
   drillIn = false,
@@ -153,24 +136,19 @@ export function FilterHeader({
   const { zoom } = React.useContext(MapContext);
   const { selected } = React.useContext(SelectedContext);
   const { remeasure } = React.useContext(SheetContext);
-  // Drill-in panels only: the display-toggle row is collapsed behind a "Filters" button so the sheet's
-  // peek stays minimal (title + search), Google-Maps style. Shown inline everywhere else.
-  //
-  // Starts collapsed, which is the point — a panel drills because it is short on room, so the row it can
-  // do without goes away until asked for. A panel with room never sees the button and never collapses.
+  // Drill-in panels only: the toggle row starts collapsed behind a "Filters" button so the sheet's peek
+  // stays minimal (title + search). A panel drills because it is short on room.
   const [showLayers, setShowLayers] = React.useState(false);
-  // Toggling it animates the row open/closed; ask the sheet to grow/shrink in sync so the search below it
-  // stays anchored (a no-op off mobile).
+  // Ask the sheet to resize with the row's animation so the search below stays anchored (a no-op off
+  // mobile).
   const toggleLayers = () => {
     setShowLayers((s) => !s);
     remeasure();
   };
 
-  // Labels and arrows only render from their minzoom in — disable their toggles below it (like the
-  // vehicle sub-toggles are disabled when vehicles are off), since flipping them has no visible effect.
+  // Labels and arrows render only from their minzoom, so their toggles are disabled below it.
   const labelsVisible = zoom >= MAP.zoom.label;
-  // The class options, with each class's live vehicle count beside it. Rebuilt when the counts change
-  // (a poll), not when the roster does — that never changes.
+  // Rebuilt when the counts change (a poll); the roster never does.
   const classCounts = useClassCounts();
   const classGroups = React.useMemo(
     () =>
@@ -190,12 +168,11 @@ export function FilterHeader({
       })),
     [classCounts],
   );
-  // The coloured arrows on every route appear from MAP.zoom.arrow, but the white arrow on the
-  // selected route is drawn at any zoom — so the toggle is also live whenever a route is selected.
+  // The selected route's white arrow is drawn at any zoom, so the toggle is also live with a route
+  // selected.
   const routeSelected = Boolean(selected.trip || selected.vehicle);
   const arrowsVisible = zoom >= MAP.zoom.arrow || routeSelected;
-  // Stop-direction ticks always respect the MAP.zoom.tick cap (even for a selected route), so the
-  // toggle is disabled below it regardless of selection.
+  // Ticks respect MAP.zoom.tick even for a selected route.
   const ticksVisible = zoom >= MAP.zoom.tick;
 
   return (
@@ -205,8 +182,6 @@ export function FilterHeader({
           Melbourne Maps
         </h1>
         <div className="flex items-center gap-1">
-          {/* Reveal/hide the display toggles below. Only where the panel drills — elsewhere the row is
-              always inline, so there is nothing to toggle. */}
           {process.env.NODE_ENV === "development" && (
             <IconButton
               active={debugMode}
@@ -216,6 +191,7 @@ export function FilterHeader({
               <Icon icon={Bug} />
             </IconButton>
           )}
+          {/* Only where the panel drills; elsewhere the row is always inline. */}
           {drillIn && (
             <IconButton
               active={showLayers}
@@ -227,19 +203,17 @@ export function FilterHeader({
           )}
         </div>
       </div>
-      {/* Toggles + the rail selector share one wrapping row. Where the panel drills it's collapsed behind
-          the Filters button (keeping the peek minimal), animating open via the grid 0fr→1fr height trick
-          (no hardcoded max — it eases to the content's own height). Everywhere else it is pinned open.
-          The inner overflow-hidden clips the row while it's collapsing. */}
+      {/* Where the panel drills, the toggle row collapses behind the Filters button, animating via the
+          grid 0fr→1fr trick (eases to the content's height, no hardcoded max). Elsewhere it is pinned
+          open. */}
       <div
         className={`grid transition-[grid-template-rows] duration-200 ease-out ${
           !drillIn || showLayers ? "grid-rows-[1fr]" : "grid-rows-[0fr]"
         }`}
       >
         <div className="overflow-hidden">
-          {/* gap-2 matches the 8dp spacing the 32px touch targets want (tightening to gap-1 once the
-              targets shrink); flex-wrap lets them fall to a second line on a narrow screen instead of
-              overflowing. */}
+          {/* gap-2 is the 8dp spacing 32px touch targets want; flex-wrap lets them wrap on a narrow
+              screen. */}
           <div className="flex flex-wrap items-center gap-2 compact:gap-1">
             <IconButton
               active={showVehicles}
@@ -274,9 +248,8 @@ export function FilterHeader({
             >
               <Icon icon={Shapes} />
             </IconButton>
-            {/* ...and which classes the map draws at all. Beside the label toggle because the two are the
-                same subject: that one names the class on a marker, this one decides whose markers there
-                are. Empty = every class, so the control starts out doing nothing. */}
+            {/* Which classes the map draws at all; beside the label toggle as the same subject. Empty =
+                every class. */}
             <MultiSelect
               className="shrink-0"
               disabled={!showVehicles}
@@ -352,10 +325,8 @@ export function FilterHeader({
           </div>
         </div>
       </div>
-      {/* Collapse all: only where modes expand IN PLACE. A drill-in panel navigates to a mode page
-          instead, so there is no inline accordion for this to act on. The time-travel picker shares the
-          row, taking the slack the right-aligned button leaves — it needs the width, and it is behind
-          the same bug toggle as everything else diagnostic. */}
+      {/* Only where modes expand in place; a drill-in panel has no accordion to collapse. The debug-only
+          time-travel picker takes the row's slack. */}
       {!drillIn && (
         <div className="flex items-center justify-end gap-2 compact:gap-1">
           {process.env.NODE_ENV === "development" && debugMode && (

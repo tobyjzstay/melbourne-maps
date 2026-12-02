@@ -1,18 +1,14 @@
 import maplibregl from "maplibre-gl";
 import React from "react";
 
-/** Calls `onUserMove` when the USER moves the camera, so whatever is following can let go instead of
- *  fighting them.
+/** Calls `onUserMove` when the user moves the camera, so whatever is following can let go.
  *
- *  TWO signals, because one is not enough. `movestart` carries an `originalEvent` for a gesture and
- *  nothing for our own animations, which is the test the follows used to rely on by itself — but
- *  measured against the real thing, a WHEEL or trackpad-pinch zoom moves the camera and arrives bare
- *  (zoom 16 → 16.5, no originalEvent), so it slipped through and the camera kept snapping back while
- *  the user was trying to zoom. A drag, a double-click zoom, a keyboard pan and a keyboard zoom all
- *  arrive with their gesture attached. Hence the raw `wheel` as well, on the container MapLibre itself
- *  listens to — which covers a trackpad pinch too, since that is a ctrl+wheel.
+ *  Two signals: `movestart` carries an `originalEvent` for a gesture and nothing for our own
+ *  animations, but a wheel or trackpad-pinch zoom arrives bare (zoom 16 → 16.5, no originalEvent), so
+ *  the camera kept snapping back mid-zoom. Hence the raw `wheel` on MapLibre's container too (a pinch
+ *  is a ctrl+wheel).
  *
- *  `onUserMove` must be stable, or these listeners are torn down and rebuilt every render. */
+ *  `onUserMove` must be stable, or these listeners are rebuilt every render. */
 export function useUserCameraMove(
   map: maplibregl.Map | null,
   onUserMove: () => void,

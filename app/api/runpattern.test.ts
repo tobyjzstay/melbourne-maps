@@ -3,10 +3,9 @@ import { describe, test } from "node:test";
 import { RunStop } from "@/types/runpattern";
 import { patternOffsetMs } from "./runpattern";
 
-// PTV's run pattern and our GTFS timetable describe the same service, so they have to agree about when it
-// runs. Across 46 live services (tram, metro, V/Line, bus, coach) the median residual between them was 0
-// minutes every single time — which makes a non-zero median a reliable sign that the bridge landed on the
-// wrong run, or anchored the right one to the wrong stop.
+// PTV's run pattern and our timetable describe the same service, so they must agree on when it runs.
+// Across 46 live services the median residual was 0 minutes every time, so a non-zero median means the
+// bridge landed on the wrong run or anchored the right one to the wrong stop.
 describe("patternOffsetMs", () => {
   const DATE = "20260911";
   // The 20:25 Frankston out of Flinders Street, the run that exposed the anchoring bug.
@@ -66,8 +65,8 @@ describe("patternOffsetMs", () => {
     assert.equal(patternOffsetMs(stops, SCHEDULE, DATE), null);
   });
 
-  // PTV's pattern endpoint isn't date-aware: an already-finished run comes back a day ahead. The
-  // realignment normally absorbs that, and this is what the guard sees if it ever doesn't.
+  // PTV's pattern endpoint isn't date-aware: an already-finished run comes back a day ahead. Realignment
+  // normally absorbs that; this is what the guard sees if it doesn't.
   test("a pattern returned for the wrong day is a day out", () => {
     assert.equal(patternOffsetMs(pattern(1440), SCHEDULE, DATE), 1440 * 60_000);
   });

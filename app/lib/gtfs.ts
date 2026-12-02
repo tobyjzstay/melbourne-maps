@@ -13,8 +13,8 @@ export function gtfsLocalToUtcIso(
   const y = parseInt(dateStr.slice(0, 4), 10);
   const mo = parseInt(dateStr.slice(4, 6), 10);
   const d = parseInt(dateStr.slice(6, 8), 10);
-  // Guess: treat the wall-clock time as UTC, then find the Melbourne offset at
-  // that instant to correct it (same approach as runpattern.ts on the server).
+  // Treat the wall-clock time as UTC, then correct by the Melbourne offset at
+  // that instant (as runpattern.ts does).
   const guess = Date.UTC(y, mo - 1, d + extraDays, h, mm, ss);
   const dtf = new Intl.DateTimeFormat("en-US", {
     timeZone: "Australia/Melbourne",

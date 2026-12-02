@@ -78,21 +78,16 @@ export const MODES: Mode[] = [
   },
 ];
 
-// Mode (feed) → its single overlay colour, for the "service network" view. Keyed by string, NOT Feed:
-// every lookup but StopIcon's comes from a runtime feed tag (route.feed, a route_type string, a member
-// of activeFeeds) whose value is a feed but whose static type is string.
+// Feed → its overlay colour for the "service network" view. Keyed by string, not Feed: lookups come
+// from runtime feed tags (route.feed, activeFeeds) typed as string.
 export const MODE_COLORS = new Map<string, ModeColor>(
   MODES.map((mode) => [mode.feed, mode.color]),
 );
 
 /**
- * The one feed to represent a stop by — the first of its modes in MODES order.
- *
- * A stop can serve several (466 do): an interchange platform is metro + regional, a bus stop on a
- * coach route is both. MODES order is the same priority the map stacks stops by (MODE_RANK) and the
- * same one StopIcon's MODES.find() used before the stop lookup moved out here, so colours are
- * unchanged. Taking modes[0] instead would NOT be equivalent — ingest sorts modes lexically, which
- * recolours 302 stops (Southern Cross reads '102' before '2', so it would turn interstate black).
+ * The one feed to represent a stop by (466 serve several): the first of its modes in MODES order, the
+ * map's stacking priority. Not modes[0]: ingest sorts modes lexically, which would recolour 302 stops
+ * (Southern Cross reads '102' before '2' and turns interstate black).
  */
 export const primaryFeed = (modes: string[] | undefined): Feed | undefined =>
   MODES.find((mode) => modes?.includes(mode.feed))?.feed;

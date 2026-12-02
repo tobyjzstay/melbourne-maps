@@ -49,44 +49,30 @@ const CENTER = MAP.center;
 const ZOOM: number = MAP.zoom.default;
 
 export type Selected = {
-  // A TramTracker departure-board row whose tram isn't on the map (no live vehicle,
-  // no GTFS trip). Selecting it shows what TramTracker gives us — route, destination,
-  // and fleet info from the physical tram number — instead of doing nothing.
+  // A TramTracker board row whose tram isn't on the map; selecting it shows its route, destination and fleet
+  // info.
   departure?: StopDeparture;
-  // A fleet number searched but not live right now — a "dummy" vehicle. The panel shows its class/image
-  // (via getFleet) and, for trams, locates the physical tram through TramTracker. See FleetInformation.
+  // A fleet number searched while not live (a "dummy" vehicle); see FleetInformation.
   fleet?: { routeType: RouteType; vehicleId: string };
-  // A rail station (all platforms of one parent_station) selected by clicking the shaded
-  // station hull — shows a merged departures board across every platform. See app/stations.tsx.
+  // A rail station's platforms, selected by clicking its hull (see app/stations.tsx).
   station?: { id: string; name: string; stopIds: string[]; stops: Stop[] };
   stop?: Stop;
   trip?: Trip;
-  // This stop was opened from the TramTracker debug overlay (app/map/tt-stops.tsx), so the panel shows
-  // only what TRAMTRACKER knows about it — its flag number and accessibility, not the GTFS direction or
-  // the "#45" from the GTFS name. Same panel otherwise: same departures board, same everything.
+  // Opened from the TramTracker debug overlay (app/map/tt-stops.tsx): the panel shows only what TramTracker
+  // knows.
   ttDebug?: boolean;
-  // A stop the bridge has no GTFS id for, so there is no `stop` to select. Identified by its TramTracker
-  // StopNo, which is what its flag number, accessibility, shelter and upcoming services all answer to.
+  // A stop with no GTFS id, identified by its TramTracker StopNo.
   ttStop?: { lat: number; lon: number; name: string; stopNo: number };
-  /** Every shape of the selected TRIP's merged variant, when whoever selected it already knew them.
-   *
-   *  Saves the lazy fetch from asking for the trip's whole ROUTE to find them. It asks for the route
-   *  because a variant row stands for its group and the group had to be discovered from what was held
-   *  — which was free while the only way to reach a variant row was to expand a filter row that had
-   *  already fetched the route. A search hit names every shape of every variant it offers (see
-   *  SearchVariant.shapeIds) and fetches nothing to render them, so for a result selected out of
-   *  search the route fan-out was 76 KB to learn 20 ids it was already holding.
-   *
-   *  Absent means "not known" — a route-line click or a departure row has a shape and no group, and
-   *  those still fall back to the route. See useSelection's lazy fetch. */
+  /** Every shape of the selected trip's merged variant, when the selector already knew them (a search hit),
+   *  sparing a fetch of the whole route (76 KB for 20 ids). Absent means unknown: a line click or a
+   *  departure row falls back to the route. */
   variantShapeIds?: string[];
   vehicle?: transit_realtime.IVehiclePosition;
 };
 
 export const SelectedContext = React.createContext<{
-  // Follow mode: while true, the map keeps re-centring on a selected (moving) vehicle and the
-  // timeline / services list keeps re-scrolling to the current stop / next service. Turned off by a
-  // user pan (vehicle) or a user scroll of the list; re-armed by the Focus button. See useVehicleFollow.
+  // Follow mode: keep re-centring on a moving selection and re-scrolling the lists. A user pan or list
+  // scroll turns it off; the Focus button re-arms it (see useVehicleFollow).
   autoFocus: boolean;
   // Bumped by the Focus button (and each new selection) — a one-shot "re-focus now" signal the lists
   // watch to re-scroll even when autoFocus itself didn't change (e.g. a static stop/route re-focus).
@@ -97,24 +83,14 @@ export const SelectedContext = React.createContext<{
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
 }>(Object.create(null));
 
-/** The dot for a route — route id → Status, decided by /api/sync.
- *
- *  THE WHOLE ROUTE-LEVEL ANSWER, evidence and timetable both. The poll used to supply the evidence
- *  half by route (its own set, beside the shape sets above) and the client paired it with downloaded
- *  schedule summaries; there were two copies of the rule and the schedules were shipped for no other
- *  reason. A row renders what it is told and combines nothing.
- *
- *  The shape sets above are still the client's own: they are per-SHAPE, which is what the per-variant
- *  dots need once a row is expanded and its shapes have been fetched. */
+/** Route id → its status dot, decided whole by /api/sync (evidence and timetable). The shape sets are per
+ *  shape, for an expanded row's variants. */
 export const RouteStatusContext = React.createContext<Map<string, Status>>(
   new Map(),
 );
 
-/** Per-shape evidence for the routes a row has OPEN, from /api/sync — see SyncShapes.
- *
- *  The shape sets above cover the modes this client is drawing. This covers the route someone just
- *  expanded, whichever mode it belongs to, which is the case they cannot answer: the poll is narrowed
- *  to visible feeds, so a variant of a hidden mode had no dot at all. Unioned, not substituted. */
+/** Per-shape evidence for the routes a row has open, whichever mode: the poll is narrowed to visible feeds,
+ *  so a hidden mode's variant otherwise had no dot. Unioned with the shape sets. */
 export const SyncShapesContext = React.createContext<{
   gtfsr: Set<string>;
   tracker: Set<string>;
@@ -127,9 +103,8 @@ export const MapContext = React.createContext<{
   activeFeeds: Set<string>;
   /** Load every shape of these routes — what a filter row needs when it is expanded. */
   ensureRouteShapes: (routeIds: Iterable<string>) => Promise<void>;
-  /** Load detail for these shapes, and for the rest of their merged variant. */
-  /** Load detail for these shapes if it isn't held, and RETURN the records — so a caller can act on
-   *  them straight away rather than waiting for the re-render that publishes them. */
+  /** Loads detail for these shapes if it isn't held, and returns the records, so a caller can act before the
+   *  re-render. */
   ensureShapeDetails: (shapeIds: Iterable<string>) => Promise<ShapeDetail[]>;
   getVisibility: (id: string) => boolean;
   hiddenIds: Set<string>;
@@ -140,54 +115,36 @@ export const MapContext = React.createContext<{
   // single source of truth for the icon suffix, shared by the filter and every single-shape icon.
   mainShapeIds: Set<string>;
   map: maplibregl.Map | null;
-  /** The fields drawing needs, for every shape whose geometry is loaded — the list half of
-   *  /api/shapes. Carries each shape's ordered stops, which is what the direction ticks are built
+  /** Drawing fields for every shape with geometry loaded, including the ordered stops the ticks are built
    *  from (see buildRouteTicks). */
   renderMeta: Map<string, ShapeRender> | null;
   routeMap: Map<string, Route> | null;
-  /** When each route runs, per route_id — what a row's status dot is drawn from before its shapes
-   *  have been fetched. Null until it lands; the dots are simply absent until then. */
   setHiddenIds: React.Dispatch<React.SetStateAction<Set<string>>>;
   /** Shape detail for whatever has been asked for so far — a selection, or an expanded filter row.
    *  Lazily filled: a shape that is not in here has simply not been looked at yet. */
   shapeDetails: Map<string, ShapeDetail>;
-  // trip_ids we asked the static feed about and that have NO shape — the other half of the icon
-  // suffix's tri-state: a trip in neither this set nor tripShapeMap hasn't resolved yet, and its
-  // variant is unknown rather than "not main".
-  //
-  // ALWAYS EMPTY SINCE THE MERGE MOVED SERVER-SIDE. Every vehicle /api/vehicles keys ships its own
-  // shapeId — including the trams and ghosts the GTFS-R feed never carried, which is exactly what the
-  // old batch-resolve could never see — so "asked and unresolvable" no longer arises. Kept so the two
-  // consumers of the tri-state need not change with the merge; see NO_SHAPELESS_TRIPS.
+  // Always empty now: every vehicle ships its own shapeId, so "asked and unresolvable" no longer arises.
+  // Kept so the tri-state's consumers needn't change (see NO_SHAPELESS_TRIPS).
   shapelessTripIds: Set<string>;
   shapesMap: Map<string, ShapePath> | null;
   // Live and archived merged, live winning — what a lookup BY ID should answer, so an archived timeline
   // can name the places it calls at. The halves above are for drawing; this is for asking.
   stopMap: Map<string, Stop> | null;
   tripShapeMap: Map<string, string> | null;
-  /** What the server resolved about each live vehicle — route, variant, run length, heading. Keyed as
-   *  the vehicle map is. See types/vehicle.ts. */
   vehicleMetaMap: Map<string, VehicleMeta>;
-  // The stops TramTracker serves that have no GTFS stop — not in stopMap, because there is no stop_id to
-  // key them by. Searchable and selectable all the same (see app/filters/search.ts, app/map/tt-stops.tsx).
-  // Current map zoom (updated when a zoom settles) — lets the panel disable toggles for layers that
-  // aren't visible at this zoom (e.g. labels below MAP.zoom.label, arrows below MAP.zoom.arrow).
+  // The map's zoom once a zoom settles, so the panel can disable toggles for layers hidden at this zoom.
   zoom: number;
 }>(Object.create(null));
 
-// Live vehicle positions (id → position, values carry trip.tripId), refreshed every poll. Kept in its
-// OWN context, separate from MapContext: vehicleMap gets a new reference on every poll, so bundling it
-// with the (otherwise stable) map data would re-render every MapContext consumer — layers, panels,
-// filters — a few times a second, even the ones that never read a vehicle. Only the departures-board
-// rows consume this directly; the info panel gets its one selected vehicle as a prop (see Maps) so it
-// can stay memoised and only re-render as that vehicle moves.
+// Live vehicles in their own context: the map gets a new reference every poll, and bundling it into
+// MapContext would re-render every consumer. The info panel gets its one vehicle as a prop, so it stays
+// memoised.
 export const VehicleContext = React.createContext<
   Map<string, transit_realtime.IVehiclePosition>
 >(new Map());
 
-// shape_ids with a live vehicle on them right now (pruned each poll — see useVehicles). Its own
-// context, not MapContext: unlike the rest of the map data it changes as vehicles come and go, so only
-// the filter (whose status dots depend on it) should re-render when it does — not every map layer.
+// Shapes with a live vehicle now, in their own context so only the filter's dots re-render as vehicles come
+// and go.
 export const LiveShapesContext = React.createContext<Set<string>>(new Set());
 /** Shapes TramTracker currently places a tram on, layovers excluded — see trackerShapeIds. */
 export const TrackerShapesContext = React.createContext<Set<string>>(new Set());
@@ -205,13 +162,9 @@ export const LayoverVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
 
-// Fleet numbers whose position came from the TramTracker sweep rather than a vehicle report — the tram
-// is really running, but where it is was interpolated between two stops, not measured (see Vehicles'
-// approximateIds, which draws them translucent). Anything that says "live" about a vehicle needs this to
-// tell a reported position from an inferred one.
-/** Positions derived from a PREDICTION, and those a live sighting still stands behind. The pair every
- *  caller of vehicleEvidence needs alongside ApproximateVehiclesContext, which cannot tell a timetable
- *  placement from a TramTracker estimate — see vehicleEvidence. */
+/** Positions derived from a prediction, and those a live sighting still stands behind: what vehicleEvidence
+ *  needs beside ApproximateVehiclesContext, which can't tell a timetable placement from a TramTracker
+ *  estimate. */
 export const PredictedVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
@@ -224,11 +177,8 @@ export const ApproximateVehiclesContext = React.createContext<Set<string>>(
   new Set(),
 );
 
-/** Fleet number → the second the vehicle behind its marker last actually REPORTED, where that differs
- *  from the position's own timestamp (see VehicleDynamic.reportedAt). A vehicle the merge is placing
- *  from the timetable carries the PLACEMENT's freshness as its timestamp, so that number cannot answer
- *  "how long since this thing was really seen" — this one can, and it is what the last-updated chip
- *  reads now that the reported fix is no longer drawn beside the estimate. */
+/** Fleet number → when the vehicle last actually reported, where that differs from its position's timestamp
+ *  (a timetable placement carries its own freshness). The last-updated chip reads this. */
 export const ReportedAtContext = React.createContext<Map<string, number>>(
   new Map(),
 );
@@ -237,8 +187,7 @@ export const MarkersMapContext = React.createContext<React.RefObject<
   Map<string, maplibregl.Marker[]>
 > | null>(null);
 
-/** The icon suffix's tri-state collapsed when every vehicle started shipping its own shapeId.
- *  Module-level so the context value it feeds keeps a stable identity across renders. */
+/** A stable identity for the context value (see shapelessTripIds). */
 const NO_SHAPELESS_TRIPS: Set<string> = new Set();
 
 function Maps() {
@@ -253,10 +202,8 @@ function Maps() {
   const [prevSelected, setPrevSelected] = React.useState(selected);
   if (selected !== prevSelected) {
     setPrevSelected(selected);
-    // A trip-sync (same physical vehicle continuing into a new run — see the effect below) replaces
-    // `selected` but isn't a fresh user selection, so it must NOT re-arm a follow the user turned off,
-    // nor snap the map back. Re-arm only when the target actually changes. (The timeline still
-    // re-scrolls to the new run via its focusKey = tripId.)
+    // A trip-sync (the same vehicle continuing into a new run) isn't a fresh selection, so it neither
+    // re-arms a follow the user turned off nor snaps the map back.
     const sameVehicle =
       selected.vehicle?.vehicle?.id != null &&
       selected.vehicle.vehicle.id === prevSelected.vehicle?.vehicle?.id;
@@ -265,25 +212,15 @@ function Maps() {
       setFocusNonce((n) => n + 1);
     }
   }
-  // ONE THING HOLDS THE CAMERA AT A TIME. Focusing a selection takes it, so the location follow — if
-  // the user had armed it — lets go. That includes vehicles: the pair state (a vehicle and the user's
-  // dot framed together, see useVehicleFollow) is reachable in ONE direction only, by arming the locate
-  // button while a vehicle is already focused. Selecting a vehicle is a request to look at the vehicle,
-  // not a request for both, so it switches like anything else; the button is a second tap away.
-  //
-  // Keyed on focusNonce rather than on `selected`, because that is the app's own "focus this now"
-  // signal: it is bumped for a genuine new selection and by the Focus button, and deliberately NOT for
-  // a trip-sync — the same physical vehicle rolling onto its next run must not quietly drop the dot of
-  // a user who had asked for both. An effect rather than the render-time block above, because releasing
-  // publishes to the location store, and notifying subscribers mid-render would mean updating other
-  // components while rendering this one.
+  // One thing holds the camera at a time: focusing a selection releases the location follow (the
+  // vehicle-plus- dot pair is reachable only by arming locate while a vehicle is focused). Keyed on
+  // focusNonce, which a trip-sync doesn't bump; an effect, because releasing publishes to the location
+  // store.
   const someSelected = Object.values(selected).some(Boolean);
   React.useEffect(() => {
     if (someSelected) stopFollowing();
   }, [focusNonce, someSelected]);
 
-  // Display toggles (their own context — see useMapSettings). Pull the few this component itself
-  // needs for the hooks below; the rest reach consumers via MapSettingsContext.
   const settings = useMapSettings();
   const {
     debugMode,
@@ -292,32 +229,24 @@ function Maps() {
     showArrows,
     showRouteLabels,
   } = settings;
-  // Debug time travel: while this holds an instant, the vehicle poll and the tram sweep both read the
-  // archive instead of the wire, and the status dots are evaluated against that moment rather than now.
-  // See app/hooks/useHistory.ts.
+  // Debug time travel: while set, the vehicle poll and the sweep read the archive and the dots are judged at
+  // that instant (see app/hooks/useHistory.ts).
   const history = useHistory(
     process.env.NODE_ENV === "development" && debugMode,
   );
-  // Current map zoom, tracked so the filter panel can disable toggles for layers hidden at this zoom.
   const [zoom, setZoom] = React.useState(ZOOM);
-  // Active disruptions (service alerts), indexed by route_id / stop_id — polled once here, shared via
-  // context to the filter and info panels.
-  // One poll for everything the app keeps current — alerts, and which routes are running.
+  // One poll for everything kept current: alerts, and which routes are running.
   const sync = useSync();
-  // Initialise MapLibre once the container div is mounted.
   React.useEffect(() => {
     if (!mapContainer.current) return;
     const m = new maplibregl.Map({
       container: mapContainer.current,
-      // Our own baked PTV base style (scripts/build-map-style.ts) — the map renders the PTV palette on
-      // the first frame instead of flashing Liberty's defaults and restyling on load. Tiles still come
-      // from openfreemap (the baked style keeps Liberty's sources); only the look is ours.
+      // Our baked PTV style (scripts/build-map-style.ts), so the first frame is already ours; tiles still
+      // come from openfreemap.
       style: "/map-style.json",
       center: [CENTER.lng, CENTER.lat],
       zoom: ZOOM,
-      // We render the credits ourselves, in the FAB rail — see MapCredit. MapLibre's own control sits
-      // inside the map container at the bottom right, which the mobile sheet covers at every snap, so
-      // this map had no reachable attribution at all on a phone. Ours follows the layout instead.
+      // Credits render in the FAB rail (MapCredit): MapLibre's own sits where the mobile sheet covers it.
       attributionControl: false,
     });
     m.on("error", (e) => console.error("[maplibre]", e.error));
@@ -330,7 +259,6 @@ function Maps() {
     };
   }, []);
 
-  // Change cursor to pointer when hovering over a route.
   React.useEffect(() => {
     if (!map) return;
     const enter = () => {
@@ -347,10 +275,8 @@ function Maps() {
     };
   }, [map]);
 
-  // The live feed's maps. An archived snapshot is merged into them below — everything between here and
-  // that merge reads the LIVE maps deliberately: which feeds to fetch, and which routes are hidden by
-  // default, are decisions about the network as it runs now, and letting an archived route feed back
-  // into them would make the fetch depend on its own result.
+  // The live feed's maps. Fetching and default visibility read these rather than the archive-merged ones, so
+  // an archived route can't feed back into what gets fetched.
   const {
     routeMap: liveRouteMap,
     shapesMap: liveShapesMap,
@@ -363,9 +289,8 @@ function Maps() {
     ensureShapeDetails,
     ensureRouteShapes,
   } = useMapData();
-  // Persisted alongside the display settings (see filterPersist). Lazy-init from storage (client-only, so
-  // no hydration concern). A stored id for a route that no longer exists is harmless — it simply matches
-  // nothing — so no validation against the current routeMap is needed on load.
+  // Persisted with the display settings (see filterPersist); a stored id for a gone route matches nothing,
+  // so there's no validation.
   const [storedHidden] = React.useState(loadHiddenRoutes);
   // The modes that were on last time. Read before anything has loaded, so the FIRST geometry request can
   // ask for what this user actually has selected rather than for the defaults — see loadActiveFeeds.
@@ -373,13 +298,11 @@ function Maps() {
   const [hiddenIds, setHiddenIds] = React.useState<Set<string>>(
     () => new Set(storedHidden ?? undefined),
   );
-  // First-time visitors (no saved selection) get the default view once the routes load: show only trams,
-  // metro trains and regional trains, with rail-replacement buses hidden. A user who has ever changed the
-  // filters has a stored selection, so we never override it. Ref, not state — it only gates a one-shot.
+  // First-time visitors get the default view once routes load (trams and trains, replacement buses hidden);
+  // a stored selection is never overridden.
   const appliedDefault = React.useRef(storedHidden !== null);
-  // State as well as the ref, because something now READS the settled selection rather than just writing
-  // it: geometry is fetched per visible feed, and the empty placeholder below makes every feed look
-  // visible for one render — which fetched the whole network, the exact thing the split avoids.
+  // State as well as the ref: geometry is fetched per visible feed, and the empty placeholder made every
+  // feed look visible for one render.
   const [filtersSettled, setFiltersSettled] = React.useState(
     storedHidden !== null,
   );
@@ -389,8 +312,7 @@ function Maps() {
     setHiddenIds(defaultHiddenRouteIds(liveRouteMap.values()));
     setFiltersSettled(true);
   }, [liveRouteMap]);
-  // Persist on change — but not the transient empty placeholder a first-time user holds before the default
-  // is applied, or a reload in that window would strand them on "everything shown".
+  // Never persist the first-visit placeholder, or a reload strands the user on "everything shown".
   React.useEffect(() => {
     if (!appliedDefault.current) return;
     saveHiddenRoutes([...hiddenIds]);
@@ -400,22 +322,15 @@ function Maps() {
     [hiddenIds],
   );
 
-  // Feeds with at least one visible route — a mode is "on" iff a route of it shows.
-  // Derived from hiddenIds (the single source of truth for selection), it drives
-  // stop/vehicle visibility by mode so hiding a whole mode hides its stops too.
-  // Route_ids that actually appear in the filter (they have a shape). Shapeless
-  // routes can't be unchecked, so they must not keep a feed permanently "active" —
-  // otherwise unchecking every zone never empties activeFeeds and the fast paths
-  // (idle vehicle poll, no stops) never trigger.
+  // Feeds with at least one visible, toggleable route: a mode is on iff a route of it shows, which drives
+  // stop and vehicle visibility.
 
   const activeFeeds = React.useMemo(() => {
     const feeds = new Set<string>();
     if (liveRouteMap) {
       for (const route of liveRouteMap.values()) {
-        // ONLY TOGGLEABLE ROUTES GATE VISIBILITY. A route with no shape draws nothing and has no
-        // checkbox, so it can never be put in hiddenIds — and counting it here kept its whole feed
-        // permanently "active", fetched even with every box unticked. Replacement Bus is where it
-        // showed: 18 routes, 7 with a shape, so its 11 shapeless ones held feed 714 on forever.
+        // Only routes with a shape can be toggled; counting shapeless ones kept their feed active forever
+        // (Replacement Bus: 11 of 18).
         if (!route.hasShape) continue;
         if (!hiddenIds.has(route.id))
           feeds.add(route.feed ?? String(route.type));
@@ -424,56 +339,37 @@ function Maps() {
     return feeds;
   }, [liveRouteMap, hiddenIds]);
 
-  // The current feed is the only source of route, shape and stop data.
   const routeMap = liveRouteMap;
   const shapesMap = liveShapesMap;
   const shapeDetails = liveShapeDetails;
   const stopMap = liveStopMap;
 
-  // Only the modes shown on a first visit have geometry to begin with (see useMapData), so ticking one
-  // of the others fetches its routes here. Driven by activeFeeds rather than the checkbox, so it covers
-  // every way a mode can come on — the filter, a restored selection, a shared link.
+  // Fetches geometry for a mode that comes on, by any path: the filter, a restored selection, a shared link.
   React.useEffect(() => {
     if (!filtersSettled) return; // see filtersSettled: the placeholder shows every feed as visible
     void ensureFeeds(activeFeeds);
-    // Remembered for the NEXT load's first request. Written from the settled selection only, so a
-    // first-time visitor's transient "everything is visible" placeholder is never what gets stored.
     saveActiveFeeds([...activeFeeds]);
   }, [activeFeeds, ensureFeeds, filtersSettled]);
 
-  // ...and asked for straight away, without waiting for the routes to arrive and the filters to settle.
-  // A route id alone does not say which mode it belongs to, so `activeFeeds` cannot be computed until
-  // routeMap lands; the stored set is the same answer, one load earlier. DEFAULT_SHOWN_FEEDS is the
-  // first-visit fallback, which is the only time it should decide what gets downloaded.
+  // ...and requested at once from the stored set, since activeFeeds needs routeMap first;
+  // DEFAULT_SHOWN_FEEDS covers a first visit.
   React.useEffect(() => {
     void ensureFeeds(storedFeeds ?? DEFAULT_SHOWN_FEEDS);
   }, [storedFeeds, ensureFeeds]);
 
-  // The route icon's "main" set — busiest pattern per (route, direction) + overrides. Shared by the
-  // filter and every single-shape icon so their suffixes always agree.
-  //
-  // Computed over whatever detail has been LOADED, which is a route at a time now rather than the whole
-  // network. The rule is per (route, direction), so a route whose shapes are all here gets exactly the
-  // answer it always did; one whose aren't is simply not being asked about yet. A vehicle marker does
-  // not consult this at all — its `isMain` rides on the vehicle (see types/vehicle.ts) — so the fleet
-  // is never briefly mislabelled while a route loads.
+  // The icon suffix's main set, shared by the filter and single-shape icons, over whatever detail is loaded
+  // — per (route, direction), so a fully loaded route gets its full answer. Vehicle markers carry isMain
+  // themselves.
   const mainShapeIds = React.useMemo(
     () => computeMainShapeIds(shapeDetails),
     [shapeDetails],
   );
 
-  // A route/vehicle/trip selection isolates the map to just that route's shape (the selected-route highlight
-  // draws it) — the base route lines, their labels and per-route arrows all hide, like the vehicle markers.
+  // A selection isolates the map to its route: base lines, labels and arrows hide.
   const selectedRoute = Boolean(selected.trip || selected.vehicle);
 
-  // Combined route-code labels along shared corridors (owns the routeLabels source + chip images).
-  //
-  // Fed the LIVE maps, not the merged ones. A corridor label is a row of route-code chips saying which
-  // services share this stretch of track, which is a statement about the network you can catch today —
-  // a withdrawn variant has no claim to a chip, and with the archive on it was adding 668 corridors to
-  // the 1,308 real ones. It is also the map's most expensive geometry pass (88ms live, 128ms with the
-  // archive folded in), so keeping the archive out of its inputs is what makes the toggle cheap: the
-  // corridors survive it untouched instead of being recomputed on every flick of the switch.
+  // Corridor route-code labels, fed the LIVE maps: a withdrawn variant has no claim to a chip (the archive
+  // added 668 corridors to the real 1,308), and it's the map's costliest geometry pass.
   useRouteLabels({
     map,
     routeMap: liveRouteMap,
@@ -486,11 +382,8 @@ function Maps() {
     selectedRoute,
   });
 
-  // The route lines, built in two halves so the archive can be switched on and off without disturbing
-  // the live network.
-  //
-  // The live half is memoised on the live maps alone, so it is rebuilt only when the feed's own data
-  // changes — ticking a mode on, the first load — and NOT when the archive arrives or leaves.
+  // Route lines in two halves, so toggling the archive leaves the live half (memoised on the live maps)
+  // untouched.
   const liveRouteFeatures = React.useMemo(
     () =>
       liveRouteMap && liveShapesMap && renderMeta
@@ -498,12 +391,9 @@ function Maps() {
         : null,
     [liveRouteMap, liveShapesMap, renderMeta],
   );
-  // Apply them, skipping a re-send of data the source already holds.
   const appliedRoutes = React.useRef<{
     live: object | null;
-    // The source instance `live` was applied to — a re-created source is an empty one, whatever was last
-    // sent to its predecessor. See the same guard on the stops source, which is where the cost of not
-    // having it showed up.
+    // A re-created source is empty, whatever was sent to its predecessor.
     source: unknown;
   }>({ source: null, live: null });
   React.useEffect(() => {
@@ -519,7 +409,6 @@ function Maps() {
     appliedRoutes.current = { source, live: liveRouteFeatures };
   }, [map, liveRouteFeatures]);
 
-  // Route-line layer styling (filter + colour + arrow visibility) from the display toggles.
   useLayerVisibility({
     map,
     hiddenIds,
@@ -529,7 +418,6 @@ function Maps() {
     selectedRoute,
   });
 
-  // Track the map zoom (on settle) so the panel can disable toggles for layers hidden at this zoom.
   React.useEffect(() => {
     if (!map) return;
     const onZoom = () => setZoom(map.getZoom());
@@ -538,17 +426,11 @@ function Maps() {
     return () => void map.off("zoomend", onZoom);
   }, [map]);
 
-  // Live vehicle positions (id → position) + their markers, polled on an interval.
-  // EVERY VEHICLE, ALREADY MERGED. Three polls on three unsynchronised timers became one: the
-  // precedence between a TramTracker estimate, a schedule placement and a reported fix now runs once
-  // on the server against ONE snapshot, so which marker a tram gets no longer depends on which timer
-  // fired last. See app/lib/vehicle-merge.ts and app/hooks/useVehicles.ts.
+  // Vehicles arrive already merged on the server — TramTracker estimates, schedule placements and reported
+  // fixes, against one snapshot (see app/lib/vehicle-merge.ts). The map itself never touches the tram sweep.
 
-  /** A ghost we were following has become a real vehicle — see useVehicles' onPinTakenOver.
-   *
-   *  Only the vehicle is replaced. Everything else in the selection (the trip, the shape ids a search
-   *  hit supplied) describes the SERVICE, which has not changed — it is the same run, now with
-   *  something reporting it. */
+  /** A followed ghost became a real vehicle (see useVehicles' onPinTakenOver). Only the vehicle is replaced:
+   *  the trip and shape ids describe the same service. */
   const adoptTakenOverVehicle = React.useCallback(
     (vehicle: transit_realtime.IVehiclePosition) => {
       setSelected((prev) => (prev.vehicle ? { ...prev, vehicle } : prev));
@@ -574,24 +456,14 @@ function Maps() {
     activeFeeds,
     onPinTakenOver: adoptTakenOverVehicle,
     routeMap,
-    // A GHOST IS NAMED BY ITS TRIP. toPosition gives it no `vehicle` at all ("nothing is reporting this
-    // trip, so there is no vehicle to name"), so reading only `vehicle.id` left a selected ghost
-    // sending NO pin — and the pin is the whole mechanism by which a selection survives: without one
-    // the server is never asked about it, so when something starts reporting the trip and the ghost
-    // stops being emitted, the marker simply vanishes and the panel freezes on the copy captured at
-    // click time. The trip id is also exactly the key snapshot.byTrip answers to, which is what turns
-    // that disappearance into a hand-over.
+    // A ghost is named by its trip: it has no vehicle, and without a pin the server is never asked about it,
+    // so its marker vanished when a vehicle took the trip over. snapshot.byTrip answers to this key.
     selectedVehicleId:
       selected.vehicle?.vehicle?.id ?? selected.vehicle?.trip?.tripId ?? null,
     setTripShapeMap,
   });
-  // The icon suffix's tri-state has collapsed: every vehicle the server keys ships its own shapeId,
-  // including the trams and ghosts the GTFS-R feed never carried, so "asked and unresolvable" no
-  // longer happens. Kept as a stable empty set rather than unthreaded from the context, which is a
-  // wider change than moving the merge.
   const shapelessTripIds = NO_SHAPELESS_TRIPS;
 
-  // Selection: highlighted route, on-demand shape loading, fit-to-selection, and click handlers.
   useSelection({
     map,
     selected,
@@ -606,60 +478,10 @@ function Maps() {
     disruptedRoutes: sync.disruptions,
   });
 
-  // THE MAP DOES NOT TOUCH THE SWEEP AT ALL. A tram's headboard rides on the vehicle (TramBoard), its
-  // position comes from the server-side merge, and what each tram is RUNNING — including the ones
-  // TramTracker has stopped naming — is a section of /api/sync. Nothing here starts ~300 upstream board
-  // calls any more; the only caller that still does is the information panel, and only for the one tram
-  // it has open.
-
-  // Trams that are not going anywhere yet — sitting at the origin of a run they haven't started. The
-  // boards name them, so the sweep places them, but a marker for a stationary tram is clutter: ~8% of
-  // the fleet stacked on termini. The layer skips them unless one is the selection, so they stay
-  // findable — this set never leaves the render path, and search indexes the vehicle map.
-  //
-  // TWO reasons, unioned into one set on purpose. `atLayover` is TramTracker's own flag; `awaitingRun`
-  // is the same state it does not flag — nothing behind the tram and its first call minutes away (see
-  // awaitingRunStart). They mean the same thing to every surface that reads this, and keeping them as
-  // one set is what stops the map, the status dots and the search rows disagreeing about which trams
-  // count as running.
-  //
-  // Keyed by FLEET NUMBER, not by map key, because the tram is parked whichever source drew it: the same
-  // number hides the sweep's estimate and the feed's own entry for a tram idling at a terminus.
-  //
-  // THREE reasons now, not two: the schedule pass infers the same state for a tram TramTracker cannot
-  // speak for — standing still on one end of the run it claims (see the layover skip in
-  // scheduled-positions). Same meaning, same set, so a tram parked at Melbourne University is hidden
-  // whichever source noticed.
-
-  // Trams TramTracker can place RIGHT NOW: a live board sighting with coordinates, which is exactly what
-  // the merge above turns into an estimate. Its absence is the thing the layer needs — a tram in neither
-  // this set nor a fresh fix is one nothing can currently locate (see the unplaceable gate in Vehicles).
-  //
-  // Positive signal on purpose. Were it inverted, a TramTracker outage — an empty sweep — would read as
-  // "nothing can place any tram" and take the whole fleet off the map, when the honest answer is the one
-  // we had before the sweep existed: draw what the feed reports.
-
-  // The evidence behind every status dot, derived from the SAME vehicles the map draws and resolved to a
-  // shape the SAME way a marker resolves its own (tripShapeMap, keyed on the trip). Both halves matter:
-  //
-  //  · Same vehicles — isRunning is the map's own gate, so a dot cannot claim a vehicle the layer has
-  //    already declined to draw. It used to: a phantom (a vehicle the feed parks on its NEXT trip before
-  //    running it) lit its variant while its marker was suppressed, which is why route 48's single-trip
-  //    "48a" variants showed a live dot over an empty route.
-  //  · Same shape — deriving the tracker set from the sweep's own tram.shapeId instead would let the dot
-  //    land on one variant while the marker, resolved through the trip, belongs to another. Selecting the
-  //    lit variant would then filter the marker out.
-  //
-  // Split by source rather than merged, because the two mean different things: a GTFS-R position is the
-  // vehicle reporting itself, a TramTracker one is a stop board predicting it. See app/lib/status.ts.
-  // The clock the staleness test runs against, taken from the data rather than from Date.now(): reading
-  // the wall clock during render is impure, and the marker timestamps above already solve it the same
-  // way. The sweep's own stamp when there is one, else the freshest fix in the feed — both advance on
-  // every poll, which is exactly when this recomputes anyway.
-  // The clock the staleness tests run against, taken from the DATA rather than from Date.now():
-  // reading the wall clock during render is impure. It used to be scavenged — the sweep's stamp if
-  // there was one, else the freshest fix in the feed — because three payloads had three different
-  // notions of "now". The response states it outright for all of them.
+  // Evidence for every status dot, from the same vehicles the map draws and resolved to a shape the same way
+  // a marker is: a phantom (parked on its next trip) once lit route 48's "48a" over an empty route, and a
+  // sweep shape could light a variant whose marker sits on another. Split by source (see app/lib/status.ts).
+  // The clock comes from the response, not Date.now(), so render stays pure.
   const nowSeconds = Math.floor(snapshotAt / 1000);
 
   const { gtfsrShapeIds, trackerShapeIds, unplacedShapeIds } =
@@ -678,17 +500,14 @@ function Maps() {
             sweptLive: false,
             atLayover: layoverIds.has(fleetNumber),
             approximate: sweptIds.has(vehicleId),
-            // A timetable-derived position is flagged approximate too (that is what draws it
-            // translucent), so it has to be named separately or it reads as a TramTracker sighting —
-            // opposite claims. `observed` then says whether a real fix still stands behind the
-            // prediction, which is the same question the marker asks to draw itself solid, and `ghost`
-            // separates a trip with NO vehicle on it, which is a timetable claim. See vehicleEvidence.
+            // A timetable position is flagged approximate too, so it's named separately or it reads as a
+            // TramTracker sighting; `observed` and `ghost` refine it (see vehicleEvidence).
             observed: observedIds.has(vehicleId),
             predicted: predictedIds.has(vehicleId),
             ghost: ghostIds.has(vehicleId),
             shapeId: tripId ? tripShapeMap?.get(tripId) : undefined,
-            // The poll's own answer for the route, which needs no shape — a filter row has to know
-            // whether anything is running it before its variants (and so its shapes) are fetched.
+            // Needs no shape: a filter row must know whether anything runs it before its variants are
+            // fetched.
             routeId: vehicleMetaMap.get(vehicleId)?.routeId,
           };
         }),
@@ -712,7 +531,6 @@ function Maps() {
       nowSeconds,
     ]);
 
-  // Follow the selected vehicle on the map while autoFocus is on (re-centres each poll).
   useVehicleFollow({
     map,
     selected,
@@ -721,16 +539,9 @@ function Maps() {
     vehicleMap: vehicleMapWithTrams,
   });
 
-  // A watched vehicle can finish its run and start a new trip/route while it stays selected.
-  // selected.vehicle is only the snapshot from selection time, so when the live feed reports a
-  // different trip for the same physical vehicle, swap in the fresh position — this reloads the route
-  // and stop timeline for the new run (and, being a new `selected`, re-arms focus). Guarded so an
-  // unchanged service doesn't churn every poll. Only works when the feed gives a stable vehicle id
-  // (the map key falls back to tripId, which itself changes on a new trip).
-  //
-  // routeId is checked as well as tripId because a tram from the sweep has NO trip — the tripId guard
-  // alone would never fire for one, leaving a tram that changed service pinned to its old route (a
-  // route-72 tram observed still selected as a 16).
+  // A watched vehicle can start a new run while selected. When the feed reports a different trip — or route,
+  // since a swept tram has no trip (a route-72 tram stayed selected as a 16) — for the same vehicle, swap in
+  // the fresh position, which reloads the route and timeline.
   React.useEffect(() => {
     const v = selected.vehicle;
     if (!v?.vehicle?.id) return;
@@ -803,10 +614,8 @@ function Maps() {
     ],
   );
 
-  // Vehicle markers follow the selection, mirroring the stops/ticks. Isolate a single vehicle whenever
-  // we know its id — a pinned live vehicle, OR the vehicle id a clicked departure carries (so an
-  // upcoming departure shows just that one vehicle, wherever it is, not every vehicle on the route).
-  // Keyed the same way as vehicleMap (vehicle id, else trip id); null → browse view.
+  // Isolate one vehicle whenever its id is known — a pinned vehicle, or the one a clicked departure carries.
+  // Keyed like vehicleMap; null for browse.
   const selectedVehicleId =
     selected.vehicle?.vehicle?.id ??
     selected.vehicle?.trip?.tripId ??
@@ -814,45 +623,28 @@ function Maps() {
     (selected.departure?.vehicleNo != null
       ? String(selected.departure.vehicleNo)
       : null) ??
-    // A specific service (a clicked departure) with no live vehicle: isolate to its trip id — which
-    // matches no marker — so we render ONLY its vehicle (none here), never every vehicle on the
-    // variant. A bare route/variant selection has no departure, so this stays null and selectedShapeId
-    // (below) shows all the variant's vehicles instead.
+    // A clicked departure with no live vehicle isolates to its trip id, matching no marker, rather than
+    // showing the whole variant.
     (selected.departure
       ? (selected.departure.tripId ?? selected.trip?.trip_id ?? null)
       : null);
-  // A route/variant picked with no vehicle id (map line / filter panel) shows only the vehicles running
-  // that exact variant — not every vehicle on the route. Vehicles.tsx matches by the shape's *pattern*
-  // (a variant), because PTV reissues one pattern's geometry under several shape_ids per service period,
-  // so a running vehicle usually reports a different shape_id from the variant's representative.
+  // A route/variant pick shows that variant's vehicles, matched by pattern in Vehicles.tsx, since PTV
+  // reissues one pattern under several shape_ids.
   const selectedShapeId =
     !selectedVehicleId && selected.trip
       ? (selected.trip.shape_id ?? null)
       : null;
 
   return (
-    // min-w-[320px]: the smallest width the layout is designed for (the standard mobile floor). Narrower
-    // than that, the app holds 320px and the page scrolls horizontally (body overflow) instead of the UI
-    // squishing below what it's built for.
-    //
-    // h-dvh, not h-screen. `100vh` on mobile is the LARGE viewport — the height the page would have if
-    // the browser's own address bar were hidden — so with the bar showing, a 100vh box is taller than
-    // what you can actually see and the page scrolls by exactly that much. It reads as the app not
-    // knowing it is full height. `100dvh` tracks the visible area instead, so there is nothing to scroll.
-    //
-    // w-full, not w-screen. `100vw` is the viewport width INCLUDING the vertical scrollbar, so the moment
-    // anything makes the page scroll vertically, a 100vw box is wider than the space left for it and a
-    // horizontal scrollbar appears just to accommodate the vertical one. Measured at 1280px viewport with
-    // a classic scrollbar: 100vw = 1280px against a 1270px content box. `100%` resolves against the body,
-    // which already excludes the scrollbar, and still lets min-w-[320px] overflow deliberately.
+    // min-w-[320px] is the smallest designed width (narrower scrolls horizontally). h-dvh, not h-screen:
+    // 100vh on mobile is the height with the address bar hidden, so the page scrolled. w-full, not w-screen:
+    // 100vw includes the vertical scrollbar, which forced a horizontal one.
     <div className="relative h-dvh w-full min-w-[320px] overflow-hidden">
       <SelectedContext.Provider value={selectedContextValue}>
         <MapContext.Provider value={mapContextValue}>
           <MapSettingsContext.Provider value={settings}>
             <HistoryContext.Provider value={history}>
-              {/* Filter + info panels, responsive (desktop floating cards / tablet side panel / mobile
-                sheet). Wrapped in the live-data contexts they consume — only consumers re-render, so the
-                filter's live-shape churn and the info panel's per-poll vehicle reads stay isolated. */}
+              {/* Panels wrapped in the live-data contexts they consume, so only consumers re-render. */}
               <DisruptedRoutesContext.Provider value={sync.disruptions}>
                 <LiveShapesContext.Provider value={gtfsrShapeIds}>
                   <TrackerShapesContext.Provider value={trackerShapeIds}>

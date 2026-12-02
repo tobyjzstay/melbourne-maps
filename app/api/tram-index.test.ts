@@ -56,7 +56,6 @@ describe("serviceDayOf", () => {
   });
 });
 
-/** Merge these scans into a store of their own, then read the stints back. */
 function stints(sightings: Sighting[]) {
   db.exec("DELETE FROM sighting_row");
   mergeSightings(db, sightings, interner(db));

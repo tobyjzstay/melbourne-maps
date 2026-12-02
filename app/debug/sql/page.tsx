@@ -2,12 +2,8 @@
 
 import React from "react";
 
-// A read-only query box over the store, and a table of whatever comes back.
-//
-// Every other view answers one shaped question and costs a route and a page to add. Most questions about
-// a dataset are asked once — which trams ran two routes in a day, how the score distribution looks, what
-// the boards contributed per hour — and this is where those go. The connection is opened read only, so
-// SQLite refuses writes outright.
+// A read-only query box over the store, for the one-off questions no shaped view is worth building for.
+// The connection is opened read only, so SQLite refuses writes.
 
 type Payload = {
   columns: string[];
@@ -119,7 +115,7 @@ export default function SqlPage() {
           aria-label="SQL"
           className="w-full rounded border border-gray-300 p-2 font-mono text-xs"
           onChange={(e) => setSql(e.target.value)}
-          // Ctrl/Cmd+Enter runs it, because a textarea's Enter belongs to the query.
+          // Ctrl/Cmd+Enter runs it: a textarea's Enter belongs to the query.
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();

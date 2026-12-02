@@ -24,35 +24,21 @@ import { isCompact, useCompact } from "../hooks/useLayoutMode";
 import { MapSettingsContext } from "../hooks/useMapSettings";
 import { appNow, useNow } from "../hooks/useClock";
 
-// The route badge a marker is drawn from. A finger gets the LARGE badge — 49x27px against 35x19 — since
-// the badge IS the tap target, and one the size of a fingernail on a moving map is not one you can hit.
-// A mouse keeps the medium badge, which is what lets the map stay legible when it is dense with vehicles.
-//
-// A function, not a constant, because it is read at marker-build time. It asks the same question the
-// list rows ask — isCompact, i.e. narrow OR a coarse pointer — so a phone-width window gets the big
-// badge whatever it is being pointed with, and the map agrees with the panels beside it. markerBox() and
-// the bearing-arrow geometry read it too, so all of it moves together.
+// A finger gets the large badge (49x27 against 35x19), since the badge is the tap target; a mouse keeps the
+// medium one so a dense map stays legible. A function, read at marker-build time, asking isCompact like the
+// list rows do.
 const iconSize = (): IconSize => (isCompact() ? "md" : "lg");
 
 const MODE_COLORS: Map<string, string> = new Map(
   MODES.map((m) => [m.feed, m.color]),
 );
-// feed → mode pictogram name (the same roundels the filter mode headers use).
 const MODE_IMAGES: Map<string, string | undefined> = new Map(
   MODES.map((m) => [m.feed, m.image]),
 );
 
-// Heading resolution, in priority order:
-//  1. the feed's own position.bearing when provided — regional rail, metro and buses carry it (and it's
-//     the true heading, so nothing needs inferring). Regional rail *only* has this: its live trip_ids
-//     reference a service period absent from the static GTFS, so its trip→shape lookup fails.
-//  2. otherwise the bearing the SERVER inferred from the trip shape's tangent at this position — trams
-//     omit bearing from the feed entirely, but their trips resolve to a shape so the tangent works.
-//
-// (2) used to be computed here, which meant the client had to hold the geometry of every shape with a
-// vehicle on it — 150 shapes the map does not otherwise draw, fetched by POST, 7.7 MB of a first load —
-// purely to point ~200 tram markers the right way. The answer is the same for every client and changes
-// only when the feed refreshes, so it is computed once per snapshot and arrives with the positions.
+// Heading: the feed's own bearing where it has one (regional rail, metro and buses; regional rail has only
+// this, as its trips don't resolve to a shape), else the server's tangent off the trip shape — computed once
+// per snapshot, rather than by every client holding 7.7 MB of geometry.
 function resolveHeading(
   vehicle: transit_realtime.IVehiclePosition,
   meta: VehicleMeta | undefined,
@@ -69,12 +55,9 @@ function resolveRoute(
   routeMap: Map<string, Route>,
   meta: VehicleMeta | undefined,
 ): Route | null {
-  // Authoritative: a shape belongs to exactly one route (verified 1:1 in the data), so the route the
-  // server resolved through this vehicle's shape is its real GTFS route_id.
+  // A shape belongs to exactly one route, so the route resolved through it is authoritative.
   const viaShape = meta?.routeId;
-  // The GTFS-R feed's trip.routeId is only a real route_id for trams/trains; buses
-  // send the route *number* (short_name), which is ambiguous and not a route_id —
-  // so only trust the feed value when it is itself a known route_id.
+  // Buses send the route number, not a route_id, so the feed's value is trusted only when it's a known id.
   const feedRouteId = vehicle.trip?.routeId ?? undefined;
   const routeId =
     viaShape ??
@@ -90,15 +73,11 @@ type HeadingCacheEntry = {
   shapeId: string | undefined;
 };
 
-// Viewport culling: only mount markers inside the visible bounds, padded by this
-// fraction of the viewport on each side so a small pan reveals neighbours without
-// waiting for the next recull (which happens on moveend).
+// Only markers inside the viewport mount, padded by this fraction so a small pan reveals neighbours before
+// the moveend recull.
 const VIEWPORT_MARGIN = 0.25;
-/** …but never by less than this, in metres. A vehicle travels up to a few hundred metres between
- *  polls, and zoomed in VIEWPORT_MARGIN is worth less than that — so the mount boundary has to be at
- *  least one poll's travel outside the visible area, or markers appear mid-view instead of gliding in
- *  from the edge. See inPaddedBounds. 500m covers 120 km/h over a 15s poll, and only binds below a
- *  ~2km-wide viewport, where nothing moves that fast anyway. */
+/** ...and by at least this: a vehicle can move a few hundred metres between polls, and markers should glide
+ *  in from the edge rather than appear mid-view. 500 m covers 120 km/h over a 15 s poll. */
 const VIEWPORT_MARGIN_MIN_METRES = 500;
 function inViewport(
   lon: number,
@@ -136,51 +115,36 @@ export const Vehicles = React.memo(function Vehicles({
   selectedShapeId,
   setSelected,
 }: {
-  // Vehicles whose position is an APPROXIMATION rather than a report — currently the trams supplied by
-  // the TramTracker sweep, which has no GPS and places each one at its next predicted stop. Drawn
-  // translucent so the map doesn't present a stop-accurate guess with the same confidence as a real fix.
+  // Vehicles placed by an estimate rather than a report, drawn translucent unless observedIds says
+  // otherwise.
   approximateIds?: Set<string>;
-  /** Vehicle ids whose run the TIMETABLE says has finished — see planEnded and the finished-run gate
-   *  below. Keyed by the vehicle's own id, so it covers every marker drawn for it. */
+  /** Vehicle ids whose run the timetable says has finished (see planEnded). */
   endedIds?: Set<string>;
-  /** Map key → a colour that replaces the route colour. Debug only: the TramTracker estimate markers are
-   *  drawn in the same per-tram hue as their connector and reach ring, so which estimate belongs to which
-   *  reported marker is readable at a glance instead of inferred from proximity. */
   getVisibility: (id: string) => boolean;
-  // Trams TramTracker reports parked at a layover, by FLEET NUMBER — waiting at a terminus to start a run
-  // rather than running one (see TramSighting.atLayover). Hidden unless selected, like the filters below.
+  // Fleet numbers TramTracker reports at a layover; hidden unless selected.
   layoverIds?: Set<string>;
   map: maplibregl.Map | null;
-  /** Map keys drawn from an estimate that still rests MAINLY on the vehicle's own reported position (see
-   *  observedIds in maps.tsx). They are in `approximateIds` like any other estimate — the dots and the
-   *  badge treat them the same — but they are drawn SOLID rather than as ghosts: there is an observation
-   *  of this vehicle underneath, carried along its own route, and it measures closer than the fix it came
-   *  from. Translucency is reserved for a position with no observation behind it, and for either of a
-   *  selected vehicle's two markers, where the contrast between them is the point. */
+  /** Estimate-drawn markers still resting mainly on the vehicle's own fix (see observedIds in maps.tsx),
+   *  drawn solid rather than as ghosts. Translucency is for positions with no observation behind them, and
+   *  for a selected vehicle's two markers. */
   observedIds?: Set<string>;
   /** Fleet numbers TramTracker can place right now — see placedTramIds in maps.tsx. A tram that is in
    *  neither this set nor a fresh fix is hidden from the browse view: nothing can say where it is. */
   placedTramIds?: Set<string>;
-  /** Map key → when the vehicle behind that marker last actually REPORTED a position, in seconds. An
-   *  estimate-positioned marker carries the estimate's recompute time instead (that is when the position
-   *  was worked out), which is no use to the gates below: they ask whether the VEHICLE has gone quiet,
-   *  and only its own reports answer that. See reportedAt in maps.tsx. */
+  /** When the vehicle behind each marker last reported, in seconds — not the estimate's recompute time,
+   *  since the gates below ask whether the vehicle has gone quiet. */
   reportedAt?: Map<string, number>;
   routeMap: Map<string, Route> | null;
-  // A selected route/variant (no pinned vehicle): show only the vehicles running that variant, matched by
-  // this shape's pattern rather than the shape itself — see selectedVariantKey below.
+  // A selected route/variant: only the vehicles on that variant, by pattern (see selectedVariantKey).
   selectedShapeId: string | null;
   // A pinned vehicle: shows THAT marker and nothing else. Null here and in selectedShapeId → normal
   // browse view.
   selectedVehicleId: string | null;
   setSelected: React.Dispatch<React.SetStateAction<Selected>>;
-  /** Only for the SELECTED shape's variant key, below — a selection can name a shape no vehicle is on,
-   *  so that one key can't come from the per-vehicle resolution. Nothing about drawing a marker reads
-   *  it any more, which is why it is absent from the guard below. */
+  /** Only for the selected shape's variant key: a selection can name a shape no vehicle is on. */
   shapeDetails: Map<string, ShapeDetail> | null;
   tripShapeMap: Map<string, string> | null;
-  /** Vehicle ids whose trip is absent from the static feed — no plan and no shape, so nothing can date
-   *  their run. See the unschedulable gate below and `unschedulable` in app/api/scheduled-positions.ts. */
+  /** Vehicles whose trip has no static timetable (see `unschedulable` in app/api/scheduled-positions.ts). */
   unschedulableIds?: Set<string>;
   vehicleMap: Map<string, transit_realtime.IVehiclePosition>;
   /** The server's own resolution for each vehicle — route, variant, run length, heading (see
@@ -198,17 +162,9 @@ export const Vehicles = React.memo(function Vehicles({
   const headingCache = React.useRef(new Map<string, HeadingCacheEntry>());
 
   // ─── Bearing arrows follow the map's rotation ────────────────────────────────
-  // Each arrow is a DOM child of its marker, so it is drawn in SCREEN space while the heading it shows
-  // is a compass bearing — see screenAngle. Turning the map therefore has to re-place every arrow.
-  //
-  // Done imperatively, off the markers themselves, rather than by threading the bearing through props:
-  // a rotation is a per-frame event and there are several hundred markers, so re-rendering them all for
-  // it would cost ~400 React updates a frame to move one child element each. The heading each arrow
-  // needs is already on the element (dataset.heading).
-  //
-  // Keyed off `move` rather than `rotate` so every path that can change the bearing is covered —
-  // dragging, keyboard, and a programmatic easeTo/jumpTo alike — with the comparison below making it a
-  // no-op for the pans and zooms that leave the bearing alone.
+  // Arrows are DOM children drawn in screen space, so a rotation re-places them imperatively from
+  // dataset.heading rather than re-rendering ~400 markers a frame. Keyed on `move`, so every way of rotating
+  // is covered.
   const lastArrowBearing = React.useRef<number | null>(null);
   React.useEffect(() => {
     if (!map) return;
@@ -225,7 +181,6 @@ export const Vehicles = React.memo(function Vehicles({
     };
   }, [map]);
 
-  // Recomputed on moveend so we only render markers inside the current viewport.
   const [viewport, setViewport] =
     React.useState<maplibregl.LngLatBounds | null>(null);
   React.useEffect(() => {
@@ -242,12 +197,8 @@ export const Vehicles = React.memo(function Vehicles({
   // without a fresh poll — see the completed-journey filter in the render below.
   const now = useNow(30_000);
 
-  // Tick the "last updated" badges without re-rendering React — a single shared
-  // interval over just the on-screen markers. The tick fires every second, but each
-  // badge's text is only *written* when its formatted value changes, so a badge
-  // under a minute updates every second and one at/over a minute updates only when
-  // the minute rolls over (the per-second check is a near-free string compare). The
-  // interval only exists while the badge is enabled — turning it off clears it.
+  // Ticks the "last updated" badges without React: one interval over the on-screen markers, writing a badge
+  // only when its text changes.
   React.useEffect(() => {
     if (!showVehicleUpdated) return;
     const id = setInterval(() => {
@@ -264,20 +215,13 @@ export const Vehicles = React.memo(function Vehicles({
     return () => clearInterval(id);
   }, [showVehicleUpdated]);
 
-  // Vehicle markers toggled off, or nothing visible (all modes/zones unchecked) →
-  // render no markers at all. This unmounts every Marker (removing its MapLibre
-  // marker) and skips the per-vehicle resolve work that otherwise runs on every 5s
-  // poll even with all vehicles hidden.
-  // EXCEPTION: an explicitly-selected vehicle is always shown — with the master toggle off or its
-  // mode unchecked — so selecting a vehicle (from search, a departure, etc.) still reveals where it
-  // is. The per-vehicle visibility gate below then isolates the layer to just that one marker.
+  // Nothing to draw: skip mounting and the per-vehicle work — unless a vehicle is selected, which is always
+  // shown, so selecting one reveals it.
   if (selectedVehicleId == null && (!showVehicles || activeFeeds.size === 0))
     return null;
 
-  // Variant key of the selected ROUTE/VARIANT's shape (its merge group, else its pattern). null when
-  // nothing/ungroupable is selected. Every shape sharing this key belongs to the same (possibly merged)
-  // variant, so all of its vehicles show — across service-period reissues AND the express/all-stops
-  // shapes we merged. A selected VEHICLE does not pin a key: see `visible` below.
+  // The selected variant's key (merge group, else pattern), so every vehicle on it shows across reissues and
+  // merged shapes. A selected vehicle pins no key.
   const selectedVariantKey =
     selectedShapeId != null && shapeDetails
       ? variantKeyOf(selectedShapeId, shapeDetails)
@@ -285,22 +229,15 @@ export const Vehicles = React.memo(function Vehicles({
 
   return (
     <>
-      {/* headingCache (read/written below) is an intentional cross-render memo of resolved headings,
-          keyed by vehicle + position — it saves recomputing ~1000 headings on every pan/zoom re-render
-          (positions unchanged). A deliberate render cache, hence the ref-in-render suppression. */}
+      {/* headingCache is a deliberate cross-render memo: it saves ~1000 heading resolutions a pan. */}
       {/* eslint-disable-next-line react-hooks/refs */}
       {Array.from(vehicleMap).map(([vehicleId, vehicle]) => {
-        // Only the route map, now: everything else a marker needs about its vehicle arrives with the
-        // vehicle. This used to require the shape metadata for all ~12k shapes and the geometry of every
-        // shape with a vehicle on it, so the entire fleet stayed invisible until both had landed.
         if (!map || !routeMap || !tripShapeMap) return null;
         const vehicleMeta = vehicleMetaMap.get(vehicleId);
         const lat = vehicle.position?.latitude;
         const lon = vehicle.position?.longitude;
-        // Reject missing OR out-of-range coordinates: the feed occasionally emits a garbage/swapped
-        // position (e.g. a longitude in the latitude slot, >90), which would crash marker.setLngLat
-        // ("Invalid LngLat latitude value") mid-animation and take down the whole map. Drop the vehicle
-        // instead — it reappears once it reports a sane position.
+        // The feed occasionally swaps coordinates, which would crash setLngLat mid-animation and take the
+        // map down.
         if (
           lat == null ||
           lon == null ||
@@ -312,37 +249,19 @@ export const Vehicles = React.memo(function Vehicles({
           lon > 180
         )
           return null;
-        // Viewport culling FIRST — off-screen vehicles skip route/heading resolution
-        // and never mount a MapLibre marker, so only on-screen markers are positioned
-        // each frame. This is the main lever against pan/zoom lag with ~1000 vehicles.
+        // Cull first: off-screen vehicles skip resolution and never mount — the main lever against pan lag
+        // with ~1000 vehicles.
         if (viewport && !inViewport(lon, lat, viewport)) return null;
-        // The explicitly-selected vehicle is always shown at its current position — the hide filters
-        // below are for decluttering the browse view, so selecting an upcoming departure (whose vehicle
-        // the feed may have already assigned to that future trip) must still reveal where it is now.
-        // WHICH VEHICLE this marker is, for the selection tests below — not which KEY it is drawn
-        // under. The two differ for the last-seen marker a selection draws (`~feed`/`~tt`, the same
-        // vehicle as its plain key) and for a schedule ghost, which has no vehicle at all and is known
-        // by its trip. Comparing the KEY would show the chosen position and silently drop the
-        // last-seen one beside it. Matches selectedVehicleId in maps.tsx, which falls back the same
-        // way.
+        // The selected vehicle is always shown. Compared by vehicle, not map key: a selection's last-seen
+        // marker (`~feed`/`~tt`) shares its vehicle, and a ghost is known by its trip (as selectedVehicleId
+        // in maps.tsx).
         const fleetNumber =
           vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? vehicleId;
         const isSelected =
           selectedVehicleId != null && fleetNumber === selectedVehicleId;
-        // Parked at a layover between runs — present in the data, but not in service. Left out of the
-        // browse view for the same reason as the two filters below: it's a marker that will sit on a
-        // terminus unmoving, several deep at the busy ones. Selection still shows it, so searching a
-        // fleet number finds a tram sitting in a layover exactly like one out on the road.
-        // Is it running at all? One rule, shared with the status dots so a dot can never claim a vehicle
-        // this layer declines to draw — see app/lib/live-evidence.ts for the three cases it covers
-        // (parked at a layover, unidentifiable, or a phantom stamped before its trip starts) and why the
-        // presentational gates below are deliberately not among them.
-        //
-        // Hidden from the browse view only: search indexes the vehicle map rather than what the layer
-        // drew, so such a vehicle stays findable and selecting it reveals it.
-        // When this VEHICLE last reported — the thing every "has it gone quiet" test below has to count
-        // from. For a marker drawn at an estimate that is not the entry's own timestamp, which is the
-        // recompute; the vehicle's own fix is carried alongside instead (see reportedAt).
+        // Running at all? The rule shared with the status dots (app/lib/live-evidence.ts), so a dot never
+        // claims a vehicle this layer won't draw. Browse view only: search and selection still find it.
+        // Counted from the vehicle's own last report (see reportedAt).
         const reportedSeconds =
           reportedAt?.get(vehicleId) ??
           (vehicle.timestamp != null ? Number(vehicle.timestamp) : null);
@@ -367,12 +286,8 @@ export const Vehicles = React.memo(function Vehicles({
             ? gtfsLocalToUtcIso(startDate, startTime)
             : null;
         const startMs = startIso ? Date.parse(startIso) : null;
-        // ...and drop vehicles whose journey finished long ago and have gone quiet. End ≈ start + the
-        // pattern's scheduled duration; hide once we're hideSeconds past that AND the vehicle has stopped
-        // reporting (staleSeconds). The stale guard is deliberate: a vehicle still MID-JOURNEY — even one
-        // whose position hasn't updated in minutes, or one running late past its scheduled end — keeps
-        // rendering (either now is still before its end, or it's still reporting), and a new journey
-        // (fresh start/reports) resets both checks.
+        // Drop vehicles whose journey (start + scheduled duration) ended hideSeconds ago AND that have
+        // stopped reporting; a late or still-reporting vehicle keeps rendering.
         const durationSec = vehicleMeta?.durationSec;
         const endMs =
           startMs != null && durationSec ? startMs + durationSec * 1000 : null;
@@ -384,17 +299,9 @@ export const Vehicles = React.memo(function Vehicles({
           now - updatedMs > VEHICLES.staleSeconds * 1000
         )
           return null;
-        // ...and the same rule again, asked of the TIMETABLE instead of the shape metadata. The cutoff
-        // above can only fire where a duration resolves, so a trip whose shape doesn't — a live-only
-        // trip id absent from the static feed, `vic:02SUY:_:R:vpt._Sunbury_Z358_20260917` being one
-        // running the night this was written — had no end at all, and its marker could not be dropped
-        // however old its fix got. The schedule pass answers from the trip's own stop_times, allowing
-        // for the lateness GTFS-R publishes, and hands over the runs it has seen finish (see planEnded).
-        //
-        // Both halves are still required: the run is over AND the vehicle has stopped reporting. A
-        // service running late past its booked end keeps its marker for as long as it keeps reporting,
-        // which is the whole point of the pairing — the timetable decides when a run is due to be over,
-        // the vehicle decides whether it is still speaking for itself.
+        // The same rule asked of the timetable, for a trip whose shape doesn't resolve and so has no
+        // duration (the schedule pass reports finished runs; see planEnded). Still both halves: over AND
+        // quiet.
         if (
           !isSelected &&
           endedIds?.has(fleetNumber) &&
@@ -402,16 +309,8 @@ export const Vehicles = React.memo(function Vehicles({
           now - updatedMs > VEHICLES.staleSeconds * 1000
         )
           return null;
-        // ...and the residue neither of those two can judge: a run NOTHING can date. Its trip is absent
-        // from the static feed, so there is no plan to reach the end of and no shape to take a duration
-        // from — PTV runs some services under a live-only trip id, and on 18 Sep 2026 the two Sunbury
-        // HCMTs (sets E038 and E060, ids like `vic:02SUY:_:R:vpt._Sunbury_Z358_20260917`) were exactly
-        // that: no static Sunbury trip departs at their stated time in any service period, so
-        // resolveTripId rightly refuses to guess one and every schedule-based test above is blind.
-        //
-        // The age of the fix is then the only evidence there is, so it is used alone — and held to the
-        // longer cutoff, hideSeconds rather than staleSeconds, because unlike the tests above it has no
-        // second opinion behind it. Those two sat on 40-minute-old positions until this existed.
+        // A run nothing can date (no static trip — the 18 Sep 2026 Sunbury HCMTs): the fix's age is the only
+        // evidence, so it's held to the longer hideSeconds, with no second opinion behind it.
         if (
           !isSelected &&
           unschedulableIds?.has(fleetNumber) &&
@@ -420,37 +319,23 @@ export const Vehicles = React.memo(function Vehicles({
           now - updatedMs > VEHICLES.hideSeconds * 1000
         )
           return null;
-        // Only render vehicles we can attribute to a real GTFS route — never a
-        // fabricated route_id. Unmatched vehicles are almost always mid-resolution
-        // (their trip_id is still being fetched → shape → route) and appear a
-        // moment later; the rest are live trips absent from the static GTFS.
+        // Only vehicles attributable to a real GTFS route; unmatched ones are usually mid-resolution and
+        // appear a moment later.
         const feedRoute = resolveRoute(vehicle, routeMap, vehicleMeta);
         if (!feedRoute) return null;
-        // TRAMTRACKER WINS ON WHAT THIS TRAM IS RUNNING. Its headboard is the number on the front of the
-        // tram — what a rider reads — and it changes at the moment the tram takes up the next run, while
-        // GTFS-R can still have it on the one it just finished.
-        //
-        // On a disagreement the marker becomes the headboard's route OUTRIGHT: badge, colour, variant
         const route = feedRoute;
         // Night Network view: only vehicles on night routes, and drawn night-colour.
         if (nightMode && !NIGHT_ROUTE_IDS.has(route.id)) return null;
-        // The class filter, when one is set: draw ONLY the classes asked for. A vehicle whose class no
-        // roster claims — every bus, and any id outside the tables — goes too: asking for Z3s and being
-        // shown a screen of vehicles that merely aren't known not to be Z3s is not the filter anyone
-        // meant. A selected vehicle is always drawn, like every other browse gate here.
+        // The class filter draws only the classes asked for, so unclassed vehicles (every bus) go too; a
+        // selected vehicle is always drawn.
         if (
           !isSelected &&
           fleetClasses.size > 0 &&
           !fleetClasses.has(fleetClassOf(route.type, fleetNumber) ?? "")
         )
           return null;
-        // The trip's shape, else the one the sweep matched. tripShapeMap is built from the metadata's
-        // representative trips and grown by the vehicle poller, which only walks the GTFS-R feed — so a
-        // tram the feed cannot see never has an entry, and resolving through that map alone left it with
-        // no shape at all. It still DREW, because browse visibility keys off the route; but selecting its
-        // variant hid it, because the isolation test below compares variant keys and a missing shape has
-        // none. Route 82 is entirely sweep-only, so selecting any of its variants emptied the map.
-        //
+        // The trip's shape, else the sweep's match: tripShapeMap only grows from the GTFS-R feed, so a
+        // sweep-only tram had no shape and selecting its variant hid it (route 82 is entirely sweep-only).
         const shapeId =
           (vehicle.trip?.tripId
             ? tripShapeMap.get(vehicle.trip.tripId)
@@ -478,30 +363,15 @@ export const Vehicles = React.memo(function Vehicles({
           });
         }
         const vehicleKind = vehicleMeta?.kind;
-        // A known suffix wins: a tram from the TramTracker sweep carries no trip by construction (the
-        // sweep can't identify one), so the heuristic below would brand every one of them a variant —
-        // but its headboard states the running variant outright, so it's passed in instead.
-        //
-        // Otherwise: a trip that RESOLVED to no shape has no known variant, and defaults to the variant
-        // suffix ("a" for trams) rather than main — the main route's shape almost always resolves, so a
-        // run that doesn't is more likely an off-schedule variant/detour.
-        //
-        // But only once we've actually asked. A trip we haven't resolved YET is unknown, not "not main":
-        // at startup every vehicle is briefly in that state, which flashed "<route>a" across the fleet
-        // for the round-trip it takes trip→shape resolution to land. `shapelessTripIds` is the answer to
-        // "we asked and there is no shape"; anything in neither map is still in flight and gets no
-        // suffix until it lands. Matches the info panel and the search rows.
+        // A trip that resolved to no shape defaults to the variant suffix (the main shape almost always
+        // resolves); one not resolved yet gets none, so startup doesn't flash "<route>a" across the fleet.
+        // Matches the info panel and search.
         const tripId = vehicle.trip?.tripId;
         const shapeResolved =
           !!shapeId || (!!tripId && shapelessTripIds.has(tripId));
-        // The headboard half of this is gone with TramTracker: a tram's displayed variant was the one
-        // thing that could state "3a" rather than "3", and GTFS-R states a trip, not a headboard. What
-        // is left is the shape's own answer, the same one every other mode uses.
+        // GTFS-R states a trip, not a headboard, so the variant comes from the shape alone.
         const suffix =
-          // `isMain` comes with the vehicle (see types/vehicle.ts). It used to be looked up in
-          // mainShapeIds, a set derived from the metadata for all ~12k shapes — which meant a tram
-          // badge could not be right until that whole payload had landed, and read "<route>a" until it
-          // did. Absent still means NOT KNOWN, so the suffix waits rather than guessing.
+          // isMain comes with the vehicle; absent means not known, so the suffix waits.
           (shapeResolved && vehicleMeta?.isMain != null
             ? variantSuffix(vehicleKind, route.type, vehicleMeta.isMain)
             : "");
@@ -509,21 +379,9 @@ export const Vehicles = React.memo(function Vehicles({
         // Hide vehicles whose mode has no visible routes (mode fully unchecked) — but never the
         // selected vehicle, which stays visible even with its mode (or the master toggle) off.
         if (!isSelected && !activeFeeds.has(routeFeed)) return null;
-        // NOTHING CAN PLACE THIS TRAM. Its last GTFS-R fix has gone stale — past staleSeconds a position
-        // says where the tram WAS, not where it is — and TramTracker has no live sighting to draw an
-        // estimate from instead, so both sources are silent about where it is now. Tram 6025 named this
-        // one: a single fix 90s after its 00:41 departure, its last board sighting in the same minute,
-        // and a marker still sitting on that point 23 minutes later. It was not alone — 25 of the 38
-        // trams in the feed were in that state at 01:05, their fixes between 4 and 60 minutes old.
-        //
-        // Trams ONLY, because only trams have a second source that can say "I cannot see it". For a bus
-        // or a train a quiet feed is all there is, so a vehicle still mid-journey keeps rendering — that
-        // is the finished-and-quiet cutoff above, and it stays their rule.
-        //
-        // This is the same state vehicleEvidence already declines to call live (neither gtfsr nor
-        // tracker), so the route's status dot has never claimed such a tram; this stops the MAP claiming
-        // it. Hidden from the browse view only, like the layover and finished gates — selecting or
-        // searching the fleet number still reveals it, badge and all, showing how old the fix is.
+        // Nothing can place this tram: its fix is stale and TramTracker has no sighting either (tram 6025's
+        // marker sat on one point for 23 minutes; 25 of 38 trams were like it at 01:05). Trams only, since
+        // no other mode has a second source to say "I can't see it". Browse view only.
         if (
           !isSelected &&
           route.type === RouteType.Tram &&
@@ -534,31 +392,19 @@ export const Vehicles = React.memo(function Vehicles({
           now - updatedMs > VEHICLES.staleSeconds * 1000
         )
           return null;
-        // A selection isolates the map to this route drawn in its OWN colour (matching the selected-route
-        // line highlight, which always uses the route colour), so the service-network / Night-Network
-        // single-colour override is dropped for the shown (selected) markers. Browse view keeps the overlay.
+        // A selection draws its markers in the route's own colour, matching the selected line, without the
+        // network or night override.
         const isolating = selectedVehicleId != null || selectedShapeId != null;
         const networkColor = isolating
           ? undefined
           : nightMode
             ? COLORS.night
-            : // Rail-replacement buses sit in the metro-train feed but aren't part of that network — keep
-              // their own colour so the service-network overlay doesn't paint them as trains.
+            : // Rail-replacement buses sit in the metro feed but aren't that network: their own colour.
               networkModes.has(routeFeed) && !isReplacementBus(route)
               ? MODE_COLORS.get(routeFeed)
               : undefined;
-        // Selection overrides browse visibility (like the stops/ticks), and WHICH selection it is decides
-        // how far it reaches:
-        //
-        //   a VEHICLE → that marker alone. Picking one tram is a question about that tram, so the map
-        //     answers about that tram; its variant-mates are noise around the thing you asked for.
-        //     (This briefly fanned out to the variant as well, on the reasoning that route 59's two
-        //     mains are one row in the filter so isolating hides trams the list counts as the same
-        //     variant — but that argument is about a ROUTE selection, which is the case below.)
-        //   a ROUTE/VARIANT → every vehicle running that variant, matched on the selected shape's
-        //     variant key (its merge group or pattern) rather than the shape itself, so it catches
-        //     service-period reissues AND the express/all-stops shapes merged into one variant.
-        //   neither → browse.
+        // A selected vehicle shows only its own marker; a selected route/variant shows every vehicle on it,
+        // by variant key (merge group or pattern), across reissues and merged shapes.
         const onSelectedVariant =
           selectedVariantKey != null &&
           vehicleMeta?.variantKey === selectedVariantKey;
@@ -639,17 +485,14 @@ function Marker({
     false,
     "md",
   ]);
-  // Subscribed, not just read: a marker is imperative DOM built in the effect below, so crossing the
-  // breakpoint (or switching a device emulator on) has to re-render this component to get the badge
-  // redrawn. The value itself still comes from iconSize(), which the geometry helpers share.
+  // Subscribed so that crossing the breakpoint re-renders the imperative badge; the size itself still comes
+  // from iconSize().
   const compact = useCompact();
   const onClickRef = React.useRef(onClick);
   React.useEffect(() => {
     onClickRef.current = onClick;
   }, [onClick]);
 
-  // Remove the MapLibre marker from the map when this component unmounts
-  // (mode disabled, or vehicle dropped from feed).
   React.useEffect(() => {
     return () => {
       markerRef.current?.remove();
@@ -663,20 +506,15 @@ function Marker({
   const vehicleId = vehicle.vehicle?.id ?? vehicle.trip?.tripId ?? id;
   const { color, textColor } = getRouteColors(route);
   const stale =
-    // Staleness against the APP clock (position older than staleSeconds), so a frozen snapshot judges
-    // its own positions rather than calling every one of them days old. Intentionally reads the clock in
-    // render — it's re-evaluated on each 5s vehicle poll re-render, which is the only cadence staleness
-    // needs.
+    // Stale against the app clock, so a frozen snapshot judges its own positions; read in render, which
+    // every vehicle poll re-runs.
     Math.floor(appNow() / 1000) - Number(timestamp ?? 0) >
     VEHICLES.staleSeconds;
-  // A stale vehicle keeps its real route/network colour untouched — the only staleness cue is the
-  // last-updated badge turning grey (see renderLastUpdated). Recolouring the marker itself threw away
-  // route identity and made every stale marker impersonate the one route that is genuinely grey (58).
+  // A stale vehicle keeps its route colour (the grey age badge is the cue): recolouring made every stale
+  // marker impersonate route 58, the one genuinely grey route.
   const effectiveColor = networkColor ?? color;
   const effectiveTextColor = networkColor ? COLORS.white : textColor;
 
-  // Vehicle-type pictogram: the mode roundel (by route_type/feed) shown at the
-  // marker's bottom-left corner — the same pictograms the filter mode headers use.
   const modeImage = MODE_IMAGES.get(route.feed ?? String(route.type));
   const pictogram =
     showVehicleType && modeImage ? `/pictograms/${modeImage}.svg` : null;
@@ -700,9 +538,8 @@ function Marker({
     let markerContent =
       markerRef.current?.getElement() as HTMLDivElement | null;
     const size = iconSize();
-    // Rebuilding the badge markup is the only way to resize it, so the size joins the display toggles as
-    // something worth rebuilding for. Wiping innerHTML also drops the pictogram, age pill and bearing
-    // arrow, which the render* calls below put back at geometry derived from the new box.
+    // Rebuilding the markup is the only way to resize the badge; it drops the pictogram, pill and arrow,
+    // which the render* calls below restore.
     const displayChanged =
       showVehicleId !== renderedDisplayRef.current[0] ||
       showVehicleLabel !== renderedDisplayRef.current[1] ||
@@ -729,22 +566,12 @@ function Marker({
       renderedDisplayRef.current = [showVehicleId, showVehicleLabel, size];
     } else if (
       suffix !== renderedSuffixRef.current ||
-      // THE ROUTE can change under a marker that keeps its identity, and the badge is markup: built
-      // once at creation and then only patched for colour, heading and age. A vehicle id outlives the
-      // run it is on, so a tram that finishes a 96 and starts an 11 kept reading 96 until it dropped
-      // off the feed entirely. Nothing else in this test noticed, because for trams it could not: every
-      // tram route shares one colour, so `effectiveColor` is identical across the change, and the
-      // suffix ("" → "") usually is too.
-      //
-      // Time travel is where it becomes loud rather than occasional — moving the picker re-routes much
-      // of the fleet at once. Tram 6019 at 20:01 on 11 Sep was drawn at its archived position, on its
-      // archived line, with its panel reading 96 East Brunswick, and a badge reading 11: the route it
-      // is running tonight.
+      // The route can change under a marker that keeps its identity (a tram finishing a 96 and starting an
+      // 11 kept reading 96), and colour and suffix rarely change with it, so the route is compared directly.
+      // Time travel re-routes much of the fleet at once.
       id !== renderedRouteRef.current ||
       displayChanged
     ) {
-      // Suffix resolved after initial render, the route changed, or a display toggle did — rebuild the
-      // inner HTML. renderMarkerColor and renderBearingArrow (called below) restore colors and the arrow.
       markerContent.innerHTML = renderToStaticMarkup(
         <RouteIcon
           route={route}
@@ -774,9 +601,8 @@ function Marker({
     );
 
     if (!markerRef.current) {
-      // subpixelPositioning keeps the marker at its exact projected position at all
-      // times. Without it, maplibre rounds the position to whole pixels on moveend,
-      // so every marker jumps up to ~1px the instant a pan/zoom stops.
+      // subpixelPositioning: otherwise maplibre rounds to whole pixels on moveend and every marker jumps ~1
+      // px.
       markerRef.current = new maplibregl.Marker({
         element: markerContent,
         subpixelPositioning: true,
@@ -797,20 +623,13 @@ function Marker({
       );
     }
 
-    // Translucent for an APPROXIMATED position (a TramTracker-sweep tram placed at its next predicted
-    // stop rather than a reported one). Goes through MapLibre rather than the element's own style,
-    // because Marker owns element.style.opacity — it rewrites it every frame for terrain occlusion, so
-    // setting it directly is silently reverted. Reapplied each pass, since a tram can gain or lose a
-    // GTFS-R fix between polls and the marker element is reused across both.
-    // Translucent for a position nothing observed. An anchored one is an observation of THIS vehicle
-    // moved along its own route, so it reads as solid — see observedIds.
+    // Translucent for a position nothing observed (an anchored one reads solid; see observedIds). Set
+    // through MapLibre, which owns element.style.opacity and rewrites it every frame, and reapplied each
+    // pass since the element is reused.
     markerRef.current.setOpacity(approximate && !observed ? "0.8" : undefined);
 
     markersMap.current.set(vehicleId, [markerRef.current]);
-    // onClick is intentionally excluded — the click handler reads onClickRef, so a
-    // new onClick identity each render must NOT re-run this effect (it would redo
-    // ~400 marker DOM updates on every selection). Real changes come via the
-    // vehicle's own data below.
+    // onClick is excluded (the handler reads onClickRef): re-running would redo ~400 marker updates per selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     approximate,
@@ -909,9 +728,7 @@ function renderMarkerColor(
   if (!iconEl) return;
   iconEl.style.backgroundColor = bgColor;
   iconEl.style.color = fgColor;
-  // The shared Icon carries an inline mr-1 (for use in text lists); on the map it
-  // must be zero so the flex wrapper is exactly the icon width and the bearing
-  // pieces centre on the marker's visual centre rather than 2px off.
+  // Icon carries an inline mr-1 for text lists; zero here, so the bearing pieces centre on the marker.
   iconEl.style.marginRight = "0";
 }
 
@@ -919,8 +736,7 @@ function renderMarkerColor(
 
 const PICTOGRAM_SIZE = 16; // px, square (the roundels have a 1:1 viewBox)
 
-// Append/update/remove the mode pictogram <img>, straddling the marker's
-// bottom-right corner (its centre sits on the corner, so it reads as a badge).
+// The mode pictogram, centred on the marker's bottom-right corner.
 function renderVehicleType(markerContent: HTMLElement, src: string | null) {
   let el = markerContent.querySelector(
     ".vehicle-pictogram",
@@ -941,16 +757,12 @@ function renderVehicleType(markerContent: HTMLElement, src: string | null) {
     el.src = src;
     el.dataset.src = src;
   }
-  // Centre on the bottom-right corner (width, height): left/top are the element's
-  // top-left, hence the -SIZE/2 offsets. The element is exactly PICTOGRAM_SIZE, so
-  // the centre lands on the corner regardless of the value above.
   el.style.left = `${markerBox().width - PICTOGRAM_SIZE / 2}px`;
   el.style.top = `${markerBox().height - PICTOGRAM_SIZE / 2}px`;
 }
 
 // ─── Last-updated badge ─────────────────────────────────────────────────────
 
-// Seconds under a minute, else whole minutes ("5s", "45s", "2m").
 function formatAge(seconds: number): string {
   const s = Math.max(0, seconds);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m`;
@@ -959,10 +771,8 @@ function formatAge(seconds: number): string {
 const LIVE_PILL_BG = "rgba(0, 0, 0, 0.80)"; // black at 0.8
 const STALE_PILL_BG = "rgba(112, 115, 114, 0.80)"; // PTV mid-grey (#707372) at 0.8
 
-// A small pill showing how long since the vehicle's last report, straddling the marker's bottom-LEFT
-// corner (mirrors the vehicle-type pictogram at bottom-right). `data-ts` lets the shared 1s interval
-// tick the text without a React re-render. Its background is the only staleness cue: black while live,
-// PTV grey once the report is stale (the marker itself keeps its route colour).
+// The time since the last report, in a pill centred on the bottom-left corner; `data-ts` lets the shared
+// interval tick it. Its background is the only staleness cue: black while live, PTV grey once stale.
 function renderLastUpdated(
   markerContent: HTMLElement,
   timestamp: number,
@@ -978,7 +788,6 @@ function renderLastUpdated(
   if (!el) {
     el = document.createElement("div");
     el.className = "vehicle-updated absolute";
-    // Centre on the bottom-left corner (0, height) regardless of text width.
     el.style.left = "0px";
     el.style.top = `${markerBox().height}px`;
     el.style.transform = "translate(-50%, -50%)";
@@ -1009,30 +818,15 @@ const ARROW_ROTATION: Record<Cardinal, number> = {
 // Every offset below (pictogram corner, age pill, bearing arrow) is measured from this box, so they all
 // follow the badge size for free.
 const markerBox = () => iconBox(iconSize());
-// Bearing arrow: a right-isosceles triangle whose right angle points in the travel
-// direction and whose hypotenuse (the base) sits on the marker edge. A right-
-// isosceles triangle's height is half its base, so with a base equal to the marker
-// height the apex protrudes marker-height/2 px.
-//
-// The base also carries a rectangular "overlap tab" reaching ARROW_OVERLAP px back
-// INTO the marker. The arrow is the same colour as the marker and painted over it,
-// so the tab is invisible — but it makes the arrow physically cover the marker's
-// edge, closing the sub-pixel seam that otherwise shows as a hairline gap between
-// the two separate (marker + arrow) elements. Widen it to be more forgiving of
-// sub-pixel rounding; it can't show, so it only ever helps.
+// Bearing arrow: a right-isosceles triangle, apex in the travel direction and base on the marker edge, so it
+// protrudes half its base. A tab reaching ARROW_OVERLAP px back into the marker — same colour, painted over
+// it — closes the sub-pixel seam between the two elements.
 const ARROW_OVERLAP = 2;
 
-// Length of the arrow's base — the side flush against the marker (its vertical
-// extent when the arrow points left/right). This is THE knob for how wide the
-// junction with the marker is; raise it past the marker height to make the base
-// overhang the marker's edges. Because the apex is a right angle, protrusion is
-// half the base, so a wider base also makes the arrow stick out further.
+// The base's length, the knob for how wide the junction is; the protrusion is half of it.
 const arrowBase = () => markerBox().height;
 
-// Square viewBox arrowBase() across; the element centre is placed on the marker edge
-// midpoint (see arrowOffset), so the base — drawn through the SVG centre line —
-// lands on the edge, the apex arrowBase()/2 px outside it, and the overlap tab
-// ARROW_OVERLAP px inside it. Authored pointing up (N), rotated per cardinal.
+// Authored pointing north in a square viewBox centred on the edge midpoint (see arrowOffset), then rotated.
 const arrowSvg = (color: string) => {
   const s = arrowBase();
   const c = s / 2; // base sits here (the edge); also the right-isosceles height
@@ -1044,9 +838,7 @@ const arrowSvg = (color: string) => {
   );
 };
 
-// The marker-edge midpoint for this cardinal, in px from the icon's top-left
-// (which sits at the flex wrapper's origin). Each arrow element's centre is placed
-// here via explicit top/left; the SVG rotation then swings it to point outward.
+// The marker-edge midpoint for this cardinal, from the icon's top-left.
 function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   const { width, height } = markerBox();
   switch (cardinal) {
@@ -1061,42 +853,26 @@ function arrowOffset(cardinal: Cardinal): { x: number; y: number } {
   }
 }
 
-/**
- * Where a compass heading points ON SCREEN, once the map's own rotation is taken out.
- *
- * The arrow is a DOM child of the marker, so it lives in the SCREEN frame — but `heading` is a true
- * compass bearing. The two agree only while the map is north-up. Rotate the map and every arrow was
- * off by exactly the rotation: turn the map 90° and a tram heading north pointed east. The route lines
- * underneath turn with the map (they are map-space geometry), so the arrow visibly disagreed with the
- * line its own vehicle was travelling along.
- */
+/** A compass heading on screen, with the map's rotation taken out: the arrow lives in screen space, so on a
+ *  rotated map it pointed off by the rotation while its route line turned with the map. */
 const screenAngle = (heading: number, mapBearing: number) =>
   (((heading - mapBearing) % 360) + 360) % 360;
 
-/** Put the arrow on the edge the travel direction points at, and spin it to match. Split out of
- *  renderBearingArrow so a map rotation can re-place an EXISTING arrow without React re-rendering the
- *  marker — see reorientBearingArrows. */
+/** Split out so a rotation can re-place an existing arrow without a re-render (see
+ *  reorientBearingArrows). */
 function placeBearingArrow(div: HTMLDivElement, screenHeading: number) {
   const h = arrowBase();
   const cardinal = toCardinal(screenHeading);
   const { x, y } = arrowOffset(cardinal);
-  // Place the square element's centre exactly on the edge midpoint (top/left is its
-  // top-left corner, hence the -h/2). No percentage transforms, so the wrapper's own
-  // height/width can't shift the arrow.
   div.style.left = `${x - h / 2}px`;
   div.style.top = `${y - h / 2}px`;
   const svg = div.querySelector("svg");
   if (svg) svg.style.transform = `rotate(${ARROW_ROTATION[cardinal]}deg)`;
 }
 
-/** Re-place EVERY mounted arrow for a new map rotation, each from the heading stashed on its own
- *  element.
- *
- *  Driven off the DOM rather than the markers ref. That ref is a registration — a marker is in it only
- *  once its own effect has run and filed it — and walking it missed markers that are plainly on screen:
- *  measured, the selection's reported-fix arrow turned with the map while the PREDICTION's stayed where
- *  the previous rotation had left it, so the one the camera is pointed by was the one pointing wrong.
- *  The arrows are the thing being moved, so they are what this asks for. */
+/** Re-places every mounted arrow from the heading on its own element — read from the DOM, not the markers
+ *  ref, which missed markers whose effect hadn't run yet (the prediction's arrow stayed put while the fix's
+ *  turned). */
 export function reorientBearingArrows(mapBearing: number) {
   for (const div of document.querySelectorAll<HTMLDivElement>(
     ".vehicle-bearing",
@@ -1121,8 +897,7 @@ function renderBearingArrow(
     return;
   }
   const h = arrowBase(); // element is a square arrowBase() across
-  // The arrow is a sibling of the icon (a child of markerContent) appended after it,
-  // so it paints over the icon — its inward overlap tab can therefore hide the seam.
+  // Appended after the icon, so it paints over it and the tab hides the seam.
   if (!div) {
     div = document.createElement("div");
     div.className = "vehicle-bearing";
@@ -1132,8 +907,7 @@ function renderBearingArrow(
     markerContent.appendChild(div);
   }
 
-  // The COMPASS heading, kept on the element so a rotation can re-derive the screen angle without this
-  // component re-rendering — see reorientBearingArrows.
+  // The compass heading, so a rotation can re-derive the screen angle (see reorientBearingArrows).
   div.dataset.heading = String(heading);
   placeBearingArrow(div, screenAngle(heading, mapBearing));
   const shape = div.querySelector("svg")?.firstElementChild;

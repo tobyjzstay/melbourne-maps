@@ -2,32 +2,26 @@ import React from "react";
 import { RememberedTram, TramSighting, UnplacedTram } from "@/types/tram-sweep";
 import { getLiveTrams } from "../util";
 
-// The network-wide live tram picture, shared by every component that wants it.
+// The network-wide live tram picture, shared by every component that wants it. A module-level store because
+// the sweep behind it is expensive (~300 upstream board calls) and several places want it at once (search,
+// the fleet panel); the same publish/subscribe shape as the sheet heights and corrected tram pattern.
 //
-// A module-level store rather than a hook-local fetch because the sweep behind it is expensive (~300
-// upstream board calls) and several places want the same answer at once — the search list, the fleet
-// panel. A per-component hook would either duplicate that work or need a provider threaded through the
-// tree; this is the same publish/subscribe shape the sheet heights and the corrected tram pattern use.
-//
-// Polling starts when the first POLLING consumer mounts and stops when the last unmounts, so a page that
-// never asks for live trams never triggers a sweep; subscribing alone is free (see useLiveTrams).
+// Polling runs while at least one polling consumer is mounted; subscribing alone is free (see
+// useLiveTrams).
 
-/** Keyed by fleet number as a STRING, because that's what a search result and a GTFS-RT vehicle id are. */
+/** Keyed by fleet number as a string, as a search result and a GTFS-RT vehicle id are. */
 export type LiveTrams = {
   byFleet: Map<string, TramSighting>;
-  /** True until the first response lands, so a caller can hold off on "not running" for an unknown tram. */
+  /** True until the first response lands, so a caller can hold off on "not running". */
   loading: boolean;
-  /** When the server last recomputed the interpolated positions. Drives when to ask again — see
-   *  refreshFromVehicleBatch. */
+  /** When the server last recomputed the interpolated positions. See refreshFromVehicleBatch. */
   positionsAt: string | null;
-  /** Trams the boards named earlier but not in this sweep — their last known identity (see
-   *  RememberedTram). Every surface falls back to this, so a tram TramTracker has stopped describing
-   *  keeps the route, variant and destination it last showed instead of each surface guessing its own. */
+  /** Trams the boards named earlier but not in this sweep, with their last known identity (RememberedTram),
+   *  so every surface falls back to the same route, variant and destination. */
   remembered: Map<string, RememberedTram>;
   sweptAt: string | null;
-  /** Trams TramTracker names but won't place — its route and nothing else, never a position. Covers an
-   *  empty run (the City Circle, and any tram it declines to describe) as well as a stale one. See
-   *  UnplacedTram. */
+  /** Trams TramTracker names but won't place: route only, never a position. Covers an empty run (the City
+   *  Circle) as well as a stale one. See UnplacedTram. */
   unplaced: Map<string, UnplacedTram>;
 };
 
@@ -39,29 +33,22 @@ const EMPTY: LiveTrams = {
   positionsAt: null,
   loading: true,
 };
-// How stale the server's position batch has to be before another vehicle-position batch triggers a
-// re-fetch. Batches arrive every ~5s; asking more often than the server recomputes just re-downloads an
-// identical ~160KB payload (~400KB in peak).
+// How stale the server's batch must be before a vehicle-position batch (every ~5s) triggers a re-fetch;
+// asking more often re-downloads an identical ~160KB payload.
 //
-// Measured against the SERVER's `positionsAt`, not against when this client last asked. Two independent
-// clocks beat against each other: out of phase, the client asks, gets a batch the server won't refresh
-// yet, and then waits another full interval — observed drifting to 25s between updates on a 15s
-// interval, with responses arriving 9s stale. Keyed off the server's own clock there is only one
-// interval, and every response is a batch computed for that request.
+// Measured against the server's `positionsAt`, not when this client last asked: two clocks beating out of
+// phase drifted to 25s between updates on a 15s interval, with responses 9s stale.
 //
-// Kept in step with POSITION_REFRESH_MS on the server rather than imported, because this module is
-// client-side and importing the sweep would drag node:sqlite into the browser bundle.
+// Kept in step with the server's POSITION_REFRESH_MS rather than imported, which would drag node:sqlite
+// into the browser bundle.
 const REFRESH_MS = 15_000;
-// Fallback cadence for the very first fetch and for a store that has never seen a batch. Matches
-// REFRESH_MS, so a store with no batch to measure against still asks on the same beat.
+// Cadence for the first fetch and for a store that has never seen a batch.
 const WATCHDOG_MS = 15_000;
 
-// The archived instant the store is showing, or null for the live sweep. Module-level like the rest of
-// the store: every consumer must see the same moment, and a snapshot that only some of them had would be
-// worse than no snapshot at all. Debug-only — see HistoryContext.
+// The archived instant being shown, or null for live. Module-level so every consumer sees the same moment.
+// Debug-only; see HistoryContext.
 let historyAt: number | null = null;
-/** The tram whose panel is open, if any — the only one the server sends per-stop predictions for.
- *  Last writer wins, because only one vehicle can be selected at a time. */
+/** The tram whose panel is open: the only one the server sends per-stop predictions for. */
 let detailFleet: string | null = null;
 
 let state: LiveTrams = EMPTY;
@@ -75,14 +62,14 @@ function emit() {
 }
 
 async function refresh() {
-  // The sweep can take seconds; overlapping polls would stack up requests for the same answer.
+  // The sweep can take seconds; don't stack requests for the same answer.
   if (inflight) return;
   inflight = true;
   try {
     const askedFor = historyAt;
     const askedDetail = detailFleet;
     const sweep = await getLiveTrams(askedFor, askedDetail);
-    // The picker moved while this was in flight; the answer is about the wrong moment now.
+    // The picker moved while in flight; the answer is for the wrong moment.
     if (askedFor !== historyAt) return;
     if (sweep) {
       state = {
@@ -103,7 +90,7 @@ async function refresh() {
         loading: false,
       };
     } else {
-      // Keep the last good picture; only clear `loading` so callers stop waiting on a first result.
+      // Keep the last good picture; only stop callers waiting on a first result.
       state = { ...state, loading: false };
     }
     emit();
@@ -113,49 +100,35 @@ async function refresh() {
   scheduleNext();
 }
 
-/** Ask again exactly when the server's batch expires.
- *
- *  The batch trigger alone can only notice expiry when a vehicle batch happens to land, and those arrive
- *  every ~5s — so an update due at 15s was picked up at 16-19s. Scheduling against the batch's own
- *  lifetime removes that quantisation; the batch path stays as the thing that keeps the two in step when
- *  the server recomputes off-cycle. */
+/** Ask again when the server's batch expires. The batch trigger alone notices expiry only when a ~5s
+ *  vehicle batch lands, so an update due at 15s arrived at 16-19s; it still resyncs when the server
+ *  recomputes off-cycle. */
 function scheduleNext() {
   if (timer) clearTimeout(timer);
   timer = null;
-  // A past instant does not change, so there is nothing to poll for — one fetch answers it forever.
+  // A past instant doesn't change: one fetch answers it.
   if (pollers === 0 || historyAt != null) return;
   const age = state.positionsAt
     ? Date.now() - Date.parse(state.positionsAt)
     : null;
-  // A little PAST expiry, not exactly on it: landing on the boundary loses a race against the server's
-  // own window often enough to show up as an occasional double-length gap (15s, 20s, 15s, 20s).
-  //
-  // The margin has to cover the round trip AND any skew between this clock and the server's, since `age`
-  // compares the server's `positionsAt` against Date.now() here. At 400ms it didn't: the client asked
-  // marginally early, got the batch it already had, and re-asked seconds later — requests arriving in
-  // pairs (30s, 3s, 31s, 3s…), i.e. 3.1/min instead of 2, each one a ~560KB response.
+  // A little past expiry, covering the round trip and clock skew (`age` compares the server's `positionsAt`
+  // with Date.now() here). On the boundary, gaps alternated 15s/20s; at a 400ms margin requests came in
+  // pairs (30s, 3s, 31s, 3s…), each a ~560KB response.
   const wait =
     age == null ? WATCHDOG_MS : Math.max(250, REFRESH_MS - age + 2_000);
   timer = setTimeout(() => void refresh(), wait);
 }
 
-// Subscribing and polling are separate because a consumer can need one without the other. The search
-// list wants to re-render when a sweep lands, but it must not START one just by being mounted — a tram
-// only reaches its live-vehicle index because the MAP is already sweeping. Tying the two together made
-// the two mutually dependent (the index needs the sweep; the poll gate needed the index).
+// Subscribing and polling are separate: the search list re-renders when a sweep lands, but mounting it must
+// not start one (a tram reaches its live-vehicle index only because the map is sweeping; tying the two made
+// them mutually dependent).
 function addListener(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** Advance the tram picture now that a new vehicle-position batch has landed.
- *
- *  The estimates are only worth anything next to the reported vehicles, so they move on the same beat —
- *  but only every REFRESH_MS, matching how often the server recomputes them. A batch arriving inside that
- *  window is ignored: the response would be byte-identical and it is not a small one.
- *
- *  A no-op with no polling consumer, so a page that never asked for live trams still never triggers a
- *  sweep. */
+/** Advance the tram picture after a vehicle-position batch, at most every REFRESH_MS (how often the server
+ *  recomputes; inside that window the response is byte-identical). A no-op with no polling consumer. */
 export function refreshFromVehicleBatch() {
   if (pollers === 0 || historyAt != null) return;
   if (
@@ -167,12 +140,9 @@ export function refreshFromVehicleBatch() {
 }
 
 /**
- * Point the store at an archived instant, or back at the live sweep.
- *
- * Clears the picture first rather than letting the old one linger under the new timestamp: the two
- * describe different moments, and a tram from the live sweep sitting in a 2pm-last-Tuesday snapshot
- * until the fetch lands is a marker that was never there. `loading` goes true with it, so callers that
- * distinguish "no trams" from "not yet" keep doing so across the switch.
+ * Point the store at an archived instant, or back at live. Clears the picture first, since a live tram
+ * lingering in a last-Tuesday snapshot is a marker that was never there; `loading` goes true so "no trams"
+ * vs "not yet" holds across the switch.
  */
 export function setTramHistoryAt(at: number | null) {
   if (at === historyAt) return;
@@ -200,13 +170,11 @@ function requestPolling() {
 
 /** Every tram currently running, by fleet number. Client-only; the SSR snapshot is empty + loading.
  *
- *  Always subscribes, so a caller re-renders when a sweep lands. `poll` decides whether it also DRIVES
- *  one, and callers should use it: a sweep is ~300 upstream board calls, so a component that merely might
- *  need live trams would otherwise start one on every page load and keep it going every 30s for the life
- *  of the tab. A non-polling caller still reads whatever another caller's sweep produced. */
+ *  Always subscribes. `poll` decides whether it also drives the sweep (~300 upstream board calls); a
+ *  component that only might need live trams should pass false and read another caller's sweep. */
 export function useLiveTrams(poll = true, detail?: string | null): LiveTrams {
-  // Asking for a tram's predictions re-fetches at once rather than waiting for the next batch: the
-  // panel has just opened, and the estimates it needs were deliberately left out of the last response.
+  // Asking for a tram's predictions re-fetches at once: the panel just opened, and the last response left
+  // them out.
   React.useEffect(() => {
     if (detail === undefined || detail === detailFleet) return;
     detailFleet = detail ?? null;

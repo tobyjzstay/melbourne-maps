@@ -8,31 +8,25 @@ import { getRailNetwork } from "./osmrail";
 import { getRailStations } from "./util";
 
 // Shared builder for not-yet-operational rail lines drawn from OpenStreetMap
-// (railway=construction|proposed) — the Suburban Rail Loop, Melbourne Airport
-// Rail, etc. Each becomes synthetic "routes" that flow through the same pipeline
-// as GTFS lines (a dedicated mode, a coloured icon, per-direction variants,
-// stops), so a new line is just a config: which ways, how to group them into
-// phases, and a curated station list.
+// (railway=construction|proposed): the Suburban Rail Loop, Melbourne Airport Rail. Its output is
+// serialised into a mock GTFS feed by scripts/build-future-rail-gtfs.ts, so a new line is just a config:
+// which ways, how to group them into phases, and a curated station list.
 
 export type FutureRailConfig = {
   color: string; // route colour, "#" optional
   feed: Feed; // mode key (matches MODES + the client feed tag)
-  // Optional: full-corridor variants for a multi-phase route, keyed by route long name. Each joins the
-  // listed phases (trunk first) into one end-to-end line, labelled by the route's termini plus `suffix`
-  // — SRL North runs two ("… via 2A" / "… via 2B") for its two airport options, which share termini but
-  // take different alignments. List the MAIN option first (it should take sub 1). Without this, a
-  // multi-phase route draws only its stage variants, no full-corridor line.
+  // Full-corridor variants for a multi-phase route, keyed by route long name. Each joins the listed
+  // phases (trunk first) into one end-to-end line, headsign = termini + `suffix` (SRL North: "… via 2A"
+  // / "… via 2B", same termini, different alignments). List the main option first (sub 1). Without this
+  // a multi-phase route draws only its stage variants.
   fullCorridors?: (routeName: string) => FullCorridorSpec[] | undefined;
-  // Optional: supply your own ids per phase, overriding the derived defaults
+  // Per-phase id overrides of the defaults:
   //   routeId = slugify(phaseName),  shapeId = tripId = `${routeId}-${dir}`  (dir 0/1).
-  // Return only the fields you want to override; the rest fall back to the defaults. Several phases
-  // may share a routeId to become ONE route whose stages are its variants — then give each a distinct
-  // shapeId/tripId and a shared `routeName` for the route's long name. Keep routeId stable across a
-  // phase's directions. The route's full-corridor variant(s) are defined separately via `fullCorridors`.
+  // Phases sharing a routeId become one route whose stages are its variants; give each a distinct
+  // shapeId/tripId and a shared `routeName`. Keep routeId stable across a phase's directions.
   ids?: (phaseName: string) =>
     | {
-        // Headsign for this stage's variant in a multi-phase route (e.g. "Stage 1"); defaults to the
-        // phase name. The route's own full-corridor variant is labelled by its termini instead.
+        // A stage variant's headsign (e.g. "Stage 1"); defaults to the phase name.
         label?: string;
         routeId?: string;
         routeName?: string;
@@ -40,25 +34,22 @@ export type FutureRailConfig = {
         tripId?: (dir: number) => string;
       }
     | undefined;
-  // For a multi-phase route, direction 0 (Outbound) heads toward this station, orienting the whole
-  // corridor and every stage consistently. Unset → the merged centreline's own (arbitrary) end.
+  // For a multi-phase route, direction 0 (Outbound) heads toward this station, orienting every stage
+  // consistently. Unset → the merged centreline's own (arbitrary) end.
   outboundStation?: string;
-  // A way's phase name (its own "route"), or null to exclude it. Called for every OSM way; return
-  // null for anything not part of this line. Return an array to place a shared way in several phases.
+  // Called for every OSM way: its phase name, null to exclude it, or an array to place a shared way in
+  // several phases.
   phaseOf: (way: OsmWay) => string | string[] | null;
   shortName: string; // icon text
-  // Draw a single centreline for both directions instead of reconstructing two parallel bores. Use
-  // when the OSM alignment is one line, or too fragmented for the dual-bore stitch (MAR — its segments
-  // have node-id gaps mid-corridor that truncate the bore reconstruction short of the terminus).
+  // One centreline for both directions instead of two reconstructed bores: for a one-line alignment, or
+  // one too fragmented for the dual-bore stitch (MAR's node-id gaps truncate it short of the terminus).
   singleTrack?: boolean;
-  // Curated stations along the line, in order. Existing interchanges (no `coord`)
-  // resolve from GTFS by name; brand-new stations carry an approximate coord that
-  // is snapped onto the drawn alignment.
+  // In order. Existing interchanges (no `coord`) resolve from GTFS by name; new stations carry an
+  // approximate coord snapped onto the alignment.
   stations: {
-    /** The stop id's code, as `srl:BOX` / `mar:SUN` — the station's PTV code where it already has one,
-     *  invented for the stations that do not exist yet. Namespaced by feed, so the two Melbourne Airport
-     *  stations (one per project) are `srl:MAP` and `mar:MAP` rather than colliding, and reusing a real
-     *  code is unambiguous: `srl:BOX` is the SRL stop at Box Hill, not metro's `vic:rail:BOX`. */
+    /** As `srl:BOX` / `mar:SUN`: the station's PTV code where it has one, invented otherwise. Namespaced
+     *  by feed, so the two Melbourne Airport stations are `srl:MAP` and `mar:MAP`, and `srl:BOX` is
+     *  distinct from metro's `vic:rail:BOX`. */
     code: string;
     coord?: [number, number];
     name: string;
@@ -90,34 +81,30 @@ type FutureRailStop = {
   stop_name: string;
 };
 
-// Wire shape matching the main-shapes payload ({ geometries, shapeIndex, metadata }) plus routes +
-// stops, so the client can decode it with the same helpers.
+// The main-shapes layout ({ geometries, shapeIndex, metadata }) plus routes + stops; serialised to GTFS
+// by scripts/build-future-rail-gtfs.ts.
 export type FutureRailPayload = {
   geometries: number[][]; // flat [lat, lon, lat, lon, …]
   metadata: Record<string, FutureRailMeta>; // shape_id → metadata
   routes: Route[];
   shapeIndex: Record<string, number>; // shape_id → geometry index
-  stops: FutureRailStop[]; // curated stations (merged into the client stop map)
+  stops: FutureRailStop[]; // curated stations
   stopsByRoute: Record<string, string[]>; // route_id → all its stop_ids, in order (map highlighting)
   stopsByShape: Record<string, string[]>; // shape_id → that variant's stop_ids, dir-0 order (timeline)
 };
 
 const STATION_MAX_KM = 3; // a station beyond this from every phase line isn't rendered
 
-// Match a station by name regardless of the "… Railway Station" suffix GTFS uses — so a config
-// station can carry the full GTFS name ("Sunshine Railway Station") or the short form ("Sunshine")
-// and still resolve to the GTFS coordinate. (getRailStations already trims the suffix from its
-// side; normalising both here keeps the two spellings interchangeable.)
+// Ignores the "… Railway Station" suffix, so a config station can carry the full GTFS name or the short
+// form and still resolve to the GTFS coordinate.
 const stationKey = (name: string) =>
   name
     .toLowerCase()
     .replace(/\s+railway station\b.*$/, "")
     .trim();
 
-// Terminus headsign: the bare place name WITHOUT the "… Station" suffix — matching the real feed,
-// whose trip_headsign reads "Flinders Street" while the stop keeps "Flinders St Station". formatStopName
-// tidies "… Railway Station" → "… Station"; we then drop the trailing "Station" (a GTFS-resolved
-// interchange like Sunshine arrives already suffix-free, so it passes through unchanged).
+// The bare place name without "… Station", matching the real feed: trip_headsign reads "Flinders Street"
+// while the stop is "Flinders St Station".
 const terminusHeadsign = (raw: string): string =>
   formatStopName(raw)
     .replace(/\s+station$/i, "")
@@ -129,15 +116,12 @@ const slugify = (name: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
 
-// GTFS-style ids for a synthetic metro line, mimicking the real feed's scheme so the ids look native:
+// GTFS-style ids for a synthetic metro line, mimicking the real feed's scheme:
 //   route_id  aus:vic:vic-02-<CODE>:            (02 = the Metro partition)
 //   shape_id  2-<CODE>-vpt-1.<SUB>.<H|R>        (SUB = pattern/variant; H = dir 0, R = dir 1)
-//   trip_id   02-<CODE>--1-T0-<SUB><1|2>        (T0 = service/calendar group, as in the live feed;
-//                                                the run-number slot carries SUB + direction)
-// `CODE` is a short line mnemonic like the real ones (CBE, ALM, …). Keep it unique and NOT a real GTFS
-// code, so these synthetic shapes never collide with a live line. `sub` (a pattern number) lets several
-// variants share one route_id but carry distinct shape/trip ids — e.g. the SRL North stages. In the
-// live feed T<n> is the calendar group; these routes aren't operational, so they all use T0.
+//   trip_id   02-<CODE>--1-T0-<SUB><1|2>        (T0 = calendar group; these lines aren't operational)
+// Keep `CODE` unique and not a real GTFS code, so synthetic shapes never collide with a live line. `sub`
+// lets several variants (the SRL North stages) share one route_id.
 export function gtfsMetaIds(code: string, sub = 1) {
   return {
     routeId: `${ROUTE_ID_PREFIX}02-${code}:`,
@@ -159,8 +143,7 @@ function haversineKm(a: [number, number], b: [number, number]): number {
 
 type Station = { lat: number; lon: number; name: string };
 
-// Nearest station to a line endpoint — every curated line terminates at (or within ~2 km of) a
-// station, so the closest is always the terminus name.
+// Every curated line terminates at (or within ~2 km of) a station, so the closest is the terminus.
 function nearestStation(pt: [number, number], stations: Station[]): string {
   let best = Infinity;
   let name = "";
@@ -174,9 +157,8 @@ function nearestStation(pt: [number, number], stations: Station[]): string {
   return name;
 }
 
-// Greedy-stitch ways into one ordered node chain. Seeded with the longest way, it
-// repeatedly attaches any way sharing an endpoint node (reversing as needed),
-// extending at either end. Spurs that don't share an endpoint are dropped.
+// Seeded with the longest way, repeatedly attaches any way sharing an endpoint node (reversing as
+// needed) at either end. Spurs that don't share an endpoint are dropped.
 function stitch(ways: OsmWay[]): number[] {
   if (ways.length === 0) return [];
   const remaining = ways
@@ -204,9 +186,8 @@ function stitch(ways: OsmWay[]): number[] {
   return chain;
 }
 
-// Like `stitch`, but never doubles back: a way is only attached if all its new nodes are unvisited.
-// So a corridor with two alternative branches to the same terminus (SRL North's Stage 2A/2B, both
-// Broadmeadows→Airport) yields ONE simple Box Hill→Airport path, not an out-and-back through it.
+// Like `stitch`, but a way is only attached if all its new nodes are unvisited, so two branches to one
+// terminus (SRL North's 2A/2B) yield one simple Box Hill→Airport path, not an out-and-back.
 function stitchSimple(ways: OsmWay[]): number[] {
   if (ways.length === 0) return [];
   const remaining = ways
@@ -244,7 +225,7 @@ function stitchSimple(ways: OsmWay[]): number[] {
   return chain;
 }
 
-// Every maximal chain, not just the seed's — used to detect dual track.
+// Every maximal chain, not just the seed's: used to detect dual track.
 function stitchAll(ways: OsmWay[]): number[][] {
   const remaining = ways
     .slice()
@@ -294,7 +275,6 @@ function pathLenKm(coords: [number, number][]): number {
   return s;
 }
 
-// Orient a track so its last point is the end nearest `target`.
 function orientTo(
   coords: [number, number][],
   target: [number, number],
@@ -304,11 +284,8 @@ function orientTo(
   return tail <= head ? coords : coords.slice().reverse();
 }
 
-// Midpoint between the two parallel tracks at a station, so its icon sits on the
-// corridor centreline — drawn between the two tunnels, like a Metro Tunnel station —
-// rather than snapped onto one track. For a single-track phase both direction lines
-// are the same centreline, so the two nearest points coincide and this reduces to a
-// plain snap onto that line.
+// Midpoint between the two parallel tracks, so a station icon sits on the corridor centreline (between
+// the tunnels, like a Metro Tunnel station). On a single-track phase this reduces to a plain snap.
 function centreBetween(
   pt: [number, number],
   dir0: [number, number][],
@@ -319,11 +296,8 @@ function centreBetween(
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
-// Nearest point to `pt` on a polyline, projected onto its segments (not just the
-// nearest vertex) — so a station sitting between two sparsely-spaced vertices still
-// lands on the line rather than jumping to whichever vertex happens to be closest.
-// Uses an equirectangular projection (longitude scaled by cos(lat)) — fine over the
-// few-hundred-metre span of a station's surrounds.
+// Projected onto segments, not just the nearest vertex, so a station between sparse vertices still lands
+// on the line. Equirectangular, fine over a station's few-hundred-metre surrounds.
 function nearestPointOnPath(
   pt: [number, number],
   line: [number, number][],
@@ -355,8 +329,7 @@ function nearestPointOnPath(
   return foot;
 }
 
-// Nearest vertex of a line to a point: distance, along-line distance (for ordering
-// stops), and the vertex (for snapping approximate stations onto the alignment).
+// Along-line distance orders stops; the vertex snaps approximate stations onto the alignment.
 function nearestOnLine(
   pt: [number, number],
   line: [number, number][],
@@ -377,11 +350,8 @@ function nearestOnLine(
   return { distKm: best, alongKm: bestAlong, vertex };
 }
 
-// A phase is dual-track when its non-crossover ways stitch into two chains that
-// run between the same two termini (the up/down tracks), rather than one line or a
-// short spur. Ignore sub-500 m crossovers; require the two chains to be comparable
-// in length and to share their endpoints (robust to how far apart the tracks are
-// digitised — SRL East's bores sit ~0.2 km apart, the airport line's ~1.7 km).
+// A phase is dual-track when its non-crossover ways (≥ 500 m) stitch into two comparable-length chains
+// sharing their termini, however far apart the tracks are digitised (SRL East 0.2 km, MAR 1.7 km).
 const LONG_WAY_KM = 0.5;
 const PARALLEL_LEN_RATIO = 0.7;
 const ENDPOINT_MATCH_KM = 2.5;
@@ -410,11 +380,8 @@ function dualTracks(
   return [a, b];
 }
 
-// Order a phase's two bores for LEFT-hand running (Melbourne convention): the track
-// carrying travel toward `end` sits on the left of the start→end heading. Returns
-// [left, right] so dir 0 (toward `end`) draws on `left` and its on-map arrows point
-// the right way. Uses an equirectangular local frame (lon scaled by cos(lat)) and a
-// 2-D cross product to test which side bore[0] lies relative to bore[1].
+// Orders a phase's two bores for left-hand running (Melbourne): [left, right], so dir 0 (toward `end`)
+// draws on `left` and its arrows point the right way.
 function leftHandTracks(
   dual: [[number, number][], [number, number][]],
   start: [number, number],
@@ -439,11 +406,9 @@ function leftHandTracks(
   return cross > 0 ? [dual[0], dual[1]] : [dual[1], dual[0]];
 }
 
-// Extend a bore to a corridor terminus along the short "throat" ways that dualTracks
-// drops (each shares an exact endpoint with the bore). At whichever bore end is nearer
-// `terminus`, greedily append the throat segment whose far end gets CLOSEST to the
-// terminus — always moving toward it, so sideways crossover ways are skipped and the
-// two bores stay ordered (parallel into the station box, not pinched to one point).
+// Extends a bore to a corridor terminus along the short "throat" ways dualTracks drops, greedily taking
+// the segment whose far end gets closest to the terminus. Always moving toward it skips sideways
+// crossovers, so the two bores stay parallel into the station box rather than pinching.
 const THROAT_JOIN_KM = 0.005; // shared-endpoint tolerance (~5 m)
 function reachTerminus(
   chain: [number, number][],
@@ -477,10 +442,8 @@ function reachTerminus(
   return out;
 }
 
-// Join already-oriented stage polylines into one continuous path, reusing their exact coords (so the
-// full-route line overlaps the stages perfectly). Simple path: a branch that would double back onto
-// the chain (SRL North's other airport option) is dropped — the full line follows one branch (the
-// other still ships as its own stage variant/shape).
+// Reuses the stages' exact coords, so the full line overlaps them perfectly. A branch that would double
+// back onto the chain (SRL North's other airport option) is dropped; it still ships as its own stage.
 const JOIN_KM = 0.05; // endpoint-match tolerance (~50 m)
 function joinPolylines(polys: [number, number][][]): [number, number][] {
   const rem = polys
@@ -516,7 +479,7 @@ function joinPolylines(polys: [number, number][][]): [number, number][] {
       } else continue;
       rem.splice(i, 1);
       extended = true;
-      // Alternative branch (its far end already sits on the chain) — drop, don't double back.
+      // Alternative branch (its far end already sits on the chain).
       if (far && chain.some((c) => near(c, far!))) break;
       chain = front ? add.concat(chain) : chain.concat(add);
       break;
@@ -531,8 +494,7 @@ export async function buildFutureRail(
   const tracks = await getRailNetwork();
   const color = config.color.replace(/^#/, ""); // route_color is stored sans "#"
 
-  // Group the line's ways into phases via the config. A way may belong to several phases (a shared
-  // trunk feeding two alternative branches, e.g. SRL North's Stage 2 into options 2A and 2B).
+  // A way may belong to several phases (SRL North's Stage 2 trunk feeds both 2A and 2B).
   const byPhase = new Map<string, OsmWay[]>();
   for (const way of tracks.ways) {
     const phase = config.phaseOf(way);
@@ -544,9 +506,8 @@ export async function buildFutureRail(
     }
   }
 
-  // Resolve curated station coordinates (GTFS interchange coords, else the given
-  // approximate coord). Both the curated set and GTFS stations feed terminus
-  // naming, so a new-only end (e.g. the airport) still gets its real name.
+  // Both the curated set and GTFS stations feed terminus naming, so a new-only end (the airport) still
+  // gets its real name.
   const gtfsStations = getRailStations();
   const gtfsByName = new Map(
     gtfsStations.map((s) => [
@@ -592,9 +553,8 @@ export async function buildFutureRail(
     a.localeCompare(b, undefined, { numeric: true }),
   );
 
-  // A route_id may span several phases (e.g. the SRL North stages → one "SRL North" route, each
-  // stage a variant). Group phases by route_id: push the route once (with its shared long name) and
-  // stitch a merged centreline per route so its stops order along the whole corridor, not per stage.
+  // A route_id may span several phases (the SRL North stages): push the route once and stitch one
+  // centreline per route, so its stops order along the whole corridor, not per stage.
   const routeIdOf = (name: string) =>
     config.ids?.(name)?.routeId ?? slugify(name);
   const routeLongName = new Map<string, string>();
@@ -609,21 +569,20 @@ export async function buildFutureRail(
     if (list) list.push(...byPhase.get(name)!);
     else routeWays.set(rid, [...byPhase.get(name)!]);
   }
-  // Full-corridor variants per route_id (from the config) — emitted after the stage geometry is built,
-  // by joining each variant's named phases into one line.
+  // Emitted after the stage geometry is built.
   const routeFullCorridors = new Map<string, FullCorridorSpec[]>();
   for (const [rid, longName] of routeLongName) {
     const fc = config.fullCorridors?.(longName);
     if (fc?.length) routeFullCorridors.set(rid, fc);
   }
-  // Simple-path stitch: a route's merged centreline must not double back through a branch (Stage
-  // 2A/2B), so the full corridor reads Box Hill → Airport and the two termini are its actual ends.
+  // Simple-path stitch, so the merged centreline doesn't double back through a branch and its two
+  // termini are its actual ends.
   const routeCentre = new Map<string, [number, number][]>();
   for (const [rid, ways] of routeWays)
     routeCentre.set(rid, toCoords(stitchSimple(ways), tracks.nodes));
 
-  // Direction-0 corridor per route: a multi-phase route is oriented so its END is the outbound
-  // terminus, so every stage and its full-line variant share one Outbound(→ end)/Inbound heading.
+  // A multi-phase route's corridor ends at the outbound terminus, so every stage and its full-line
+  // variant share one Outbound/Inbound heading.
   const outboundKey = config.outboundStation
     ? stationKey(config.outboundStation)
     : null;
@@ -647,8 +606,7 @@ export async function buildFutureRail(
       route_id: rid as RouteId,
       route_short_name: config.shortName,
       route_long_name: longName,
-      // SRL and MAR both ride the metro network → metro route_type. The line's distinct SRL/MAR identity
-      // (colour, icon, "future" styling) comes from its `feed`, not route_type.
+      // SRL and MAR ride the metro network; their identity (colour, icon, styling) comes from `feed`.
       route_type: RouteType.UrbanRail,
       route_color: color,
       route_text_color: "FFFFFF",
@@ -661,7 +619,6 @@ export async function buildFutureRail(
     routeId: string;
     shapeId: string;
   }[] = [];
-  // Emit one variant shape (geometry + meta) for a direction.
   const emitShape = (
     shapeId: string,
     tripId: string,
@@ -688,8 +645,8 @@ export async function buildFutureRail(
 
   for (const name of phaseNames) {
     const ways = byPhase.get(name)!;
-    // Canonical centreline (all ways stitched) fixes the corridor's start/end and
-    // hence the terminus names, whether or not the phase has separate direction tracks.
+    // The canonical centreline fixes the corridor's ends, hence the terminus names, whether or not the
+    // phase has separate direction tracks.
     const centre = toCoords(stitch(ways), tracks.nodes);
     if (centre.length < 2) continue;
 
@@ -702,9 +659,7 @@ export async function buildFutureRail(
     let dir0Head: string;
     let dir1Head: string;
     if (multi) {
-      // A stage of a multi-phase route: a single line oriented to the shared corridor (dir 0 toward
-      // its outbound end), labelled by the stage's short `label` (else the phase name) — the route's
-      // own full-corridor variant carries the termini.
+      // A stage: one line oriented to the shared corridor, labelled by `label` (else the phase name).
       const corridor = routeCorridor.get(routeId)!;
       dir0Coords = orientTo(centre, corridor[corridor.length - 1]);
       dir1Coords = orientTo(centre, corridor[0]);
@@ -712,21 +667,19 @@ export async function buildFutureRail(
       dir1Head = dir0Head;
     } else {
       // A single-phase route: dual geometry where OSM maps two tracks (else the reversed centreline),
-      // labelled by its two termini. dir 0 heads toward `end`.
+      // labelled by its termini.
       const start = centre[0];
       const end = centre[centre.length - 1];
       dir0Head = terminusHeadsign(nearestStation(end, terminusStations));
       dir1Head = terminusHeadsign(nearestStation(start, terminusStations));
-      // Dual-bore reconstruction assumes two cleanly-digitised parallel ways joined only by short
-      // throats at the ends. Where the alignment is fragmented into many segments with node-id gaps
-      // mid-corridor (MAR), that reconstruction stalls at the first long gap and truncates the line —
-      // so `singleTrack` opts out and draws the node-stitched centreline, which spans the full corridor.
+      // Dual-bore reconstruction stalls at the first long node-id gap in a fragmented alignment (MAR),
+      // hence `singleTrack`.
       const dual = config.singleTrack ? null : dualTracks(ways, tracks.nodes);
       let left = centre;
       let right = centre;
       if (dual) {
-        // Bores come from the long parallel ways only, so extend each to the termini along the short
-        // throat ways dualTracks drops, then order for left-hand running (Melbourne).
+        // Bores come from the long parallel ways only, so extend each along the throats, then order for
+        // left-hand running.
         const throats = ways
           .filter(
             (w) => pathLenKm(toCoords(w.nodes, tracks.nodes)) < LONG_WAY_KM,
@@ -762,7 +715,6 @@ export async function buildFutureRail(
     ] as const) {
       const shapeId = custom?.shapeId?.(dir) ?? `${routeId}-${dir}`;
       const tripId = custom?.tripId?.(dir) ?? shapeId;
-      // A stage's timeline is its own stops; a single-phase route's is the whole route.
       emitShape(
         shapeId,
         tripId,
@@ -775,9 +727,8 @@ export async function buildFutureRail(
     }
   }
 
-  // Curated stations → stops. Assign each to the nearest phase(s), snapping the
-  // approximate (new-station) coords onto the line. A station near two phases (an
-  // interchange) is listed under each so it highlights either way.
+  // Each station goes to its nearest phase(s); one near two phases (an interchange) is listed under each
+  // so it highlights either way.
   const stops: FutureRailStop[] = [];
   const byRoute: Record<string, { along: number; id: string }[]> = {};
   const byPhaseStops: Record<string, { along: number; id: string }[]> = {};
@@ -789,8 +740,8 @@ export async function buildFutureRail(
       .sort((a, b) => a.distKm - b.distKm);
     if (hits.length === 0) continue;
 
-    // A new station's approximate coord is snapped onto its nearest phase, centred
-    // between that phase's two tracks. An existing interchange keeps its real GTFS coord.
+    // A new station's approximate coord is centred between its nearest phase's two tracks; an existing
+    // interchange keeps its real GTFS coord.
     const near = hits[0].p;
     const pos = station.approx
       ? centreBetween(station.coord, near.dir0, near.dir1)
@@ -802,8 +753,8 @@ export async function buildFutureRail(
       lat: pos[0],
       lon: pos[1],
     });
-    // Order every stop along its route's dir-0 corridor (shared by all its stages), so the whole
-    // route AND each stage read in one consistent order. A boundary station lands in both stages.
+    // Along the route's shared dir-0 corridor, so the route and each stage read in one order. A boundary
+    // station lands in both stages.
     const seen = new Set<string>();
     for (const h of hits) {
       const corridor = routeCorridor.get(h.p.routeId);
@@ -829,10 +780,8 @@ export async function buildFutureRail(
   for (const [phase, list] of Object.entries(byPhaseStops))
     stopsByPhase[phase] = ordered(list);
 
-  // Full-corridor variants per multi-phase route: each spans the whole corridor by joining its named
-  // phases' STAGE coords (so it overlaps the stages exactly), disambiguated by its `suffix`. The termini
-  // are the route's OUTERMOST stops (dir-0 order is Airport → Box Hill), which name the headsigns — more
-  // reliable than the geometry's raw end, which can stop a few km short of the last station.
+  // Each full corridor joins its phases' stage coords (overlapping the stages exactly). Headsigns come
+  // from the route's outermost stops: the geometry's raw end can stop a few km short of the last one.
   const phaseByName = new Map(phaseLines.map((p) => [p.name, p]));
   const stopName = new Map(stops.map((s) => [s.stop_id, s.stop_name]));
   const headOf = (stopId: string | undefined) =>
@@ -844,7 +793,6 @@ export async function buildFutureRail(
     const endName = headOf(routeStops[routeStops.length - 1]); // dir-0 terminus (e.g. Box Hill)
     const startName = headOf(routeStops[0]); // dir-1 terminus (e.g. Melbourne Airport)
     for (const fc of corridors) {
-      // Join this variant's phases (Stage 1 trunk + one branch) in dir-0 order into one line.
       const dir0Parts = fc.phases
         .map((n) => phaseByName.get(n)?.dir0)
         .filter((c): c is [number, number][] => !!c && c.length >= 2);
@@ -860,7 +808,7 @@ export async function buildFutureRail(
     }
   }
 
-  // Per-shape timeline: a stage shape → its own stops; a full-line / single-phase shape → the route's.
+  // A stage shape → its own stops; a full-line / single-phase shape → the route's.
   const stopsByShape: Record<string, string[]> = {};
   for (const src of shapeStopSource)
     stopsByShape[src.shapeId] = src.phaseName

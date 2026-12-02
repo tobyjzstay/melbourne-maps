@@ -1,41 +1,40 @@
 import { LabelSpec } from "./route-labels";
 
-// Screen-space label merging. The corridor pass decides which routes share a LINE (exact geometry);
-// this decides which LABELS would visually collide at the current zoom and merges those into one
-// combined box row. Because collision is a pixel fact that changes with zoom, this runs on every
-// pan/zoom: merged labels split back apart as parallel tracks gain screen space between them.
+// Screen-space label merging. The corridor pass decides which routes share a line (exact geometry); this
+// decides which labels collide at the current zoom and merges them into one box row. Collision is a
+// pixel fact, so this reruns on every pan/zoom and merged labels split as parallel tracks gain screen
+// space.
 //
-// Method: sample anchors along each corridor at a fixed screen spacing, then greedily merge anchors
-// whose label boxes overlap (axis-aligned, sized by the real rendered box). Merged code sets are
-// unioned (deduped by box identity), sorted by z, and capped.
+// Anchors are sampled along each corridor at a fixed screen spacing, then anchors whose rendered label
+// boxes overlap are greedily merged; code sets are unioned (deduped by box identity), sorted by z, and
+// capped.
 
-// z = order weight, for ordering merged codes. `routeId` rides along so a click on a chip can resolve
-// back to the line it names — the whole point of a merged label is that the lines underneath it overlap,
-// which is exactly when clicking the line itself can't pick between them.
+// z = order weight for merged codes. `routeId` lets a click on a chip resolve to its line: under a
+// merged label the lines overlap, so clicking the line itself can't pick between them.
 export type LabelEntry = { routeId: string; spec: LabelSpec; z: number };
 export type LabelItem = {
   bbox: [number, number, number, number]; // [minLon, minLat, maxLon, maxLat] for viewport culling
   coords: [number, number][]; // [lon, lat]
   entries: LabelEntry[];
-  // The label FAMILY (see labelFamily) — only labels of the same family are ever merged together. Was
-  // route_type, which split a shared rail corridor into a metro label and a V/Line one at the same
-  // anchor, where the collision pass then dropped whichever lost.
+  // The label family (see labelFamily); only the same family merges. Not route_type, which split a
+  // shared rail corridor into a metro and a V/Line label at one anchor, and the collision pass dropped
+  // one.
   type: string;
 };
 export type PlacedLabel = {
   lat: number;
   lon: number;
   rotate: number;
-  // Parallel to `specs` — same order, same length — so chip N belongs to routeIds[N].
+  // Parallel to `specs`: chip N belongs to routeIds[N].
   routeIds: string[];
   specs: LabelSpec[];
 };
 
 type Screen = { x: number; y: number };
 
-// Icon rotation (degrees CW) that makes the label read ALONG a segment, for icon-rotation-alignment
-// "map". Geographic bearing of a→b, minus 90° (text axis is east-west at bearing 90), normalised to
-// (-90, 90] so the label is never upside down (there's no keep-upright for point placement).
+// Icon rotation (degrees CW) reading along a segment, for icon-rotation-alignment "map": the bearing a→b
+// minus 90°, normalised to (-90, 90] so the label is never upside down (no keep-upright for point
+// placement).
 function labelRotation(a: [number, number], b: [number, number]): number {
   const latMid = (((a[1] + b[1]) / 2) * Math.PI) / 180;
   const bearing =
@@ -45,8 +44,7 @@ function labelRotation(a: [number, number], b: [number, number]): number {
   return r;
 }
 
-// Angular distance between two label orientations, both in (-90, 90]. Orientation is an undirected
-// axis (mod 180°), so e.g. 89° and -89° are 2° apart, not 178°.
+// Orientation is an undirected axis (mod 180°): 89° and -89° are 2° apart, not 178°.
 function angleDiff(a: number, b: number): number {
   const d = Math.abs(a - b) % 180;
   return d > 90 ? 180 - d : d;
@@ -83,8 +81,8 @@ export function layoutLabels(
     p.y >= -pad &&
     p.y <= bounds.h + pad;
 
-  // 1. Sample anchors along each corridor at `spacingPx` in screen space, each carrying the local
-  //    line bearing (to rotate the label) and its host segment (to fit-check against the curve).
+  // 1. Anchors every `spacingPx` along each corridor in screen space, each with the local bearing (to
+  //    rotate the label) and host segment (to fit-check the curve).
   type Anchor = {
     entries: LabelEntry[];
     item: LabelItem;
@@ -156,8 +154,8 @@ export function layoutLabels(
     }
   }
 
-  // 2. Greedily merge anchors whose label boxes overlap. A spatial-hash grid keeps the neighbour
-  // scan cheap; a new anchor joins the first existing cluster it overlaps (else seeds its own).
+  // 2. Greedily merge anchors whose boxes overlap: a new anchor joins the first cluster it overlaps
+  //    (found via a spatial-hash grid), else seeds its own.
   type Cluster = {
     entries: LabelEntry[];
     item: LabelItem;
@@ -221,12 +219,11 @@ export function layoutLabels(
     }
   }
 
-  // 3. Fit check + emit. Walk the seed corridor's polyline ±halfWidth from the anchor: the label is
-  //    kept only if the line reaches that far on BOTH sides (enough width) and its orientation at the
-  //    two ends differs by no more than maxBendDeg (not too sharp a curve for a rigid box).
+  // 3. Fit check + emit: keep a label only if the seed corridor's line reaches ±halfWidth from the
+  //    anchor on both sides, bending by no more than maxBendDeg.
   const dist = (a: Screen, b: Screen) => Math.hypot(a.x - b.x, a.y - b.y);
-  // Orientation of the polyline `target` px from the anchor in one direction, or null if the line
-  // ends first (dir +1 walks toward the segment's far end, -1 toward its near end).
+  // Orientation of the line `target` px from the anchor, or null if it ends first (dir +1 toward the
+  // segment's far end, -1 toward its near end).
   const reachOri = (
     coords: [number, number][],
     seg: number,

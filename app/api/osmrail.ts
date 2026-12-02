@@ -8,11 +8,9 @@ import { getTrackBlob } from "./track-blob";
 
 const gzip = promisify(gzipCb);
 
-// Resolve the raw OSM rail network to drawable GeoJSON — one LineString per operational running way, no
-// per-way properties (the client draws the whole network as one layer, like trams). Excluded here:
-// future construction/proposed corridors (the source also carries these for future-rail's SRL/MAR
-// reconstruction, but they render via the dedicated future modes) and heritage/tourist lines. Shared by
-// the runtime endpoint and the offline pre-builder.
+// One LineString per operational running way, no per-way properties (the client draws the network as one
+// layer, like trams). Excludes construction/proposed corridors (they render via the future modes) and
+// heritage/tourist lines. Shared by the runtime endpoint and the offline pre-builder.
 export function buildRailLayout(tracks: TramTracks): TrackLayout {
   const features = tracks.ways
     .filter(
@@ -36,32 +34,24 @@ export function buildRailLayout(tracks: TramTracks): TrackLayout {
   return { type: "FeatureCollection", features };
 }
 
-// The gzipped GeoJSON blob served by /api/rail-track. Served from the pre-built blob (offline
-// `pnpm run generate:rail-tracks`) for an instant first response; falls back to a live Overpass build
-// when the blob is missing. Cached in memory against the file's own identity, so a regenerate is
-// picked up without a restart (see getTrackBlob). Shared by the route and the startup warmer
-// (instrumentation.ts) so any client's first query is already ready.
+// Served from the pre-built blob (`pnpm run generate:rail-tracks`), falling back to a live Overpass build
+// when it's missing. Cached against the file's identity, so a regenerate is picked up without a restart.
 export async function getRailTrackBlob(): Promise<Buffer> {
   return getTrackBlob("rail-track", RAIL_TRACK_PATH, async () =>
     gzip(JSON.stringify(buildRailLayout(await getRailNetwork()))),
   );
 }
 
-// Physical rail network (heavy rail) in Victoria from OpenStreetMap.
-// Uses the same node/way structure as tram tracks — reuses TramTracks type.
-// Tried in order — the public .de instance is frequently busy/rate-limited, so we fall back to a mirror.
+// Tried in order: the public .de instance is frequently busy/rate-limited.
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
 const BBOX = "-39.2,140.9,-34.0,150.2"; // Victoria state bounds
-// Metropolitan Melbourne — scope for the not-yet-built future corridors. Tight
-// enough that the name filter stays cheap; the `railway` key is indexed so fast.
+// Metropolitan Melbourne, scope for the future corridors: tight enough that the name filter stays cheap.
 const BBOX_METRO = "-38.2,144.4,-37.4,145.6";
-// Existing heavy rail across Victoria, plus the future lines the app renders as
-// their own modes (railway=construction|proposed): the Suburban Rail Loop ("SRL"
-// East + North stages) and Melbourne Airport Rail ("Airport Line" / "Melbourne
-// Airport Rail" — the Sunshine–Airport section).
+// Future lines rendered as their own modes (railway=construction|proposed): the Suburban Rail Loop and
+// Melbourne Airport Rail (Sunshine–Airport).
 const FUTURE_NAME = "SRL|Airport Line|Melbourne Airport Rail";
 const QUERY =
   `[out:json][timeout:240];(` +
@@ -70,15 +60,13 @@ const QUERY =
   `);(._;>;);out;`;
 const CACHE_KEY = "rail-network";
 const CACHE_MS = 7 * 86400000;
-// Client-side ceiling per endpoint, just over the query's server-side [timeout:240]. Node's fetch has NO
-// default timeout, so without this a stalled connection hangs forever — never resolving, never rejecting.
-// Aborting converts a stall into a rejection so we fall through to the next endpoint.
+// Just over the query's server-side [timeout:240]. Node's fetch has no default timeout, so a stalled
+// connection would hang forever; aborting rejects it, falling through to the next endpoint.
 const FETCH_TIMEOUT_MS = 250_000;
 
 let pending: Promise<TramTracks> | null = null;
 
-// One endpoint attempt, bounded by an AbortController. The timer stays armed through the body read
-// (response.json()), so a mid-stream stall aborts too — the signal cancels the whole fetch + body stream.
+// The timer stays armed through response.json(), so a mid-stream stall aborts too.
 async function queryOverpass(
   endpoint: string,
 ): Promise<Parameters<typeof parse>[0]> {

@@ -12,7 +12,6 @@ const MINUTE = 600;
 const week = (day: number, departures: number[]) =>
   Array.from({ length: 7 }, (_, index) => (index === day ? departures : []));
 
-/** One merged pattern's timetable: its departures, and how long ITS trips take. */
 const schedule = (departures: number[][], durationMin = 30) => ({
   departures,
   duration: durationMin * 60,
@@ -42,8 +41,8 @@ describe("variantStatus", () => {
     );
   });
 
-  // The case the tracker set was added for: TramTracker can see a tram the GTFS-R feed has lost. 98 of
-  // 334 trams were in exactly this state when this was written, and they lit no dot at all before.
+  // TramTracker can see a tram the GTFS-R feed has lost: 98 of 334 trams were in this state when
+  // measured.
   test("a TramTracker-only vehicle on a scheduled variant is LIVE", () => {
     assert.equal(
       variantStatus(variant(), NONE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
@@ -51,8 +50,7 @@ describe("variantStatus", () => {
     );
   });
 
-  // The two sources no longer rank against each other — either one means we know the variant is running
-  // now, and the estimate is the more accurate of the two on position (see status.ts).
+  // The sources don't rank against each other: either means the variant is running now.
   test("either live source alone gives a variant the same dot", () => {
     assert.equal(
       variantStatus(variant(), LIVE_SHAPE, LIVE_SHAPE, NONE, WEDNESDAY_10AM),
@@ -76,9 +74,9 @@ describe("variantStatus", () => {
     );
   });
 
-  // A NAMED vehicle placed from a prediction with nothing corroborating it: we know what is running
-  // and not where. A ghost — a trip with no vehicle at all — is deliberately NOT this; it contributes
-  // no shape to any of these sets and falls through to the timetable.
+  // A named vehicle placed from a prediction with nothing corroborating it. A ghost (a trip with no
+  // vehicle) is deliberately not this: it contributes no shape to these sets and falls through to the
+  // timetable.
   test("a vehicle we can name but not place is RUNNING", () => {
     assert.equal(
       variantStatus(variant(), NONE, NONE, LIVE_SHAPE, WEDNESDAY_10AM),
@@ -111,7 +109,6 @@ describe("variantStatus", () => {
     assert.equal(variantStatus(idle, NONE, NONE, NONE, WEDNESDAY_10AM), null);
   });
 
-  // A trip that spilled past midnight is still a scheduled service, not an off-schedule extra.
   test("yesterday's after-midnight tail still counts as scheduled", () => {
     const overnight = variant({
       schedules: [schedule(week(WED - 1, [1440 + MINUTE - 10]))],
@@ -122,10 +119,9 @@ describe("variantStatus", () => {
     );
   });
 
-  // The Warrnambool line, scaled down. Its down variant merges three patterns whose trips take 192 to
-  // 215 minutes. At 22:53 the 19:25 service (192 min) had been in for 16 minutes and nothing else was
-  // out, but the variant's departures were unioned and measured against the LONGEST member — so 19:25 +
-  // 215 min said 23:00 and the row kept a grey SCHEDULED dot against an empty Services list.
+  // Warrnambool, scaled down: three merged patterns of 192 to 215 minutes. At 22:53 the 19:25 (192 min)
+  // had been in for 16 minutes, but measured against the longest member it ran to 23:00, so the row
+  // kept a grey SCHEDULED dot against an empty Services list.
   test("WBL: a short pattern's service is not held running by a longer one", () => {
     const merged = variant({
       schedules: [
@@ -165,8 +161,7 @@ describe("variantStatus", () => {
     );
   });
 
-  // Patternless variants can't tell mid-run from later, so they only claim a dot when a vehicle is on
-  // them — never a bare SCHEDULED from a weekday mask.
+  // Never a bare SCHEDULED from a weekday mask.
   test("a variant with no loaded timetable needs a vehicle to get a dot", () => {
     const patternless = variant({ hasSchedule: false });
     assert.equal(

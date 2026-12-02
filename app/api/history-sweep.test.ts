@@ -26,7 +26,7 @@ describe("sameRun", () => {
   });
 
   // The case it exists for: a plan spanning a turnaround anchors the stop-pattern match on where the
-  // PREVIOUS run began, and the tram gets a trip from an hour ago.
+  // previous run began, and the tram gets a trip from an hour ago.
   test("a turnaround is not", () => {
     assert.equal(sameRun(run(), run({ up: false })), false);
   });
@@ -56,8 +56,7 @@ describe("mergePlans", () => {
     );
   });
 
-  // Without a stop behind it, the tram sits at the very start of its own plan and there is no leg to
-  // interpolate along — which is the whole reason an earlier frame is read at all.
+  // With no stop behind it there is no leg to interpolate along, which is why an earlier frame is read.
   test("an empty prior leaves the plan exactly as it came", () => {
     assert.deepEqual(mergePlans([], current), current);
   });
@@ -70,9 +69,9 @@ describe("mergePlans", () => {
     assert.deepEqual(merged, [{ stopNo: 30, eta: T(6) }]);
   });
 
-  // A prior entry at or beyond the current plan's first stop is one the current frame had the chance to
-  // restate and didn't: the tram is no longer going there, or it belongs to the next run. Keeping it
-  // would put a stop AHEAD of the tram into the stretch the leg is measured over.
+  // A prior entry at or beyond the current plan's first stop is one the current frame could have
+  // restated and didn't (the tram is no longer going there, or it's the next run). Keeping it would put
+  // a stop ahead of the tram into the leg.
   test("drops a prior stop the current frame has dropped", () => {
     const merged = mergePlans(
       [

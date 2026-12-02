@@ -18,12 +18,9 @@ import { Variant } from "./types";
 import { VariantButton } from "./VariantButton";
 import { makeVariantComparator } from "./variants";
 
-// A route's Outbound/Inbound variant lists. Rendered two ways: inline under an expanded RouteRow on
-// desktop/tablet (stacked sections), and as the body of the mobile route-variants drill page (the two
-// directions switch via tabs, like the departures board). `drill` picks the page layout — full-bleed, and
-// tabs instead of stacked headings. Badge size is NOT one of its jobs any more: a row's badge steps with
-// its own text, which is a question about the pointer, not about which page you are on (see
-// useRowIconSize).
+// A route's Outbound/Inbound variant lists: inline under an expanded RouteRow on desktop/tablet (stacked
+// sections), or as the mobile drill page (`drill`: full-bleed, directions as tabs). Badge size follows the
+// pointer, not the page (see useRowIconSize).
 export function RouteVariants({
   route,
   variants,
@@ -47,20 +44,16 @@ export function RouteVariants({
   unplacedShapeIds: Set<string>;
   variants: Variant[];
 }) {
-  // Which variant (if any) is the current selection. Matched against the variant's whole shapeIds set,
-  // not just its representative trip's shape_id: PTV reissues one geometry under several shape_ids per
-  // service period, and buildVariants collapses those into one row — so the selection can legitimately
-  // carry a different id from the same group.
+  // Matched against the variant's whole shapeIds set: PTV reissues one geometry under several shape_ids
+  // per service period, and buildVariants collapses them into one row.
   const { selected } = React.useContext(SelectedContext);
   const selectedShapeId = selected.trip?.shape_id;
   const isSelected = (variant: Variant) =>
     !!selectedShapeId && variant.shapeIds.includes(selectedShapeId);
 
-  // The kind of the VARIANT, which is not always the kind of the shape representing it. A merge group
-  // can hold the current main pattern alongside the older ones it merged with (route 6: pat 1777 is
-  // is_main, pat 1765 is not, and representativeRank deliberately prefers 1765 as the canonical member
-  // whose stop_times cover the group). Asking only the representative then reports "alternative" for a
-  // row the badge correctly shows unsuffixed — so ask the same question the badge asks.
+  // The variant's kind, which isn't always its representative's: a merge group can hold the current main
+  // pattern with older ones (route 6: pat 1777 is is_main, but representativeRank prefers 1765, whose
+  // stop_times cover the group). Ask the same question the badge asks.
   const effectiveKind = (variant: Variant): VariantKind | undefined => {
     if (isMainShape(variant.shapeIds, shapeDetails, mainShapeIds))
       return ShapeKind.Default;
@@ -125,12 +118,9 @@ export function RouteVariants({
     />
   );
 
-  // The label of the tab last chosen (`null` → default to the first section). Falls back to the first
-  // section when the label isn't present, so a route with only one direction still renders.
+  // The last chosen tab's label; null, or a label not present, falls back to the first section.
   const [tab, setTab] = React.useState<string | null>(null);
 
-  // Drill page with both directions → switch them via tabs. Inline expansion, or a single-direction route,
-  // just stacks the section(s) with a heading each.
   if (drill && sections.length > 1) {
     const active = sections.find((s) => s.label === tab) ?? sections[0];
     return (

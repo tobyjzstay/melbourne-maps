@@ -44,7 +44,7 @@ function BadgeButton({
   );
 }
 
-// Station id → its name, from the generated table (which is keyed the other way).
+// Station id → name (the generated table is keyed the other way).
 const STATION_NAMES = new Map<string, string>(
   Object.entries(TRAIN_STATION_IDS).map(([name, id]) => [id, name]),
 );
@@ -61,16 +61,15 @@ function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
     />
   );
 
-  // Fetched on click rather than read out of the stop map, because the map only holds the modes the user
-  // has switched on — a tram stop's badge for Ripponlea has to open the station whether or not trains are
-  // showing. Asking for the station id returns the station AND its platforms, which is everything the
-  // station selection needs.
+  // Fetched on click, not read from the stop map: the map holds only the modes switched on, and a tram
+  // stop's Ripponlea badge must open the station either way. The station id returns the station and its
+  // platforms.
   const select = async () => {
     const rows = await getStops([stopId]);
     if (rows.length === 0) return;
-    // Platforms only, so buildRailStations names the station the way it always has — from a platform's
-    // name, not the feed's verbose "Flinders Street Railway Station". It applies the rest of the rules
-    // too: boardable, rail modes, no replacement buses, two platforms or it isn't a station.
+    // Platforms only, so buildRailStations names the station from a platform rather than the feed's
+    // verbose "Flinders Street Railway Station", and applies its other rules (boardable, rail modes, two
+    // platforms).
     const platforms = new Map(
       rows.filter((row) => row.id !== stopId).map((row) => [row.id, row]),
     );
@@ -106,8 +105,7 @@ function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
         );
       return;
     }
-    // Not a multi-platform rail station: open the stop itself — the station record when that is what was
-    // asked for, else its one platform.
+    // Not a multi-platform station: open the station record if that was asked for, else its one platform.
     const stop = rows.find((row) => row.id === stopId) ?? rows[0];
     if (!stop) return;
     setSelected({ stop });
@@ -119,10 +117,8 @@ function StationBadge({ stopId, size }: { size?: IconSize; stopId: string }) {
       });
   };
 
-  // Always clickable: whether the id resolves to a station, a lone platform or nothing is only known
-  // once it has been asked for, and refusing the click until then would make the badge's behaviour
-  // depend on which modes happen to be loaded. The title comes from the generated station table, which
-  // is keyed by name and always present — no stop map needed.
+  // Always clickable: what the id resolves to is only known once fetched, and gating the click would make
+  // the badge depend on which modes are loaded.
   return (
     <BadgeButton onClick={select} title={STATION_NAMES.get(stopId)}>
       {badge}

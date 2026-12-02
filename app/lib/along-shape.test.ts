@@ -14,8 +14,8 @@ const point = (latitude: number, longitude: number): Point => ({
   longitude,
 });
 
-/** An L: 1 km due east along the equator-ish, then 1 km due north. Flinders St to Spring St in spirit,
- *  and hand-checkable — the chord across the corner is ~1.41 km against 2 km along the path. */
+/** An L: 1 km due east, then 1 km due north. Hand-checkable: the chord across the corner is ~1.41 km
+ *  against 2 km along the path. */
 const corner: Point[] = [
   point(-37.8, 144.9),
   point(-37.8, 144.9 + 0.01),
@@ -69,8 +69,7 @@ describe("projectOnPath", () => {
 describe("pointAtDistance", () => {
   test("walks the corner rather than cutting it", () => {
     const cum = pathDistances(corner);
-    // Half way along the PATH is past the corner's first leg only if the legs are equal; here the
-    // midpoint by distance sits on whichever leg contains it — what matters is that it is ON the path.
+    // Wherever the midpoint by distance falls, it must be on one of the legs.
     const mid = pointAtDistance(corner, cum, cum[2] / 2);
     assert.ok(mid);
     const offLine = Math.min(

@@ -15,23 +15,18 @@ import {
   getStopIdsByPtvId,
 } from "../../util";
 
-// PTV Timetable API v3 /v3/disruptions — the SECOND disruption source, alongside the GTFS-R Service
-// Alerts feed in ./feed.ts. It exists because our OpenData key can't read the bus or V/Line GTFS-R alert
-// feeds (403), which is most of the network: a live comparison had GTFS-R at 31 alerts (tram + metro
-// only) against this endpoint's 232 across every mode. It also carries things GTFS-R doesn't — an
-// explicit Current/Planned status, a finer disruption_type, and a real per-disruption article URL.
+// PTV Timetable API v3 /v3/disruptions, the second disruption source beside ./feed.ts: our OpenData key
+// can't read the bus or V/Line GTFS-R alert feeds (403), so GTFS-R had 31 alerts against this endpoint's
+// 232. It also carries an explicit Current/Planned status, a finer disruption_type and a per-disruption
+// URL.
 //
-// The two sources are unioned, NOT merged: they share no identifier (GTFS-R entity ids are UUIDs, these
-// are integers), the GTFS-R `url` is boilerplate rather than per-disruption, and they don't even
-// correspond one-to-one — a single disruption here naming routes 1/6/19/58 arrives as three separate
-// GTFS-R tram alerts. Any join would have to be a fuzzy route+window+title match, which would both
-// over-merge distinct works packages and miss real duplicates. Each item is tagged with its `source`
-// instead, and the UI labels it.
+// Unioned, not merged: no shared identifier (UUIDs vs integers), GTFS-R's `url` is boilerplate, and they
+// aren't one-to-one (one disruption here naming routes 1/6/19/58 arrives as three GTFS-R tram alerts). A
+// fuzzy route+window+title join would both over-merge and miss duplicates, so each item carries `source`.
 
 const CACHE_KEY = "ptv:disruptions";
 const CACHE_MS = 60_000;
 
-// The endpoint's response: disruptions bucketed by mode, plus the usual v3 `status` envelope.
 type PtvDisruption = {
   description?: string;
   disruption_id: number;
@@ -51,24 +46,22 @@ type PtvDisruption = {
 };
 type PtvDisruptionsResponse = { disruptions?: Record<string, PtvDisruption[]> };
 
-// PTV disruption_type → the GTFS-R effect/cause pair we normalise onto, so both sources render with the
-// same chips. PTV's categories mix WHAT and WHY into one string, so each maps to both. The cause is only
-// set where the category actually implies one — "Cancellation" says nothing about why.
+// PTV's categories mix what and why into one string, so each maps to both a GTFS-R effect and cause. The
+// cause is only set where the category implies one ("Cancellation" says nothing about why).
 const TYPE_MAP: Record<
   string,
   { cause?: DisruptionCause; effect: DisruptionEffect }
 > = {
   Cancellation: { effect: "NO_SERVICE" },
-  // NOT no-service: despite the name this is by far the commonest type (~73% of the feed) and is almost
-  // entirely car-park and individual bus-stop closures — facility notices that leave the service running.
-  // A genuine line closure is filed under "Planned Works" instead. GTFS-R has no facility-closure effect,
-  // so these land on OTHER ("Notice") rather than overstating them.
+  // Not no-service: the commonest type (~73% of the feed), almost entirely car-park and bus-stop closures
+  // that leave the service running (a real line closure is "Planned Works"). GTFS-R has no
+  // facility-closure effect, so OTHER ("Notice") rather than overstating them.
   "Planned Closure": { effect: "OTHER", cause: "CONSTRUCTION" },
   "Planned Works": { effect: "MODIFIED_SERVICE", cause: "CONSTRUCTION" },
   "Planned Diversion": { effect: "DETOUR", cause: "CONSTRUCTION" },
   "Station detour": { effect: "DETOUR", cause: "CONSTRUCTION" },
   "Timetable/Route Changes": { effect: "MODIFIED_SERVICE" },
-  // PTV distinguishes minor from major delays; GTFS-R has only the one delay effect.
+  // GTFS-R has only the one delay effect.
   "Minor Delays": { effect: "SIGNIFICANT_DELAYS" },
   "Major Delays": { effect: "SIGNIFICANT_DELAYS" },
   "Incomplete trip": { effect: "REDUCED_SERVICE" },
@@ -76,9 +69,8 @@ const TYPE_MAP: Record<
   "Other Information": { effect: "OTHER" },
 };
 
-// No severity field in this API, so infer one from the mapped effect. Only used for sort order, so it
-// just needs to rank sensibly: a live loss of service first, other live service impacts next, and
-// everything planned — or merely informational, like a car-park closure — last.
+// No severity field in this API, so one is inferred from the effect, for sort order only: a live loss of
+// service first, other live impacts next, planned or informational last.
 const WARNING_EFFECTS = new Set<DisruptionEffect>([
   "REDUCED_SERVICE",
   "SIGNIFICANT_DELAYS",
@@ -104,8 +96,7 @@ function epochSeconds(iso: string | null | undefined): number | undefined {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
 }
 
-// PTV route_type → the GTFS route_types it could be, for the short_name fallback below. PTV numbering is
-// 0=Metro Train, 1=Tram, 2=Bus, 3=V/Line (train + coach), 4=Night Bus; ours is the extended GTFS set.
+// For the short_name fallback. PTV: 0=Metro Train, 1=Tram, 2=Bus, 3=V/Line (train + coach), 4=Night Bus.
 const PTV_TO_GTFS_ROUTE_TYPES: Record<number, number[]> = {
   0: [400],
   1: [0],
@@ -114,23 +105,16 @@ const PTV_TO_GTFS_ROUTE_TYPES: Record<number, number[]> = {
   4: [3, 701],
 };
 
-// A PTV route reference → our GTFS route_id(s). THREE tiers, because `route_gtfs_id` is the OLD-format id
-// and our bus ids come from a differently-shaped feed. Each tier returns EVERY match and stops there:
-//   1. Rebuild the new-format id from it ("3-006" → "aus:vic:vic-03-6:", "2-ALM" → "aus:vic:vic-02-ALM:")
-//      and keep it only if it exists. Exact, and covers 100% of rail and tram references.
-//   2. Match the old id's CODE against the bus route_id's middle segment ("4-G53" → *-G53-*), but ONLY
-//      for a LETTERED code. Without this tier, tier 3 gets regional buses wrong: PTV's G53 is Geelong's
-//      route 53, but its GTFS short_name is the bare "53" — which Bendigo's B53 also has, so a
-//      Torquay–Geelong disruption landed on an Eaglehawk–Bendigo route. A NUMERIC code is excluded here
-//      because it carries no region: "4-901" (Frankston–Airport SmartBus) matched Albury's
-//      "6-901-vpt-2" on segment alone, and "4-695" matched "21-695-F-aus-1", which is route 695F.
-//   3. Otherwise match the route NUMBER via getRouteIdsByNumber, which requires the route_id segment to
-//      corroborate the short_name — see there for why either field alone mismatches.
-// Tiers 2 and 3 deliberately return ALL matches: the same public bus route is duplicated across operator
-// feeds (route 200 = 14/17/33-200-aus-1), and a disruption naming it affects every copy — taking the
-// first would leave the others looking undisrupted.
-// 10 of 405 references end up unmatched: 6 interstate coaches absent from our feed, Geelong's X54
-// (no matching GTFS route), and a couple of town buses whose number is in only one of the two fields.
+// A PTV route reference → our GTFS route_id(s). `route_gtfs_id` is the old-format id and our bus ids come
+// from a differently-shaped feed, so three tiers, each returning every match:
+//   1. Rebuild the new-format id ("3-006" → "aus:vic:vic-03-6:", "2-ALM" → "aus:vic:vic-02-ALM:") if it
+//      exists. Covers 100% of rail and tram references.
+//   2. Match a lettered code against the bus route_id's middle segment ("4-G53" → *-G53-*). Without it,
+//      Geelong's G53 (short_name "53") landed on Bendigo's B53. Numeric codes carry no region ("4-901"
+//      matched Albury's "6-901-vpt-2"), so are excluded.
+//   3. Match the route number via getRouteIdsByNumber (see there).
+// All matches, because the same public bus route is duplicated across operator feeds (route 200 =
+// 14/17/33-200-aus-1) and a disruption affects every copy. 10 of 405 references end up unmatched.
 function resolveRouteIds(
   route: {
     route_gtfs_id?: string | null;
@@ -146,13 +130,12 @@ function resolveRouteIds(
   const match = /^(\d+)-(.+)$/.exec(route.route_gtfs_id ?? "");
   if (match) {
     const [, mode, code] = match;
-    // Tram numbers are zero-padded in the old ids ("006") but not in ours ("6"); line codes ("ALM") pass
-    // through untouched.
+    // Old ids zero-pad tram numbers ("006"), ours don't; line codes ("ALM") pass through.
     const unpadded = /^\d+$/.test(code) ? String(Number(code)) : code;
     const candidate = `aus:vic:vic-${mode.padStart(2, "0")}-${unpadded}:`;
     if (routeIdSet.has(candidate)) return [candidate];
 
-    // Lettered codes only — a bare number here is just the route number and matches across regions.
+    // A bare number is just the route number and matches across regions.
     if (!/^\d+$/.test(code)) {
       const byCode: string[] = [];
       for (const gtfsType of gtfsTypes)
@@ -186,8 +169,7 @@ function toDisruption(
       [])
       routeTypes.add(gtfsType);
   }
-  // A PTV stop id resolves to every GTFS stop carrying it — for a station that's all its platforms, which
-  // is what the panel looks up (it queries a platform's own id and its parent_station).
+  // For a station that's all its platforms; the panel queries a platform's own id and its parent_station.
   const stopIds = new Set<string>();
   for (const stop of ptv.stops ?? [])
     for (const id of stopIdsByPtvId.get(stop.stop_id ?? -1) ?? [])
@@ -212,10 +194,10 @@ function toDisruption(
     header,
     description: ptv.description?.trim() || undefined,
     url: ptv.url?.trim() || undefined,
-    // One window per disruption. Both bounds are optional: an open-ended closure has no `to_date`.
+    // Both bounds are optional: an open-ended closure has no `to_date`.
     activePeriods: start == null && end == null ? [] : [{ start, end }],
-    // published_on, not last_updated: PTV keeps re-touching long-running notices, so ordering by
-    // last_updated would float years-old bus-stop relocations above a cancellation raised minutes ago.
+    // Not last_updated: PTV keeps re-touching long-running notices, which would float years-old bus-stop
+    // relocations above a cancellation raised minutes ago.
     publishedAt: epochSeconds(ptv.published_on),
     routeIds: [...routeIds],
     stopIds: [...stopIds],
@@ -229,12 +211,11 @@ async function build(): Promise<Disruption[]> {
   if (!ptvConfigured()) return [];
   try {
     const res = await ptvGet<PtvDisruptionsResponse>("/v3/disruptions");
-    // Built once per fetch and shared across every disruption — each is a cached full-table scan.
+    // Built once per fetch: each is a cached full-table scan.
     const routeIdSet = getRouteIdSet();
     const stopIdsByPtvId = getStopIdsByPtvId();
     const out: Disruption[] = [];
-    // The response buckets by mode ("metro_train", "metro_bus", …); ids are unique across all buckets, so
-    // flatten them and dedupe defensively.
+    // Bucketed by mode ("metro_train", "metro_bus", …); ids are unique across buckets.
     const seen = new Set<string>();
     for (const list of Object.values(res.disruptions ?? {})) {
       for (const ptv of list ?? []) {
@@ -254,14 +235,13 @@ async function build(): Promise<Disruption[]> {
 
 let pending: Promise<Disruption[]> | null = null;
 
-// Every PTV disruption across all modes, cached briefly. Coalesces concurrent callers. Empty when the
-// Timetable API isn't configured — the source is then simply inert, and GTFS-R carries the feature alone.
-/** The other half of the disruptions union, kept warm on the same terms as the GTFS-R half — one warm
- *  without the other still leaves a client waiting on the cold one. */
+/** Kept warm on the same terms as the GTFS-R half: one warm without the other still leaves a client
+ *  waiting on the cold one. */
 export function startDisruptionPolling(): void {
   pollForever("ptv disruptions", CACHE_MS, () => getPtvDisruptions(), 5_000);
 }
 
+// Empty when the Timetable API isn't configured; GTFS-R then carries the feature alone.
 export async function getPtvDisruptions(): Promise<Disruption[]> {
   const hit = cache.get(CACHE_KEY) as Disruption[] | null;
   if (hit) return hit;

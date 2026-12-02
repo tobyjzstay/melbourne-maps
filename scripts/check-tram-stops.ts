@@ -1,30 +1,25 @@
 // Audits the hand-maintained TramTracker ↔ GTFS bridge (app/lib/tram-stops.ts) for drift.
 //
-// Offline checks (always run — DB + map only, no network):
+// Offline checks (DB + map only):
 //   • GTFS tram stops served by tram trips but mapped to no StopNo (coverage gaps).
 //   • Map values pointing at a stop that's missing or not a tram stop (stale entries).
 //
-// Online checks (default; pass --offline to skip — these scan TramTracker's directory):
-//   • Direction mismatches: TramTracker's Up must equal the mapped GTFS stop's direction_id
-//     (Up=true ↔ 1, Up=false ↔ 0 — see app/api/tramtracker.ts). A crossed pair means the live
-//     board shows trams heading the wrong way. This is the class of bug the auto-matcher can't
-//     catch (StopNo prefix doesn't encode direction; directional siblings sit metres apart).
-//   • StopNo drift: StopNos the scan sees that aren't in the map (new), and mapped StopNos the
-//     scan no longer returns (removed).
+// Online checks (default; --offline skips them; scans TramTracker's directory):
+//   • Direction mismatches: TramTracker's Up must equal the mapped GTFS stop's direction_id (true ↔
+//     1). A crossed pair shows trams heading the wrong way; StopNo prefixes don't encode direction,
+//     and directional siblings sit metres apart.
+//   • StopNo drift: StopNos the scan sees that aren't mapped, and mapped ones it no longer returns.
 //
 //   pnpm check:tram-stops [--offline] [--json]
 //
-// Exits non-zero when a hard problem is found (direction mismatch, unexpected unmapped GTFS stop,
-// stale map value, StopNo drift). Ambiguous stops — those TramTracker lists in BOTH directions
-// (CBD/Docklands loops, junctions) — are reported as warnings only; their direction can't be
-// verified this way.
+// Exits non-zero on a hard problem. Stops TramTracker lists in both directions (CBD/Docklands loops,
+// junctions) can't be verified this way and are warnings only.
 import { DB_PATH } from "@/app/api/gtfs-data";
 import { getTramTrackerRouteStops } from "@/app/api/tramtracker/ws3";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { DatabaseSync } from "node:sqlite";
 
-// GTFS tram stops that legitimately have no TramTracker StopNo — excluded from the coverage gap so
-// the check stays green. Keep this list short and justified.
+// GTFS tram stops that legitimately have no StopNo. Keep this list short and justified.
 const KNOWN_UNMAPPED_GTFS = new Map<string, string>([
   // Route 59 Airport West terminus loop ("53A-Matthews Ave/Keilor Rd"): TramTracker has no flag here;
   // its nearest StopNo (#2314 "53 Keilor Rd") belongs to a different GTFS stop (19670).
@@ -32,12 +27,12 @@ const KNOWN_UNMAPPED_GTFS = new Map<string, string>([
 ]);
 
 const MAX_INTERNAL_ROUTE = 130; // matches build-tram-stops.ts's directory scan
-const SCAN_DELAY_MS = 30; // be gentle on the upstream
+const SCAN_DELAY_MS = 30;
 
 type Db = InstanceType<typeof DatabaseSync>;
 
-// GTFS direction_id set for a stop, over tram (route_type 0) trips only. A single-element set means
-// the stop serves one direction (verifiable); size 0 = not tram-served; size 2 = terminus/both.
+// GTFS direction_ids over tram trips: size 1 = one direction (verifiable), 0 = not tram-served, 2 =
+// terminus or both.
 function tramDirections(db: Db, stopId: string): Set<number> {
   const rows = db
     .prepare(
@@ -51,7 +46,6 @@ function tramDirections(db: Db, stopId: string): Set<number> {
   return new Set(rows.map((r) => r.d));
 }
 
-// Every GTFS stop actually served by a tram trip.
 function gtfsTramStops(db: Db): Map<string, string> {
   const rows = db
     .prepare(
@@ -88,8 +82,8 @@ const stopName = (db: Db, stopId: string): string | null => {
   }
 };
 
-// Scan TramTracker's whole internal route directory (both directions), returning, per StopNo, the
-// set of directions it appears in and its name. Unknown internal route numbers 500 and self-filter.
+// Per StopNo, the directions it appears in across TramTracker's internal route directory, and its
+// name. Unknown internal route numbers 500 and self-filter.
 async function scanTramTrackerDirections(): Promise<
   Map<number, { name: string; up: Set<boolean> }>
 > {
@@ -185,10 +179,8 @@ async function main() {
 
     for (const no of scanStopNos)
       if (!mapStopNos.has(no)) report.newStopNos.push(no);
-    // Only entries that CLAIM a GTFS stop. A null entry records that a StopNo has no GTFS equivalent,
-    // and those stops are the ones the direction listings tend not to carry in the first place (they
-    // come from GetRouteStopsByRoute) — reporting them as "gone from the scan" would fail the audit on
-    // decisions that are still correct. There is nothing about a null entry left to go stale.
+    // Only entries that claim a GTFS stop. Null-entry stops mostly come from GetRouteStopsByRoute,
+    // which the direction listings don't carry, so "gone from the scan" would fail on sound decisions.
     for (const no of mapStopNos)
       if (!scanStopNos.has(no) && TRAM_STOP_MAP[no] != null)
         report.removedStopNos.push(no);
@@ -226,7 +218,7 @@ async function main() {
     printReport(report);
   }
 
-  // Hard failures — warnings (ambiguous) don't fail the run.
+  // Ambiguous-stop warnings don't fail the run.
   const failures =
     report.directionMismatches.length +
     report.unmappedGtfs.length +

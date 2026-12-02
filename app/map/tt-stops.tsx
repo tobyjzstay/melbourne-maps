@@ -27,25 +27,20 @@ const LABEL = LAYERS.tramTrackerStops.label;
 const LINK = LAYERS.tramTrackerStops.link;
 const SWEEP_SOURCE = SOURCES.tramSweepStops;
 
-// A DEEPER green than the tram mode colour (#78be20), so these read as tram stops of a different kind
-// rather than as the network's own. Same hollow circle as a real stop otherwise — see app/map/stops.tsx,
-// PTV MSG p.167: white fill, ring a third of the diameter.
+// Deeper than the tram mode green (#78be20), so these read as a different kind of tram stop. Otherwise
+// the same hollow circle as a real stop (app/map/stops.tsx, PTV MSG p.167).
 const DEBUG_GREEN = "#2e7d32";
 
-// The name label sits below its circle, the "S" placement a GTFS stop falls back to when no route tick
-// says otherwise (see app/map/stops.tsx) — there are no ticks here to place it away from. Offset is in
-// EMS, so the pixel gap "half the circle plus a route stroke" has to be divided back out.
+// Below the circle, the "S" placement a GTFS stop defaults to; there are no ticks here to place it
+// away from. Offset is in ems, so the pixel gap is divided back out.
 const LABEL_OFFSET = (diameter: number): [number, number] => [
   0,
   (diameter / 2 + STROKE.route) / diameter,
 ];
 
-/** Whether these overlays have any stop to annotate, given what the stop layer is drawing.
- *
- *  All three of them — the TramTracker circles, the links to the GTFS stops they bridge to, and the sweep
- *  rings — describe a stop that is on screen, so they follow the stop layer rather than the toggles (see
- *  app/lib/rendered-stops.ts). `null` is the browse set, where the tram mode's own visibility decides;
- *  anything else is the narrowed set a selection publishes, and the overlays filter to it below. */
+/** The TramTracker circles, bridge links and sweep rings all describe an on-screen stop, so they follow
+ *  the stop layer rather than the toggles (see app/lib/rendered-stops.ts). `null` is the browse set,
+ *  where the tram mode's visibility decides; otherwise it is a selection's narrowed set. */
 function tramStopsDrawn(
   activeFeeds: Set<string>,
   showStops: boolean,
@@ -55,28 +50,20 @@ function tramStopsDrawn(
   return showStops && activeFeeds.has(Feed.Tram);
 }
 
-/** Layer filter for the narrowed case: only the features whose GTFS stop is one being drawn. A stop
- *  TramTracker alone serves has no id to match, so a selection drops it — it is not in the route's
- *  stop list either. */
+/** A TramTracker-only stop has no GTFS id to match, so a selection drops it (it isn't in the route's
+ *  stop list either). */
 const renderedFilter = (
   rendered: RenderedStops,
   property: string,
 ): maplibregl.ExpressionSpecification | null =>
   rendered ? ["in", ["get", property], ["literal", [...rendered]]] : null;
 
-/** Where TRAMTRACKER thinks each stop is, drawn while debug mode is on.
+/** Debug mode: where TramTracker thinks each stop is. The gap to its GTFS counterpart is the offset the
+ *  bridge spans.
  *
- *  Every other layer draws GTFS stops, so the two coordinate sets are never visible together — and the
- *  gap between a circle here and its GTFS counterpart is the offset the bridge spans.
- *
- *  Clicking one selects the GTFS STOP it bridges to, so the ordinary stop panel opens: same departures
- *  board, same everything. That panel already speaks TramTracker where it matters — the name comes from
- *  the TramTracker directory (see /api/tramtracker/stop-names) and the accessibility from its stop info
- *  — so there is nothing to render differently, and nothing here to keep in step with it.
- *
- *  The bridge crossed is app/lib/tram-stops.ts, the hand-corrected one the whole app uses, NOT the
- *  matcher's own output in the blob. A StopNo the bridge has no id for is drawn but inert: there is no
- *  stop to open. */
+ *  A click selects the GTFS stop it bridges to (via app/lib/tram-stops.ts, the hand-corrected bridge,
+ *  not the matcher's blob), so the ordinary stop panel opens. A StopNo with no GTFS id still opens, on
+ *  TramTracker's data alone. */
 export function TramTrackerStops() {
   const { activeFeeds, map, stopMap } = React.useContext(MapContext);
   const { setSelected } = React.useContext(SelectedContext);
@@ -87,20 +74,18 @@ export function TramTrackerStops() {
     debugMode &&
     tramStopsDrawn(activeFeeds, showStops, rendered);
   const builtRef = React.useRef(false);
-  // Kept so the link layer can be rebuilt when the stop map arrives, which it does after this fetch.
+  // The link layer is rebuilt when the stop map arrives, which is after this fetch.
   const [ttStops, setTtStops] = React.useState<TramTrackerDirectoryStop[]>([]);
-  // Read inside the click handler rather than captured, so a later-loading stop map still resolves
-  // without rebuilding the layer (and orphaning its listeners).
+  // Read in the click handler, so a later-loading stop map resolves without rebuilding the layer (and
+  // orphaning its listeners).
   const stopMapRef = React.useRef(stopMap);
   React.useEffect(() => {
     stopMapRef.current = stopMap;
   }, [stopMap]);
 
-  // Leaving debug mode hands the selection back to the ordinary map. A marker click selects a stop AS
-  // TRAMTRACKER SEES IT — one StopNo's board, its own coordinate, its own name — and none of that is
-  // reachable once the overlay is gone, so the panel would sit there showing a view of a stop the map no
-  // longer draws. A bridged stop reverts to the plain GTFS selection (the merged view); a stop
-  // TramTracker alone knows has no GTFS selection to revert to, so it simply stops being a debug one.
+  // Leaving debug mode: a TramTracker-view selection (one StopNo's board, coordinate and name) describes
+  // a stop the map no longer draws. A bridged stop reverts to the plain GTFS selection; a
+  // TramTracker-only one just stops being a debug selection.
   React.useEffect(() => {
     if (enabled) return;
     setSelected((previous) =>
@@ -127,19 +112,12 @@ export function TramTrackerStops() {
       const properties = event.features?.[0]?.properties as
         { lat: number; lon: number; name: string; stopNo: number } | undefined;
       if (!properties) return;
-      // The hand-maintained bridge is the ONLY bridge crossed — app/lib/tram-stops.ts, the one the whole
-      // app uses. The offline matcher's own pairing is deliberately not consulted: it is a proposal to
-      // review, not a mapping to render from.
+      // The hand-maintained bridge only; the offline matcher's pairing is a proposal to review, not a
+      // mapping to render from.
       const gtfsStopId = TRAM_STOP_MAP[properties.stopNo];
       const stop = gtfsStopId ? stopMapRef.current?.get(gtfsStopId) : undefined;
-      // The clicked StopNo travels with the selection whether or not a GTFS stop was found, because it
-      // is what the panel must be scoped to: a terminus like GTFS 6147 is TramTracker's 1527 AND 9013,
-      // and asking by stop id merges the pair — one flag number, one board, both StopNos in the chip.
-      // Clicking one marker is a question about that marker.
-      //
-      // With no entry in the bridge there is no `stop` at all, and the StopNo is the only identifier
-      // the selection has; everything worth showing (flag number, accessibility, shelter, upcoming
-      // services) answers to it either way.
+      // The clicked StopNo scopes the panel: a terminus like GTFS 6147 is TramTracker's 1527 and 9013,
+      // and asking by stop id merges the pair. Without a bridge entry it is the only identifier.
       const ttStop = {
         lat: properties.lat,
         lon: properties.lon,
@@ -151,9 +129,8 @@ export function TramTrackerStops() {
       );
     };
 
-    // The listeners live and die with each ENABLED run of this effect, not with the layer: the cleanup
-    // below detaches them whenever the effect re-runs, and the layer is built only once. Re-attaching
-    // here is what keeps the circles clickable after debug mode has been toggled off and on again.
+    // Listeners are attached per enabled run of this effect (the cleanup detaches them), while the layer
+    // is built once; re-attaching keeps the circles clickable after debug mode is toggled off and on.
     const attach = () => {
       map.on("click", CIRCLE, onClick);
       map.on("mouseenter", CIRCLE, onEnter);
@@ -200,20 +177,17 @@ export function TramTrackerStops() {
               name: stop.name,
               lat: stop.lat,
               lon: stop.lon,
-              // The stop this one bridges to, so a selection can narrow the overlay to the stops it is
-              // drawing. Empty for the TramTracker-only stops, which no selection lists.
+              // Lets a selection narrow the overlay; empty for TramTracker-only stops.
               gtfsId: TRAM_STOP_MAP[stop.stopNo] ?? "",
-              // Whether app/lib/tram-stops.ts bridges this StopNo to a GTFS stop. Drives the ring
-              // colour below: an unbridged stop is one the app can say least about.
+              // Drives the ring colour: an unbridged stop is the one the app can say least about.
               bridged: TRAM_STOP_MAP[stop.stopNo] != null,
             },
           })),
         },
       });
 
-      // The tie to the GTFS stop. Added BEFORE the circles so it draws beneath them — both insert at
-      // the same point, so insertion order is what decides. Data is set by the effect below, once the
-      // stop map has loaded and the other end of each line is known.
+      // Added before the circles so it draws beneath them (both insert at the same point). Data is set by
+      // the effect below once the stop map has loaded.
       map.addSource(LINK_SOURCE, {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -223,7 +197,6 @@ export function TramTrackerStops() {
           id: LINK,
           type: "line",
           source: LINK_SOURCE,
-          // The link ties two stop circles together, so it appears when they do and not a zoom earlier.
           minzoom: MAP.zoom.stop,
           paint: {
             "line-color": DEBUG_GREEN,
@@ -245,9 +218,8 @@ export function TramTrackerStops() {
             "circle-color": COLORS.white,
             "circle-radius": MAP.stroke.stop.compact.radius,
             "circle-stroke-width": MAP.stroke.stop.compact.ring,
-            // Grey where the bridge has no GTFS stop for this StopNo. NOT the "unknown" red: that reads
-            // as SkyBus on this map, whose mode colour is red. Grey says "nothing more is known", which
-            // is the claim. Those 20 stops still open, on TramTracker's data alone.
+            // Grey, not the "unknown" red, which reads as SkyBus here. These 20 stops still open, on
+            // TramTracker's data alone.
             "circle-stroke-color": [
               "case",
               ["get", "bridged"],
@@ -259,8 +231,7 @@ export function TramTrackerStops() {
         insertMapLayerBefore(map, ZIndexLayer.STOP),
       );
 
-      // TramTracker's name for the stop, in the ordinary stop text colour — a stop label reads the same
-      // everywhere on this map. The circle it belongs to is what carries the overlay's colour coding.
+      // The ordinary stop text colour; the circle carries the overlay's colour coding.
       map.addLayer(
         {
           id: LABEL,
@@ -292,10 +263,8 @@ export function TramTrackerStops() {
     };
   }, [map, enabled, setSelected]);
 
-  // Follow the stop layer: the same stops, and the same zooms. A selection draws its route's stops at
-  // ANY zoom (see the renderIds branch in app/map/stops.tsx), so the overlay has to drop its own minzoom
-  // with it — otherwise selecting a route, which fits the whole line and lands well below the stop zoom,
-  // showed the stops with nothing beside them.
+  // A selection draws its route's stops at any zoom (the renderIds branch in app/map/stops.tsx), so the
+  // overlay drops its minzoom too, or a fitted route showed its stops with nothing beside them.
   React.useEffect(() => {
     if (!map?.getLayer(CIRCLE)) return;
     const filter = renderedFilter(rendered, "gtfsId");
@@ -309,9 +278,8 @@ export function TramTrackerStops() {
     );
   }, [map, rendered, ttStops]);
 
-  // One dashed line per matched stop, from TramTracker's coordinate to the GTFS stop the bridge pairs it
-  // with. Separate from the effect above because the stop map loads later than the directory does, and
-  // both ends have to be known before a line can be drawn.
+  // A dashed line from each TramTracker coordinate to its bridged GTFS stop. Separate from the effect
+  // above because the stop map loads after the directory.
   React.useEffect(() => {
     if (!map || !ttStops.length) return;
     const source = map.getSource(LINK_SOURCE) as
@@ -344,22 +312,13 @@ export function TramTrackerStops() {
 }
 
 // ─── Which sweep group a stop belongs to ───────────────────────────────────────
-// The fleet sweep reads boards at 383 stops, in five groups that answer different questions (see
-// app/lib/tram-sweep-stops.ts and scripts/generate-tram-sweep-stops.ts). Debug mode rings each swept
-// stop in its group's colour so the shape of the list is visible on the map: where the coverage is,
-// where it doubles up, and which stops are carried by hand.
+// The sweep reads boards at 383 stops in five groups (app/lib/tram-sweep-stops.ts,
+// scripts/generate-tram-sweep-stops.ts); debug mode rings each in its group's colour, at the GTFS stop
+// where bridged, else at TramTracker's coordinate. One concentric layer per group because they overlap
+// heavily (a third of crossovers are also origins or termini).
 //
-// Drawn at the GTFS stop where the bridge has one — that is where the map already draws the stop, and a
-// ring somewhere else would be a ring around nothing — and at TramTracker's own coordinate for the
-// stops it has no GTFS id for.
-//
-// One layer per group, concentric, rather than one layer coloured by group: the groups overlap heavily
-// (a third of the crossovers are also origins or termini) and a single ring would have to pick a winner
-// and hide the rest.
-//
-// The last group is the DEPOTS, which the sweep doesn't read at all — they classify a shape whose last
-// stop is one of them as a depot run (see depotStopIds) — but they are the other curated list in that
-// file, and a depot is exactly the sort of place a tram vanishes from the boards at.
+// Depots aren't swept (they classify depot runs, see depotStopIds) but are the file's other curated list,
+// and a place trams vanish from the boards.
 const SWEEP_GROUPS = [
   { color: "#cf202f", key: "terminus", stops: TRAM_TERMINUS_STOPS }, // --color-safety-red
   { color: "#e35205", key: "targeted", stops: TRAM_TARGETED_STOPS }, // --color-safety-orange
@@ -369,14 +328,13 @@ const SWEEP_GROUPS = [
   { color: "#85714d", key: "cityCircle", stops: TRAM_CITY_CIRCLE_STOPS }, // --color-city-circle
 ] as const;
 
-// Radii are assigned per STOP, not per group: a stop's first ring sits at RING_INNER and each further
-// group it belongs to steps out by RING_STEP. Giving each group a fixed slot instead left a stop in one
-// late group ringed far out from its circle, with the gap saying nothing.
+// Radii are per stop, not per group: a stop's first ring is at RING_INNER and each further group steps
+// out by RING_STEP. Fixed per-group slots ringed a stop in one late group far from its circle.
 const RING_STEP = 2;
 const RING_INNER = 8;
 const radiusProperty = (key: string) => `${key}Radius`;
 
-/** The sweep's stop list, drawn. Debug only, and beneath the stops themselves. */
+/** Debug only, beneath the stops. */
 export function TramSweepRings() {
   const { activeFeeds, map, stopMap } = React.useContext(MapContext);
   const { debugMode, showStops } = React.useContext(MapSettingsContext);
@@ -398,9 +356,8 @@ export function TramSweepRings() {
         );
     if (!enabled) return;
 
-    // Where each swept StopNo sits: the GTFS stop it bridges to, else the TramTracker-only stop the
-    // ingest minted for it (`tt:1297`). Both are in the stop map, so one lookup answers either. A StopNo
-    // neither can place is dropped — there is nothing to ring.
+    // The bridged GTFS stop, else the ingest-minted TramTracker-only stop (`tt:1297`); both are in the
+    // stop map. A StopNo neither places is dropped.
     const features = new Map<
       number,
       {
@@ -409,8 +366,8 @@ export function TramSweepRings() {
         type: "Feature";
       }
     >();
-    // Rings already given to each stop, which is the slot the next one takes. The loop is group-major,
-    // so the rings read outward in SWEEP_GROUPS order wherever a stop has several.
+    // Rings already given to each stop: the slot the next one takes. Group-major, so rings read outward
+    // in SWEEP_GROUPS order.
     const rings = new Map<number, number>();
     for (const group of SWEEP_GROUPS)
       for (const stopNo of group.stops) {
@@ -425,7 +382,6 @@ export function TramSweepRings() {
           feature = {
             type: "Feature",
             geometry: { type: "Point", coordinates: [lon, lat] },
-            // gtfsId so a selection can narrow the rings to the stops it is drawing, as the circles are.
             properties: { stopNo, gtfsId: stop?.id ?? "" },
           };
           features.set(stopNo, feature);
@@ -441,8 +397,7 @@ export function TramSweepRings() {
       features: [...features.values()],
     };
 
-    // A ring belongs to a stop, so it shows only where that stop does: the group filter, AND the
-    // selection's stop list where there is one.
+    // The group filter, and the selection's stop list where there is one.
     const narrowed = renderedFilter(rendered, "gtfsId");
     const groupFilter = (key: string): maplibregl.ExpressionSpecification =>
       narrowed
@@ -472,7 +427,7 @@ export function TramSweepRings() {
           source: SWEEP_SOURCE,
           filter: groupFilter(group.key),
           paint: {
-            // A ring, not a disc: the stop's own circle and its label have to stay readable inside it.
+            // A ring, not a disc, so the stop's circle and label stay readable inside it.
             "circle-opacity": 0,
             "circle-radius": ["get", radiusProperty(group.key)],
             "circle-stroke-width": 2,

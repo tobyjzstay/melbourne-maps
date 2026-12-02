@@ -2,38 +2,28 @@ import { unpackBlock, type ArchiveFrame } from "@/app/lib/archive";
 import fs from "node:fs";
 import path from "node:path";
 
-// Random access into what archive-trams.ts stored.
+// Random access into what archive-trams.ts stored: "what did we have at 14:32 last Tuesday?", asked by
+// the time-travel picker on every change.
 //
-// The archive is written for completeness, not for lookup: blocks of ~5 minutes of frames, compressed
-// together (see app/lib/archive.ts), one directory per UTC day. Replaying it start to finish is what
-// scripts/replay-trams.ts does. This is the other question — "what did we have at 14:32 last Tuesday?" —
-// which the time-travel picker asks on every change.
-//
-// Answering it needs no index. A block's FILENAME is the receipt time of its first frame, so the block
-// covering an instant is the last one named at or before it, found by binary search over a sorted
-// directory listing. The only cost is decompressing that block (~60 ms for ~4.5 MB of frames), which is
-// why the last few stay in memory.
+// No index needed: a block's filename is the receipt time of its first frame, so the block covering an
+// instant is the last one named at or before it (binary search over the sorted listing). Decompressing a
+// block costs ~60 ms for ~4.5 MB of frames, hence the cache.
 
 const ARCHIVE_DIR = process.env.ARCHIVE_DIR ?? "data/tram-archive";
-// Two consecutive picks of the same block are the common case — the client asks for positions and the
-// sweep at the same instant, and dragging the picker walks one block at a time. Four covers that plus a
-// step backwards without re-reading.
+// The client asks for positions and the sweep at the same instant, and dragging the picker walks one
+// block at a time; four covers that plus a step backwards.
 const CACHE_BLOCKS = 4;
-// How far back to look for a frame of a source that the chosen block doesn't contain. `tt-boards` lands
-// every ~2 minutes and blocks are ~5, so one block back is nearly always enough; three covers a gap
-// where the sweep failed for a while without walking the whole archive.
+// For a source the chosen block lacks. `tt-boards` lands every ~2 minutes and blocks are ~5, so one back
+// is nearly always enough; three covers a sweep outage.
 const LOOKBACK_BLOCKS = 3;
-// How stale the directory listing may be. The archiver adds a block every ~5 minutes; re-reading two
-// small directories that often is nothing, and it means a live-tailing picker sees new blocks.
+// The archiver adds a block every ~5 minutes; a live-tailing picker should see it.
 const LISTING_TTL_MS = 30_000;
 
 /** `2026-09-11T13-06-43-549Z.zst` → epoch ms, or null if the name isn't one of ours. */
 export function blockStartAt(file: string): number | null {
   const name = path.basename(file, ".zst");
-  // The archiver writes an ISO string with `:` and `.` swapped for `-`, since `:` is not a filename.
-  // Matched rather than replaced-through: a name that isn't ours must come back null, and several that
-  // aren't (a bare `2026-09-11`, a second-resolution stamp) are things Date.parse would happily accept
-  // and place on the wrong instant.
+  // The archiver swaps `:` and `.` in the ISO string for `-`. Matched rather than replaced-through: names
+  // that aren't ours (a bare `2026-09-11`, a second-resolution stamp) would parse to the wrong instant.
   const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(
     name,
   );
@@ -47,7 +37,6 @@ export function blockStartAt(file: string): number | null {
 type Listing = { blocks: { at: number; path: string }[]; readAt: number };
 let listing: Listing | null = null;
 
-/** Every stored block, oldest first, with the instant each one opened at. */
 function blocks(): { at: number; path: string }[] {
   if (listing && Date.now() - listing.readAt < LISTING_TTL_MS)
     return listing.blocks;
@@ -71,11 +60,10 @@ function blocks(): { at: number; path: string }[] {
 
 const unpacked = new Map<string, ArchiveFrame[]>();
 
-/** One block's frames, decompressed at most once per CACHE_BLOCKS-deep rotation. */
 function framesOf(file: string): ArchiveFrame[] {
   const hit = unpacked.get(file);
   if (hit) {
-    // Re-insert so the map's iteration order is least-recently-used first.
+    // Re-insert so iteration order is least-recently-used first.
     unpacked.delete(file);
     unpacked.set(file, hit);
     return hit;
@@ -84,8 +72,7 @@ function framesOf(file: string): ArchiveFrame[] {
   try {
     frames = unpackBlock(fs.readFileSync(file));
   } catch {
-    // A truncated block (the archiver was killed mid-write) is silence, not an error worth failing the
-    // request over — the lookback below moves on to the previous one.
+    // A truncated block (archiver killed mid-write) is silence; the lookback moves to the previous one.
     frames = [];
   }
   unpacked.set(file, frames);
@@ -94,7 +81,7 @@ function framesOf(file: string): ArchiveFrame[] {
   return frames;
 }
 
-/** Index of the last block opened at or before `at`, or -1 when `at` predates the archive. */
+/** -1 when `at` predates the archive. */
 function blockIndexAt(at: number): number {
   const all = blocks();
   let low = 0;
@@ -110,26 +97,22 @@ function blockIndexAt(at: number): number {
   return found;
 }
 
-/** What the archive can answer for: the first frame it holds and the last, or null when it holds none. */
+/** The first and last frame the archive holds, or null when it holds none. */
 export function archiveCoverage(): { from: number; to: number } | null {
   const all = blocks();
   if (all.length === 0) return null;
   const last = framesOf(all[all.length - 1].path);
-  // A block's frames are in receipt order, so the last one is the newest instant we hold. An unreadable
-  // final block falls back to when it opened.
+  // Frames are in receipt order. An unreadable final block falls back to when it opened.
   const to = last.length ? last[last.length - 1].at : all[all.length - 1].at;
   return { from: all[0].at, to };
 }
 
 /**
- * The newest frame of `source` received at or before `at`.
+ * The newest frame of `source` received at or before `at`. Not "nearest": that can be from after the
+ * instant, letting the snapshot know things the moment didn't.
  *
- * "At or before" rather than "nearest" deliberately: the picker is showing the state of the world as it
- * was at that instant, and the nearest frame can be one from AFTER it — a board naming a tram that had
- * not yet been seen. Reaching forward would let the snapshot know things the moment didn't.
- *
- * Null when nothing of that source was received in the LOOKBACK_BLOCKS before `at` — an instant before
- * the archive starts, inside a gap where the archiver was down, or a source that was failing upstream.
+ * Null when nothing of that source arrived in the LOOKBACK_BLOCKS before `at` (before the archive starts,
+ * an archiver outage, or the source failing upstream).
  */
 export function frameAt(source: string, at: number): ArchiveFrame | null {
   const all = blocks();

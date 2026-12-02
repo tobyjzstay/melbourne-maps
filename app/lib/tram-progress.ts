@@ -1,75 +1,30 @@
 import { VEHICLES } from "@/app/constants";
 import { alongAcross, bearingDiff } from "@/app/lib/geo";
 
-// Where a tram is BETWEEN two stops, from a physical timeline rather than a smooth creep.
+// Where a tram is BETWEEN two stops, from a physical timeline. The sweep only learns "tram V reaches stop S
+// at T", so the leg is modelled. A tram spends about half its in-service time stationary (archived GTFS-R:
+// 13.9 and 17.4 km/h against a p90 of 28.3 and 35.3), ~59% of that at stops — so a leg is DWELL then RUN,
+// with the stand centred on the stated time because that time is a floor (see ETA_QUANTUM_MS).
 //
-// The sweep only ever learns "tram V reaches stop S at time T". Drawing it at S is a stop-accurate lie —
-// the tram is somewhere on the way there — so the leg has to be modelled. What the model should look
-// like was settled by measurement:
-//
-//   · A tram spends about HALF its in-service time stationary. From the archived GTFS-R fixes (~45s
-//     apart; `speed` is a dead field, so this is displacement): overall in-service speed 13.9 km/h in the
-//     AM peak and 17.4 km/h interpeak, against a p90 interval speed of 28.3 / 35.3 km/h — 51% of the time
-//     not moving, in both windows. On a median 287 m leg scheduled at 60s that is ~30s.
-//   · About 59% of that stationary time is AT A STOP, the rest signals, traffic and layovers: of the
-//     intervals where a tram moved under 10 m in ~45s, 506 of 861 had both ends within 25 m of a stop,
-//     484 of them demonstrably the same stop.
-//
-// So a leg is DWELL then RUN, not a constant crawl. Each stop holds the tram for DWELL_MS and the running
-// phase gets what is left. The stand is CENTRED on the stated time — T + ½·dwell to T + 1½·dwell —
-// because the stated time is a floor (see ETA_QUANTUM_MS) and the true arrival is uniform in [T, T+60):
-// centring puts the middle of the stand on the expected arrival. That is also why there is no separate
-// padding constant any more; `ETA_PADDING_MS` was half a quantum added to the target, the same bias
-// correction expressed as a fudge factor, and keeping both would double-count it into a ~60s lag.
-//
-// Two properties the previous model was built around, and where they live now:
-//
-//   MONOTONICITY. A timeline read off a REVISABLE ETA is not monotonic — push the ETA out and the
-//   computed position drops backwards, and a tram appearing to reverse is worse than one not moving.
-//   `legProgress` is therefore a pure function of the clock, and the CALLER holds the guarantee: it never
-//   lets published progress fall within a leg (see advanceTram). The old model got monotonicity from its
-//   shape — p' = p + (1-p)·dt/(dt+remaining), which can only rise — and paid for it with a Zeno asymptote
-//   that never arrived, a floor under the remaining-time horizon so an overdue tram didn't stall, and a
-//   0.97 cap to keep the marker off a stop it was never allowed to reach. All three are gone with it.
-//
-//   ARRIVAL IS OBSERVED, NOT ASSUMED. Progress reaching 1 means "the timeline says it should be there",
-//   and the marker sits at the stop — but the LEG only advances when the plan itself moves on. A tram
-//   held at a light past its stated time waits at the stop rather than sailing through it.
+// Monotonicity is the caller's job: legProgress is a pure function of the clock, and advanceTram never lets
+// published progress fall within a leg. Arrival is observed, not assumed: progress 1 parks the marker at the
+// stop, but the leg only advances when the plan moves on.
 
-/** TramTracker quantises a LEG's duration to whole minutes, and floors it: across 659,864 consecutive
- *  pairs in 25,323 archived plans, EVERY gap was an exact multiple of 60s — 63.7% at 60s, 20.3% at 120s,
- *  3.8% at 180s, and 12.1% at ZERO, legs it claims take no time at all. Only the anchor (the first stop's
- *  time) is finer, and only slightly: ten distinct second values, all multiples of 6.
- *
- *  So "due at 0:01:00" means "due somewhere in [0:01:00, 0:02:00)", and a leg reported as 0s is really up
- *  to a minute — which is what dequantisePlan undoes. */
+/** TramTracker floors a leg's duration to whole minutes — across 659,864 archived pairs every gap was a
+ *  multiple of 60 s, 12.1% of them zero — so "due at 0:01:00" means [0:01:00, 0:02:00). See
+ *  dequantisePlan. */
 export const ETA_QUANTUM_MS = 60_000;
 
-/** How long a tram stands at a stop before its stated time.
- *
- *  Measured, by replaying archived plans against the raw GTFS-R fixes (20 min of AM peak, ~1,730 matched
- *  pairs per variant; negative = the marker sits behind the real tram):
- *
- *    dwell 15s at the END      mean   +9 m   median |error| 118 m   ← this
- *    dwell 30s at the END      mean  +33 m   median |error| 119 m
- *    no dwell at all           mean  -19 m   median |error| 120 m
- *    dwell 15s at the START    mean  -51 m   median |error| 126 m
- *    dwell 30s at the START    mean  -74 m   median |error| 135 m
- *    the old creep + padding   mean   -7 m   median |error| 135 m
- *
- *  Two things fell out of that. The stand belongs at the END of a leg, because TramTracker's stated time
- *  behaves like a departure rather than an arrival — a stand at the near end double-counts the standing
- *  time already inside the interval between two predictions. And 30s, the figure the fleet-wide stationary
- *  share suggested (51% of in-service time, ~30s of a 60s leg), is too long for THIS purpose: the rest of
- *  that stationary time is signals and traffic spread along the leg, not standing at the stop.
- *
- *  Re-run it from data/vehicle-offset-samples/ or the archive before changing this. */
+/** How long a tram stands at a stop, at the END of a leg. Replayed against GTFS-R fixes (~1,730 pairs per
+ *  variant), 15 s at the end gave mean +9 m and median |error| 118 m, beating 30 s, no dwell, and any dwell
+ *  at the start (TramTracker's time behaves like a departure). The fleet's 51% stationary share suggests 30
+ *  s, but much of that is signals and traffic along the leg. Re-run from data/vehicle-offset-samples/ or the
+ *  archive before changing this. */
 export const DWELL_MS = 15_000;
 
 /** A stale track is dropped rather than extrapolated: a tram unseen this long has probably changed run. */
 export const TRACK_TTL_MS = 10 * 60 * 1000;
 
-/** One stop of a tram's plan: where, and when it was predicted to get there when the plan was captured. */
 export type PlanStop = {
   /** TramTracker's stated arrival — what a rider is shown, never adjusted for motion. */
   eta: number;
@@ -79,34 +34,15 @@ export type PlanStop = {
   stopNo: number;
 };
 
-/** The clock a stop's motion runs on — its spread time where it has one, else its stated one. */
 const motionTime = (stop: PlanStop) => stop.motionEta ?? stop.eta;
 
 /** Exponent of the trust curve — see driftGain. */
 const DRIFT_TRUST_EXPONENT = 0.6;
 
-/** How much of a measured residual to believe, given how old the fix that measured it is.
- *
- *  The gain IS an autocorrelation. The residual was measured at the fix's own instant and is being
- *  applied `age` seconds later, so what we need is how much of a residual still holds after that long —
- *  and that was measured on archived fixes: 0.80 at 45s, 0.64 at 90s, 0.45 at 135s.
- *
- *  Two endpoints are stipulated rather than measured. A fix taken NOW is fully predictive of itself, so
- *  the curve starts at 1. And trust reaches exactly zero where the sweep stops believing the fix at all
- *  (VEHICLES.staleSeconds, which applyPositionDrift gates on), so there is no cliff at that gate — the
- *  last fix before it is worth almost nothing, rather than 0.6 of everything.
- *
- *  `(1 - age/stale)^0.6` is the one-parameter family that fits the three measurements between those two
- *  endpoints: 0.841 / 0.660 / 0.435 against 0.80 / 0.64 / 0.45, so at worst 0.04 out. Least squares
- *  picks the exponent — 0.55 and 0.65 are both worse. A straight line misses by up to 0.20, and every
- *  exponential shifted to reach zero at 180s misses by 0.26 or more, because the true correlation there
- *  is still ~0.4: forcing it to zero has to bend the curve late, which is what the exponent does and a
- *  decaying exponential cannot.
- *
- *  The exponent being 0.6, the same number as the flat gain this replaced, is a coincidence — that was a
- *  gain, this is the shape of one. In practice it corrects harder than the old constant did, because
- *  most fixes are fresh: at the observed median age of 27s it returns 0.91, and only past ~100s does it
- *  fall below the old 0.6. */
+/** How much of a measured residual to believe, given the fix's age: an autocorrelation, measured on archived
+ *  fixes as 0.80 at 45 s, 0.64 at 90 s and 0.45 at 135 s. `(1 - age/stale)^0.6` fits those to within 0.04 and
+ *  runs from 1 now to 0 at VEHICLES.staleSeconds, so there's no cliff at the stale gate. At the median fix
+ *  age (27 s) it returns 0.91. */
 export function driftGain(ageSeconds: number, staleSeconds: number): number {
   if (!(staleSeconds > 0)) return 0;
   const remaining = 1 - ageSeconds / staleSeconds;
@@ -122,23 +58,10 @@ export const DRIFT_MAX_METRES = 600;
 /** How far to the SIDE a fix may sit and still be a measurement of this run. Beyond it, another street. */
 export const MAX_FIX_OFFSET_METRES = 80;
 
-/** IS ANYTHING TRUSTWORTHY SEEING THIS VEHICLE? — the verdict behind `TramSighting.fixTrusted`, which is
- *  what draws a tram solid rather than hollow (see observedIds in app/map/maps.tsx).
- *
- *  Not "the feed has a recent timestamp for it" but "the feed's position passed every test we have",
- *  asked of where WE said the vehicle was at the fix's own instant:
- *
- *   · STALE — older than VEHICLES.staleSeconds, and we no longer know anything current about it.
- *   · WRONG LEG — a heading that opposes ours condemns the entry outright. This is the route 30 case:
- *     its trams are tagged with the reverse leg, and a fix pointing the other way is not corroboration
- *     of anything. Skipped when either side states no heading.
- *   · OFF THE RUN — a fix that far to the SIDE is describing another street.
- *   · TOO BIG TO BE DRIFT — past DRIFT_MAX_METRES the fix condemns our estimate rather than supporting
- *     it, and a fix that condemns the estimate is not evidence for it.
- *
- *  Written out once because three callers have to reach the SAME verdict about the same fix or the map
- *  disagrees with itself: the live sweep (measureResidual, which keeps its own copy of the first three
- *  so it can count why each one failed), the archive replay, and the schedule-derived tram estimates. */
+/** Whether the feed's position for a vehicle passes every test — the verdict behind TramSighting.fixTrusted,
+ *  which draws a tram solid rather than hollow. It fails when STALE, on the WRONG LEG (a heading opposing
+ *  ours; route 30's trams carry the reverse leg), OFF THE RUN (too far to the side), or TOO BIG to be drift.
+ *  Shared so the live sweep, the archive replay and the scheduled estimates reach the same verdict. */
 export function fixCorroborates(
   past: { bearing: number; lat: number; lon: number },
   fix: { bearing?: number | null; lat: number; lon: number },
@@ -158,24 +81,10 @@ export function fixCorroborates(
  *  at the 15s recompute cadence, is ~30s of sustained disagreement. */
 export const DISPUTE_STRIKES = 2;
 
-/** Does a trustworthy observation say the ESTIMATE is wrong — not merely that the run is running late?
- *
- *  positionDrift is for small disagreements: it converts them into a few seconds of clock. This is the
- *  other end of the same measurement. Past DRIFT_MAX_METRES the two sources are not disagreeing about
- *  TIMING at all — no amount of early or late puts a tram two stops from where it is — so there is
- *  nothing to convert, and one of the two is simply wrong about where the tram is. The fix reached this
- *  point having passed every test we have for it (fresh, heading with us, close enough to our own line to
- *  be about this run), so the one left to doubt is the estimate.
- *
- *  It has to be said twice. A single fix can be wrong in ways those tests don't catch — route 30's
- *  entries carry another tram's position while agreeing about both heading and trip — so one
- *  disagreement buys a strike, and only DISPUTE_STRIKES consecutive ones demote.
- *
- *  `null` means no comparison was possible this cycle: no fix, a stale one, no published position at its
- *  instant, or a fix too far to the side to be about this run. That CLEARS the count rather than holding
- *  it. A demotion draws the reported position in place of the estimate, so one outliving the evidence
- *  for it would leave the map showing a fix nothing has confirmed for minutes — the exact failure the
- *  estimate is there to avoid. */
+/** Whether a trusted fix says the ESTIMATE is wrong, not merely late: past DRIFT_MAX_METRES no timing
+ *  explains the gap. A fix can still be wrong in ways the tests miss (route 30 carries another tram's
+ *  position), so it takes DISPUTE_STRIKES in a row to demote. `null` — no comparison possible — clears the
+ *  count, so a demotion can't outlive its evidence. */
 export function nextDispute(
   residualMetres: number | null,
   strikes: number,
@@ -185,24 +94,10 @@ export function nextDispute(
   return { disputed: next >= DISPUTE_STRIKES, strikes: next };
 }
 
-/** Is the vehicle travelling AGAINST the run the feed says it is on — the wrong leg?
- *
- *  The sibling of nextDispute, asked of a heading instead of a distance, and demoting on the same
- *  evidence: `DISPUTE_STRIKES` consecutive disagreements. It exists because the feed's tram-to-trip
- *  binding is the weakest thing either source states — measured against TramTracker's own stop patterns,
- *  of 46 disagreements it could judge, TramTracker's trip was supported 22 times and the feed's none, and
- *  every one of those 22 was a DIRECTION INVERSION (route 30 reliably, but also 58, 59, 70, 82, 12, 1, 48
- *  and 109). The sweep used to overrule those; with TramTracker unavailable nothing does, and a tram drawn
- *  on the return leg is a tram drawn at the wrong end of its route.
- *
- *  A heading opposed by more than VEHICLES.reversedBearingDegrees is not lateness or a bend in the
- *  street: it is the other direction. One reading still buys only a strike — a tram reversing at a
- *  terminus, or a shape that doubles back on itself, can produce a single honest disagreement — and only
- *  two running demote.
- *
- *  `null` means no comparison was possible (the vehicle hasn't moved far enough for its travel to have a
- *  direction, or its position doesn't sit near the run's own line) and CLEARS the count, for the reason
- *  nextDispute clears: acting on evidence nothing has renewed is the failure this is here to avoid. */
+/** Whether the vehicle travels against the run the feed says it's on. The feed's tram-to-trip binding is the
+ *  weakest claim either source makes: every one of 22 judged disagreements was a direction inversion (route
+ *  30 reliably, also 58, 59, 70, 82, 12, 1, 48 and 109). A heading past VEHICLES.reversedBearingDegrees is a
+ *  strike; DISPUTE_STRIKES in a row demote, and null clears, as in nextDispute. */
 export function nextWrongLeg(
   bearingDiffDegrees: number | null,
   strikes: number,
@@ -213,23 +108,10 @@ export function nextWrongLeg(
   return { wrongLeg: next >= DISPUTE_STRIKES, strikes: next };
 }
 
-/** Turn "the reported position says we are N metres out" into a correction to the plan's clock.
- *
- *  The sweep already re-times a plan from a BOARD sighting (planOffset): the board says a stop is due at
- *  T while the plan said T', so the run has drifted by T−T'. A reported position is the same measurement
- *  taken in metres instead of seconds, from an independent source, and it converts through the leg's own
- *  pace — the leg knows both how far it is and how long it is meant to take.
- *
- *  Sign follows offsetMs: ahead of the fix ⇒ a POSITIVE correction, which pushes the plan's times later
- *  and so drags the estimate back.
- *
- *  Two things keep it honest. It is SHRUNK by `gain` rather than applied whole, because a residual is
- *  only partly predictive of the one that will apply when the correction lands — see driftGain, which is
- *  where that number comes from and why it depends on the fix's age. And because each cycle measures the
- *  residual against the ALREADY-corrected model, a gain at or below 1 makes this a first-order filter
- *  that converges rather than a loop that compounds.
- *
- *  Null when the leg has no pace to convert through, or the residual is too large to be drift. */
+/** "The reported position says we are N metres out" as a correction to the plan's clock, through the leg's
+ *  own pace — the measurement planOffset takes from a board, in metres. Positive when we're ahead of the fix,
+ *  which pushes the plan later. Shrunk by `gain` (see driftGain); measured against the already-corrected
+ *  model each cycle, a gain ≤ 1 converges. Null without a pace, or when too large to be drift. */
 export function positionDrift(
   residualMetres: number,
   legMetres: number,
@@ -246,18 +128,9 @@ export function positionDrift(
   return Math.round(residualMetres * msPerMetre * gain);
 }
 
-/** Spread runs of stops sharing one stated time across the quantum they were floored into.
- *
- *  12.1% of consecutive pairs come back with the SAME time, and 99% of those runs are exactly two stops.
- *  Left alone they read as a teleport: currentLeg jumps from "approaching A" to "B to C" the instant the
- *  shared time passes, so the marker crosses a whole stop spacing at once — a median 232 m, up to 662 m.
- *
- *  A shared time is a floor, not a claim that two stops are simultaneous, so the run is spread evenly
- *  inside the minute it was floored into: two stops become T and T+30s, three become T, T+20s, T+40s. The
- *  first member never moves and the last stays inside the quantum, so the stop after the run (T+60s or
- *  later) keeps its own time and the ordering holds.
- *
- *  Written to `motionEta`, never to `eta`: the arrival SHOWN to a rider stays as TramTracker stated it. */
+/** Spreads runs of stops sharing one stated time across the minute they were floored into (two stops become T
+ *  and T+30 s): 12.1% of pairs share a time, and left alone the marker teleports a stop spacing (median 232
+ *  m). Written to `motionEta` only; the time shown to a rider stays as TramTracker stated it. */
 export function dequantisePlan(plan: PlanStop[]): PlanStop[] {
   const out = plan.map((stop) => ({ ...stop, motionEta: stop.eta }));
   for (let start = 0; start < out.length;) {
@@ -273,36 +146,14 @@ export function dequantisePlan(plan: PlanStop[]): PlanStop[] {
   return out;
 }
 
-/**
- * How far ahead a tram's first known call may be before it counts as not having started.
- *
- * Chosen from the gap in the data rather than from a round number. Over a full snapshot and a live sweep,
- * the minutes between now and each non-layover tram's EARLIEST known call sat at p95 = −3.4 and −8.9
- * (i.e. comfortably behind it, which is what a tram mid-run looks like) and p99 at +5.0 and +1.1. Above
- * that there was nothing at all until +11, so five minutes falls in empty space on both — it is not a
- * knife-edge that a minute of jitter could tip either way.
- */
+/** From the gap in the data: earliest-call leads sat at p99 +5.0 and +1.1 minutes, then nothing until +11, so
+ *  five minutes falls in empty space. */
 export const RUN_START_LEAD_MS = 5 * 60_000;
 
-/**
- * Is this tram waiting to START its run, rather than running it?
- *
- * The map hides a tram TramTracker flags `AtLayover`, because a tram parked at a terminus is clutter.
- * But the flag only covers trams TramTracker itself calls parked, and a tram can be just as stationary
- * without it: tram 6045 at 20:01 on 11/09 sat at Docklands Stadium with its first call 13.6 minutes
- * away, no plan, no stop behind it — a marker on the map for a tram that would not move for a quarter
- * of an hour.
- *
- * The test is the stop timeline's, applied to the whole run: the timeline colours the stops a tram has
- * passed and marks the first one it hasn't as current. A tram with NOTHING behind it has no current stop
- * — it has not reached the first row yet — and if its first call is not imminent either, it has not
- * begun. Both halves are needed: a tram mid-run on a long leg also has no imminent call, but it has
- * stops behind it.
- *
- * `calls` is everything TramTracker has said this tram is due at (its accumulated estimates), and
- * `predicted` the soonest board sighting — the only thing known about a tram with no published plan.
- * With neither, this returns false: hiding a tram takes positive evidence that it is parked.
- */
+/** Whether a tram is waiting to start its run: nothing behind it, and its first call not imminent. AtLayover
+ *  only covers trams TramTracker calls parked (tram 6045 sat at Docklands Stadium 13.6 minutes from its first
+ *  call without it). Both halves are needed, since a tram on a long leg has no imminent call either. With no
+ *  calls and no prediction this is false: hiding a tram takes positive evidence. */
 export function awaitingRunStart(
   calls: readonly { estimated: string }[],
   predicted: string | null | undefined,
@@ -321,15 +172,9 @@ export function awaitingRunStart(
   return earliest > now + RUN_START_LEAD_MS;
 }
 
-/** The leg a tram is on: the first plan stop it hasn't reached yet, and the one before it.
- *
- *  This is what makes the position independent of the sweep's sampling. The board sweep only visits every
- *  8th stop, so the stop it SEES a tram heading for is up to seven stops beyond the tram's real next stop
- *  — anchoring to it drew trams several stops ahead of themselves. The plan already carries a predicted
- *  time for every stop, so "which leg is it on" is answerable from the clock alone.
- *
- *  `offsetMs` shifts the whole plan to absorb the run drifting late or early — see planOffset. Returns
- *  null once every stop is behind us, i.e. the plan no longer describes where the tram is. */
+/** The leg a tram is on — the first plan stop it hasn't reached, and the one before — from the clock alone,
+ *  so it doesn't depend on which stop the boards sampled. `offsetMs` absorbs drift (see planOffset); null
+ *  once the plan is exhausted. */
 export function currentLeg(
   plan: PlanStop[],
   offsetMs: number,
@@ -354,47 +199,18 @@ export function planOffset(
   return planned ? observedEta - planned.eta : null;
 }
 
-/**
- * How much of a tram's captured plan belongs to the run it is on NOW.
- *
- * TramTracker's per-tram plan keeps going past the tram's turnaround into its next run. That is usually
- * harmless — the stop history is keyed by stop id, and the next run's stops are different places. It is
- * not harmless on a route that comes back the way it went: route 58 turns at the top of Peel St, so
- * Queensberry St and Victoria St are the second and third stops of BOTH consecutive runs, and the plan's
- * next-run entry for them OVERWRITES the current run's.
- *
- * Tram 2116 showed it exactly. Its whole run was seven minutes down, and its first two stops fourteen:
- *
- *     Queensberry St & Peel St   sched 20:54   shown 21:08     <- the NEXT run's 21:08
- *     Victoria St & Peel St      sched 20:55   shown 21:09     <- the NEXT run's 21:09
- *     Queen Victoria Market      sched 20:55   shown 21:02
- *     Flagstaff Station          sched 20:58   shown 21:05
- *
- * 21:08 and 21:09 are that tram's next trip's scheduled times at those two stops, to the minute.
- *
- * currentRunEstimates cannot catch this: those stops ARE on the current trip, so they are placeable and
- * never a cut candidate, and by then the damage is a wrong TIME on a right stop rather than an extra row.
- * The corruption even sorts itself into a plausible ascending list. So the plan has to be cut before it
- * is merged, and the cut is where it steps BACKWARD along the trip — a run only ever goes forward, so a
- * position lower than one already seen is the turnaround and everything after it is the next run.
- *
- * Entries the trip cannot place are passed over rather than ending the run: a diversion or a short-working
- * tail has no position and contradicts nothing. Returns the plan's full length when nothing steps back,
- * which is the normal case and also what a tram with no assigned trip gets.
- */
+/** How much of a captured plan is still the current run. TramTracker's plan continues past the turnaround,
+ *  and on an out-and-back route (route 58 at Peel St) the next run's entries overwrite this one's times: tram
+ *  2116's first two stops showed its next trip's 21:08 and 21:09. Cut where the positions step backward along
+ *  the trip; entries the trip can't place are passed over. */
 export function runPlanEnd(positions: readonly (number | undefined)[]): number {
   let highWater = -1;
   for (let index = 0; index < positions.length; index++) {
     const position = positions[index];
     if (position == null) continue;
     if (position < highWater) {
-      // Sustained, or it is not a turnaround. A single step back is a transposition, not a new run:
-      // TramTracker's names disagree with its own coordinates on four pairs network-wide, and a pair one
-      // minute apart is enough to put two stops in the wrong order. Tram 2075's inbound run held exactly
-      // one — Through Rd at 19:05:00 before Union Rd at 19:05:12 — and cutting on it reduced a 58-stop
-      // run to its first six stops, so the timeline showed two minutes of a journey that took an hour.
-      //
-      // One step of lookahead, the same tolerance splitRecordedRuns applies to the same question.
+      // Sustained, or it isn't a turnaround: a single step back is a transposed pair (tram 2075's Through Rd
+      // before Union Rd cut a 58-stop run to six). One step of lookahead, as splitRecordedRuns uses.
       const next = positions.slice(index + 1).find((later) => later != null);
       if (next == null || next < highWater) return index;
       continue;
@@ -464,8 +280,7 @@ export function currentRunEstimates<T extends { stopId: string }>(
     return position == null ? [] : [{ index, position }];
   });
   if (placed.length < 2) return estimates;
-  // Longest non-decreasing run by position, over the list's own order. Quadratic, over a list that is one
-  // tram's stops for one run — tens of entries, and only when a trip is assigned.
+  // Longest non-decreasing run by position; quadratic over one run's tens of stops.
   const best = placed.map(() => 1);
   const from = placed.map(() => -1);
   let endAt = 0;
@@ -479,20 +294,10 @@ export function currentRunEstimates<T extends { stopId: string }>(
   }
   const keep = new Set<number>();
   for (let at = endAt; at >= 0; at = from[at]) keep.add(placed[at].index);
-  // Where the run demonstrably starts: its first stop the trip can place. An unplaced stop AFTER that is
-  // part of this run — the short-working tail or the diversion the pattern lacks, which is the whole
-  // reason unplaced stops are kept. One BEFORE it is not: a run cannot have called anywhere ahead of its
-  // own first stop, so an unplaced stop there belongs to whatever the tram was doing previously.
-  //
-  // Route 30 is where this bites, because its two legs are stop-DISJOINT: every stop carries a separate
-  // GTFS record per direction, so Docklands→St Vincents is 18052…18051 and the return 17895…18183,
-  // sharing none of the ten. A tram sitting out its turnaround holds the leg it just finished as stops
-  // that NOTHING on the current trip can place, and they sort to the TOP of its stop list — tram 6057
-  // opened on Docklands #D1 17:48 and Central Pier #D2 17:51 while running the 17:54 the other way.
-  //
-  // The direction filter in the sweep can't catch this: tramRouteStops unions every service period's
-  // trips for a route, so it holds both legs' records at once (route 30 direction 0 answers 22 stops
-  // where the leg has 10) and calls the previous leg "served".
+  // The run starts at its first stop the trip can place: an unplaced stop after that (a short-working tail, a
+  // diversion) is this run's, one before it is the previous run's. Route 30's two legs share no stop records,
+  // so a tram at its turnaround held the leg it had just finished at the top of its list (tram 6057) — which
+  // the sweep's direction filter can't catch, since tramRouteStops unions both legs' records.
   const firstPlaced = Math.min(...keep);
   return estimates.filter(
     (estimate, index) =>
@@ -502,15 +307,11 @@ export function currentRunEstimates<T extends { stopId: string }>(
 }
 
 export type TramTrack = {
-  /** TramTracker said the tram was sitting at a layover when this plan was captured — parked at the
-   *  origin of the run the plan describes, not yet running it. Only ever set by a capture, but cleared
-   *  as soon as the plan puts a stop BEHIND the tram, which is the plan's own account of it departing.
-   *  Without that, a tram would stay flagged for the whole run it left the layover to start, since a
-   *  tram with a working plan isn't recaptured. */
+  /** TramTracker said the tram was at a layover when this plan was captured. Cleared once the plan puts a
+   *  stop behind the tram (its own account of departing), since a working plan isn't recaptured. */
   atLayover: boolean;
-  /** Whether a trusted fix has condemned this tram's estimate on DISPUTE_STRIKES consecutive
-   *  comparisons, and the running count — see nextDispute. While `disputed`, the map prefers the
-   *  reported position for this tram instead of the estimate. */
+  /** Whether a trusted fix condemned the estimate DISPUTE_STRIKES times running (see nextDispute); while it
+   *  has, the map prefers the reported position. */
   disputed: boolean;
   disputeStrikes: number;
   /** Wall clock of the last update, and the arrival it was told — for the next interval's maths. */
@@ -521,10 +322,8 @@ export type TramTrack = {
   nextStopNo: number;
   /** Drift of the run against its captured plan, in ms (see planOffset). */
   offsetMs: number;
-  /** The tram's own stops when first seen on this run, in order, each with the arrival predicted for it at
-   *  capture. Kept because the previous stop must come from the stops this tram actually serves, not the
-   *  route's full list — and because the per-stop times make the current leg derivable from the clock,
-   *  with no further calls. */
+  /** The tram's own stops on this run with their predicted arrivals: the previous stop must come from these,
+   *  not the route's full list, and the times make the current leg derivable from the clock. */
   plan: PlanStop[];
   planCapturedAt: string;
   /** The leg being travelled. `prevStopNo` is null at the very start of a plan, where there's no leg yet. */
@@ -533,27 +332,15 @@ export type TramTrack = {
   progress: number;
   /** The run the plan belongs to. A change means the tram started something else and the plan is void. */
   routeNo: string;
-  /** The plan was SYNTHESISED from a board sighting, not captured from TramTracker.
-   *
-   *  Its stops are the route-direction chain and its times are arithmetic — the leg's length at the
-   *  fleet's measured pace — which is enough to place the tram along a leg and nothing like enough to
-   *  publish. A captured plan's times ARE TramTracker's predictions, and the sweep accumulates them into
-   *  the per-stop estimates it presents as TramTracker's; a synthesised one must never reach that list,
-   *  or the timeline shows invented times in the column a rider trusts. See the estimate accumulation
-   *  in the sweep, which skips these. */
+  /** Synthesised from a board sighting rather than captured: its times are arithmetic, enough to place the
+   *  tram along a leg but never to be published as TramTracker's predictions. */
   synthetic?: boolean;
   up: boolean;
 };
 
-/** How far along the leg the timeline puts the tram: 0 while it stands at the stop behind, rising through
- *  the running phase, 1 once it should be at the next stop.
- *
- *  Pure — the clock is the only input, so nothing accumulates and nothing needs replaying. The caller
- *  holds the monotonic guarantee (see the header).
- *
- *  A leg with no room to stand in is run through linearly instead. After dequantisePlan the shortest is
- *  30s; at that length the quantum's floor is the whole story, and inventing a stand inside it would hold
- *  the tram still for the entire leg. */
+/** How far along the leg the timeline puts the tram: 0 standing at the stop behind, 1 when it should be at
+ *  the next. Pure; the caller holds monotonicity. A leg too short to stand in (30 s after dequantisePlan) is
+ *  run through linearly. */
 export function legProgress(
   prev: PlanStop,
   next: PlanStop,
@@ -564,13 +351,8 @@ export function legProgress(
   const due = motionTime(next) + offsetMs;
   const leg = due - left;
   if (leg <= 0) return 1;
-  // RUN, then STAND — the stand is at the far end, and the tram reaches the stop a dwell before its
-  // stated time. Which is measured, not assumed: putting the stand at the near end (hold at the stop
-  // behind, then run) left the marker 74 m behind the real tram at a 30s dwell and 51 m at 15s, while
-  // this way round comes out at +33 m and +9 m. The stated time behaves like a DEPARTURE.
-  //
-  // A leg with no room to stand in is run through whole: at that length the quantum's floor is the
-  // entire story and a stand would swallow the leg.
+  // Run, then stand: the stand is at the far end, as measured for DWELL_MS (the stated time behaves like a
+  // departure).
   const runFor = Math.max(leg - DWELL_MS, 0);
   if (runFor === 0) return clamp01((now - left) / leg);
   return clamp01((now - left) / runFor);
@@ -578,8 +360,7 @@ export function legProgress(
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-/** Position `progress` of the way from `from` to `to`. Straight line — the leg between two adjacent tram
- *  stops is short enough that following the route geometry would add complexity for metres of accuracy. */
+/** `progress` of the way from `from` to `to`, in a straight line. */
 export function interpolate(
   from: { lat: number; lon: number },
   to: { lat: number; lon: number },
@@ -594,44 +375,23 @@ export function interpolate(
 /** A board sighting of one tram, as far as splitting them into runs needs: when, and which run it said. */
 export type RunSighting = { at: number; dest: string; routeNo: string };
 
-/** How far a sighting may step BACKWARDS along the assigned trip and still be the same run.
- *
- *  TramTracker states most predictions to the whole minute, so neighbouring stops tie constantly — on
- *  route 109 at 07:20 on 28/11 positions 9 & 10, 11 & 12, 15 & 16, 19 & 20, 26 & 27 and 29 & 30 all did —
- *  and where the times carry seconds they can disagree by a few the wrong way. Neither is the tram
- *  turning round. A genuine new lap of a loop comes back minutes later, so two minutes is well clear of
- *  both. */
+/** How far a sighting may step backwards along the trip and still be the same run. TramTracker predicts to
+ *  the minute, so neighbouring stops tie constantly (six pairs on one route 109 trip), and times with seconds
+ *  can disagree by a few. A genuine new lap comes back minutes later. */
 export const RUN_BACKSTEP_TOLERANCE_MS = 2 * 60_000;
 
-/** One tram's board sightings, split into runs.
+/** One tram's board sightings split into runs: the sightings that START a run, soonest first (the first is
+ *  the run in progress), and the run in progress's sightings after its first.
  *
- *  Returns the sightings that START a run, soonest first — the first is the run the tram is on now, the
- *  rest its later runs — and the sightings of the run in progress after its first (that first one is a
- *  run start, and has always been left out of this list).
+ *  A run ends when the route and destination change, or, for a tram with a trip, when a sighting lands off
+ *  the trip or steps back before a stop already counted — which is what separates City Circle laps. That
+ *  second test only runs inside the first run, since past the trip's end every sighting is off it (tram 6071
+ *  came back as seven "Central Pier Docklands" runs).
  *
- *  Two boundaries:
- *
- *  DESTINATION CHANGE. Consecutive sightings share a route and destination while the tram is on one run,
- *  so a change starts the next — and its first sighting is roughly where that run begins.
- *
- *  END OF THE ASSIGNED TRIP, for a tram that has one (`positionOf` non-null; it gives a sighting's
- *  position on the trip, undefined for a stop the trip doesn't call at). The destination rule can't see a
- *  boundary the destination doesn't announce — every City Circle lap says "City Circle" — so a sighting
- *  that lands off the trip, or back before a stop already counted, is the next run. Only tested while
- *  still inside the first run: the trip describes ONE run, so past its end every sighting is off it by
- *  definition, and testing them all split a single return trip into a run per stop (tram 6071 came back
- *  as seven "Central Pier Docklands" services one stop apart).
- *
- *  ORDERED BY TIME, THEN BY POSITION ON THE TRIP. Sightings arrive in the order the boards were read,
- *  which is the sweep's stop list, not the route. Sorting on time alone left a tie in that order, and
- *  where the list reads a stop before the one preceding it on the route, the earlier stop looked like a
- *  step backwards and split the run in two — the second half listed as a "later run" with the same
- *  destination as the one in progress. Measured 28/11: StopNo 1727 is read just before 1729 (Barkers Rd &
- *  High St, one stop earlier on route 109), the two tie to the minute, and three trams on that route
- *  showed a phantom "Port Melbourne" service minutes behind their own; tram 6065 on route 30 listed
- *  three St Vincents Plaza services 1-14 minutes apart. Within an instant, stops the trip doesn't call at
- *  go last, so they can't interrupt the stops it does. And a step back inside RUN_BACKSTEP_TOLERANCE_MS
- *  is the predictions disagreeing, not a new lap, so it neither splits nor moves the high-water mark. */
+ *  Sorted by time, then by position on the trip: boards arrive in the sweep's stop-list order, and on a tie a
+ *  later stop read first made the earlier one look like a step back. StopNo 1727 is read before 1729, which
+ *  gave route 109 trams a phantom "Port Melbourne" run and tram 6065 three St Vincents Plaza runs. Off-trip
+ *  stops sort last within an instant, and back-steps inside RUN_BACKSTEP_TOLERANCE_MS are ignored. */
 export function splitSightingsIntoRuns<T extends RunSighting>(
   sightings: readonly T[],
   positionOf: ((sighting: T) => number | undefined) | null,

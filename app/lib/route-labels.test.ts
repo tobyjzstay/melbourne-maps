@@ -9,8 +9,8 @@ const route = (type: RouteType, feed?: string) =>
   ({ id: "R", type, feed }) as unknown as Route;
 
 describe("labelFamily", () => {
-  // Everything on rails shares one family, so a corridor carrying metro and V/Line gets ONE label
-  // listing both rather than two labels at the same anchor fighting over the collision pass.
+  // A corridor carrying metro and V/Line gets one label listing both, not two at one anchor fighting
+  // the collision pass.
   test("everything on rails is one family", () => {
     const rail = [
       route(RouteType.UrbanRail), // metro
@@ -32,8 +32,8 @@ describe("labelFamily", () => {
     assert.deepEqual(new Set(road), new Set(["road"]));
   });
 
-  // The awkward one: a rail-replacement bus carries the METRO feed, because mode grouping is by the
-  // folder the feed came from. Keyed on feed alone it would merge into the rail labels it is replacing.
+  // A rail-replacement bus carries the metro feed (mode grouping is by feed folder); keyed on feed
+  // alone it would merge into the rail labels it replaces.
   test("a rail-replacement bus is a road service despite its metro feed", () => {
     assert.equal(
       labelFamily(route(RouteType.ReplacementBus, Feed.Train)),

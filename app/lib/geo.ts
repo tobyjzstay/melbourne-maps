@@ -15,9 +15,8 @@ export type Cardinal = (typeof CARDINAL)[number];
 export type Intercardinal = (typeof INTERCARDINAL)[number];
 export type Point = { latitude: number; longitude: number };
 
-// Decimal places we serialise coordinates at everywhere on the wire — polyline ticks and live vehicle
-// positions alike. 6 dp is ~0.11 m, finer than GPS, so it's lossless in practice while trimming the
-// incompressible trailing digits of full float64s off the payload.
+// Decimal places for coordinates on the wire. 6 dp is ~0.11 m, finer than GPS, so lossless in practice
+// while trimming float64 digits off the payload.
 export const COORD_DP = 6;
 const COORD_FACTOR = 10 ** COORD_DP;
 export const roundCoord = (n: number): number =>
@@ -188,8 +187,7 @@ export function shapeBounds(
     maxLng = -Infinity,
     minLat = Infinity,
     maxLat = -Infinity;
-  // Lat and lon alternate (see ShapePath), so this walks the array two at a time rather than reading
-  // properties off a point object.
+  // Lat and lon alternate (see ShapePath).
   for (let i = 0; i < path.length; i += COORDS_PER_POINT) {
     const lat = path[i];
     const lon = path[i + 1];
@@ -205,19 +203,16 @@ export function shapeBounds(
   ];
 }
 
-// Metres per pixel at zoom 0 on the equator: the earth's circumference over MapLibre's 512px tile. The
-// scale at any zoom and latitude is this, times cos(latitude), over 2^zoom.
+// Metres per pixel at zoom 0 on the equator (MapLibre's 512px tile). At any zoom: this × cos(latitude) /
+// 2^zoom.
 const METRES_PER_PIXEL_Z0 = 40075016.686 / 512;
 
-/** The highest zoom at which `metres` of ground still fits inside `pixels` of screen, at this latitude.
+/** The highest zoom at which `metres` of ground fits inside `pixels` of screen at this latitude.
+ *  Infinity when there is no span, so a caller taking the minimum across axes isn't bound by an empty
+ *  axis.
  *
- *  Web Mercator stretches with latitude — a metre covers more pixels the further from the equator you
- *  are — so the same span needs a lower zoom in Melbourne than in Nairobi. Infinity when there is no
- *  span to fit, so a caller taking the minimum across axes is never bound by an axis with nothing on it.
- *
- *  Exists because map.cameraForBounds cannot be trusted for this: it ADDS the map's current transform
- *  padding to the padding you give it, so the answer depends on what was last fitted. See the pair fit
- *  in useVehicleFollow. */
+ *  Not map.cameraForBounds: it adds the map's current transform padding to yours, so the answer depends
+ *  on what was last fitted. See the pair fit in useVehicleFollow. */
 export function zoomToFitSpan(
   metres: number,
   pixels: number,
@@ -228,18 +223,13 @@ export function zoomToFitSpan(
   return Math.log2((scale * pixels) / metres);
 }
 
-/** How far a reported fix sits ALONG the direction a tram was travelling, and how far to the SIDE of it.
+/** How far a fix sits along a tram's direction of travel, and how far to the side. Along-track is
+ *  progress (early or late by this many metres); sideways is whether the fix describes this street at
+ *  all (metres is the road, a hundred is another route). Raw distance would read a fix beside the track
+ *  as late.
  *
- *  The split is the whole point. Along-track is a statement about progress — the tram is early or late
- *  by this many metres — and is the only part worth converting into time. Sideways is a statement about
- *  whether the fix is describing this street at all: a few metres is the width of the road, a hundred is
- *  another route. Measuring the raw distance between the two points would mix them and read a fix parked
- *  beside the track as being late.
- *
- *  Flat-earth, like haversine above: over the length of a tram leg the error is centimetres.
- *
- *  Shared by the live sweep (measureResidual) and the archive replay, which have to reach the same
- *  verdict about the same fix or the map disagrees with itself between now and ten minutes ago. */
+ *  Flat-earth: centimetres of error over a tram leg. The live sweep and the archive replay must reach
+ *  the same verdict, or the map disagrees with itself between now and ten minutes ago. */
 export function alongAcross(
   past: { bearing: number; lat: number; lon: number },
   fix: { lat: number; lon: number },
@@ -260,19 +250,12 @@ export function alongAcross(
 const METRES_PER_DEGREE = 111_320;
 
 /**
- * Is a point inside these bounds, grown by `fraction` of each span but never by less than
- * `minMetres`?
+ * Is a point inside these bounds, grown by `fraction` of each span but never by less than `minMetres`?
  *
- * THE FLOOR IS THE POINT. This is the marker layer's culling test, and a culled marker is unmounted:
- * when it comes back it is a NEW marker, created at its current position, so it cannot glide — it
- * appears. A fraction-of-the-viewport margin hides that only while the viewport is big. Zoomed in, 25%
- * of the span is a few tens of metres, which is less than a vehicle covers between polls, so a vehicle
- * could be outside the padded box on one poll and well inside the VISIBLE box on the next: it popped
- * into the middle of the map instead of gliding in from the edge, and vanished the same way leaving.
- *
- * The floor is in metres, so it is a claim about how far a vehicle can travel in one poll rather than
- * about zoom. It only binds when a span is under `minMetres / fraction` across — i.e. zoomed into a
- * few streets, where whatever extra markers it mounts are few.
+ * The marker layer's culling test. A culled marker comes back as a new marker that appears rather than
+ * glides, and zoomed in 25% of the span is less than a vehicle covers between polls, so vehicles popped
+ * into the middle of the map. The floor, in metres, is how far a vehicle can travel in one poll; it
+ * binds only when zoomed into a few streets.
  */
 export function inPaddedBounds(
   point: Point,
@@ -281,9 +264,7 @@ export function inPaddedBounds(
 ): boolean {
   const { east, north, south, west } = bounds;
   const padLatMin = minMetres / METRES_PER_DEGREE;
-  // A degree of longitude shrinks with latitude, so the same metres are more degrees further from the
-  // equator. Clamped so a near-polar bound cannot divide by ~0 — irrelevant for Melbourne, but this is
-  // a general helper and an Infinity here would silently mount every marker on the map.
+  // Clamped so a near-polar bound can't divide by ~0 and mount every marker.
   const cosLat = Math.cos(toRadians((north + south) / 2));
   const padLonMin = padLatMin / Math.max(0.01, Math.abs(cosLat));
   const padLon = Math.max((east - west) * fraction, padLonMin);

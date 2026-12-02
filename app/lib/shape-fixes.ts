@@ -1,10 +1,8 @@
 import { haversine, Point } from "./geo";
 
-// A shape correction: find `match` as a contiguous sub-sequence of a geometry (small
-// tolerance for float rounding) and swap it for `replacement`, joining the points
-// before and after the match to the replacement's ends. An empty `replacement` is a
-// pure deletion (neighbours joined directly). PTV reuses broken runs across route
-// variants, so the ingest applies every entry to every geometry. Points are [lat, lon].
+// A shape correction: find `match` as a contiguous run of a geometry (small float tolerance) and swap
+// it for `replacement`, joined to the points either side; an empty `replacement` deletes the run. PTV
+// reuses broken runs across route variants, so ingest applies every entry to every geometry.
 export type ReplaceSegment = { match: Point[]; replacement: Point[] };
 export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   // Broken shape fixes
@@ -368,10 +366,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Melrose St & Flemington Rd (outbound) - 57a
-  // The 57a short working terminates here, and the feed draws the DEAD RUN that follows: past the stop
-  // to the crossover 95 m up Flemington Rd, over it, and back on the opposite track — so the line ended
-  // at the inbound platform, across from the stop the trip's last stop_time names. Ends it at the
-  // outbound stop instead. The same spur in the 59's shapes is cut by the two entries above.
+  // The 57a short working ends here, but the feed draws its dead run past the stop to the crossover 95 m
+  // up Flemington Rd and back on the opposite track. Ends it at the outbound stop instead.
   {
     match: [
       { latitude: -37.79340863, longitude: 144.94717941 },
@@ -387,10 +383,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Melrose St & Flemington Rd (inbound) - 57a
-  // The same dead run, at the other end of the same manoeuvre: the return trip's shape starts on the
-  // OUTBOUND track, runs up to the crossover and back before heading for the city, so the line began
-  // across the road from the stop passengers board at. Starts it where the tram is once it is on the
-  // inbound track — which is also the point the 59 carries, so the corridor still shares its edges.
+  // The other end of the same manoeuvre: starts it on the inbound track, at the point the 59 also
+  // carries, so the corridor still shares its edges.
   {
     match: [
       { latitude: -37.79049206, longitude: 144.94352249 },
@@ -743,12 +737,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Highett Station (inbound) — 57 m out and back
-  //
-  // The line passes the platform (256), runs on 44 m (257), then jumps BACK behind where it started to
-  // sit on the platform again (258) before carrying on. 258 is the intruder — 255-256-257 are evenly
-  // spaced along the track and it duplicates a place the line has already been — so it goes and the run
-  // is monotonic again. Keeping 257 rather than deleting both leaves the curve through the station
-  // where it belongs; the platform is 14 m off the remaining line.
+  // 258 jumps back behind 256 to sit on the platform again; dropping it (not 257 too) keeps the curve
+  // through the station, 14 m off the platform.
   {
     match: [
       { latitude: -37.94835326, longitude: 145.04181134 },
@@ -764,9 +754,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Highett Station (outbound) — the same spur, mirrored
-  //
-  // Same fault the other way round, and a different point to drop: here the line reaches the platform
-  // (386) and then goes BACK 53 m (387) before continuing, so 387 is the one that has to go.
+  // Here 387 is the one that goes back (53 m).
   {
     match: [
       { latitude: -37.9480446, longitude: 145.04164348 },
@@ -782,22 +770,10 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Frankston, Flinders Street via City Loop (inbound) — the whole CBD run
-  //
-  // The feed does not draw this trip as a path at all. It draws stubs: out to Flinders Street and back,
-  // out to Parliament and back, out from Flagstaff to Melbourne Central and back, which is why the map
-  // showed 180° hairpins at Parliament and Federation Square and no link at all between Melbourne
-  // Central and Parliament — the one the train actually runs through.
-  //
-  // Replaced with the Caulfield Loop bore itself, from OSM (data/rail-track.json.gz, the only one of the
-  // four bores whose surface end is on the Richmond viaduct). It runs the way the trip does: viaduct →
-  // Parliament (22 m from the platform) → Melbourne Central (5 m) → Flagstaff (21 m) → Southern Cross,
-  // where the shape's own run to Flinders Street picks up again. The ends were already in the shape —
-  // the bore's first point is 6 m from vertex 606 and its last is the same coordinate as vertex 849 — so
-  // the join needs no invention at either end.
-  //
-  // The matched run is byte-identical in all 22 Frankston loop geometries (67 shape_ids), so this entry
-  // is the whole fix. Platforms confirm the path: 1,558 trips a day run Richmond platform 3 → Parliament
-  // platform 2, which is the Caulfield loop and no other.
+  // The feed draws stubs out to Flinders Street, Parliament and Melbourne Central and back (180°
+  // hairpins, no Melbourne Central–Parliament link). Replaced with the Caulfield Loop bore from OSM
+  // (data/rail-track.json.gz), whose ends meet vertices 606 and 849. The match is identical in all 22
+  // Frankston loop geometries (67 shape_ids); 1,558 trips a day run Richmond 3 → Parliament 2.
   {
     match: [
       { latitude: -37.82120797, longitude: 144.98201241 },
@@ -1135,13 +1111,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Euroa (towards Melbourne) — 14 km out and back
-  //
-  // The line reaches Euroa, then runs 14 km back east towards Violet Town and returns to Euroa before
-  // carrying on. Nothing is served out there that the line has not already drawn: the trip calls at
-  // Violet Town BEFORE Euroa, and the shape passes it 60 vertices earlier. So the excursion is deleted
-  // outright, and ONE vertex is kept: the two that bracketed it are 103 m apart and in the wrong order
-  // for the direction of travel, so keeping both traded a 14 km hairpin for a 103 m one. The one kept is
-  // the vertex at the platform.
+  // Runs 14 km back towards Violet Town (already served earlier) and returns. Deleted, keeping only the
+  // platform vertex: the two bracketing it are 103 m apart and in the wrong order.
   {
     match: [
       { latitude: -36.74906055, longitude: 145.56799035 },
@@ -1213,10 +1184,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     replacement: [{ latitude: -36.74906055, longitude: 145.56799035 }],
   },
 
-  // Euroa (towards Albury) — the same excursion, mirrored
-  //
-  // The same 14 km there-and-back on the other direction's shape, where it runs the other way round. A
-  // separate entry because a match is a sequence: the reversed run is a different one.
+  // Euroa (towards Albury) — the same excursion, mirrored (a reversed run is a different match)
   {
     match: [
       { latitude: -36.74836691, longitude: 145.56874532 },
@@ -1288,10 +1256,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
     replacement: [{ latitude: -36.74906055, longitude: 145.56799035 }],
   },
 
-  // Wangaratta (towards Melbourne) — a 100 m stutter
-  //
-  // Forward, back past where it started, forward again. The middle two vertices are the ones that go
-  // backwards; what is left runs south-west without interruption.
+  // Wangaratta (towards Melbourne) — a 100 m stutter; the middle two vertices go backwards
   {
     match: [
       { latitude: -36.34158488, longitude: 146.33057627 },
@@ -1324,10 +1289,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // West Footscray (towards Melbourne) — out, back, and out again
-  //
-  // A 25-vertex excursion that leaves the city-bound run, retraces itself west for 480 m and comes back
-  // over the same points: the twelve on the way out are the twelve on the way back, to the metre. Only
-  // this direction's shape has it.
+  // A 25-vertex excursion retracing 480 m west over the same points. Only this direction has it.
   {
     match: [
       { latitude: -37.80152514, longitude: 144.88321485 },
@@ -1363,12 +1325,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Melton (towards Ballarat)
-  //
-  // The line runs west into Melton, stops dead at the platform, comes back east past where it turned in,
-  // and only then carries on west. Nothing is beyond the dead end: the station vertex is the last real
-  // one, so everything between it and the resumption is deleted. The kept vertex is the one AT the
-  // platform (7 m), which is also the better aligned of the pair — 15 m off the OSM centreline against
-  // the through-road vertex's 31 m.
+  // The line dead-ends at the platform, comes back east past where it turned in, then carries on west.
+  // Keeps the platform vertex (15 m off the OSM centreline, against the through-road vertex's 31 m).
   {
     match: [
       { latitude: -37.70342522, longitude: 144.57220647 },
@@ -1497,9 +1455,7 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Bunyip (towards Traralgon)
-  //
-  // 470 m out and back, and the return leg repeats the outbound vertices exactly — the point it turns at
-  // is the same coordinate it started from.
+  // 470 m out and back over the same vertices.
   {
     match: [
       { latitude: -38.09939029, longitude: 145.72547179 },
@@ -1544,11 +1500,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Bordertown, SA (towards Adelaide) — two overlapping there-and-backs
-  //
-  // The messiest of the group: the line runs north-west to the station, retraces 1.2 km south-east,
-  // turns again and comes back over the same vertices before resuming. Thirty-five vertices of it, and
-  // every one is ground the line has already covered — the station vertex sits between the last approach
-  // vertex and the point the run resumes at, 197 m apart, so the three of them are the whole path.
+  // 35 vertices retracing 1.2 km; the approach vertex, station vertex and resumption (197 m apart)
+  // are the whole path.
   {
     match: [
       { latitude: -36.31186427, longitude: 140.77860175 },
@@ -1767,10 +1720,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Casino/MCEC (outbound) - merge 12 to 96, 109
-  // Both vertices at once: 12 crosses this stretch in a single edge where 96/109 have two points in it,
-  // and giving it one of them would leave the other run unmatched. Absorbs the entry that used to sit at
-  // "Clarendon St Junction & Normanby Rd (outbound)", which inserted the first of these two and named a
-  // junction 300 m away.
+  // Both vertices at once: 12 crosses this stretch in one edge where 96/109 have two points, and one
+  // alone would leave the other run unmatched.
   {
     match: [
       { latitude: -37.8251104, longitude: 144.95689295 },
@@ -1798,9 +1749,8 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   },
 
   // Clarendon St bridge (inbound) - merge 12 to 96, 109
-  // The 190 m the three share over the Yarra, where the feed digitised the 12 as its own line 3-5 m off
-  // the other two. Ends at the last point they agree on: south of it the 96/109 are already curving into
-  // Whiteman St and the 12 carries straight on, so there is nothing left to share.
+  // The feed digitised the 12 as its own line 3-5 m off the other two over the Yarra. Ends where they
+  // last agree, before 96/109 curve into Whiteman St.
   {
     match: [
       { latitude: -37.82430368, longitude: 144.95658721 },
@@ -2488,15 +2438,11 @@ export const REPLACE_SEGMENTS: ReplaceSegment[] = [
   // },
 ];
 
-// A "rogue" point is a spike: it sits further than this from both its neighbours
-// while the neighbours themselves are within this of each other (an out-and-back GPS
-// glitch). Tunable — raise to only catch gross spikes, lower to catch tighter ones.
+// A rogue point is an out-and-back spike: further than this from both neighbours, which are within
+// this of each other.
 export const ROGUE_JUMP_METERS = 1000;
 
-// Drop rogue spike points, joining the neighbours directly. A point is only removed
-// when it's > `maxJumpMeters` from BOTH the previous (last-kept) and next point AND
-// those two are within `maxJumpMeters` of each other — so a genuinely sparse straight
-// run (where consecutive points are legitimately far apart) is never collapsed.
+// Requiring the neighbours to be close means a sparse straight run is never collapsed.
 export function removeRoguePoints(
   pts: Point[],
   maxJumpMeters: number = ROGUE_JUMP_METERS,
@@ -2519,13 +2465,10 @@ export function removeRoguePoints(
 
 const SEG_MATCH_M = 2; // metres tolerance when matching a flagged segment point
 
-// Apply every REPLACE_SEGMENTS rule to a point list: each matched run is swapped for
-// its replacement (an empty replacement deletes the run, joining the neighbours).
 export function replaceFlaggedSegments(pts: Point[]): Point[] {
   let out = pts;
   for (const { match, replacement } of REPLACE_SEGMENTS) {
-    // A single-point match is allowed (swap one vertex for a run); only an empty
-    // match is meaningless. The coordinate + 2 m tolerance keeps it location-specific.
+    // A single-point match is allowed (one vertex for a run). The 2 m tolerance keeps it local.
     if (match.length < 1) continue;
     const same = (a: Point, b: Point) => haversine(a, b) <= SEG_MATCH_M;
     const next: Point[] = [];

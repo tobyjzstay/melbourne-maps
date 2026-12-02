@@ -1,13 +1,10 @@
-/** State that has to be ONE object per server process, not one per module copy.
+/** State that must be one object per server process, not one per module copy. Under Turbopack, code
+ *  started from instrumentation.ts and the route handlers load separate copies of a module (cases in
+ *  tram-fixes.ts and tram-sweep.ts); globalThis is what both share.
  *
- *  Under Turbopack the code started from instrumentation.ts and the route handlers load SEPARATE copies
- *  of the same module, so anything at module scope exists twice and each half of the server sees only
- *  its own (the measured cases are written up in tram-fixes.ts and tram-sweep.ts). globalThis is the
- *  one thing both copies share, so state that must be common lives there, under a namespace.
- *
- *  The first copy to ask creates the value; every later copy — including one evaluated after an edit —
- *  gets that same object back. Put a version in the namespace and bump it when the SHAPE of what is
- *  stored changes, or new code will adopt an old object that lacks the fields it expects. */
+ *  The first copy to ask creates the value; later copies, including after an edit, get the same object.
+ *  Put a version in the namespace and bump it when the stored shape changes, or new code adopts an old
+ *  object missing its fields. */
 export function processShared<T>(
   namespace: string,
   name: string,

@@ -1,20 +1,14 @@
-// PTV geographic base map, as a pure transform over the Liberty style JSON.
+// PTV geographic base map, as a pure transform over the Liberty style JSON, so
+// `scripts/build-map-style.ts` can bake `public/map-style.json` offline and the first frame is already
+// PTV-styled (a runtime restyle on `load` flashed Liberty's colours).
 //
-// The app used to load Liberty's remote style and mutate ~dozens of its layers on the map's `load`
-// event to reach the PTV Mapping Base Palette. That restyle ran AFTER the first paint, so every load
-// briefly flashed Liberty's default colours. This module encodes the same transform as edits on the
-// style-spec OBJECT, so `scripts/build-map-style.ts` can bake a finished `public/map-style.json`
-// offline — the map then renders the PTV base on the very first frame, no flash.
-//
-// Scope: this covers only the geographic BASE (land/water/roads/rail/labels). The app's own transit
-// overlays (routes, stops, vehicles, arrows, 3D buildings) are data-driven and still added at runtime
-// in maps.tsx — they start empty and never contributed to the flash. The one base bit left at runtime
-// is the wetland "swamp" dot fill, a canvas-generated image that can't live in static JSON; the base
-// here paints wetlands flat open-land green so nothing of Liberty's pattern shows before that upgrade.
+// Only the geographic base (land/water/roads/rail/labels); the transit overlays are added at runtime in
+// maps.tsx. The wetland "swamp" dots are a runtime canvas image, so wetlands are baked flat open-land
+// green here.
 import { COLORS, MAP } from "../constants";
 
-// Minimal structural view of a MapLibre style, enough to mutate it without pulling the browser-only
-// maplibre-gl runtime into the Node build script.
+// Enough of a MapLibre style to mutate, without pulling the browser-only maplibre-gl into the Node build
+// script.
 type MutableLayer = {
   filter?: unknown;
   id: string;
@@ -35,8 +29,8 @@ export type StyleJson = {
   sprite?: string;
 };
 
-// Liberty omits fills for landuse class="park" and class="grass" (urban parks like
-// Flagstaff Gardens). Inject them beneath the building layer so they render.
+// Liberty omits fills for landuse class="park" and "grass" (urban parks like Flagstaff Gardens); injected
+// beneath the building layer.
 const INJECTED_LANDUSE_LAYERS: { filter: unknown; id: string }[] = [
   { id: "landuse_park", filter: ["==", ["get", "class"], "park"] },
   { id: "landuse_grass", filter: ["==", ["get", "class"], "grass"] },
@@ -69,18 +63,14 @@ const PTV_STYLE_OVERRIDES: [string, string, keyof typeof COLORS.map][] = [
   ["building", "fill-color", "building"],
 ];
 
-// Liberty uses low fill-opacity on these layers so they composite over each other.
-// We replace the colors outright, so reset opacity to 1.
+// Liberty's low fill-opacity composites these over each other; with the colours replaced outright, reset
+// to 1.
 const OPACITY_RESETS = ["park", "landcover_grass", "landcover_wood"];
 
-// Place / road labels, mapped to the PTV geographic typography (Master Style Guide p.174): each
-// Liberty label layer → its PTV category, giving the text size (a multiple of the universal measure
-// Y, via MAP.text), colour, and case. All text is Network Grey with no halo (Liberty ships
-// black/#666 haloed labels tuned for its warm base), except State (75% tint) and street names (40% tint).
-// State is uppercase; suburbs/streets keep the source's Sentence case. Liberty has no "suburb"
-// place class — suburbs fall under label_other (everything not city/town/village/state/country) —
-// so every city/town/village/other place label takes the Suburb style. POIs are hidden (see
-// HIDDEN_LAYERS), so p.174's Places-of-interest style isn't applied.
+// Place / road labels → PTV geographic typography (Master Style Guide p.174): size (a multiple of Y, via
+// MAP.text), colour and case per category. Network Grey, no halo, except State (75% tint, uppercase) and
+// street names (40% tint). Liberty has no "suburb" class (suburbs fall under label_other), so every
+// city/town/village/other place takes the Suburb style. POIs are hidden (HIDDEN_LAYERS).
 const TEXT_LABELS: {
   color: string;
   id: string;
@@ -143,9 +133,8 @@ const TEXT_LABELS: {
   },
 ];
 
-// Layers hidden outright: all POIs (shops, amenities, transit, parking, airports —
-// the map focuses on the transit network the app draws itself) and the road route-
-// number shields (e.g. "A60", "M1"). Place/road/water names stay.
+// Hidden outright: all POIs (the map is about the transit network it draws itself) and road route-number
+// shields ("A60", "M1").
 const HIDDEN_LAYERS = [
   "poi_r1",
   "poi_r7",
@@ -157,9 +146,8 @@ const HIDDEN_LAYERS = [
   "road_shield_us",
 ];
 
-// PTV geographic road stroke weight (px) for a Liberty road-line id, by class (Master Style Guide:
-// freeway > major > minor > local). Links/ramps and all the small classes (minor/street/service/
-// track/path) render at the local weight. Matched by substring so it tracks Liberty's sub-layers.
+// PTV road stroke weight (px) by class (freeway > major > minor > local); links/ramps and the small
+// classes ride at local weight. Matched by substring to track Liberty's sub-layers.
 function roadClassWidth(id: string): number {
   if (/_link/.test(id)) return MAP.stroke.road.local; // motorway/other ramps ride at local weight
   if (/motorway/.test(id)) return MAP.stroke.road.freeway;
@@ -168,8 +156,8 @@ function roadClassWidth(id: string): number {
   return MAP.stroke.road.local;
 }
 
-// A pavement casing shows this many px beyond the white road fill on each side, so the road reads
-// as a flat white ribbon with a thin pavement edge (rather than Liberty's zoom-scaled casing).
+// Pavement casing px beyond the road fill each side: a flat white ribbon with a thin edge, not Liberty's
+// zoom-scaled casing.
 const ROAD_CASING_EDGE = 1;
 
 const setPaint = (layer: MutableLayer, prop: string, value: unknown) => {
@@ -179,22 +167,20 @@ const setLayout = (layer: MutableLayer, prop: string, value: unknown) => {
   (layer.layout ??= {})[prop] = value;
 };
 
-// Restyle Liberty's road/rail/tunnel/bridge lines to the PTV geographic base:
-// • Car roads — Liberty colours them by class (motorways orange, primaries yellow) with orange
-//   casings. PTV draws flat white ribbons, so recolour each fill to `road` and its casing to
-//   `pavement`, and size both by PTV class weight (fill = weight, casing = weight + edge).
-// • Rail — the solid rail line takes the PTV train weight; the "hatching" (railway ties) becomes
-//   the PTV train dashed device. Colour is left to Liberty's grey — the PTV transit network is
-//   drawn by our own overlays on top.
-// Matched by id pattern so this stays correct as Liberty adds/renames its many sub-layers.
+// Restyle Liberty's road/rail/tunnel/bridge lines to the PTV base, matched by id pattern to survive
+// Liberty renaming sub-layers:
+// • Car roads: Liberty colours by class with orange casings; PTV draws flat white ribbons (fill `road`,
+//   casing `pavement`, sized by class weight + edge).
+// • Rail: the PTV train weight, and the railway-tie "hatching" becomes the PTV dashed device. Colour
+//   stays Liberty's grey; our overlays draw the network on top.
 function applyRoadStyle(layers: MutableLayer[]) {
   for (const layer of layers) {
     if (layer.type !== "line") continue;
     const id = layer.id;
     if (!/^(road|bridge|tunnel)_/.test(id)) continue;
     if (/hatching/.test(id)) {
-      // Railway ties: short thick dashes over the rail line (PTV train dashed device). dasharray
-      // units are line-widths, so divide by the line width to keep the dash/gap ratio at any scale.
+      // Railway ties (PTV train dashed device). dasharray units are line-widths, so divide to keep the
+      // ratio at any scale.
       const { line, dash, gap } = MAP.stroke.train.dashed;
       setPaint(layer, "line-width", line);
       setPaint(layer, "line-dasharray", [dash / line, gap / line]);
@@ -216,20 +202,18 @@ function applyRoadStyle(layers: MutableLayer[]) {
       "line-width",
       isCasing ? width + 2 * ROAD_CASING_EDGE : width,
     );
-    // Liberty draws pedestrian footpaths ("pavements") as a dashed line, which reads
-    // as dotted against the flat pavement base — make them solid.
+    // Liberty's dashed footpaths read as dotted against the flat pavement base.
     if (/path_pedestrian/.test(id) && !isCasing)
       setPaint(layer, "line-dasharray", [1, 0]);
   }
 }
 
-// Mutate a Liberty style object into the PTV geographic base, in place (also returned for chaining).
-// Equivalent to the old runtime applyPTVBaseStyle, but as pure style-spec edits so it can be baked.
+// Mutate a Liberty style object into the PTV geographic base, in place (also returned).
 export function transformBaseStyle(style: StyleJson): StyleJson {
   const layers = style.layers;
   const byId = new Map(layers.map((l) => [l.id, l]));
 
-  // Inject park/grass landuse fills just beneath the building layer (fall back to the end).
+  // Just beneath the building layer (else at the end).
   const buildingIdx = layers.findIndex((l) => l.id === "building");
   const insertAt = buildingIdx >= 0 ? buildingIdx : layers.length;
   const injected: MutableLayer[] = INJECTED_LANDUSE_LAYERS.filter(
@@ -252,7 +236,7 @@ export function transformBaseStyle(style: StyleJson): StyleJson {
     const l = byId.get(id);
     if (l) setPaint(l, "fill-opacity", 1);
   }
-  // Waterways → PTV stream weight (colour comes from PTV_STYLE_OVERRIDES above).
+  // PTV stream weight; the colour is in PTV_STYLE_OVERRIDES.
   for (const id of ["waterway_tunnel", "waterway_river", "waterway_other"]) {
     const l = byId.get(id);
     if (l) setPaint(l, "line-width", MAP.stroke.stream);
@@ -262,7 +246,6 @@ export function transformBaseStyle(style: StyleJson): StyleJson {
     const l = byId.get(id);
     if (!l) continue;
     setPaint(l, "text-color", color);
-    // No halo — Liberty adds a white halo; zero its width so the label reads as plain text.
     setPaint(l, "text-halo-width", 0);
     setLayout(l, "text-size", size);
     setLayout(l, "text-transform", transform);
@@ -271,11 +254,9 @@ export function transformBaseStyle(style: StyleJson): StyleJson {
     const l = byId.get(id);
     if (l) setLayout(l, "visibility", "none");
   }
-  // Map labels → NetworkSans (locally-hosted SDF glyphs). Point the glyph source at our PBFs and
-  // switch every text layer's font stack; layers the app adds later set [MAP.font] directly (e.g. the
-  // stop labels in stops.tsx). Also zero text-letter-spacing on every base label: Liberty bakes
-  // 0.1–0.2em tracking into several (place names, water names, …) tuned for its Noto stack, which
-  // reads too loose under NetworkSans — reset all to its natural spacing.
+  // NetworkSans (locally hosted SDF glyphs) for every base text layer; app layers set [MAP.font]
+  // directly. Letter spacing zeroed: Liberty's 0.1–0.2em tracking, tuned for Noto, reads too loose in
+  // NetworkSans.
   style.glyphs = MAP.glyphsUrl;
   for (const layer of layers) {
     if (layer.type !== "symbol") continue;
@@ -283,15 +264,13 @@ export function transformBaseStyle(style: StyleJson): StyleJson {
     setLayout(layer, "text-letter-spacing", 0);
   }
 
-  // Remove Liberty's own 3D building extrusion — the app adds its own (colour/opacity via COLORS.map)
-  // at runtime.
+  // The app adds its own 3D buildings at runtime.
   const b3d = layers.findIndex((l) => l.id === "building-3d");
   if (b3d >= 0) layers.splice(b3d, 1);
 
-  // Wetlands/swamps: the PTV "Swamp" dot pattern is a canvas image added at runtime (maps.tsx), so it
-  // can't live in static JSON. Paint a flat open-land base here (dropping Liberty's grass-icon
-  // fill-pattern, which needs Liberty's sprite) so nothing of Liberty's wetland shows before the
-  // runtime dot pattern is layered on — the end state is identical.
+  // Wetlands: the PTV "Swamp" dot pattern is a runtime canvas image (maps.tsx). Paint flat open land
+  // here, dropping Liberty's grass-icon fill-pattern (which needs its sprite), so none of Liberty's
+  // wetland shows first.
   const wetland = byId.get("landcover_wetland");
   if (wetland) {
     setPaint(wetland, "fill-color", COLORS.map.openLand1);

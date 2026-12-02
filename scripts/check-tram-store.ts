@@ -1,14 +1,11 @@
-// Does the derived store still agree with the archive it was built from?
+// Does the derived store still agree with the archive it was built from? Reads one window both ways and
+// compares call by call.
 //
 //   pnpm check:tram-store
 //
-// The store exists so a page doesn't have to open 300 compressed blocks, and the whole bargain depends on
-// it saying the same thing. This reads one window both ways and compares call by call.
-//
-// A small tail of differences is expected and is the store being MORE right, not less: a call is refined
-// while the tram approaches, so its predicted time moves. Reading blocks, the merge only sees the
-// mentions inside the window it opened; the store has every block ever indexed, so its value is the final
-// one — and a final value can land the far side of a window edge the partial one sat inside.
+// A small tail of differences is expected, and is the store being more right: a call's predicted time moves
+// as the tram approaches, and the block reader only merges mentions inside its window, while the store holds
+// the final value, which can land past a window edge.
 import { readTramHistoryFromBlocks } from "@/app/api/tram-history";
 import { readTramHistory } from "@/app/api/tram-index";
 
@@ -48,9 +45,7 @@ function main() {
       onlyStore += tram.stops.length;
     }
 
-  // Where do the differences sit? If they cluster at the window's start, they are calls the BLOCK reader
-  // over-split: it only merges within the window it opened, while the store has every block ever indexed
-  // and can join a call whose earlier mentions fall outside.
+  // Differences clustered at the window's start are calls the block reader over-split.
   const missing: number[] = [];
   for (const [vehicleNo, tram] of blocks) {
     const other = store.get(vehicleNo);

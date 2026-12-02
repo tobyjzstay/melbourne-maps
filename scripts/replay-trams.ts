@@ -4,10 +4,8 @@
 //   pnpm replay:trams <file.zst>            a specific block
 //   pnpm replay:trams 2026-09-04            every block of a day, summarised
 //
-// The archive's job is to still answer questions later, so this decodes each frame with the same code the
-// app uses rather than trusting the header: a GTFS-R frame back through the protobuf bindings, a
-// TramTracker frame back through JSON. If that works, the block is replayable; if it doesn't, the block is
-// silence that looks like data.
+// Decodes each frame with the app's own code (protobuf bindings, JSON) rather than trusting the header: a
+// block that doesn't decode is silence that looks like data.
 import { unpackBlock, type ArchiveFrame } from "@/app/lib/archive";
 import { getTimestamp } from "@/app/lib/timestamp";
 import type { StopScan } from "./scan-tram-stops";

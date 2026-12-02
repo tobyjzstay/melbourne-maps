@@ -1,10 +1,10 @@
-// Hand-rolled 2D hull geometry for rail stations (no geometry lib is available). Points are
-// [lng, lat]. Used by app/stations.tsx to draw a rounded shaded blob around a station's platforms.
+// Hand-rolled 2D hull geometry for rail station blobs (no geometry lib available). Points are [lng,
+// lat].
 
 export type Pt = [number, number];
 
-// Convex hull via Andrew's monotone chain. Returns the hull vertices (counter-clockwise), with no
-// repeated first point. Fewer than 3 points → returns them as-is.
+// Andrew's monotone chain. Counter-clockwise vertices, first point not repeated; fewer than 3 points
+// are returned as-is.
 export function convexHull(points: Pt[]): Pt[] {
   const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (pts.length < 3) return pts;
@@ -34,10 +34,9 @@ export function convexHull(points: Pt[]): Pt[] {
   return lower.concat(upper);
 }
 
-// A rounded blob enclosing every input point with a margin: each point is expanded into a ring of
-// `segments` points at radius (lngRadius, latRadius), then the whole cloud is convex-hulled — so the
-// result pads outward and rounds the corners. Returns a closed ring (first point repeated) for use
-// as a GeoJSON Polygon's outer ring. lngRadius should already be scaled by cos(lat).
+// A rounded blob around every point with a margin: each point becomes a ring of `segments` points at
+// (lngRadius, latRadius), then the cloud is hulled. Returns a closed ring (a GeoJSON Polygon outer
+// ring). lngRadius should already be scaled by cos(lat).
 export function bufferedHull(
   points: Pt[],
   lngRadius: number,
@@ -59,9 +58,8 @@ export function bufferedHull(
   return hull;
 }
 
-// Chaikin corner-cutting on a closed ring → a smooth curve: each iteration replaces every vertex
-// with two points 1/4 and 3/4 along its edges, rounding all corners. 2 iterations reads as smooth
-// at map scale. Input/output are closed rings (first point repeated).
+// Chaikin corner-cutting on a closed ring: each iteration replaces every vertex with points 1/4 and
+// 3/4 along its edges. Two iterations read as smooth at map scale.
 export function smoothClosed(ring: Pt[], iterations = 2): Pt[] {
   const isClosed =
     ring.length > 1 &&

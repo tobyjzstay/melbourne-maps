@@ -7,10 +7,8 @@ import {
 } from "@/types/shape";
 import { RouteType } from "@/types/gtfs";
 
-// Fingerprint using start, mid, end coords + point count. Catches PTV's habit
-// of re-issuing identical shapes under new shape_ids each service period
-// (vpt-32 → vpt-45 etc.) while staying robust to genuinely different shapes
-// that share a start/end.
+// Start, mid and end coords plus point count: catches PTV re-issuing an identical shape under a new
+// shape_id each service period (vpt-32 → vpt-45) without conflating different shapes that share ends.
 const fingerprintCache = new WeakMap<ShapePath, string>();
 export function shapeFingerprint(coords: ShapePath): string {
   const cached = fingerprintCache.get(coords);
@@ -21,12 +19,9 @@ export function shapeFingerprint(coords: ShapePath): string {
 }
 
 function computeFingerprint(coords: ShapePath): string {
-  // POINTS, not array length — the array holds two numbers per point, and `n` goes into the
-  // fingerprint, so counting coordinates here would change what it means.
+  // Points, not array length (two numbers per point).
   const n = pointCount(coords);
   if (n === 0) return "";
-  // No sort: a ShapePath is already in sequence order. It used to sort by shape_pt_sequence, which the
-  // decoder set to the array index — sorting an array into the order it was already in.
   const mid = Math.floor(n / 2);
   return [
     latAt(coords, 0),
@@ -39,35 +34,24 @@ function computeFingerprint(coords: ShapePath): string {
   ].join("|");
 }
 
-// A geometry's role within its route:
-//  main  = the most-served geometry in its direction (renders with no suffix)
-//  depot = geometry whose trips mostly run to/from a depot ("d")
-//  other = any other variant ("a")
-// Classification is computed server-side (ingest → shapes.kind) and delivered via
-// the main-shapes metadata; the client only maps kind → suffix here.
 /** @deprecated Use ShapeKind. Kept as an alias so the many importers can migrate in one step. */
 export type VariantKind = ShapeKind;
 
-// Manual escape hatch: shape_ids always treated as a main route, on top of the rules below. Empty
-// by default — the busiest-pattern + ingest-is_main rules already cover the known cases.
+// Manual override: shape_ids always treated as main. Empty; the rules below cover the known cases.
 export const MAIN_SHAPE_IDS = new Set<string>();
 
-/** The single source of truth for "is this shape the main route", used by every route icon (filter,
- *  vehicles, info panel, departures). A shape is main if ANY of:
+/** Whether a shape is its route's main one, for every route icon (filter, vehicles, info panel,
+ *  departures). Main if any of:
  *
- *   · its stop-pattern is the busiest for its (route_id, direction) — the trip-count rule the filter's
- *     list sorts by;
- *   · the ingest tagged it as is_main (the single winner, not its tails). Both are kept because PTV
- *     sometimes tags a less-served shape as is_main while a different pattern runs more trips (route 59);
- *   · it is in the same VARIANT as one of those — the reissues and merged twins the filter list shows as
- *     a single row. Without this the set disagreed with the row that stands for it: route 6 outbound
- *     merges 3-6-vpt-6.2.H (is_main, 659 trips) with 3-6-vpt-3.2.H and 5.2.H (465), buildVariants picks
- *     the merge group's base pattern — 3.2.H — as the row's representative, and every consumer that
- *     asked about THAT shape called the route's own main variant "6a", while RouteVariants (which asks
- *     of the whole set) called it "6". Trams running a reissue were badged "6a" for the same reason.
+ *   · its stop pattern is the busiest for its (route_id, direction);
+ *   · ingest tagged it is_main (PTV sometimes tags a less-served shape while another pattern runs more
+ *     trips, route 59);
+ *   · it is in the same variant as one of those. Otherwise a variant row and its members disagree: route
+ *     6 outbound merges 3-6-vpt-6.2.H (is_main) with 3.2.H and 5.2.H, the row's representative is 3.2.H,
+ *     and consumers asking about it badged the route's main variant "6a".
  *
- *  Plus any MAIN_SHAPE_IDS override. Memoise on shapeMetaMap; a shape not in the set gets the "a"
- *  suffix, and its line the "alternative service" hatch (see useLayerVisibility). */
+ *  Plus MAIN_SHAPE_IDS. Memoise on shapeMetaMap; a shape not in the set gets the "a" suffix and the
+ *  "alternative service" hatch (see useLayerVisibility). */
 export function computeMainShapeIds(
   shapeMetaMap: Map<
     string,
@@ -95,8 +79,7 @@ export function computeMainShapeIds(
     if (m.isMain || (b && m.pattern === b.pattern) || MAIN_SHAPE_IDS.has(sid))
       main.add(sid);
   }
-  // ...and everything grouped with one of them. A variant is the statement that these shapes are one
-  // service, so the answer has to be the same for every member of it — see the route 6 case above.
+  // ...and everything in a variant with one of them (the route 6 case above).
   const keys = variantKeys(shapeMetaMap);
   const mainKeys = new Set<string>();
   for (const sid of main) {
@@ -111,12 +94,9 @@ export function computeMainShapeIds(
 }
 
 /**
- * How good a shape is as its ROUTE's representative, higher being better — the choice the selected-route
- * highlight, the stop layer and the TramTracker run matcher all make, and the reason they agree.
- *
- * `kind` and `trips` both come from the one GTFS publication the app holds: ingest picks the busiest
- * shape per route and direction and calls it main, and the trip count is that feed's own. A main shape
- * outranks any alternative; between two of the same kind, the busier wins.
+ * How good a shape is as its route's representative, higher being better. Shared by the selected-route
+ * highlight, the stop layer and the TramTracker run matcher so they agree. A main shape outranks any
+ * alternative; within a kind, the busier wins.
  */
 export function routeRepScore(meta: {
   kind?: VariantKind;
@@ -133,10 +113,9 @@ type VariantMeta = {
   routeId: string;
 };
 
-/** A shape's key BEFORE express/all-stops merging: its PARENT-station group when it has one (patterns
- *  sharing the same route+direction+parent-station sequence collapse — this merges trains' platform-only
- *  variants but leaves trams/buses per-pattern, since they have no parent stations), otherwise its
- *  stop-pattern. null when the shape has no usable pattern (then it groups by exact shape id only). */
+/** A shape's key before express/all-stops merging: its parent-station group when it has one (merges
+ *  trains' platform-only variants; trams and buses have no parent stations), otherwise its stop pattern.
+ *  null when it has no usable pattern. */
 function baseKeyOf(m: VariantMeta | undefined): string | null {
   if (!m) return null;
   if (m.parentGroup != null) return `pg:${m.parentGroup}`;
@@ -144,30 +123,19 @@ function baseKeyOf(m: VariantMeta | undefined): string | null {
 }
 
 /**
- * shape_id → the key of the variant it belongs to after grouping. The single key the filter list, map
- * highlight, vehicle filter and services all group by, so a grouped variant behaves as one everywhere.
+ * shape_id → its variant key: what the filter list, map highlight, vehicle filter and services all group
+ * by, so a variant behaves as one everywhere.
  *
- * Two things are unioned, and it has to be a union rather than a precedence order because neither
- * subsumes the other:
+ * A union (union-find) of two groupings, because neither subsumes the other and keying on either alone
+ * would split what the other joined:
  *
- *  · the PARENT-STATION group, which collapses a train's platform-only variants and the several
- *    route_ids Victorian GTFS splits one service across;
- *  · the MERGE GROUP, which collapses an express onto the all-stops variant it shares a physical path
- *    and headsign with (ingest decides this — see merge_group in scripts/build-skips.ts, where a
- *    pattern's skipped stops are reinserted before the paths are compared).
+ *  · the parent-station group: a train's platform-only variants, and the several route_ids Victorian GTFS
+ *    splits one service across;
+ *  · the merge group: an express onto the all-stops variant sharing its path and headsign (merge_group in
+ *    scripts/build-skips.ts). Without it route 59 to Airport West showed two unsuffixed main entries.
  *
- * The second was computed, stored and delivered but never read, which is why route 59 to Airport West
- * showed TWO entries with no variant suffix: the express pattern won the busiest-pattern rule while its
- * all-stops twin carried PTV's is_main flag, so both rendered as the main route. Union-find rather than
- * "merge group wins", because keying on the merge group alone would SPLIT patterns a parent group had
- * already brought together. Unioning can only ever merge more, never less.
- *
- * Merge groups are matched globally, not per route_id: a merge group's value is a global pattern id, so
- * the nine that span several route_ids are one service split across contracts (routes 903, 679, 742) —
- * exactly the case the parent group already collapses from the other side.
- *
- * Memoised on the map's identity: it is rebuilt only when the metadata is refetched, and every caller
- * asks per shape, per render.
+ * Merge groups are global pattern ids, so they match across route_ids (nine span several, e.g. routes
+ * 903, 679, 742). Memoised on the map's identity, which changes only on a refetch.
  */
 const variantKeyCache = new WeakMap<
   Map<string, VariantMeta>,
@@ -218,7 +186,7 @@ export function variantKeys(
   return out;
 }
 
-/** The variant key for one shape. null when it has no groupable pattern — it then stands alone. */
+/** null when the shape has no groupable pattern; it then stands alone. */
 export function variantKeyOf(
   shapeId: string | null | undefined,
   meta: Map<string, VariantMeta>,
@@ -226,9 +194,8 @@ export function variantKeyOf(
   return (shapeId && variantKeys(meta).get(shapeId)) ?? null;
 }
 
-/** Every shape_id in the same merged variant as `shapeId` (itself included) — one selection fans out
- *  to all its shapes' geometry, vehicles and services. Falls back to just `[shapeId]` when it has no
- *  groupable pattern. */
+/** Every shape_id in `shapeId`'s variant, itself included; `[shapeId]` when it has no groupable
+ *  pattern. */
 export function mergeGroupShapeIds(
   shapeId: string | null | undefined,
   meta: Map<string, VariantMeta>,
@@ -242,21 +209,12 @@ export function mergeGroupShapeIds(
   return out.length ? out : [shapeId];
 }
 
-/** The shapes a selection actually DRAWS, one per distinct line.
+/** The shapes a selection actually draws, one per distinct line.
  *
- *  A variant's group is mostly REISSUES: PTV files the same physical path under a new shape_id each
- *  service period, so route 96's outbound group is six ids — 5.3.H through 10.3.H — and one geometry.
- *  The map draws all six, exactly on top of each other, and the debug chip listing them read as six
- *  lines where there is one. Deduped by `geom`, which is the exact identity the ingest assigns to a
- *  path, that group collapses to the single id the vehicle is on.
- *
- *  What it does NOT collapse is a genuine merge. Route 59's express and its all-stops twin are one
- *  variant with two different paths, and the map really does draw both, so both are named.
- *
- *  `preferred` — the selection's own shape — is kept as the representative of its own line, so a
- *  vehicle's chip names the shape its trip is on rather than whichever reissue sorted first. A shape
- *  with no geometry id stands alone, since nothing says it shares a path with anything.
- */
+ *  A variant is mostly reissues of one path (route 96 outbound: six ids, 5.3.H to 10.3.H, one geometry),
+ *  so dedupe by `geom`, the exact path identity ingest assigns. A genuine merge (route 59's express and
+ *  all-stops twin) has two paths and keeps both. `preferred` represents its own line so a vehicle's chip
+ *  names its trip's shape; a shape with no `geom` stands alone. */
 export function drawnShapeIds(
   shapeIds: readonly string[],
   meta: Map<string, { geom?: number }>,
@@ -278,25 +236,14 @@ export function drawnShapeIds(
 }
 
 /**
- * Does this selection stand for a whole merged VARIANT, or only for the one service it names?
+ * Whether a selection stands for its whole merged variant or only the one service it names. A
+ * route/variant row does: the map must show every line the filter row stands for. A vehicle or a clicked
+ * departure does not: it is on one shape (a metro tram on 2-PKM-vpt-1.1.H fanned out to 56 reissued
+ * shape_ids of the same line).
  *
- * A ROUTE/VARIANT ROW does. The merge is precisely the statement that those shapes are one thing —
- * route 59's express and its all-stops twin are a single row in the filter list — so picking that row
- * has to reveal every line it stands for, or the map contradicts the list that sent you there.
- *
- * A VEHICLE DOES NOT. It is on one shape, and that is the shape to draw. It used to fan out on the same
- * argument as the row, which read well and measured badly: a metro tram selected on 2-PKM-vpt-1.1.H
- * pulled its whole group — 56 shape_ids, one headsign, 16 patterns — because PTV reissues the same path
- * under a new id every service period and the grouping collapses them. Drawing 56 copies of one line is
- * not showing you more of the service; it is showing you the same service 56 times.
- *
- * A clicked DEPARTURE does not either. That is one specific service on one specific trip, chosen from a
- * list of them, so it keeps its own shape and its own vehicle.
- *
- * The one place this rule is written down — the highlight, its geometry fetch, the direction ticks, the
- * vehicle markers and the debug chips all ask here, so they cannot drift apart. A vehicle selection can
- * GAIN a trip after the fact (the tram-run matcher injects the scheduled trip it matched), which is why
- * the vehicle is tested before the trip rather than after.
+ * The highlight, its geometry fetch, direction ticks, vehicle markers and debug chips all ask here. The
+ * vehicle is tested before the trip because the tram-run matcher can inject a trip into a vehicle
+ * selection.
  */
 export function fansOutToVariant(selection: {
   departure?: unknown;
@@ -308,27 +255,13 @@ export function fansOutToVariant(selection: {
 }
 
 /**
- * Is this shape — or any of its variant's reissues — the route's main path?
+ * Whether this shape, or any of its variant's reissues, is the route's main path. One answer so the
+ * filter rows, stop board, services board and panel header can't disagree.
  *
- * THE ONE ANSWER, so the filter rows, the stop board, the services board and the panel header cannot
- * disagree about the same service. Each of them used to spell it differently, and three of the four
- * spellings flattened to a boolean:
- *
- *     variant.shapeIds.some((id) => mainShapeIds.has(id))     // filters
- *     !!d.shapeId && !!mainShapeIds?.has(d.shapeId)           // stop/services board
- *     !!shapeId && mainShapeIds.has(shapeId)                  // panel header
- *
- * `mainShapeIds` is derived from `shapeDetails`, which is LAZILY FILLED — it holds the shapes someone
- * has looked at, not the network's ~12k. So `has()` returning false means either "judged, and not the
- * main path" or "never fetched", and variantSuffix treats the first as a licence to append "a". A stop
- * board fetches no shapes at all, which is why every scheduled row on one read "86a", "70a", "35a".
- *
- * `shapeDetails` is therefore the presence test and the SET is only consulted for shapes it has judged.
- * `undefined` means exactly that: nothing has looked, so claim nothing.
- *
- * ANY MEMBER COUNTS. A variant is the statement that these shape_ids are one service (PTV reissues a
- * path per service period), so the answer has to be the same for all of them — which is also why the
- * filters already spelled it `.some()`.
+ * `mainShapeIds` is derived from the lazily filled `shapeDetails` (shapes someone has looked at, not the
+ * network's ~12k), so a missing id may just be unfetched. Only shapes in `shapeDetails` are judged;
+ * `undefined` means none were, so claim nothing. (A stop board fetches no shapes, and every row read
+ * "86a".) Any judged member counts, since a variant's shape_ids are one service.
  */
 export function isMainShape(
   shapeIds: string | readonly string[] | null | undefined,
@@ -343,26 +276,14 @@ export function isMainShape(
 }
 
 /**
- * Suffix appended to a route number for a variant: "d" for a depot run, "a" for any other
- * alternative, "" for the main route. Only trams are suffixed; other modes return "".
+ * "d" for a depot run, "a" for any other alternative, "" for the main route. Only trams are suffixed.
  *
- * PLAIN IS THE DEFAULT, AND A SUFFIX NEEDS EVIDENCE. `isMain` is deliberately tri-state and only an
- * explicit `false` earns one:
+ * A suffix needs evidence: only `isMain === false` earns one, and `undefined` (not known) stays plain. A
+ * wrong "86a" asserts a service that doesn't exist, where "86" is at worst less specific (route 86: four
+ * reissues, one flagged main, so three quarters of its fleet read "86a").
  *
- *   true       this is the route's main path            → ""
- *   undefined  nothing has said either way              → ""   ← the default
- *   false      KNOWN not to be the main path            → "d" / "a"
- *
- * It used to suffix on `!isMain`, which collapsed "not main" and "not known" into the same answer and
- * made "a" the fallback for every uncertainty. That is a bad direction to be wrong in: a tram badged
- * "86a" asserts a service that does not exist, where a tram badged "86" is at worst less specific.
- * Route 86 is what found it — four reissues of one path, one flagged main, so three quarters of the
- * fleet on that route read "86a" (see classifyShapes, where is_main is now decided per pattern).
- *
- * `false` still means a suffix, and that is load-bearing rather than a leftover: an ARCHIVED shape is
- * handed `isMain: false` on purpose, so a variant the current feed has dropped cannot present itself
- * as the route that replaced it. Callers that genuinely do not
- * know must pass `undefined` — NOT `?? false`, which is the same assertion as the archive's.
+ * Archived shapes are passed `false` on purpose, so a dropped variant can't pose as its replacement.
+ * Callers that don't know must pass `undefined`, not `?? false`.
  */
 export function variantSuffix(
   kind: VariantKind | undefined,

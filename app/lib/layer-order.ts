@@ -2,12 +2,10 @@ import maplibregl from "maplibre-gl";
 import { LAYERS } from "./map-layers";
 import { ZIndexLayer } from "./z-index";
 
-// Canonical MapLibre layer IDs, kept sorted ascending by ZIndexLayer tier.
-// insertMapLayerBefore() scans this list in order to find the first existing
-// layer at or above a requested tier, which becomes the `beforeId` argument to
-// map.addLayer(). The ascending sort is what makes "first match" the *lowest*
-// qualifying layer — keep this list in sync with the ZIndexLayer enum order.
-// z-ordering is driven by the ZIndexLayer enum, not by scattered magic strings.
+// Canonical MapLibre layer IDs, sorted ascending by ZIndexLayer tier:
+// insertMapLayerBefore takes the first existing layer at or above a tier, which
+// is the lowest only because of this order. Keep in sync with the ZIndexLayer
+// enum.
 const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
   [ZIndexLayer.TRACK, LAYERS.railTrack.line],
   [ZIndexLayer.TRACK, LAYERS.tramTrack.line],
@@ -18,9 +16,8 @@ const LAYER_TIERS: Array<[ZIndexLayer, string]> = [
   [ZIndexLayer.STOP_LABEL, LAYERS.stops.label],
 ];
 
-// Returns the ID of the lowest existing MapLibre layer at or above `tier`,
-// for use as `beforeId` in map.addLayer(). Returns undefined when no such
-// layer exists yet — new layer is then appended on top of the current stack.
+// The lowest existing layer at or above `tier`, as `beforeId` for
+// map.addLayer(). Undefined when none exists yet: the layer is appended on top.
 export function insertMapLayerBefore(
   map: maplibregl.Map,
   tier: ZIndexLayer,

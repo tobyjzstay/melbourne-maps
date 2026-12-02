@@ -3,11 +3,9 @@ import { getTimestamp } from "../lib/timestamp";
 
 // ─── PTV Timetable API v3 client (server-only) ─────────────────────────────
 //
-// Distinct from the GTFS-Realtime vehicle-positions feed: this is the
-// HMAC-signed REST API at timetableapi.ptv.vic.gov.au. It gives real-time
-// departure predictions (`estimated_departure_utc`) — the same data
-// TramTracker shows — but no vehicle GPS. Credentials are a numeric devid
-// plus a GUID key, kept in .env.local and never sent to the client.
+// The HMAC-signed REST API, not the GTFS-Realtime feed: real-time departure predictions
+// (`estimated_departure_utc`) but no vehicle GPS. Credentials (numeric devid + GUID key) live in
+// .env.local and never reach the client.
 //
 // @see https://timetableapi.ptv.vic.gov.au/swagger/ui/index
 
@@ -18,10 +16,7 @@ const KEY = process.env.PTV_API_KEY;
 /** Timetable API route_type for trams (NB: differs from GTFS, where tram = 0). */
 export const PTV_TRAM_ROUTE_TYPE = 1;
 
-/**
- * Map a GTFS route_type to the PTV Timetable API route_type.
- * PTV numbering: 0=Metro Train, 1=Tram, 2=Bus, 3=V/Line (train+coach), 4=Night Bus.
- */
+/** PTV numbering: 0=Metro Train, 1=Tram, 2=Bus, 3=V/Line (train+coach), 4=Night Bus. */
 export function gtfsToPtvRouteType(gtfsRouteType: number): number {
   switch (gtfsRouteType) {
     case 0:
@@ -49,10 +44,8 @@ export function ptvConfigured(): boolean {
   return Boolean(DEV_ID && KEY);
 }
 
-/**
- * Build a signed absolute URL. The signature is HMAC-SHA1 of the request path
- * *including* the devid query param, keyed by the API key, hex-uppercased.
- */
+/** The signature is HMAC-SHA1 of the path *including* the devid query param, keyed by the API key,
+ *  hex-uppercased. */
 function signPtvUrl(pathWithQuery: string): string {
   const sep = pathWithQuery.includes("?") ? "&" : "?";
   const request = `${pathWithQuery}${sep}devid=${DEV_ID}`;
@@ -63,12 +56,12 @@ function signPtvUrl(pathWithQuery: string): string {
   return `${BASE}${request}&signature=${signature}`;
 }
 
-// Cap each request end-to-end. Undici's default connect timeout is 10s, so when the PTV API is
-// unreachable every call would otherwise stall ~10s+ before failing — enough to freeze the info
-// panel (which awaits the run pattern). Fail fast and fall back to the schedule instead.
+// Undici's default connect timeout is 10s, so an unreachable PTV API would stall
+// every call and freeze the info panel (which awaits the run pattern). Fail fast
+// and fall back to the schedule.
 const REQUEST_TIMEOUT_MS = 6_000;
 
-/** GET a Timetable API endpoint and parse JSON. Throws on transport/HTTP error (incl. timeout). */
+/** Throws on transport/HTTP error (incl. timeout). */
 export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
   if (!ptvConfigured()) {
     throw new Error(
@@ -79,7 +72,7 @@ export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
     cache: "no-store",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  // Log the unsigned path only — never the signature or key.
+  // The unsigned path only: never the signature or key.
   console.info(getTimestamp(), "GET", res.status, `${BASE}${pathWithQuery}`);
   if (!res.ok) {
     throw new Error(`PTV Timetable API ${res.status} for ${pathWithQuery}`);

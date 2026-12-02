@@ -1,20 +1,11 @@
-// Audits the TramTracker wire types (types/tramtracker/) against what the live service returns.
+// Audits the TramTracker wire types (types/tramtracker/) against the live service, since there is no upstream
+// schema. Fetches one sample per endpoint through our proxy (app/api/tramtracker/[...method]) and reports
+// fields declared but absent, extra on the wire, and type mismatches. Exits non-zero on any drift.
 //
-// There is no upstream schema or documentation — every type was derived by sampling responses — so the
-// only way to know a type is still right is to ask the service. This fetches one sample per endpoint
-// through our own proxy (app/api/tramtracker/[...method]) and diffs the declared fields against the
-// wire, reporting three kinds of drift:
-//   • declared but absent — we describe a field the service no longer sends
-//   • extra on wire       — the service sends a field we don't type
-//   • type mismatch       — e.g. a field we call `string` came back null
+//   pnpm check:tramtracker-types [--base http://localhost:3000] [--json]     (needs a running server)
 //
-//   pnpm check:tramtracker-types [--base http://localhost:3000] [--json]
-//
-// Requires the dev server (or any deployment) to be running. Exits non-zero on any drift.
-//
-// Sampling caveat: nullability can only be observed, never proven. A field typed `string | null`
-// because one sample was null stays correct; a field typed `string` that is *sometimes* null will pass
-// here until a null happens to be sampled. Treat a clean run as "no drift seen", not "types proven".
+// Nullability can only be observed: a `string` field that is sometimes null passes until a null is sampled,
+// so a clean run means "no drift seen", not "types proven".
 
 import { readdirSync, readFileSync } from "node:fs";
 
@@ -26,8 +17,8 @@ const base =
     : "http://localhost:3000";
 const asJson = args.includes("--json");
 
-// Brace-balanced scan with comments stripped: a one-line type declaration, or a ";" inside a comment,
-// both derail a naive regex (they silently merge one type's fields into the next).
+// Brace-balanced scan with comments stripped: a one-line type declaration, or a ";" inside a comment, would
+// derail a naive regex into merging one type's fields into the next.
 const TYPES_DIR = "types/tramtracker";
 const source = readdirSync(TYPES_DIR)
   .filter((file) => file.endsWith(".ts"))

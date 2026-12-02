@@ -38,37 +38,26 @@ const SELECTED_CIRCLE = LAYERS.stops.selectedCircle;
 const PLATFORM = LAYERS.stops.platform;
 const SELECTED_PLATFORM = LAYERS.stops.selectedPlatform;
 
-// Stop text (PTV MSG p.167): font height = the stop circle diameter — `label` in stopCircle. Default PTV
-// text colour, no halo.
-//
-// The offset has to be derived too, and that one is not optional: text-offset is in EMS, and the pixel
-// gap it must produce is "half the circle plus a route stroke". If the circle grew and this stayed put,
-// the label would sit on top of it.
+// Stop text (PTV MSG p.167): font height = the stop circle diameter (`label` in stopCircle), default text
+// colour, no halo. text-offset is in ems, so the gap (half the circle plus a route stroke) is derived from
+// the diameter; a fixed one would leave a grown circle covering its label.
 const labelGap = (diameter: number) => (diameter / 2 + STROKE.route) / diameter;
 const LABEL_PAINT = { "text-color": COLORS.map.text };
 
-// The circle's size changes when the density switch flips, and MapLibre would EASE a paint property to
-// its new value over 300ms by default. Every stop on screen sliding to a new radius reads as the map
-// glitching, not as a resize, so both properties change instantly. (The label doesn't need this:
-// text-size is a LAYOUT property and layout never transitions.)
+// MapLibre eases paint properties over 300 ms by default, so a density-switch resize would slide every stop's
+// radius, which reads as a glitch. (text-size is a layout property and never transitions.)
 const NO_TRANSITION = { duration: 0, delay: 0 };
 const CIRCLE_TRANSITIONS = {
   "circle-radius-transition": NO_TRANSITION,
   "circle-stroke-width-transition": NO_TRANSITION,
 };
 
-/** A stop is painted ON THE GROUND — a dot at a kerb — so it lies in the map plane and leans away with
- *  everything else when the view is pitched. MapLibre defaults `circle-pitch-alignment` to "viewport",
- *  which stands every stop up to face the camera: in a 3D view they floated as flat discs over a tilted
- *  street, and disagreed with their own direction ticks, which are symbols already drawn map-aligned.
- *  (`circle-pitch-scale` is "map" by default, so the perspective SIZING was already right — it was only
- *  the plane that was wrong.) */
+/** Stops lie in the map plane, leaning with a pitched view. MapLibre's default "viewport" stands them up to face
+ *  the camera, floating over a tilted street and disagreeing with their map-aligned direction ticks. */
 const PITCH_WITH_MAP = { "circle-pitch-alignment": "map" } as const;
 
-// Label placement per stop (PTV MSG p.162): the name sits on the side of the stop AWAY from the route
-// line — the far side from its direction tick — snapped to a cardinal (`dir` prop, from /api/route-ticks;
-// "S" default = below, matching the old fixed placement). N → above, S → below (centred); E → to the
-// right (left-aligned), W → to the left (right-aligned). text-anchor/-offset/-justify are data-driven.
+// Label placement (PTV MSG p.162): on the side of the stop away from its route line, opposite its direction
+// tick, snapped to a cardinal (`dir`, from buildRouteTicks; "S", below, by default).
 const LABEL_ANCHOR_EXPR = [
   "match",
   ["get", "dir"],
@@ -111,10 +100,8 @@ const HIDDEN: maplibregl.FilterSpecification = [
   ["literal", []],
 ];
 
-// MapLibre match expression: stop circle border colour by transport mode, and the browse-mode stroke.
-// Pairs are [feed (= route_type string), color] from MODES, with a grey fallback. Rail-replacement bus
-// stops land here like anything else — they carry the Replacement Bus mode, whose colour IS the alert
-// orange (see fixReplacementBusModes, which stamps it, and COLORS.mode.replacementBus).
+// Stop ring colour by mode, grey fallback. Rail-replacement bus stops carry the Replacement Bus mode (stamped
+// by fixReplacementBusModes), so they get its alert orange.
 const MODE_COLOR_EXPR = [
   "match",
   ["get", "mode"],
@@ -122,40 +109,33 @@ const MODE_COLOR_EXPR = [
   "#71717a",
 ] as unknown as maplibregl.ExpressionSpecification;
 
-// Mode stacking order (same source of truth as routes/markers): each mode's
-// index in MODES. Used to sort stop circles so higher-priority modes sit on top.
+// Each mode's index in MODES: the stacking order shared with route lines and vehicle markers.
 const MODE_RANK = new Map<string, number>(MODES.map((m, i) => [m.feed, i]));
 
-// Feed → single mode colour, for the "service network" view (mirrors MODE_COLORS in maps.tsx). Used
-// to recolour direction ticks to the mode colour when their mode is toggled to the network view.
+// Recolours direction ticks in the service-network view; the same values as MODE_COLORS in app/lib/modes.ts.
 const MODE_NETWORK_COLOR = new Map<string, string>(
   MODES.map((m) => [m.feed, m.color]),
 );
 
 // ─── Stop direction ticks (experimental) ────────────────────────────────────────
-// A small tick drawn on every route polyline at the point nearest each of its stops, pointing from
-// the polyline toward the stop. Drawn solid from the CENTRELINE outward; its length includes the
-// selected line's half-width (MAP.stroke.tick.gap) so — sitting on top of the line — it still pokes
-// `reach` past the edge toward the stop. The points (with bearing + route colour) are precomputed
-// for the whole network by /api/route-ticks; here we just render them. Constants in MAP.stroke.tick.
+// A tick on each route polyline at the point nearest each of its stops, pointing toward the stop. Drawn from
+// the centreline, so its length includes the selected line's half-width (MAP.stroke.tick.gap) and it still
+// pokes `reach` past the edge. Points come from buildRouteTicks.
 const TICK_SOURCE = SOURCES.stopTicks;
 const TICK_LAYER = LAYERS.stopTicks.symbol;
-// Second tick layer: the SELECTED route's terminus caps, drawn on top of the selection highlight (the
-// base TICK_LAYER is under the polylines, so the thick highlight buries them). Only its filter differs.
+// The selected route's terminus caps, drawn above the selection highlight, which buries the base TICK_LAYER
+// (that one sits under the polylines). Only its filter differs.
 const TICK_TERMINUS_LAYER = LAYERS.stopTicks.terminusSelected;
-// A filter that matches nothing — the terminus-on-top layer is empty until a route is selected.
 const MATCH_NONE: maplibregl.FilterSpecification = [
   "in",
   ["get", "shape_id"],
   ["literal", []],
 ];
 const TICK_IMAGE_ID = "stop-tick";
-// Terminus cap image (route ends): a flat bar crossing the line, centre-anchored on the foot, so it
-// reaches `reach` past each edge — like the stop-timeline terminus. It's 2× the tick length (a tick
-// each way from the centreline) since the tick is one-sided from the centreline.
+// Terminus cap: a flat bar centred across the line, reaching `reach` past each edge, like the stop-timeline
+// terminus.
 const CAP_IMAGE_ID = "stop-tick-cap";
-// Larger variants for the selected route — both width and height scaled by SEL_SCALE (matching the
-// emphasis of the thicker selected line, MAP.stroke.selected vs STROKE.route).
+// Selected-route variants, scaled by SEL_SCALE to match the thicker selected line.
 const TICK_SEL_IMAGE_ID = "stop-tick-sel";
 const CAP_SEL_IMAGE_ID = "stop-tick-cap-sel";
 const SEL_SCALE = MAP.stroke.selected / STROKE.route / 2;
@@ -163,8 +143,6 @@ const TICK_W = MAP.stroke.tick.width; // thickness along the line
 const TICK_LEN = MAP.stroke.tick.gap + MAP.stroke.tick.reach; // tick length from the centreline
 const CAP_LEN = 2 * TICK_LEN; // terminus cap length, centred on the line
 
-// icon-image expression: terminus → cap, otherwise tick; the larger (width + height scaled by
-// SEL_SCALE) variants when a route is selected.
 const tickImageExpr = (selected: boolean): maplibregl.ExpressionSpecification =>
   [
     "case",
@@ -177,9 +155,8 @@ const tickImageExpr = (selected: boolean): maplibregl.ExpressionSpecification =>
 const TICK_SS = 8;
 type GeoJSONData = Parameters<maplibregl.GeoJSONSource["setData"]>[0];
 
-// Filled-rectangle SDF (MapLibre alpha convention: edge → 0.5, inside → >0.5) so icon-color can tint
-// each bar to the route colour. Solid over the whole image (`width` × `len`). Box signed-distance:
-// outside = distance to the nearest edge, negative inside.
+// Filled-rectangle SDF (MapLibre convention: edge 0.5, inside above it), so icon-color can tint each bar.
+// Box signed distance: distance to the nearest edge outside, negative inside.
 function makeBarImage(
   len: number,
   width: number = TICK_W,
@@ -209,9 +186,8 @@ function makeBarImage(
   return { width: w, height: h, data };
 }
 
-// Build the stops GeoJSON: one feature per (stop, mode), stacked at the same coordinate so each mode
-// can be filtered independently. `dirs` (stop_id → "N"/"E"/"S"/"W", from /api/route-ticks) sets each
-// label's placement side; absent → "S" (below), the old fixed placement, until the ticks payload loads.
+// One feature per (stop, mode), stacked at the same coordinate so each mode filters independently. `dirs`
+// (stop_id → "N"/"E"/"S"/"W") sets each label's side; "S" (below) until the ticks are built.
 function buildStopFeatures(
   stopMap: Map<string, Stop>,
   dirs?: Record<string, string> | null,
@@ -224,44 +200,29 @@ function buildStopFeatures(
   const features: object[] = [];
   stopMap.forEach((stop, id) => {
     if (stop.lat == null || stop.lon == null) return;
-    // Boardable stops only. location_type 1/2/3/4 are parent stations, entrances,
-    // generic nodes (lifts, taxi ranks, drop-offs, park & ride, concourses) and
-    // boarding areas — none are boarded, so they'd just clutter every station. (The
-    // vic:rail accessibility feed, which is all of these, is already excluded from
-    // the stops payload server-side — see TABLE_WHERE in app/api/util.ts.)
+    // Boardable stops only: location_type 1-4 (parent stations, entrances, generic nodes, boarding areas) would
+    // clutter every station.
     if (Number(stop.locationType ?? 0) !== 0) return;
-    // `modes` is authoritative (rail modes are reclassified from actual service at
-    // ingest — see scripts/fix-rail-stops.ts). An explicitly-empty modes list
-    // means nothing serves this stop (e.g. an unused duplicate station platform), so
-    // skip it; only fall back to feed for stops that never had modes computed.
+    // `modes` is authoritative (reclassified from actual service at ingest, see scripts/fix-rail-stops.ts); an
+    // empty list means nothing serves the stop. Only stops that never had modes computed fall back to feed.
     const modes = stop.modes ?? (stop.feed ? [stop.feed] : []);
     if (modes.length === 0) return;
     for (const mode of modes) {
       features.push({
-        // (stop, mode) — unique, and stable across rebuilds, so the source can be updated by DIFF: the
-        // archive's stops are added and removed by name without touching the other 29,000.
         id: `${id}\u001f${mode}`,
         type: "Feature",
-        // Stack stops by mode (trams on top, …) — negated rank because MapLibre
-        // draws higher circle-sort-key on top. Keeps stops consistent with the
-        // route lines and vehicle markers.
+        // sortKey is the negated mode rank, since MapLibre draws a higher circle-sort-key on top.
         properties: {
           stop_id: id,
-          // Both names travel with the feature; the label layer picks (see the debugMode effect below).
-          // Same rule the panel, the stop list and the search row apply — see stopDisplayName.
+          // `gtfsName` is the debug-mode label field; both hold the one resolved name.
           name: stopDisplayName(stop),
           gtfsName: stopDisplayName(stop),
           mode,
-          // Which side of the stop the label sits (opposite its route tick); "S" until ticks load.
           dir: dirs?.[id] ?? "S",
-          // In a multi-platform rail station → labelled "Platform X" + the station name comes from
-          // the station hull, so its own name label is suppressed (see the sync effect).
+          // In a multi-platform station: the hull carries the name, so this stop's is suppressed.
           station: stationStopIds.has(id),
-          // "Platform X" label for rail platforms (empty → no label). Only rail/regional modes
-          // carry platform_code; the source feed leaves many regional platforms (e.g. Southern
-          // Cross) blank. Rail-replacement bus stops carry a bogus platform_code ("Replacement
-          // bus"), but their mode is Replacement Bus rather than a rail one, so RAIL_MODES already
-          // excludes them and they render as a normal stop, not "Platform Replacement bus".
+          // Rail modes only: rail-replacement bus stops carry a bogus platform_code ("Replacement bus") but not
+          // a rail mode. Many regional platforms (e.g. Southern Cross) have none.
           platform:
             RAIL_MODES.has(mode) && stop.platformCode
               ? `Platform ${stop.platformCode}`
@@ -300,10 +261,8 @@ export function Stops() {
   // Drives the stop circle's size, and the label's with it — see the effect below.
   const compact = useCompact();
 
-  // route_id → a representative trip_id, so a vehicle we can't resolve to a specific static trip can
-  // still fall back to its route's stopping pattern. Resolved server-side (see
-  // types/representative.ts) — this used to score every shape in the network here, as did the selection
-  // and the tram resolver, three times over the same metadata for the same answer.
+  // route_id → its highest-scoring held shape's trip (routeRepScore), so a vehicle that resolves to no static
+  // trip can still fall back to its route's stopping pattern.
   const routeRepTrip = React.useMemo(() => {
     const best = new Map<string, { score: number; tripId: string }>();
     for (const detail of shapeDetails.values()) {
@@ -339,30 +298,21 @@ export function Stops() {
     trip?.route_id ?? vehicleMeta?.routeId ?? knownFeedRoute;
   const resolvedTripId =
     trip?.trip_id ??
-    // THE VEHICLE'S OWN TRIP, when it resolved to one. This used to take `vehicleMeta.tripId` first —
-    // the representative trip ingest picked for the SHAPE — which is a different trip from the one the
-    // vehicle is running. Same stopping pattern, so the highlight looked right, but it meant selecting
-    // one vehicle fetched two trips: this layer asked about the stand-in while the timeline asked about
-    // the real one. A trip that is in tripShapeMap is a static trip by construction, so when there is a
-    // shape there is a trip worth naming.
+    // The vehicle's own trip, not vehicleMeta.tripId (the shape's representative trip): same pattern, but
+    // naming the stand-in made one selection fetch two trips. A trip in tripShapeMap is static by construction.
     (vehicleShapeId ? vehicleTripId : undefined) ??
     vehicleMeta?.tripId ??
-    // The live trip id itself — an added/realtime-only "vpt" or V/Line id absent from the static feed.
-    // We resolve TO it (not the route's representative trip) so a trip with no static stop_times shows
-    // NO route stops, rather than substituting an approximate representative stopping pattern.
+    // The live trip id itself (an added "vpt" or V/Line id absent from the static feed), so a trip with no
+    // static stop_times shows no route stops rather than a substituted pattern.
     vehicleTripId ??
     (resolvedRouteId ? routeRepTrip.get(resolvedRouteId) : undefined);
-  // The selected variant's shape — an explicit trip's shape, the vehicle's shape, else the resolved
-  // trip's. Direction ticks filter to this exact shape so a selected variant shows its own ticks
-  // (including its terminus at its end), not the whole route's.
+  // Direction ticks filter to this exact shape, so a selected variant shows its own ticks and terminus.
   const resolvedShapeId =
     trip?.shape_id ??
     vehicleShapeId ??
     (resolvedTripId ? tripShapeMap?.get(resolvedTripId) : undefined);
-  // The shapes the selection highlights — mirrors useSelection, through the same predicate: a VARIANT (a
-  // route/variant row, or a live vehicle running one) fans out to its whole parent-group; a clicked
-  // DEPARTURE is just its own shape. The DB geometry ids of those shapes drive the tick filter, so ticks
-  // match the drawn polylines exactly (reissues share a geom id → the deduped tick still matches).
+  // Mirrors useSelection: a variant fans out to its merge group, a departure is just its own shape. Ticks match
+  // by geometry id, so a reissued shape still finds its deduped tick.
   const selectedGeoms = React.useMemo(() => {
     if (!resolvedShapeId) return [];
     const ids =
@@ -377,7 +327,7 @@ export function Stops() {
     return [...geoms];
   }, [resolvedShapeId, trip, vehicle, departure, shapeDetails]);
 
-  const token = resolvedTripId
+  const selectionKey = resolvedTripId
     ? `${resolvedTripId}:${vehicle?.vehicle?.id ?? ""}`
     : null;
 
@@ -387,69 +337,50 @@ export function Stops() {
     return route ? getRouteColors(route).color : null;
   }, [resolvedRouteId, routeMap]);
 
-  // Resolve stop IDs for the selected route/vehicle by fetching the trip's stop
-  // times on demand (GTFS stop_times, ordered by sequence) — no upfront map.
+  // The selected trip's stops, fetched on demand.
   const [stored, setStored] = React.useState<{
     ids: Set<string>;
-    token: string;
+    selectionKey: string;
   } | null>(null);
   React.useEffect(() => {
-    if (!token || !resolvedTripId) return;
+    if (!selectionKey || !resolvedTripId) return;
     let cancelled = false;
     getStopTimes(resolvedTripId).then((calls) => {
       if (cancelled || !calls) return; // null = fetch failed → keep current, don't hide on error
       const ids = calls
         .map((call) => call.stopId)
         .filter((id): id is string => !!id);
-      // Store the result even when EMPTY: a selected trip with no static stop_times (an added/realtime
-      // "vpt" or V/Line trip) resolves to an empty set, so the sync effect filters the stop layers to
-      // nothing — no route stops — rather than showing a substituted or browse stop list.
-      setStored({ token, ids: new Set(ids) });
+      // Stored even when empty: a trip with no static stop_times shows no route stops, rather than a
+      // substituted or browse stop list.
+      setStored({ selectionKey: selectionKey, ids: new Set(ids) });
     });
     return () => {
       cancelled = true;
     };
-  }, [token, resolvedTripId]);
+  }, [selectionKey, resolvedTripId]);
 
-  // The info panel's TramTracker-corrected pattern for the selected tram, when it has one (see
-  // setTramPattern). It supersedes the static stop_times fetched above so the map shows the stops the tram
-  // is ACTUALLY serving — minus the ones TramTracker says it skips, plus any the static pattern lacks.
-  // Deliberately scoped to the stop layer: the route polyline still comes from the GTFS shape, so a
-  // divergence between the two stays visible on the map rather than being hidden.
+  // The panel's TramTracker-corrected pattern for the selected tram (see setTramPattern) supersedes the static
+  // stop_times. The stop layer only: the polyline stays the GTFS shape, so a divergence stays visible.
   const tramPattern = useTramPattern();
   const renderIds = React.useMemo(() => {
-    // The panel publishes the corrected pattern against the physical TRAM number, which for a tram
-    // reached through TramTracker alone comes from the departure rather than a live marker — mirror its
-    // derivation here or the map silently ignores the pattern in exactly the case that needs it most
-    // (no GTFS-R trip, so the map's own fallback is the route's representative stopping pattern).
+    // The panel keys the pattern by tram number, which for a TramTracker-only tram comes from the departure;
+    // mirror that or the pattern is ignored exactly when there's no GTFS-R trip to fall back on.
     const vehicleId =
       vehicle?.vehicle?.id ??
       departure?.vehicleRef ??
       (departure?.vehicleNo != null ? String(departure.vehicleNo) : undefined);
     if (tramPattern && vehicleId && tramPattern.token === vehicleId)
       return new Set(tramPattern.stopIds);
-    if (stored && stored.token === token) return stored.ids;
-    // NOTHING HAS BEEN FETCHED YET, but the answer is usually already here. /api/shapes ships every
-    // shape's `stopIds` with its metadata (all 2,042 of the loaded modes', 71k ids), and the vehicle
-    // poll carries meta.shapeId — so by the time a marker can be clicked, the client holds the stopping
-    // pattern of the variant it is running. Rendering it now makes the stop layer react on the click
-    // instead of a round-trip later, which on a phone over the VPN is the difference the user sees.
-    //
-    // Measured against the fetch it pre-empts: for all 96 live vehicles in a sample, the shape's
-    // stopIds were identical to /api/stop-times?trip_id= — same ids, same order — including every
-    // shape flagged `skips`. The server derives both from the same trips, so this is the same answer
-    // early rather than an approximation.
-    //
-    // ONLY the vehicle's OWN shape, never a route fallback. resolvedShapeId can come from the route's
-    // representative trip when the vehicle resolves to nothing (V/Line's expired trip_ids, added "vpt"
-    // trips); substituting a stand-in pattern there is exactly what the fetch's empty-set case exists
-    // to prevent, so those still wait and then show no stops.
+    if (stored && stored.selectionKey === selectionKey) return stored.ids;
+    // Nothing fetched yet, but /api/shapes ships every shape's stopIds, so the vehicle's own shape answers on
+    // the click (identical to /api/stop-times for all 96 vehicles sampled). Never a route fallback: preventing
+    // a stand-in pattern is what the fetch's empty-set case is for.
     const ownShapeId = trip?.shape_id ?? vehicleShapeId;
     const known = ownShapeId ? renderMeta?.get(ownShapeId)?.stopIds : undefined;
     return known?.length ? new Set(known) : null;
   }, [
     stored,
-    token,
+    selectionKey,
     tramPattern,
     vehicle,
     departure,
@@ -458,31 +389,22 @@ export function Stops() {
     renderMeta,
   ]);
 
-  // The merged stop map, read by the click handler below. Held in a ref rather than closed over, so the
-  // handler always resolves against the CURRENT map — archived stops included — without the source and
-  // its six layers having to be torn down and rebuilt every time that map changes identity.
+  // Read by the click handler through a ref, so it resolves against the current map without the source and its
+  // six layers being rebuilt whenever the map changes identity.
   const stopMapRef = React.useRef(stopMap);
   React.useEffect(() => {
     stopMapRef.current = stopMap;
   }, [stopMap]);
 
   // ─── Add stops source + layers once, when the live stops arrive ──────────────
-  //
-  // Keyed on READINESS, not on the stop map itself. This effect removes the source in its cleanup, so
-  // any dep that changes identity when the data changes tears down the whole layer stack and rebuilds
-  // it — which is what `stopMap` (merged, so it changes on every archive toggle) used to do. Worse, the
-  // rebuilt source came back EMPTY while the apply effect below saw no change in its own inputs and so
-  // had nothing to re-send: flicking the archive on left the map holding 37 archived stops and none of
-  // the 29,072 live ones. The data lives in that effect; this one only builds the plumbing.
+  // Keyed on readiness, not the stop map: the cleanup removes the source, so a data dep would rebuild the whole
+  // layer stack, and the rebuilt source comes back empty while the apply effect sees nothing to re-send.
   const stopsReady = !!liveStopMap;
   React.useEffect(() => {
     if (!map || !stopsReady) return;
     if (map.getSource(SOURCE)) return;
 
-    // Created EMPTY: the effect below owns this source's data, live half and archived half, and runs in
-    // the same commit as this one — so there is one place that decides what is in it rather than two
-    // that have to agree. (It used to be seeded here as well, which meant building all 29,000 features
-    // twice on startup.)
+    // Created empty: the apply effect below owns the data.
     map.addSource(SOURCE, {
       type: "geojson",
       data: { type: "FeatureCollection", features: [] } as Parameters<
@@ -513,9 +435,7 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
 
-    // The selected stop's circle, always rendered regardless of zoom (like the selected route line).
-    // The base CIRCLE has a minzoom, so a selected stop would vanish when zoomed out; this keeps it
-    // visible. Same style as CIRCLE; filtered to the selected stop_id in the effect below.
+    // The selected stop's circle, at any zoom: the base CIRCLE has a minzoom. Filtered in the effect below.
     map.addLayer(
       {
         id: SELECTED_CIRCLE,
@@ -535,9 +455,8 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP),
     );
 
-    // "Platform X" labels below each circle. PLATFORM shows station platforms from MAP.zoom.stopLabel
-    // in (browse); SELECTED_PLATFORM shows a selected station's platforms at any zoom (no minzoom, so
-    // they persist when zoomed out). allow-overlap so every platform in a station keeps its label.
+    // "Platform X" labels. PLATFORM shows station platforms from MAP.zoom.stopLabel in; SELECTED_PLATFORM a
+    // selected station's at any zoom. allow-overlap so every platform in a station keeps its label.
     const platformLayout = {
       "text-field": ["get", "platform"] as maplibregl.ExpressionSpecification,
       "text-font": [MAP.font],
@@ -594,8 +513,7 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
-    // Selected-stop label: same style as LABEL but always available (not tied to a route selection)
-    // and rendered at any zoom (no minzoom), filtered to the currently-selected stop (effect below).
+    // The selected stop's label, at any zoom, filtered to it in the effect below.
     map.addLayer(
       {
         id: SELECTED_LABEL,
@@ -622,11 +540,8 @@ export function Stops() {
       insertMapLayerBefore(map, ZIndexLayer.STOP_LABEL),
     );
 
-    // Hover → native tooltip (title) with the stop name + pointer cursor.
-    // Click → select the stop. The pan/zoom to it is driven by the focus effect below (keyed on the
-    // selection), NOT here: the mobile sheet swaps to the details view on selection and republishes its
-    // (different) mid height, which the fit offset clears — firing the fly from a React effect lets it
-    // read that settled height by the commit lifecycle instead of racing it (see the focus effect).
+    // Click only selects. The fly-to lives in the focus effect below, so it reads the sheet's settled mid
+    // height after the selection commits instead of racing it.
     const onMove = (e: maplibregl.MapLayerMouseEvent) => {
       map.getCanvas().style.cursor = "pointer";
       map.getCanvas().title =
@@ -642,15 +557,9 @@ export function Stops() {
       if (!s) return;
       setSelected({ stop: s });
     };
-    // Every layer drawn from this source, not just the circles. SELECTED_CIRCLE because when stops are
-    // toggled off a selected station's platform circles render only through it (the browse CIRCLE is
-    // filtered to HIDDEN), so without it the children wouldn't be clickable at all.
-    //
-    // And the LABELS because a stop's name — or a station platform's "Platform 3" — is a bigger target
-    // than the 12.5px circle it belongs to, sits right beside it, and names the exact thing a click would
-    // select. It read as decoration: no pointer, and clicking it fell through to the route line underneath
-    // (or to the empty-map handler, which DESELECTED). The label carries the same stop_id as the circle,
-    // so the existing handlers work on it unchanged.
+    // Every layer from this source. SELECTED_CIRCLE, because with stops toggled off a selected station's
+    // platforms render only through it. The labels, because a name is a bigger target than its 12.5px circle,
+    // and a click on it fell through to the route line or deselected.
     const HIT_LAYERS = [
       CIRCLE,
       SELECTED_CIRCLE,
@@ -685,35 +594,21 @@ export function Stops() {
     };
   }, [map, stopsReady, setSelected]);
 
-  // Focus a newly-selected stop: pan + zoom so it lands in the clear area the panels leave (the offset
-  // mirrors where fitBounds would centre it). Driven from an effect keyed on the selected stop — not the
-  // click handler — so it fires AFTER the selection's render commits: by then the mobile sheet has swapped
-  // to the details view and BottomSheet's layout effect has republished its (different) mid height, so
-  // getFitOffset reads the SETTLED height by React's commit lifecycle (layout effects run before this
-  // passive effect) instead of racing it with a frame timer. Mirrors the vehicle's useVehicleFollow; the
-  // Focus button / stop-row taps re-centre from their own handlers, where the details view is already
-  // mounted and its height settled.
+  // Focus a newly-selected stop into the area the panels leave clear. An effect rather than the click handler,
+  // so it runs after the selection commits and getFitOffset reads the sheet's settled mid height (layout
+  // effects run first) instead of racing it. Mirrors useVehicleFollow.
   //
-  // Also re-runs on `sheetHalfHeight`: the header's "towards …" line (and any info chips) resolve a beat
-  // after the first commit, growing the mid height. When that settles, this re-fits onto the corrected
-  // offset — zeroing the small first-fit residual. `zoom` is Math.max so the re-centre never zooms out and
-  // continues a still-running zoom-in.
+  // Re-runs on `sheetHalfHeight` to absorb the header resolving a beat later, but only once per stop: re-flying
+  // on every later republish would take the camera back long after the user panned away. Math.max so the
+  // correction never zooms out.
   //
-  // That correction fires exactly ONCE per selected stop. The sheet republishes its mid height for all
-  // sorts of later reasons (content settling, a snap change, a poll), and re-flying on each of them is a
-  // camera that takes control back at arbitrary moments — long after you've panned somewhere else. A stop
-  // has no "follow" state to consult (unlike a vehicle's autoFocus: panning deliberately does NOT clear it
-  // here, so the timeline keeps auto-scrolling), so bounding it to one correction is the guard available.
-  //
-  // The target is the selected GTFS stop, or — for one of the 20 stops TramTracker serves that the bridge
-  // has no GTFS id for — TramTracker's own coordinate. Those select from search in any mode and from the
-  // debug overlay, and a selection that doesn't move the map is a selection you can't find.
+  // For the 20 TramTracker stops the bridge has no GTFS id for, the target is TramTracker's coordinate.
   const focusedStopRef = React.useRef<{
     corrected: boolean;
     target: unknown;
   } | null>(null);
-  // TramTracker's coordinate first, for the same reason the panel's Focus button prefers it: the
-  // selection came from that marker, and on a bridged stop the two coordinates are metres apart.
+  // TramTracker's coordinate first, as the panel's Focus button does: the selection came from that marker, and
+  // on a bridged stop the two are metres apart.
   const focusTarget = ttStop ?? stop;
   React.useEffect(() => {
     if (!map || !focusTarget) return;
@@ -726,10 +621,8 @@ export function Stops() {
     if (last?.target === focusTarget) {
       // Same stop → this run is a settle correction. Spend it, or bail if it's already been spent.
       if (last.corrected) return;
-      // A correction has no user intent behind it — it exists to absorb the sheet's settled height. With
-      // the sheet covering all but a strip of the viewport there is nothing to correct into, and the
-      // offset would only shift the stop under the sheet. The original focus above still runs; this is
-      // just the follow-up. See hasMapRoom.
+      // Nothing to correct into when the sheet covers all but a strip; the offset would only push the stop
+      // under it (see hasMapRoom).
       if (!hasMapRoom()) return;
       last.corrected = true;
     } else {
@@ -743,13 +636,8 @@ export function Stops() {
   }, [map, focusTarget, stop, ttStop, sheetHalfHeight]);
 
   // ─── Stop circle + label size follow the density switch ──────────────────────
-  // The circle IS the tap target — map.on("click", CIRCLE) hit-tests the rendered geometry and there is
-  // no wider invisible circle behind it — so 12.5px is a hard target to hit with a thumb. A finger gets
-  // 16px; a mouse keeps the size the map has always been drawn around, so a desktop map is unchanged.
-  //
-  // Applied here rather than baked into the layers above because those are built once, and this changes
-  // when the window crosses the breakpoint or the pointer does. Every value comes from one number (see
-  // stopCircle), so the ring stays 1/3 of the fill and the label stays as tall as the circle.
+  // The circle is the tap target (no wider hit area), so a finger gets 16px and a mouse keeps 12.5px. Applied
+  // here because the layers are built once; every value comes from one number (see stopCircle).
   React.useEffect(() => {
     if (!map || !map.getLayer(CIRCLE)) return;
     const { diameter, radius, ring, label } = compact
@@ -766,12 +654,7 @@ export function Stops() {
     }
   }, [map, compact, stopMap]);
 
-  // Which of the two names a stop is labelled with. NORMALLY TramTracker's ("St Georges Rd & Miller
-  // St"), which is the cleaner of the pair and what this map has always shown; in DEBUG mode the GTFS
-  // one, because that is when the TramTracker circles are on screen carrying their own names, and a
-  // label reading the same on both sides of a dashed link would say nothing about the bridge.
-  //
-  // Only tram stops have a tt_name at all, so everywhere else this is the same string either way.
+  // Debug mode labels by `gtfsName`, though since ingest resolves one name per stop it equals `name`.
   React.useEffect(() => {
     if (!map || !map.getLayer(LABEL)) return;
     const field = debugMode ? "gtfsName" : "name";
@@ -801,14 +684,13 @@ export function Stops() {
       map.setPaintProperty(CIRCLE, "circle-stroke-color", routeColor);
       map.setLayerZoomRange(CIRCLE, 0, 24);
       map.setLayerZoomRange(LABEL, MAP.zoom.stop, 24);
-    } else if (token) {
+    } else if (selectionKey) {
       // A selection is active but its stops haven't resolved yet — keep the
       // current filter rather than flashing every stop back on during the switch.
       return;
     } else if (!showStops) {
-      // Stops toggled off and nothing selected → hide the browse stop markers/labels. A selected route
-      // (renderIds branch above) and a selected stop/station (SELECTED_CIRCLE effect below) still show
-      // their stops regardless of this toggle.
+      // Stops toggled off and nothing selected. A selected route (above) or stop/station (SELECTED_CIRCLE
+      // effect below) still shows its stops.
       map.setFilter(CIRCLE, HIDDEN);
       map.setFilter(LABEL, HIDDEN);
       map.setFilter(PLATFORM, HIDDEN);
@@ -847,7 +729,7 @@ export function Stops() {
     renderIds,
     routeColor,
     activeFeeds,
-    token,
+    selectionKey,
     stop,
     selected.station,
     showStops,
@@ -856,8 +738,7 @@ export function Stops() {
   // ─── Selected stop / station → keep its circle(s) + platform number(s) shown at any zoom ─────
   React.useEffect(() => {
     if (!map || !map.getLayer(SELECTED_CIRCLE)) return;
-    // Circles to keep rendered regardless of zoom: every platform of a selected station, or the one
-    // selected stop (the base circle layer has a minzoom, so this keeps them visible).
+    // Every platform of a selected station, or the one selected stop.
     const stationIds = selected.station?.stopIds;
     const circleIds = stationIds ?? (stop?.id ? [stop.id] : []);
     map.setFilter(
@@ -882,34 +763,17 @@ export function Stops() {
       );
   }, [map, stop, selected.station]);
 
-  // ─── Direction ticks: add the source + symbol layer once (experimental) ──────────
-  //
-  // Deferred until the browser is idle, because this is the biggest payload the app fetches — 33 MB
-  // decoded, 2.4 MB on the wire — and it draws tick marks. Asked for on mount it competed with the
-  // routes and shapes the map cannot render at all without, and over HTTP/1.1's six connections per host
-  // that is not sharing bandwidth, it is holding a connection: measured from a phone, this request's
-  // body streamed for 23.6 seconds while others waited 36 seconds for a slot.
-  //
-  // requestIdleCallback rather than a timeout so it starts when the main thread has actually finished
-  // with the initial render, and a timeout fallback for Safari, which still has no idle callback.
-  // Direction ticks, COMPUTED from what is already loaded — the shapes on screen, their stops, and
-  // their routes' colours. See buildRouteTicks for why this is not a fetch any more.
-  //
-  // Memoised on those inputs, so it re-runs when a mode is switched on or a selection's detail lands,
-  // and not on a vehicle poll. The shape fields come from the merged detail where it exists and the
-  // render half otherwise, so a selected variant's ticks appear with its detail.
+  // ─── Direction ticks ─────────────────────────────────────────────────────────
+  // Computed from what's loaded (shapes, their stops, route colours); see buildRouteTicks for why not a fetch.
+  // A selection's detail overrides the render fields, so its ticks appear with it.
   const tickFields = React.useMemo(() => {
     const merged = new Map<string, ShapeRender>(renderMeta ?? []);
     for (const [shapeId, detail] of shapeDetails) merged.set(shapeId, detail);
     return merged;
   }, [renderMeta, shapeDetails]);
-  // Two memos, not one, and the split is the point. `tickFields` is a NEW Map on every selection (it
-  // merges the lazily-filled shapeDetails over renderMeta), so this memo runs whenever anything is
-  // selected — but buildRouteTicks hands back the PREVIOUS result object when none of the shapes
-  // actually changed. Wrapping it in the FeatureCollection inside the same memo threw that away: the
-  // wrapper was new every run, so the setData effect below re-sent all ~71k tick features to MapLibre
-  // on every click. Memoising the wrapper on the result keeps the identity buildRouteTicks worked to
-  // preserve, and setData only fires when the ticks have genuinely moved.
+  // A separate memo on purpose: tickFields is a new Map on every selection, but buildRouteTicks returns the
+  // previous result when no shape changed. Wrapping it in the same memo re-sent all ~71k tick features on every
+  // click.
   const ticks = React.useMemo(
     () => buildRouteTicks(shapesMap, tickFields, stopMap, routeMap),
     [shapesMap, tickFields, stopMap, routeMap],
@@ -924,29 +788,16 @@ export function Stops() {
   );
 
   // ─── Stop labels: place each on the side away from its route line (opposite its tick) ─────────────
-  // The per-stop directions ride along with the ticks payload (stopDirs). Once loaded, rebuild the
-  // stops source with each feature's `dir` set; until then labels default to "S" (below), as before.
   const stopDirs = routeTicks.stopDirs;
 
-  // Built in two halves for the same reason the route lines are: the archive has to be able to come and
-  // go without the live network being rebuilt around it. The live half is memoised on the live stop map
-  // and the label directions, so it changes when the feed does or when the ticks payload lands — not
-  // when the archive toggle moves.
   const liveStopFeatures = React.useMemo(
     () => (liveStopMap ? buildStopFeatures(liveStopMap, stopDirs) : null),
     [liveStopMap, stopDirs],
   );
-  // The archived half, built from the dropped stops ALONE. Station grouping is therefore archive-local:
-  // an archived platform cannot join a live station's group here. That is true of exactly one stop in
-  // the data today (Boronia's rail-replacement bay), and buildRailStations excludes rail-replacement
-  // stops by rule anyway — while the reverse, letting withdrawn platforms decide how a live station is
-  // labelled, would be wrong however few of them there were.
   // Apply, skipping a re-send of data the source already holds.
   const appliedStops = React.useRef<{
     live: object[] | null;
-    // The source instance `live` was applied to. A re-created source is an EMPTY one, whatever was last
-    // sent to the one before it, so identity is the honest test — cheaper and harder to get wrong than
-    // a counter, and it cannot drift from the thing it describes.
+    // The source `live` was applied to: a re-created source is empty whatever was sent before.
     source: unknown;
   }>({ source: null, live: null });
   React.useEffect(() => {
@@ -1005,13 +856,9 @@ export function Stops() {
         source: TICK_SOURCE,
         minzoom: MAP.zoom.tick,
         layout: {
-          // Termini (route ends) get a flat cap crossing the line (centre anchor); every other stop
-          // gets a one-sided tick reaching from the centreline toward the stop (bottom anchor). The
-          // selection effect swaps in taller variants when a route is selected.
           "icon-image": tickImageExpr(false),
-          // Rotate each mark to face its stop. Overlap flags keep every one (they station near stops).
-          // symbol-sort-key mirrors the polylines' sortKey so, where routes share a corridor, the top
-          // route's mark wins — matching the visible line colour.
+          // symbol-sort-key mirrors the polylines' sortKey, so on a shared corridor the top route's mark wins,
+          // matching the visible line colour.
           "icon-rotate": ["get", "bearing"],
           "icon-rotation-alignment": "map",
           "icon-anchor": [
@@ -1025,17 +872,13 @@ export function Stops() {
           "icon-size": 1,
           "symbol-sort-key": ["get", "sortKey"],
         },
-        // Per-mark route colour, tinting the SDF (each carries its route's colour).
         paint: { "icon-color": ["get", "color"] },
       },
       // Under the polylines (bottom of the POLYLINE tier), like the direction arrows — so the line
       // covers the tick's inner half and only its reach past the edge shows.
       insertMapLayerBefore(map, ZIndexLayer.POLYLINE),
     );
-    // Selected route's terminus caps, drawn ABOVE the selection highlight (below stops) so the thick
-    // selected polyline doesn't bury the route's end caps. Same source/layout as TICK_LAYER, but always
-    // the selected cap image and centre anchor (it only ever shows termini). Empty until a route is
-    // selected — the selection effect sets its filter.
+    // TICK_TERMINUS_LAYER: the selected cap, centre-anchored; empty until the selection effect filters it.
     map.addLayer(
       {
         id: TICK_TERMINUS_LAYER,
@@ -1069,7 +912,7 @@ export function Stops() {
     };
   }, [map]);
 
-  // ─── Direction ticks: load the precomputed all-polyline points once available ────
+  // ─── Direction ticks: send the built ticks to the source ────
   React.useEffect(() => {
     if (!map) return;
     const src = map.getSource(TICK_SOURCE) as
@@ -1078,8 +921,7 @@ export function Stops() {
   }, [map, routeTicks]);
 
   // ─── Direction ticks: recolour to the mode colour for modes in the service-network view ──────────
-  // Mirrors the route lines/arrows: a tick whose feed is "networked" takes the single mode colour,
-  // otherwise its own route colour.
+  // As the route lines do; other ticks keep their route colour.
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
     const networked = [...networkModes];
@@ -1099,12 +941,10 @@ export function Stops() {
     map.setPaintProperty(TICK_LAYER, "icon-color", iconColor);
   }, [map, networkModes]);
 
-  // ─── Direction ticks: on/off toggle (from the filter panel). The layer's minzoom still gates the
-  // zoom appearance, like the direction arrows. ──────────────────────────────────────────────────
+  // ─── Direction ticks: on/off toggle (the layer's minzoom still gates zoom) ──────────────────────────
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    // Ticks are a sub-toggle of stops, so the Stops master must be on — EXCEPT when a route is
-    // selected, where the ticks (like that route's stops) render regardless of the Stops toggle.
+    // A sub-toggle of Stops, except with a route selected, when ticks show like its stops.
     const routeSelected = !!(trip ?? vehicle);
     const vis = showTicks && (showStops || routeSelected) ? "visible" : "none";
     map.setLayoutProperty(TICK_LAYER, "visibility", vis);
@@ -1112,25 +952,16 @@ export function Stops() {
       map.setLayoutProperty(TICK_TERMINUS_LAYER, "visibility", vis);
   }, [map, showStops, showTicks, trip, vehicle]);
 
-  // ─── Direction ticks: follow what the route lines render. Selected route/variant → only that exact
-  // shape's ticks (its own stops + its own terminus), drawn larger. Otherwise (browse) → the main
-  // shapes' ticks (a route has ~100s of overlapping variants; only the main is shown to avoid the
-  // overdraw), minus hidden routes and, in Night Network, non-night routes — keyed by route_id like
-  // routes-line, so toggling a route hides its ticks. The layer's MAP.zoom.tick minzoom still caps zoom.
+  // ─── Direction ticks follow the route lines ──────────────────────────────────
+  // A selection → only its shapes' ticks, drawn larger; browse → main shapes only, minus hidden routes and, in
+  // Night Network, non-night routes.
   React.useEffect(() => {
     if (!map || !map.getLayer(TICK_LAYER)) return;
-    // `token` alone is enough: the moment something is selected the ticks belong to the SELECTION,
-    // and `selectedGeoms` is empty until shapeDetails resolves, so this draws none of them. That is the
-    // point. Holding the browse ticks through the gap (what the old `else if (token) return` did, to
-    // avoid a flash) left ~380ms of ticks for routes whose LINES had already been hidden in the same
-    // frame the selection was made — ticks tracing nothing, which read as stray marks on the map rather
-    // than as a layer mid-update. The stop CIRCLES still hold, deliberately: an empty stop layer is
-    // worse than a stale one, and they are not tied to a line the way a tick is.
-    if (renderIds || token) {
-      // Match every polyline the selection draws, by GEOMETRY id (not shape_id): a variant fans out to
-      // its parent-group's geometries, an individual trip (vehicle/service) is its one geometry. Matching
-      // by geom (not shape_id) means a reissued shape — different shape_id, same physical path — still
-      // resolves to the deduped tick that was emitted for that geometry.
+    // `token` alone clears the browse ticks: selectedGeoms is empty until shapeDetails resolves, and holding
+    // the browse ticks through that gap left ~380 ms of ticks for lines already hidden. Stop circles do hold,
+    // since an empty stop layer is worse than a stale one.
+    if (renderIds || selectionKey) {
+      // By geometry id, not shape_id, so a reissued shape (same path) still matches its deduped tick.
       const onShape: maplibregl.FilterSpecification = [
         "in",
         ["get", "geom"],
@@ -1162,7 +993,7 @@ export function Stops() {
       if (map.getLayer(TICK_TERMINUS_LAYER))
         map.setFilter(TICK_TERMINUS_LAYER, MATCH_NONE);
     }
-  }, [map, renderIds, selectedGeoms, token, hiddenIds, nightMode]);
+  }, [map, renderIds, selectedGeoms, selectionKey, hiddenIds, nightMode]);
 
   return null;
 }

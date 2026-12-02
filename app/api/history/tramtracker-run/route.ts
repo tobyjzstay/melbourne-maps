@@ -2,15 +2,9 @@ export const dynamic = "force-dynamic";
 
 import { archivedRunAt, sweptTramAt } from "@/app/api/history-sweep";
 
-// One tram's TramTracker run as it stood at `?at=`, standing in for /api/tramtracker/run.
-//
-// This is the endpoint whose absence was most visible. Frozen at 20:01 last night, selecting a tram
-// still asked the LIVE per-tram endpoint what it was doing — so its stop timeline showed the snapshot's
-// run for the stops behind it and TONIGHT's run for the stops ahead. Tram 2006 read 19:55 … 20:11 and
-// then jumped to 00:33: one vehicle, two runs, four hours apart, in one list.
-//
-// Answered out of the snapshot's own sweep rather than re-deriving from the archived frames, so a tram's
-// panel cannot disagree with the marker and the dot beside it about what it is running.
+// One tram's TramTracker run as it stood at `?at=`, standing in for /api/tramtracker/run. Without it a
+// frozen map asked the live endpoint, mixing the snapshot's run with tonight's (tram 2006 read 19:55 …
+// 20:11 then 00:33). From the snapshot's own sweep, so the panel can't disagree with the marker.
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const at = Number(params.get("at"));
@@ -34,19 +28,16 @@ export async function GET(request: Request) {
   if (!Number.isFinite(at) || !tramNo) return Response.json(empty);
 
   const tram = await sweptTramAt(at, Number(tramNo));
-  // The boards did not name this tram at that instant — it was in the depot, or between runs where
-  // nothing could see it. An empty run, not an error.
+  // The boards did not name this tram at that instant (depot, or between runs).
   if (!tram) return Response.json(empty);
 
-  // Direction from the tram's OWN run, which is what the live endpoint reports (TramTracker's `Up`),
-  // not from the sighting. The sighting's direction is inferred from the stop that saw it and is null
-  // wherever that stop serves both ways — tram 2075 at 20:01 was seen from one of those, so reporting
-  // the sighting's direction sent the panel a "down" for a tram TramTracker itself called up. Null when
-  // neither knows: an unstated direction must not read as a stated one.
+  // Direction from the tram's own run (TramTracker's `Up`, as live reports), not from the sighting:
+  // that's inferred from the stop that saw it and null wherever the stop serves both ways (tram 2075 at
+  // 20:01 read "down" for a tram TramTracker called up). Null when neither knows.
   const run = archivedRunAt(at, Number(tramNo));
 
   return Response.json({
-    // Already GTFS stop ids in run order, accumulated the same way the live sweep accumulates them.
+    // GTFS stop ids in run order, accumulated as the live sweep does.
     stops: tram.estimates,
     suffix: tram.headBoardRouteNo.replace(/^\d+/, ""),
     routeNo: tram.routeNo,
@@ -58,11 +49,9 @@ export async function GET(request: Request) {
     destination: tram.destination || null,
     hasDisruption: tram.hasDisruption,
     hasSpecialEvent: tram.hasSpecialEvent,
-    // The live endpoint reads this off the stop board's message field, which the archived board rows
-    // don't carry — the flag above survives, the wording doesn't.
+    // The live endpoint reads this off the board's message field, which archived board rows don't carry.
     specialEventMessage: null,
-    // The debug panel prints the upstream JSON; here that is the archived scan, which is what the
-    // upstream response was reduced from.
+    // The archived scan, which the upstream response was reduced from.
     raw: { run, board: null },
   });
 }

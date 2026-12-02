@@ -3,9 +3,8 @@
 //   pnpm compare:tram-stops                 the newest scan in data/tram-stop-scans/
 //   pnpm compare:tram-stops <file.json.gz>  a specific one
 //
-// Everything here is asked of a STORED scan rather than of the live network, so the list and the ground
-// truth are the same instant and repeated runs are comparable. Re-scanning to answer a new question would
-// silently change what's being compared against.
+// Asked of a stored scan, not the live network, so the list and the ground truth are the same instant and
+// repeated runs are comparable.
 import { getTramDirectory } from "@/app/api/tram-sweep";
 import {
   TRAM_CITY_CIRCLE_STOPS,
@@ -94,8 +93,7 @@ async function main() {
   }
 
   // Leave-one-out: what the union loses if a group is dropped. A group can look strong alone and add
-  // nothing, because the trams it sees are already covered — that difference is the only thing that
-  // justifies its calls.
+  // nothing when its trams are already covered.
   const allSeen = sightings(scan, unique);
   console.log("\ngroup contribution (drop it and see what the union loses)");
   for (const [name, stops] of sets.slice(0, -2)) {
@@ -111,9 +109,8 @@ async function main() {
     );
   }
 
-  // What the list misses, and where those trams actually were — the only stops that could have caught
-  // them. Ranked by how many misses each would recover, so "add these N" is answerable rather than a
-  // guess. Stops already in the list are excluded.
+  // What the list misses, and the stops where those trams were, ranked by how many misses each would
+  // recover. Stops already in the list are excluded.
   const seen = sightings(scan, unique);
   const missed = [...all.keys()].filter((v) => !seen.has(v));
   console.log(`\nmissed ${missed.length} of ${all.size} trams`);
@@ -181,8 +178,8 @@ async function main() {
   console.log(`\nstops in the list whose board was empty: ${dead.length}`);
   for (const stopNo of dead) console.log(`    ${stopNo}  ${nameOf(stopNo)}`);
 
-  // Per-route recall. A route whose trams TramTracker won't describe individually has nothing to fall
-  // back on, so a gap there costs more than the headline number suggests — route 35 above all.
+  // Per-route recall. A route whose trams TramTracker won't describe individually (route 35 above all)
+  // has nothing to fall back on, so a gap there costs more than the headline suggests.
   const perRoute = new Map<string, { seen: number; total: number }>();
   for (const [vehicleNo, route] of all) {
     if (!perRoute.has(route)) perRoute.set(route, { seen: 0, total: 0 });

@@ -2,16 +2,10 @@ export const dynamic = "force-dynamic";
 
 import { tramDbReadOnly } from "@/app/lib/tram-db";
 
-// A read-only window onto the store, for the questions no page has been built for yet.
+// A read-only window onto the store, for one-off questions no page has been built for.
 //
-// Every view so far answers one shaped question — a tram's day, a route's trips — and each new one costs
-// a route and a page. Most of what you want from a store like this is asked once: which trams ran two
-// routes on the same day, how many calls came from boards per hour, what the score distribution looks
-// like. This is that, without building a UI per question.
-//
-// Two guards, and the first is the one that matters. The connection is opened READ ONLY, so SQLite itself
-// refuses a write no matter what gets past the parser — verified: `attempt to write a readonly database`.
-// The statement check on top is only there to give a clear message rather than a database error.
+// The connection is opened read-only, so SQLite refuses any write that gets past the statement check
+// (verified: `attempt to write a readonly database`). The check only gives a clearer message.
 
 const MAX_ROWS = 1000;
 const db = tramDbReadOnly;
@@ -19,7 +13,6 @@ const db = tramDbReadOnly;
 export async function GET(request: Request) {
   const query = (new URL(request.url).searchParams.get("q") ?? "").trim();
 
-  // The schema, so a caller knows what there is to ask about without leaving the page.
   const tables = (
     db()
       .prepare(
@@ -60,8 +53,7 @@ export async function GET(request: Request) {
 
   try {
     const started = Date.now();
-    // Wrapped rather than trusting the caller to add a LIMIT: a stray `SELECT * FROM call` is 265,000
-    // rows, and the wrap bounds it whatever the inner query does.
+    // Wrapped rather than trusting the caller's LIMIT: a stray `SELECT * FROM call` is 265,000 rows.
     const rows = db()
       .prepare(
         `SELECT * FROM (${query.replace(/;\s*$/, "")}) LIMIT ${MAX_ROWS}`,

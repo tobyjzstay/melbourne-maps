@@ -25,8 +25,7 @@ const meta = (over: Partial<ShapeDetail>): ShapeDetail =>
     ...over,
   }) as ShapeDetail;
 
-// A ShapeDetail names its own shape_id, so the fixture's keys are stamped onto the records here —
-// buildVariants reads `id` off the shape rather than being handed a parallel list of trips.
+// buildVariants reads `id` off the shape, so the fixture's keys are stamped onto the records.
 const build = (shapes: Record<string, ShapeDetail>) => {
   const withIds = new Map(
     Object.entries(shapes).map(([id, shape]) => [id, { ...shape, id }]),
@@ -39,8 +38,8 @@ const build = (shapes: Record<string, ShapeDetail>) => {
 };
 
 describe("buildVariants", () => {
-  // Route 59 to Airport West: the express (1828) and the all-stops variant (1837) share a merge group,
-  // so they are ONE entry — before this they were two, both rendering without a variant suffix.
+  // Route 59 to Airport West: the express (1828) and the all-stops variant (1837) share a merge group.
+  // They were two entries, both rendering without a variant suffix.
   test("59: an express and its all-stops twin are one variant", () => {
     const variants = build({
       express: meta({
@@ -60,8 +59,8 @@ describe("buildVariants", () => {
     assert.deepEqual(variants[0].shapeIds.sort(), ["allStops", "express"]);
   });
 
-  // The representative's trip is what the stop list and timeline are drawn from, so it has to be the
-  // member that stops everywhere — otherwise merging silently hides the stops the express runs past.
+  // The representative's trip is what the stop list and timeline are drawn from, so a skipping member
+  // would hide the stops the express runs past.
   test("represents a merged variant by its all-stops member", () => {
     const variants = build({
       express: meta({
@@ -75,8 +74,8 @@ describe("buildVariants", () => {
     assert.equal(variants[0].trip.shape_id, "allStops");
   });
 
-  // Measured over the payload: 64 merge groups have no kind:"main" member at all and another 44 have
-  // one that itself skips, so preferring "main" would pick an express in both cases.
+  // Measured over the payload: 64 merge groups have no default member and another 44 have one that
+  // skips.
   test("prefers the all-stops member over a main one that skips", () => {
     const variants = build({
       expressMain: meta({

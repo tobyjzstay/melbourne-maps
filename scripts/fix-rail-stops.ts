@@ -1,33 +1,22 @@
 /**
- * Fix rail stops' `modes`, setting them from actual service rather than feed-folder
- * membership. GTFS lists a station's stop_ids in every rail feed it appears in, so a
- * platform at an interchange (e.g. Southern Cross) ends up tagged metro + regional +
- * interstate even though that specific platform only serves one of them — which then
- * colours it wrong on the map.
+ * Set rail stops' `modes` from actual service rather than feed-folder membership. GTFS lists a station's
+ * stop_ids in every rail feed it appears in, so an interchange platform (e.g. Southern Cross) is tagged
+ * metro + regional + interstate though it serves one, and is coloured wrong.
  *
- * Algorithm: for each stop, look at the trips that actually call there (stop_times →
- * trips → routes) and collect the rail FEEDS among them. A stop's rail modes become
- * exactly those it is served by; non-rail modes (tram/bus/coach/…) are left untouched,
- * and rail modes with no service are dropped.
+ * A stop's rail modes become exactly the rail feeds of the trips calling there; non-rail modes are left
+ * alone. Classified by the route's `feed`, not route_type: SRL and MAR ride route_type 400 with their own
+ * feed, so route_type would re-stamp their stations as metro (as in app/lib/route-geojson.ts).
  *
- * Classify by the route's `feed`, not its route_type: SRL and MAR ride the metro network
- * (route_type 400) but carry their own feed ("srl"/"mar"), so keying off route_type would
- * re-stamp their stations with the metro mode (the exact issue SkyBus avoids by being a
- * distinct feed on route_type 3). Mirrors app/lib/route-geojson.ts's `feed ?? route_type`.
- *
- * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing
- * DB:  tsx scripts/fix-rail-stops.ts   (or: pnpm fix:rail-stops)
+ * Run at ingest, or standalone against an existing DB: pnpm fix:rail-stops
  */
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
 import { Feed } from "../types/feed";
 
-// The rail route_types this pass recomputes service for (metro/urban, regional, interstate). SRL/MAR
-// ride the metro network on route_type 400, so they're included and then distinguished by feed below.
+// Metro/urban, regional, interstate. SRL/MAR are on 400 and told apart by feed below.
 const RAIL_TYPES = [2, 102, 400] as const;
-// The mode strings this pass may add/strip: the rail route_type feeds ("2"/"102"/"400") PLUS the custom
-// rail feeds that share a route_type ("srl"/"mar"). A non-rail mode is never in here, so it's preserved.
+// The rail route_type feeds plus the custom rail feeds sharing one; a non-rail mode is never in here.
 const RAIL_FEEDS = new Set<string>([
   ...RAIL_TYPES.map(String),
   Feed.SRL,
@@ -38,8 +27,7 @@ export function fixRailStopModes(db: DatabaseSync): {
   changed: number;
   served: number;
 } {
-  // Rail FEEDS actually serving each stop, via the trips that call there. feed lives in the route's json
-  // blob (there's no `feed` column); fall back to route_type when a route carries no explicit feed.
+  // feed lives in the route's json blob (no `feed` column), falling back to route_type.
   db.exec("DROP TABLE IF EXISTS _rail_trips");
   db.exec(
     `CREATE TEMP TABLE _rail_trips AS
@@ -74,7 +62,6 @@ export function fixRailStopModes(db: DatabaseSync): {
     const s = JSON.parse(row.json) as { modes?: string[] };
     const existing = Array.isArray(s.modes) ? s.modes.map(String) : [];
     const railServed = served.get(row.stop_id);
-    // Only touch stops that either are rail-served or currently carry a rail mode.
     if (!railServed && !existing.some((m) => RAIL_FEEDS.has(m))) continue;
     const modes = [
       ...new Set([
@@ -91,9 +78,8 @@ export function fixRailStopModes(db: DatabaseSync): {
   return { changed, served: served.size };
 }
 
-// CLI: run directly against the built DB.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const db = new DatabaseSync(DB_PATH); // read-write
+  const db = new DatabaseSync(DB_PATH);
   const started = Date.now();
   console.info(`Fixing rail stop modes in ${DB_PATH} …`);
   const { changed, served } = fixRailStopModes(db);

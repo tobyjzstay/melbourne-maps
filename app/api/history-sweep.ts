@@ -37,47 +37,33 @@ import {
   stopOrderForTrip,
 } from "./util";
 
-// The tram picture as it was at a past instant, rebuilt from the archive.
+// The tram picture as it was at a past instant, rebuilt from the archive. It reads the same two TramTracker
+// endpoints the live sweep (tram-sweep.ts) does, off disk, and shares its geometry (sweepGeometry) and trip
+// matching (matchTramTrip + the whole-fleet settlement).
 //
-// The live sweep (app/api/tram-sweep.ts) reads the same two TramTracker endpoints this reads off disk —
-// stop boards for WHICH trams exist, the per-tram run for what each one is DOING — so the reduction here
-// is deliberately the same shape as the one there, and shares its geometry (see sweepGeometry) and its
-// trip matching (matchTramTrip, then the whole-fleet settlement) rather than approximating them.
+// It can't share the live sweep's memory (interpolation track, per-run estimate history, last run key):
+// a replay through it would overwrite the live map with last Tuesday. So this path is stateless, and:
+//  · Position comes from two archived frames: the plan only lists stops ahead, so an earlier frame
+//    supplies the stop since passed. Without one the tram sits on its next stop, as live does untracked.
+//  · `runStartKnown` is always false: a snapshot watched no run begin, so a historical timeline shows the
+//    whole pattern.
 //
-// What it cannot share is the live sweep's memory. That accumulates across sweeps in module state — the
-// interpolation track, the per-run estimate history, the last run key — and running a replay through it
-// would overwrite the live map's own picture with a reading from last Tuesday. So this is a separate,
-// stateless path, and the two differences that follow from that are called out at their sites:
-//
-//  · POSITION comes from two archived frames rather than a running track. The plan only ever lists stops
-//    AHEAD, so an earlier frame supplies the stop the tram has since passed and the leg becomes
-//    measurable. Without one the tram sits on its next stop, which is the same fallback the live sweep
-//    uses before it has a track.
-//  · `runStartKnown` is always false. It means "we watched this run begin", and a snapshot watched
-//    nothing. The client uses it to decide whether it may drop the scheduled pattern's earlier rows;
-//    false is the conservative answer, so a historical timeline shows the whole pattern.
-//
-// Trams only: the archive holds the tram GTFS-R feeds and the TramTracker scans, because that is what
-// archive-trams.ts was written to capture. There is no stored history for trains or buses.
+// Trams only: archive-trams.ts captures the tram GTFS-R feeds and TramTracker scans, nothing else.
 
-/** How far back to look for the frame that supplies a tram's PASSED stop. Fleet scans land every ~2
- *  minutes; a tram covers a stop or two in that time, which is exactly the leg we want to measure. Too
- *  far back and the "previous" stop is several stops behind, making the interpolation a long straight
- *  line across a bend. */
+/** For the frame that supplies a tram's passed stop. Fleet scans land every ~2 minutes, a stop or two of
+ *  travel; further back the "previous" stop is several behind, a long straight line across a bend. */
 const PRIOR_FRAME_MS = 4 * 60_000;
-/** Same cap the live sweep puts on how many trips one tram may offer — see MAX_TRIP_CANDIDATES there. */
+/** See MAX_TRIP_CANDIDATES in the live sweep. */
 const MAX_TRIP_CANDIDATES = 3;
 const SWEEP_CACHE_PREFIX = "history:sweep:v1:";
 const SWEEP_CACHE_MS = 10 * 60_000;
 
-/** What a caller gets for an instant the archive cannot describe: an empty sweep, not an error, so a gap
- *  in the capture reads as "we hold nothing for then" rather than breaking the surface asking. */
+/** An empty sweep, not an error, so a capture gap reads as "we hold nothing for then". */
 export function emptySweep(at: number): TramSweep {
   return {
     trams: [],
     remembered: [],
-    // A replay reconstructs what the sweep PUBLISHED; the unplaced-run store is live-process state
-    // (see unplacedRuns), so there is nothing archived to rebuild it from.
+    // The unplaced-run store is live-process state (see unplacedRuns); nothing archived to rebuild it from.
     unplaced: [],
     stopsPolled: 0,
     stopsFailed: 0,
@@ -87,7 +73,7 @@ export function emptySweep(at: number): TramSweep {
   };
 }
 
-/** One tram out of the snapshot, for the per-vehicle endpoints — same reduction, so they cannot disagree. */
+/** For the per-vehicle endpoints: same reduction, so they can't disagree. */
 export async function sweptTramAt(
   at: number,
   vehicleNo: number,
@@ -96,31 +82,25 @@ export async function sweptTramAt(
   return sweep?.trams.find((tram) => tram.vehicleNo === vehicleNo) ?? null;
 }
 
-/** The archived per-tram run behind that sighting, as TramTracker served it — for the debug panel. */
+/** For the debug panel. */
 export function archivedRunAt(at: number, vehicleNo: number): ScanRun | null {
   const fleet = parseJsonFrame<FleetScan>(frameAt("tt-fleet", at)?.body);
   return fleet?.runs[String(vehicleNo)] ?? null;
 }
 
-/**
- * One stop's TramTracker board as it stood at `at`, in the same shape the live board is served in.
- *
- * Two sources merged, mirroring fetchStopPredictions:
- *
- *  · THE ARCHIVED BOARD for this stop. A full-network scan, so every stop has one — unlike the live
- *    sweep, which polls a curated ~380 of 1658. It is the only source carrying the scheduled rows with
- *    no tram assigned yet (VehicleNo 0/-1), and it wins on a tram both sources describe, being that
- *    stop's own reading.
- *  · THE FLEET'S PLANS, inverted by stop, from the snapshot's sweep. A board is capped at three rows per
- *    route; the plans are not, which on the shared city corridors is the difference between one tram
- *    heading your way and all of them. They also carry the trip the sweep placed each call on, which is
- *    what tells a terminating call from a departing one.
- */
-/** How long a call stays on a board after it was due — the same minute's grace the live board gives its
- *  plan calls, so a tram that has just left is still offered for a moment rather than vanishing as the
- *  clock crosses its time. */
+/** The same minute's grace the live board gives its plan calls, so a tram that just left doesn't vanish as
+ *  the clock crosses its time. */
 const PAST_DUE_GRACE_MS = 60_000;
 
+/**
+ * One stop's TramTracker board as it stood at `at`, in the live board's shape. Two sources, mirroring
+ * fetchStopPredictions:
+ *
+ *  · The archived board for this stop: a full-network scan (live polls a curated ~380 of 1658). The only
+ *    source of scheduled rows with no tram assigned yet (VehicleNo 0/-1), and it wins on a tram both name.
+ *  · The fleet's plans, inverted by stop. A board is capped at three rows per route; the plans aren't, and
+ *    they carry each call's trip, which tells a terminating call from a departing one.
+ */
 export async function archivedStopBoardAt(
   at: number,
   gtfsStopId: string,
@@ -133,8 +113,7 @@ export async function archivedStopBoardAt(
     for (const row of boards?.boards[String(stopNo)] ?? []) {
       if (!row.predicted) continue;
       fromBoard.push({
-        // HeadBoardRouteNo is the displayed number and carries the variant suffix ("67a" for a
-        // short-working); RouteNo is the bare base. Prefer the former, as the live board does.
+        // HeadBoardRouteNo carries the variant suffix ("67a"); RouteNo is the bare base. As the live board.
         routeNo: String(row.headBoardRouteNo || row.routeNo || ""),
         destination: row.destination,
         predicted: row.predicted,
@@ -163,22 +142,14 @@ export async function archivedStopBoardAt(
       });
     }
   }
-  // PAST-DUE CALLS GO, exactly as they do live (see getPlanCalls in tram-boards.ts, whose comment is
-  // this rule): "a plan keeps a stop until the tram is observed beyond it, so without this a board
-  // would still be offering trams that left minutes ago."
-  //
-  // The replay had no such filter, and a tram's archived estimates are precisely a list of stops it has
-  // ALREADY passed as well as ones it hasn't — the last thing TramTracker said about each survives the
-  // tram going by. So stop 19481 at 20:01 offered four route 59s at 19:11, 19:21, 19:33 and 19:49,
-  // trams that had been and gone, above the ones actually due. The board frame itself can be a couple of
-  // minutes old too, so the same cut is applied to both halves rather than to the plans alone.
-  // A row with no time at all states nothing to be past-due about, so it stays — the live board keeps
-  // those too.
+  // Past-due calls go, as they do live (see getPlanCalls in tram-boards.ts). A tram's archived estimates
+  // include stops it already passed, so without this stop 19481 at 20:01 offered four route 59s from 19:11
+  // to 19:49. The board frame can be minutes old too, so both halves are cut. A row with no time stays.
   const due = (row: TtStopPrediction) =>
     row.predicted == null ||
     Date.parse(row.predicted) >= at - PAST_DUE_GRACE_MS;
-  // Reduced by the live path's own merge: deduped per tram (or per route+time for a row with no tram
-  // assigned yet) and time-sorted, so a stop mapping to several StopNos doesn't list a tram twice.
+  // The live path's merge: deduped per tram (or route+time with no tram yet) and time-sorted, so a stop
+  // mapping to several StopNos doesn't list a tram twice.
   const rows = mergePredictions([fromBoard.filter(due), fromPlans.filter(due)]);
   return rows.length ? rows : null;
 }
@@ -192,13 +163,12 @@ function parseJsonFrame<T>(body: Uint8Array | undefined): T | null {
   }
 }
 
-/** A tram's archived run as the plan the live sweep would have captured: stops ahead, with their ETAs. */
+/** As the plan the live sweep would have captured: stops ahead, with their ETAs. */
 function planOf(run: ScanRun | undefined): PlanStop[] {
   if (!run) return [];
   const stops: PlanStop[] = [];
   for (const stop of run.stops) {
-    // The scanner already corrected these for the endpoint's after-midnight +24h defect (see sameDayAs),
-    // so unlike the live capture there is nothing to re-anchor here.
+    // The scanner already corrected the endpoint's after-midnight +24h defect (see sameDayAs).
     const eta = stop.predicted ? Date.parse(stop.predicted) : NaN;
     if (typeof stop.stopNo === "number" && !Number.isNaN(eta))
       stops.push({ stopNo: stop.stopNo, eta });
@@ -207,16 +177,12 @@ function planOf(run: ScanRun | undefined): PlanStop[] {
 }
 
 /**
- * Whether two frames describe the SAME run, so the earlier one's stops may be read as this run's past.
+ * Whether two frames describe the same run, so the earlier one's stops may be read as this run's past: the
+ * archive's version of the live sweep dropping its stops when a tram starts a new run. Without it, a
+ * turnaround between frames anchored the pattern match on the previous run (57 of 251 morning-peak matches
+ * landed over ten minutes off).
  *
- * The live sweep drops its accumulated stops whole when a tram starts a different run, and this is the
- * archive's version of that test. Without it a tram that turned round between the two frames gets a plan
- * spanning both journeys, and the stop-pattern match anchors on where the PREVIOUS run began: measured
- * over a morning peak, 57 of 251 pattern matches landed more than ten minutes from the tram's own
- * prediction, several of them nearly the three-hour horizon out.
- *
- * Route, headboard and direction together are what the live sweep's run key is built from — a tram
- * continuing one run keeps all three, and a turnaround flips `up` even when the route is unchanged.
+ * Route, headboard and direction make up the live run key; a turnaround flips `up` even on the same route.
  */
 export function sameRun(
   prior: ScanRun | undefined,
@@ -232,17 +198,12 @@ export function sameRun(
 }
 
 /**
- * One plan covering the stops behind the tram as well as ahead of it.
+ * One plan covering the stops behind the tram as well as ahead, so currentLeg has a leg to sit on: each
+ * frame lists only what's still to come, so an earlier frame of the same run supplies the passed stops.
+ * Merged newest-wins and sorted by ETA.
  *
- * Each archived frame lists only what was still to come when it was taken, so the tram's own position is
- * always at the very start of it — there is no leg to sit on. An earlier frame from the same run has the
- * stops it has since passed, with the last time TramTracker predicted for each. Merged newest-wins and
- * sorted by ETA, the result is a plan the tram is somewhere in the MIDDLE of, which is what currentLeg
- * needs.
- *
- * Only the earlier stops are taken. Anything the prior frame put at or after the current plan's first
- * stop is a prediction the current frame has had the chance to restate and didn't — it belongs to the
- * next run, or the tram is no longer going there.
+ * Only stops before the current plan's first are taken: a later one the current frame could have restated
+ * and didn't belongs to the next run, or the tram is no longer going there.
  */
 export function mergePlans(prior: PlanStop[], current: PlanStop[]): PlanStop[] {
   const byStop = new Map<number, number>();
@@ -256,16 +217,12 @@ export function mergePlans(prior: PlanStop[], current: PlanStop[]): PlanStop[] {
     .sort((a, b) => a.eta - b.eta);
 }
 
-/** How far back to read a tram's recorded calls for the run it is on. A tram's run is at most ~90
- *  minutes; the extra hour gives the splitter the previous run to find the boundary against. */
+/** A run is at most ~90 minutes; the extra hour gives the splitter the previous run to find the boundary. */
 const RUN_HISTORY_MS = 3 * 60 * 60_000;
 
 /**
- * Each tram's CURRENT run as the archive recorded it: every stop TramTracker named for it, in call order.
- *
- * The same two steps the debug pages take — read the calls, cut them into runs — so the three views
- * cannot disagree about what a run is. Only the last run per tram is kept, since that is the one it is on
- * at `at`; the earlier ones are its previous journeys.
+ * Each tram's current run as the archive recorded it, in call order. The same two steps as the debug pages
+ * (read the calls, cut into runs), so the views can't disagree about what a run is.
  */
 function recordedRunStops(
   at: number,
@@ -281,7 +238,7 @@ function recordedRunStops(
   try {
     history = readTramHistoryAsAt(at, RUN_HISTORY_MS);
   } catch {
-    // No store, or a window it has not indexed. The frames still answer, just with less.
+    // No store, or a window it hasn't indexed. The frames still answer, with less.
     return out;
   }
   for (const [vehicleNo, tram] of history) {
@@ -300,20 +257,16 @@ function recordedRunStops(
 }
 
 /**
- * The sweep as it stood at `at`, or null when the archive holds no boards for that instant.
- *
- * Null is the honest answer for a moment before the archive begins, inside a gap where the archiver was
- * down, or while TramTracker itself was failing — all three look the same from here, and none of them is
- * "no trams were running".
+ * Null when the archive holds no boards for `at`: before it begins, an archiver outage, or TramTracker
+ * failing. All look the same from here, and none means "no trams were running".
  */
 export async function sweepFromArchive(at: number): Promise<TramSweep | null> {
   const cacheKey = `${SWEEP_CACHE_PREFIX}${at}`;
   const hit = cache.get(cacheKey) as TramSweep | null;
   if (hit) return hit;
   const built = await buildSweepFromArchive(at);
-  // A past instant never changes, so this is a memo rather than a TTL cache — the ttl only bounds how
-  // much of the archive one process holds. Selecting a tram asks for the sweep, then its run, then its
-  // trip updates, all for the same instant; without this each one paid the ~3s reduction again.
+  // A past instant never changes, so this is a memo; the ttl only bounds memory. Selecting a tram asks for
+  // the sweep, its run and its trip updates for the same instant, each ~3s without this.
   cache.put(cacheKey, built, SWEEP_CACHE_MS);
   return built;
 }
@@ -325,7 +278,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
 
   const fleetFrame = frameAt("tt-fleet", at);
   const fleet = parseJsonFrame<FleetScan>(fleetFrame?.body);
-  // The frame before the one we are using, for the stops each tram has since passed (see mergePlans).
+  // For the stops each tram has since passed (see mergePlans).
   const priorFleet = fleetFrame
     ? parseJsonFrame<FleetScan>(
         frameAt("tt-fleet", fleetFrame.at - PRIOR_FRAME_MS)?.body,
@@ -337,12 +290,10 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   const routeIdByNumber = getRouteIdByNumber(RouteType.Tram);
 
   // ── Who was out, and where each one was heading ────────────────────────────
-  // Same rule as the live sweep: a tram seen from several stops is pinned by the SOONEST of them, which
-  // is the next stop it reaches. Everything derived from the sighting moves together with it.
+  // As live: a tram seen from several stops is pinned by the soonest, the next stop it reaches.
   const trams = new Map<number, TramSighting>();
-  /** Every board row per tram, in the order the boards gave them. The sighting above keeps only the
-   *  SOONEST, which is the right answer for where a tram is; the later runs below need the rest, because
-   *  a board naming a tram for a run it has not started is the only evidence those runs exist. */
+  /** Every board row per tram, in board order. The later runs need these: a board naming a tram for a run it
+   *  hasn't started is the only evidence that run exists. */
   const allSightings = new Map<
     number,
     {
@@ -385,8 +336,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
           up,
           lowFloor: row.lowFloor,
           airConditioned: row.airConditioned,
-          // The board rows the scanner kept carry no disruption flags; the per-tram run does, and it is
-          // attached below where one exists.
+          // Archived board rows carry no disruption flags; the per-tram run does, attached below.
           hasDisruption: false,
           hasSpecialEvent: false,
           specialEventMessage: null,
@@ -409,7 +359,7 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
           feedTripReplaced: false,
           atLayover: false,
           awaitingRun: false,
-          // See the header: a snapshot watched no run begin.
+          // See the header.
           runStartKnown: false,
           planKnown: false,
           sightings: 1,
@@ -438,8 +388,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     }
   }
 
-  // A tram the per-tram scan describes but no board named. The live sweep discovers trams from boards
-  // alone, so this keeps the two comparable rather than inventing sightings the boards never made.
+  // A tram the per-tram scan describes but no board named. Live discovers trams from boards alone, so this
+  // keeps the two comparable.
   const plans = new Map<number, PlanStop[]>();
   for (const tram of trams.values()) {
     const run = fleet?.runs[String(tram.vehicleNo)];
@@ -454,21 +404,16 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       tram.atLayover = run.atLayover === true;
       tram.hasDisruption = run.hasDisruption === true;
       tram.hasSpecialEvent = run.hasSpecialEvent === true;
-      // TramTracker's own statement of direction, which the live sweep adopts the same way from its plan
-      // capture (`tram.up = capture.up`). It beats the sighting's inference, which is null wherever the
-      // stop that saw the tram serves both ways — and null then reaches the trip matcher as `?? false`.
-      // Tram 2075 at 20:01 was seen from one of those stops while running direction 1: matched against
-      // direction 0 its stop pattern fitted nothing, so it fell to the weaker stop+time tier, and the
-      // panel went on to judge its direction-1 trip against a "down" it was never told.
+      // TramTracker's own direction, as live adopts it (`tram.up = capture.up`). The sighting's is null
+      // wherever the stop serves both ways, which the matcher reads as down: tram 2075 at 20:01 ran
+      // direction 1, matched nothing against direction 0, and fell to the weaker stop+time tier.
       tram.up = run.up;
       tram.bearing = headingAt(tram.routeNo, run.up, tram.nextStopNo);
     }
 
     // ── Where it actually was ────────────────────────────────────────────────
-    // The plan carries a predicted time for every stop, so "which leg is it on" is answerable from the
-    // clock alone — the same reasoning as currentLeg's, applied to `at` instead of now. No offset: a
-    // board sighting re-times a plan that is drifting away from a LIVE observation, and here both the
-    // plan and the observation are from the same archived minute.
+    // currentLeg's reasoning applied to `at`. No offset: live re-times a plan drifting from an observation,
+    // but here plan and observation are from the same archived minute.
     const leg = currentLeg(plan, 0, at);
     if (leg?.prev) {
       const from = points.get(leg.prev.stopNo);
@@ -476,16 +421,14 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       const span = leg.next.eta - leg.prev.eta;
       if (from && to && span > 0) {
         const progress = Math.min(Math.max((at - leg.prev.eta) / span, 0), 1);
-        // The chord for now — the leg and how far along it, which is all that can be said before a shape
-        // is settled. Everything is put back on the line once the trips are assigned, below.
+        // The chord for now: the shape is only settled once trips are assigned, below.
         const { lat, lon } = interpolate(from, to, progress);
         tram.lat = lat;
         tram.lon = lon;
         tram.progress = progress;
         tram.prevStopNo = leg.prev.stopNo;
         tram.prevStopName = points.get(leg.prev.stopNo)?.name ?? "";
-        // The leg the tram is on is better evidence of its heading than the board stop that saw it,
-        // which the sweep only visits every eighth stop.
+        // The leg is better heading evidence than the board stop that saw it (the sweep visits every 8th).
         tram.nextStopNo = leg.next.stopNo;
         tram.nextStopName = to.name;
         tram.bearing = headingAt(tram.routeNo, tram.up, leg.next.stopNo);
@@ -494,8 +437,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   }
 
   // ── One trip per tram ──────────────────────────────────────────────────────
-  // The whole-fleet settlement the live sweep does, for the same reason: a trip is run by exactly one
-  // vehicle, and a tram matching on its own has no way to know another has already claimed its best fit.
+  // The live whole-fleet settlement: a trip is run by one vehicle, and a tram matching alone can't know
+  // another claimed its best fit.
   const offers: {
     candidates: number;
     deltaMs: number;
@@ -515,16 +458,12 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     number,
     { estimated: string; stopId: string }[]
   >();
-  // Every stop the archive holds for the run each tram is on now, which is what the live sweep keeps in
-  // memory as it goes (TramSighting.estimates: "ACCUMULATED over the life of the run"). The replay had
-  // been reconstructing it from two fleet frames, and a fleet frame lists only what is still AHEAD — so a
-  // tram near its terminus had almost nothing. Tram 2075 at 20:01 was five stops from Waterfront City and
-  // came back with eight estimates, the earliest 19:55, while the archive held all 58 of its run.
-  //
-  // Read through the same two functions the debug pages read it through, so the map's stop timeline and
-  // the charts are one derivation rather than two that agree by luck.
+  // Every stop the archive holds for each tram's current run, as live accumulates TramSighting.estimates.
+  // Fleet frames only list what's ahead: tram 2075 at 20:01, five stops from Waterfront City, had eight
+  // estimates from them against 58 in the archive. Read through the debug pages' functions, so the timeline
+  // and the charts are one derivation.
   const recorded = recordedRunStops(at);
-  /** A plan's StopNos bridged to GTFS ids, in ETA order — the form matchTramTrip takes. */
+  /** In ETA order, the form matchTramTrip takes. */
   const bridge = async (plan: PlanStop[]) => {
     const gtfsIds = await gtfsStopIdsForStopNos(
       plan.map((stop) => stop.stopNo),
@@ -540,18 +479,14 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
         : [],
     );
   };
-  // FIRST every tram's stop list, then the matching — matchTramTrip's `servedNow` is a question about
-  // the whole fleet (which parts of a route anything is running), so it cannot be answered tram by tram.
-  // Same two passes, same reason, as the live sweep.
+  // Every tram's stop list first: matchTramTrip's `servedNow` is a whole-fleet question. As live.
   for (const tram of trams.values()) {
     const plan = plans.get(tram.vehicleNo) ?? [];
     if (plan.length < 3) continue;
     const fromFrames = await bridge(plan);
-    // The archive and the frames UNIONED, not whichever is longer. The archive holds the last word about
-    // every stop we had heard of by `at`, past and future alike; the frames cover a block the indexer has
-    // not reached yet, which is the newest minute or two. Taking one or the other lost whichever end the
-    // loser held — picking the archive dropped the stops ahead of the tram, and that is the half a
-    // timeline is mostly about.
+    // Unioned, not whichever is longer: the archive holds the last word on every stop heard of by `at`; the
+    // frames cover the newest minute or two the indexer hasn't reached. Picking the archive dropped the
+    // stops ahead, which are most of a timeline.
     const byStop = new Map<string, { estimated: string; stopId: string }>();
     for (const stop of fromFrames) byStop.set(stop.stopId, stop);
     for (const stop of recorded.get(tram.vehicleNo) ?? [])
@@ -563,10 +498,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     planStopsById.set(tram.vehicleNo, ttStops);
   }
 
-  // What each route+direction was ACTUALLY running at `at`: every stop any of its trams was predicted
-  // at. A stop missing from this is one no tram was going to — a works pattern, a diversion — rather
-  // than one we simply hadn't watched this tram reach. Legs with fewer than MIN_LEG_TRAMS trams are left
-  // out, where the absence describes the sample rather than the service. See matchTramTrip's `drawn`.
+  // Every stop any tram of each route+direction was predicted at: a missing stop is one no tram was going to
+  // (works, a diversion). Legs with fewer than MIN_LEG_TRAMS are left out. See matchTramTrip's `drawn`.
   const servedByLeg = new Map<string, Set<string>>();
   const tramsByLeg = new Map<string, number>();
   for (const [vehicleNo, stops] of planStopsById) {
@@ -587,11 +520,9 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       (tramsByLeg.get(key) ?? 0) >= MIN_LEG_TRAMS
         ? servedByLeg.get(key)
         : undefined;
-    // The stops the tram has PASSED come from an earlier frame, and they are what let the match anchor
-    // where the run began rather than wherever we happened to pick it up. But one stray among them — a
-    // transposed pair, or a stop belonging to the run before this one — fails containment and would cost
-    // the tram its trip entirely. So the same two-step the live sweep uses: the fuller list first, then
-    // the current frame's plan alone, which is forward-looking and clean.
+    // The passed stops let the match anchor where the run began, but one stray (a transposed pair, the
+    // previous run's stop) fails containment and loses the trip. So as live: the fuller list first, then the
+    // current frame's forward-looking plan alone.
     const ahead = planOf(fleet?.runs[String(tram.vehicleNo)]);
     const match =
       matchTramTrip(tram.routeId, tram.up ?? false, ttStops, {
@@ -638,14 +569,12 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   for (const [vehicleNo, offer] of assigned) {
     const tram = trams.get(vehicleNo);
     if (!tram) continue;
-    // An infinite delta is matchTramTrip's representative-trip fallback: nothing scheduled fitted, so it
-    // handed back the PATTERN's trip, whose times aren't this run's. Keep the shape, drop the trip —
-    // exactly as the live sweep does, so a replayed tram doesn't claim a timetable the live one refused.
+    // An infinite delta is matchTramTrip's representative-trip fallback, whose times aren't this run's. Keep
+    // the shape, drop the trip, as live does.
     const fits = Number.isFinite(offer.deltaMs);
     tram.tripId = fits ? offer.tripId : null;
     tram.tripServiceDate = fits ? offer.serviceDate : null;
-    // The same coherence rule the live sweep applies: with a trip settled, the trip's variant wins over
-    // the scored one where they differ. See coherentShapeForTrip.
+    // With a trip settled, its variant wins over the scored one. See coherentShapeForTrip.
     tram.shapeId = fits
       ? coherentShapeForTrip(offer.shapeId, offer.tripId)
       : offer.shapeId;
@@ -664,10 +593,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   }
 
   // ── Trams TramTracker publishes no plan for ────────────────────────────────
-  // The City Circle, chiefly: its per-tram endpoint returns nothing, so the pattern match above has no
-  // stops to work with and those trams would reach the map with no trip, no shape and no timeline. The
-  // stop they are heading for and the minute they are due there identify the service, since a route
-  // calls at a stop once per run. Same fallback, same settlement, as the live sweep.
+  // The City Circle, chiefly: its per-tram endpoint returns nothing. A route calls at a stop once per run,
+  // so the next stop and the minute due there identify the service. As live.
   const unplaced = [...trams.values()].filter(
     (tram) => !tram.tripId && tram.routeId && tram.nextStopNo && tram.predicted,
   );
@@ -725,17 +652,12 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   }
 
   // ── Later runs ────────────────────────────────────────────────────────────
-  // The runs a tram is named for but has not started yet. A board lists a tram against the service it
-  // will work next, so these exist in the archive exactly as they do live — the replay simply never
-  // read them, and published `upcoming: []` for every tram. Measured against the live sweep that is 0%
-  // where live is 81%, which quietly emptied the Services board, the next-run markers on the matching
-  // debug page, and any analysis run over a replay.
+  // Runs a tram is named for but hasn't started: a board lists a tram against its next service. Without
+  // this, replays had 0% upcoming against live's 81%, emptying the Services board.
   //
-  // Same two boundaries the live sweep splits on (see its own Later runs section, which is the account
-  // of why): a change of route+destination starts a new run, and so does a sighting that has fallen off
-  // the assigned trip's stop order — the case a loop's unchanging destination cannot show. The trip
-  // order is only consulted inside the first run, because past its end every later sighting is off it
-  // by definition and testing them all splits one run into a run per stop.
+  // The live sweep's boundaries (see its Later runs section): a change of route+destination starts a new
+  // run, and so does a sighting off the assigned trip's stop order. That order is only consulted inside the
+  // first run; past its end every sighting is off it, splitting one run per stop.
   const upcomingOffers: {
     match: ReturnType<typeof matchTramServiceTrips>[number];
     run: NonNullable<TramSighting["upcoming"]>[number];
@@ -777,7 +699,6 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
         serviceDate: null,
       });
     }
-    // The first run is the one the tram is on; the rest are ahead of it.
     tram.upcoming = runs.slice(1);
     const routeId = tram.routeId;
     if (!routeId) continue;
@@ -794,9 +715,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       if (match) upcomingOffers.push({ run, match, vehicleNo: tram.vehicleNo });
     });
   }
-  // One trip per run, closest fit first — the same settlement the live sweep applies, and for the same
-  // reason: each run is matched on its own, so two could otherwise resolve to one trip. The trips the
-  // current runs already hold are seeded as taken, being the stronger evidence.
+  // One trip per run, closest fit first, as live: each run is matched alone, so two could resolve to one
+  // trip. The current runs' trips are seeded as taken, being stronger evidence.
   const takenUpcoming = new Set(
     [...trams.values()].flatMap((tram) => (tram.tripId ? [tram.tripId] : [])),
   );
@@ -811,12 +731,9 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   }
 
   // ── Back onto the line ────────────────────────────────────────────────────
-  // The chord above was drawn between two stop RECORDS, which sit 2-6 m off the running line and cut
-  // every corner between them; and it had to be, because the shape is only settled once the trips are.
-  // So the placement is finished here instead, by the same rules and the same code as the live sweep
-  // (see placeOnShape). Measured over 09 Sep 08:00 before this: 160 of 347 trams more than 5 m off
-  // their own line, median 4.4 m, up to 65 m — a replay that disagreed with the live map about where a
-  // tram had been.
+  // The chord above runs between stop records, 2-6 m off the line and cutting corners; the shape is only
+  // settled now. Same rules and code as live (placeOnShape). Before this, 160 of 347 trams on 09 Sep 08:00
+  // sat more than 5 m off their own line.
   for (const tram of trams.values()) {
     if (!tram.shapeId || tram.lat == null || tram.lon == null) continue;
     const to = points.get(tram.nextStopNo);
@@ -833,12 +750,11 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       if (placed) {
         tram.lat = placed.latitude;
         tram.lon = placed.longitude;
-        // The polyline's own tangent, exactly, rather than the stop order's average over the leg.
+        // The polyline's own tangent, rather than the stop order's average over the leg.
         tram.bearing = placed.bearing;
         continue;
       }
-      // The shape cannot explain this leg — a stale plan, or a tram standing where its next run starts.
-      // The chord still says how far along it is; the line says where that is.
+      // The shape can't explain this leg (a stale plan, or a tram standing where its next run starts).
       const snapped = snapToShape(tram.shapeId, {
         latitude: tram.lat,
         longitude: tram.lon,
@@ -849,9 +765,8 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       }
       continue;
     }
-    // No leg at all: the tram is ON its next stop, so put it where the line passes that stop. The
-    // bearing is left alone, as it is live — a tangent is ambiguous wherever a shape passes the same
-    // place twice (route 30's loop, the City Circle).
+    // No leg: the tram is on its next stop. The bearing is left alone, as live: a tangent is ambiguous where
+    // a shape passes the same place twice (route 30's loop, the City Circle).
     if (!to) continue;
     const foot = footOnShape(tram.shapeId, tram.nextStopNo, to);
     if (foot) {
@@ -860,18 +775,13 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     }
   }
 
-  // ── Is anything trustworthy actually SEEING these trams? ──────────────────
-  // `fixTrusted` is what draws a tram solid rather than hollow (see observedIds in maps.tsx): not "the
-  // feed has a recent timestamp for it" but "the feed's position passed every test we have". The live
-  // sweep decides it every cycle in measureResidual; the replay decided it never, so the field was
-  // absent from all 228 trams of 11 Sep 20:01 and the historical map drew the whole fleet as estimates
-  // — while the archive held a 121-second-old fix for tram 5111 on the very trip we had assigned it,
-  // and 89 of its 92 fixes were inside the staleness gate.
+  // ── Is anything trustworthy actually seeing these trams? ──────────────────
+  // `fixTrusted` draws a tram solid rather than hollow (observedIds in maps.tsx): the feed's position passed
+  // every test. Without this all 228 trams of 11 Sep 20:01 drew as estimates, though tram 5111 had a 121 s
+  // old fix on its assigned trip.
   //
-  // The same four tests, against the archived feed. The one thing that cannot be archived is the live
-  // sweep's trail of published positions, so its role — "where did WE say this tram was at the fix's
-  // own instant?" — is played by re-running the placement at that instant off the same plan. That is
-  // what the trail records live, arrived at the other way round.
+  // The same four tests as live's measureResidual, against the archived feed. The live trail of published
+  // positions can't be archived, so re-running the placement at the fix's instant plays its role.
   const fixes = new Map<string, { at: number; lat: number; lon: number }>();
   const vpFrame = frameAt("tram-vp", at);
   if (vpFrame) {
@@ -896,7 +806,6 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     if (!fix || !tram.shapeId) continue;
     const age = (at - fix.at) / 1000;
     if (age < 0 || age > VEHICLES.staleSeconds) continue;
-    // Where we would have drawn it when the fix was taken, by the rules the marker above uses.
     const plan = plans.get(tram.vehicleNo) ?? [];
     const leg = currentLeg(plan, 0, fix.at);
     if (!leg?.prev) continue;
@@ -922,22 +831,11 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
   }
 
   // ── The stop timeline ──────────────────────────────────────────────────────
-  // ONE reduction here, not the live sweep's two, because the input is a different shape.
-  //
-  // Live, runPlanEnd cuts the tram's captured PLAN at its turnaround — a forward-looking list
-  // TramTracker states in order, where a step backwards really is the next run beginning. What the
-  // replay holds instead is the ARCHIVE: the last prediction recorded against each stop, gathered over
-  // the run and sorted by that time. Those times are not monotonic in the stops — each is whenever
-  // TramTracker last spoke about that stop — and three consecutive inversions of a few seconds are
-  // ordinary. Tram 3537's run held 19:21:12 (#36), 19:22:12 (#35), 19:21:54 (#34), 19:21:42 (#33): a
-  // sustained fall by runPlanEnd's reading, one stop apart by the clock. It cut there, and a 45-stop
-  // run to Moreland Rd was published as its first 16 stops, ending 40 minutes before the tram's own
-  // position — the timeline and the trip describing different journeys.
-  //
-  // currentRunEstimates asks the question the accumulated form can actually answer: the longest walk
-  // FORWARD along the trip, which drops an inverted straggler instead of everything after it, and
-  // still separates one lap of a loop from the next. It is what the live sweep reduces its own
-  // accumulated history with, for the same reason.
+  // One reduction, not live's two. Live, runPlanEnd cuts a captured plan at its turnaround. The archive
+  // instead holds the last prediction per stop sorted by time, which isn't monotonic in the stops: tram
+  // 3537 held 19:21:12 (#36), 19:22:12 (#35), 19:21:54 (#34), 19:21:42 (#33), and runPlanEnd cut a 45-stop
+  // run at 16. currentRunEstimates takes the longest forward walk along the trip, dropping an inverted
+  // straggler instead of everything after it; live uses it on its accumulated history too.
   for (const tram of trams.values()) {
     const stops = planStopsById.get(tram.vehicleNo);
     if (!stops?.length) continue;
@@ -947,18 +845,16 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
       : stops;
   }
 
-  // The same rule the live sweep applies with its positions — here `at` IS the clock, so it is settled
-  // once. See awaitingRunStart.
+  // As live, with `at` as the clock. See awaitingRunStart.
   for (const tram of trams.values())
     tram.awaitingRun = awaitingRunStart(tram.estimates, tram.predicted, at);
 
   return {
     trams: [...trams.values()],
-    // Nothing to remember: that list exists so a LIVE surface can keep showing what TramTracker last
-    // said about a tram the current sweep missed, and a snapshot has no earlier session to carry.
+    // That list keeps a live surface showing what TramTracker last said about a tram the current sweep
+    // missed; a snapshot has no earlier session.
     remembered: [],
-    // A replay reconstructs what the sweep PUBLISHED; the unplaced-run store is live-process state
-    // (see unplacedRuns), so there is nothing archived to rebuild it from.
+    // The unplaced-run store is live-process state (see unplacedRuns); nothing archived to rebuild it from.
     unplaced: [],
     stopsPolled: boards.stopsPolled,
     stopsFailed: boards.stopsFailed,

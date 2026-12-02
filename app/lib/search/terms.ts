@@ -8,16 +8,11 @@ import { busStopNumber, formatStopName, TT_STOP_PREFIX } from "../stop-name";
 import { TRAM_STOP_MAP } from "../tram-stops";
 
 /**
- * The searchable vocabulary — what a query can match, and how.
+ * The searchable vocabulary, shared by the client index (app/filters/search.ts) and the server's
+ * (/api/search) so the two build identical terms and can be diffed over a query corpus.
  *
- * Shared by BOTH search implementations: the client's in-memory index (app/filters/search.ts) and the
- * server's (/api/search). The point of the split is that they cannot drift: a stop is indexed by the
- * same terms, under the same rules, wherever the index is built — so the two can be diffed against each
- * other over a query corpus and expected to agree exactly.
- *
- * A term is tagged by FIELD so matching can apply per-field rules — a minimum query length and a match
- * mode (substring / prefix / exact). That reduces noise: a code or id is only a hit when you type it
- * (near) in full, while names still match on any fragment.
+ * Terms are tagged by field so each gets its own minimum length and match mode: a code or id only hits
+ * when typed (near) in full, while names match on any fragment.
  */
 export type TermKind =
   | "name"
@@ -35,12 +30,9 @@ export const TERM_RULES: Record<
   Exclude<TermKind, "stopDesignation">,
   { minLen: number; mode: MatchMode }
 > = {
-  // Stop/route names + (literal) headsigns. Two, which a name being matched ANYWHERE inside it makes
-  // very broad: Melbourne names the overwhelming majority of its stops "<something> St" or
-  // "<something> Rd", so "rd" is inside 15,679 of them and "st" 15,434. That was briefly raised to
-  // three to bound the response, and it is two again because bounding the response is no longer this
-  // rule's job — the results are paged (see LIMITS in app/api/search/route.ts), so a broad query
-  // costs one page however many it matches, and the ranking puts the close matches on that page.
+  // Substring at two characters is very broad ("rd" is inside 15,679 stop names, "st" 15,434), but
+  // results are paged (LIMITS in app/api/search/route.ts), so a broad query costs one page and ranking
+  // keeps the close matches on it.
   name: { minLen: 2, mode: "substring" },
   routeCode: { minLen: 1, mode: "exact" }, // "19" is route 19, not 190/191/G19
   stationCode: { minLen: 2, mode: "exact" }, // rail station code, exact: "MCE" → Melbourne Central
@@ -51,11 +43,10 @@ export const TERM_RULES: Record<
 };
 
 export const lower = (s: string) => s.toLowerCase();
-export const T = (t: string, k: TermKind): Term => ({ t, k });
+export const makeTerm = (t: string, k: TermKind): Term => ({ t, k });
 
-// stop_id → TramTracker StopNo(s), inverted once from the StopNo→stop_id bridge. Trams carry no GTFS
-// stop_code, so this is the only way to search a tram stop by the number on its physical flag. An "A & B"
-// stop can be reached by more than one StopNo, so the values are arrays.
+// Inverted from the StopNo→stop_id bridge. Trams carry no GTFS stop_code, so this is the only way to
+// search a tram stop by its flag number. An "A & B" stop can have more than one StopNo.
 const STOP_NOS_BY_STOP_ID: Map<string, number[]> = (() => {
   const m = new Map<string, number[]>();
   for (const [no, stopId] of Object.entries(TRAM_STOP_MAP)) {
@@ -67,12 +58,7 @@ const STOP_NOS_BY_STOP_ID: Map<string, number[]> = (() => {
   return m;
 })();
 
-/**
- * The TramTracker StopNo(s) reachable at a stop, or undefined for a stop with none.
- *
- * A TramTracker-ONLY stop carries its StopNo in its id — the bridge has no entry to find it by, which is
- * why the ingest minted `tt:1297` in the first place.
- */
+/** A TramTracker-only stop (`tt:1297`) has no bridge entry, so its StopNo is read from its id. */
 export function tramStopNos(stopId: string): number[] | undefined {
   return stopId.startsWith(TT_STOP_PREFIX)
     ? [Number(stopId.slice(TT_STOP_PREFIX.length))]
@@ -80,9 +66,9 @@ export function tramStopNos(stopId: string): number[] | undefined {
 }
 
 /**
- * Whether a stop belongs in the index at all — skip unmappable ones and non-boardable nodes (a parent
- * Station/Entrance/Node often shares the station's name, so it would show as a bare duplicate row).
- * Station platforms are excluded separately, by the caller, because only it knows the stations.
+ * Skips unmappable stops and non-boardable nodes (a parent Station/Entrance/Node often shares the
+ * station's name, so it would show as a duplicate row). Station platforms are excluded by the caller,
+ * which knows the stations.
  */
 export function isSearchableStop(stop: Stop): boolean {
   if (stop.locationType != null && stop.locationType !== LocationType.Stop)
@@ -90,30 +76,29 @@ export function isSearchableStop(stop: Stop): boolean {
   return stop.lat != null && stop.lon != null;
 }
 
-/** The terms one stop is findable by: its name (both forms), and every number printed on or about it. */
 export function stopTerms(stop: Stop): Term[] {
   const clean = formatStopName(stop.name ?? "");
-  const terms: Term[] = [T(lower(clean), "name")];
+  const terms: Term[] = [makeTerm(lower(clean), "name")];
   const raw = lower(stop.name ?? "");
-  if (raw && raw !== lower(clean)) terms.push(T(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
+  if (raw && raw !== lower(clean)) terms.push(makeTerm(raw, "name")); // raw keeps the "#45"/"n-" stop numbers
   // stop_code is a copy of stop_id in this feed (never a real passenger number), but indexing it keeps a
   // stop findable by typing its internal id.
-  if (stop.stopCode) terms.push(T(lower(String(stop.stopCode)), "stopId"));
+  if (stop.stopCode)
+    terms.push(makeTerm(lower(String(stop.stopCode)), "stopId"));
   const ttNos = tramStopNos(stop.id);
-  if (ttNos) for (const n of ttNos) terms.push(T(String(n), "stopId"));
-  // Tram stop number (from the "#45"/"#D2" name suffix) — searched only as "#45"/"Stop 45".
-  if (stop.stopNumber) terms.push(T(lower(stop.stopNumber), "stopDesignation"));
-  // Bus/coach PTV flag "Stop ID" — searchable by that number, like a tram's.
+  if (ttNos) for (const n of ttNos) terms.push(makeTerm(String(n), "stopId"));
+  if (stop.stopNumber)
+    terms.push(makeTerm(lower(stop.stopNumber), "stopDesignation"));
+  // Bus/coach PTV flag "Stop ID".
   const busNo = busStopNumber(stop);
-  if (busNo) terms.push(T(busNo, "stopId"));
+  if (busNo) terms.push(makeTerm(busNo, "stopId"));
   return terms;
 }
 
 /**
- * A stop row's muted second line: the tram's "#45" route number (stop.stopNumber), else a bus/coach
- * stop's PTV flag "Stop ID" — NOT stop_code, which is just the stop_id here. It takes the "Stop N" label;
- * the TramTracker StopNo follows after " · ". A stop with only a TramTracker StopNo shows it bare (it
- * isn't a "Stop N"): "Stop 45 · 4145", "Stop 45", or "4145".
+ * A stop row's muted second line: "Stop 45 · 4145", "Stop 45", or "4145". "Stop N" is the tram stop
+ * number or a bus/coach PTV flag "Stop ID" (not stop_code, which is just the stop_id here); a bare
+ * number is a TramTracker StopNo.
  */
 export function stopSubLabel(stop: Stop): string | null {
   const ttNos = tramStopNos(stop.id);
@@ -122,40 +107,35 @@ export function stopSubLabel(stop: Stop): string | null {
   return stopNo ? `Stop ${stopNo}${tt ? ` · ${tt}` : ""}` : tt;
 }
 
-/** A rail station is findable by its name and by the badge code its parent-station id carries ("MCE"). */
 export function stationTerms(stationId: string, name: string): Term[] {
-  const terms: Term[] = [T(lower(name), "name")];
+  const terms: Term[] = [makeTerm(lower(name), "name")];
   const code = stationCode(stationId);
-  if (code) terms.push(T(lower(code), "stationCode"));
+  if (code) terms.push(makeTerm(lower(code), "stationCode"));
   return terms;
 }
 
 /**
- * A route's own terms (code + names) followed by one per variant destination, so a headsign search still
- * surfaces the route.
- *
- * `headsigns` are the DISPLAYED (getName-stripped) destinations, and only for variants whose trip
- * actually carries one — the caller resolves both, because what counts as a variant differs between the
- * two indexes. Order matters: terms are scanned in order and an exact tie on score AND length keeps the
- * first, so the route's own identity is offered before its destinations.
+ * `headsigns` are the displayed (getName-stripped) destinations of variants whose trip carries one; the
+ * caller resolves them because what counts as a variant differs between the two indexes. Order matters:
+ * an exact tie on score and length keeps the first term, so the route's identity precedes destinations.
  */
 export function routeTerms(route: Route, headsigns: Iterable<string>): Term[] {
   const code = getRouteCode(route) ?? "";
   const long = route.longName ?? "";
   const short = route.shortName ?? "";
-  const terms: Term[] = [T(lower(code), "routeCode")];
-  if (long) terms.push(T(lower(long), "name"));
+  const terms: Term[] = [makeTerm(lower(code), "routeCode")];
+  if (long) terms.push(makeTerm(lower(long), "name"));
   if (short && lower(short) !== lower(code))
-    terms.push(T(lower(short), "name"));
-  for (const headsign of headsigns) terms.push(T(lower(headsign), "name"));
+    terms.push(makeTerm(lower(short), "name"));
+  for (const headsign of headsigns)
+    terms.push(makeTerm(lower(headsign), "name"));
   return terms;
 }
 
 /**
- * The class-like tokens a fleet is searchable by (as vehicleClass, so the alpha-boundary prefix rule
- * applies): its label, its name, each unit's type prefix (leading letters of a unit id, 2+ chars — so
- * "HILL"/"IRS"/"NIRS" from "HILL-02"), and the fleet designator letter of its id ("V1201" → "V" VLocity,
- * "S7001" → "S" Sprinter; metro/tram ids start with a digit, so none). Deduped.
+ * Searched as vehicleClass (alpha-boundary prefix rule): label, name, each unit's letter prefix ("HILL"
+ * from "HILL-02"), and the designator letter of its id ("V1201" → "V" VLocity; metro/tram ids start
+ * with a digit).
  */
 export function fleetClassTokens(fleet: Fleet): string[] {
   const out = new Set<string>();
@@ -164,9 +144,7 @@ export function fleetClassTokens(fleet: Fleet): string[] {
   for (const f of fleet.ids ?? []) {
     const unitPrefix = f.unit.match(/^[a-z]{2,}/i)?.[0];
     if (unitPrefix) out.add(lower(unitPrefix));
-    // The whole unit-id prefix (segment before the first "-"), generically — so a batch prefix that
-    // carries digits is searchable too: "XT2017" from "XT2017-01" (the letter-only match above yields
-    // just "XT"), alongside "HILL"/"FIRS"/"IRS" from their units.
+    // Also the whole segment before "-", so a prefix with digits is searchable: "XT2017" from "XT2017-01".
     const segPrefix = f.unit.split("-")[0];
     if (segPrefix) out.add(lower(segPrefix));
     const idPrefix = f.id.match(/^[a-z]+/i)?.[0];

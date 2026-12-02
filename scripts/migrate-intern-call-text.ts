@@ -1,19 +1,13 @@
 /**
- * Intern `call`'s five text columns into one string dictionary.
+ * Intern `call`'s five text columns into one string dictionary (`text_value`). 1.07M rows of text from tiny
+ * alphabets: 67 distinct headsigns cost 15.5 MB, and `source` spends 4.4 MB on one of two words.
  *
- * The table stores 1.07M rows of text drawn from tiny alphabets — 67 distinct headsigns repeated at
- * 14.4 characters a row is 15.5 MB on its own, and `source` spends 4.4 MB saying one of two words.
- * Replacing each with a small integer key into a shared `text_value` table removes that repetition;
- * the four indexes shrink with it, since three of them lead with an interned column.
+ * The table becomes `call_row` (integer keys) and `call` a view joining the dictionary back with the original
+ * columns, so every SELECT (including /debug/sql) keeps working; only the writers in app/api/tram-index.ts
+ * change, since a SQLite view isn't writable.
  *
- * The table becomes `call_row` (integer keys) and `call` becomes a VIEW that joins the dictionary back,
- * with the original column names, order and types. Every existing SELECT — including whatever anyone
- * types into /debug/sql — keeps working untouched. Only the two writers in app/api/tram-index.ts have
- * to change, because a SQLite view is not writable.
- *
- * Runs on a COPY and verifies before anything is swapped: the whole point is that this is a lossless
- * re-encoding, so it is made to prove it row by row rather than asserted. `''` is interned as a value
- * like any other — 118,538 rows carry an empty headsign and it is a real value, not a missing one.
+ * Runs on a copy and verifies every row before anything is swapped. `''` is interned like any value: 118,538
+ * rows carry an empty headsign, and it is real, not missing.
  *
  *   pnpm tsx scripts/migrate-intern-call-text.ts <source.sqlite> <out.sqlite>
  */
@@ -94,8 +88,7 @@ if (moved.n !== before.n) {
   );
 }
 
-// Verify against the ORIGINAL table while both still exist. Every column of every row, compared in
-// SQL so the whole 1.07M is checked rather than a sample.
+// Verify against the original table while both exist: every column of every row, in SQL.
 const view = `
   SELECT c.id, c.vehicle_no, r.value AS route_no, s.value AS stop_id, c.at, c.heard_at,
          src.value AS source, hb.value AS headboard, hs.value AS headsign, c.up, c.tentative

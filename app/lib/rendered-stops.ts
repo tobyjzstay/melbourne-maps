@@ -1,23 +1,20 @@
 import React from "react";
 
-// Which stops the map is currently drawing, published by the stop layer and read by the debug overlays.
+// Which stops the map is drawing, published by the stop layer for the debug overlays, which annotate
+// stops and would otherwise hang in empty space. The toggles can't see the narrowing a selection
+// applies.
 //
-// They annotate stops: the TramTracker circles sit beside them, the dashed links tie the two coordinates
-// together, and the sweep rings ring them. Drawing any of that for a stop the map is not drawing leaves
-// it hanging in empty space — so the overlays follow this rather than guessing from the toggles, which
-// cannot see the narrowing a selection applies.
-//
-// `null` is the BROWSE set: every stop whose mode has a visible route, which is too big to enumerate and
-// does not need to be — the overlays' own mode and zoom rules already match it. A Set is the narrowed
-// case (a selected route's stops, or none at all when stops are switched off).
+// `null` is the browse set (every stop whose mode has a visible route), which the overlays' own mode and
+// zoom rules already match. A Set is the narrowed case (a selected route's stops, or none when stops are
+// off).
 export type RenderedStops = Set<string> | null;
 
 let rendered: RenderedStops = null;
 const listeners = new Set<() => void>();
 
 export function setRenderedStops(next: RenderedStops) {
-  // Compare by size and membership: the stop layer republishes on every selection render, and waking the
-  // overlays for an equal set would rebuild their sources for nothing.
+  // The stop layer republishes on every selection render; an equal set must not wake the overlays to
+  // rebuild their sources.
   if (
     rendered === next ||
     (rendered != null &&
@@ -30,7 +27,7 @@ export function setRenderedStops(next: RenderedStops) {
   for (const fn of listeners) fn();
 }
 
-/** The stops on screen, or null for "the browse set". Client-only; the SSR snapshot is null. */
+/** Client-only; the SSR snapshot is null. */
 export function useRenderedStops(): RenderedStops {
   return React.useSyncExternalStore(
     (fn) => {

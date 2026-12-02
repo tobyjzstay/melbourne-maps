@@ -1,23 +1,15 @@
 /**
- * Fix missing `platform_code`s that PTV's GTFS omits, so the Platforms list (app/information/
- * Platforms.tsx) can label them, and so a rail-replacement stop carries its "Replacement bus" sentinel
- * code (the one isRailReplacementStop matches on). Only stops that lack a code are touched — a real code
- * from the feed always wins, so this is a no-op once/if PTV starts publishing them.
+ * Fill `platform_code`s PTV's GTFS omits, so the Platforms list (app/information/Platforms.tsx) can label
+ * them and rail-replacement stops carry the "Replacement bus" sentinel isRailReplacementStop matches on.
+ * A real code from the feed always wins.
  *
- * Southern Cross (parent vic:rail:SSS) is the motivating case: the feed gives its platforms no
- * platform_code and an identical name. Its rail service is split across seven GTFS stops — six METRO
- * stops (one per line-group) plus ONE lumped V/Line stop (20043) that covers the whole regional side
- * (platforms 1–8 / 15). We can only label the six metro stops, which map to platforms 9–14 (metro's
- * platform range at Southern Cross); the regional stop spans many platforms so it stays unlabelled.
+ * Southern Cross (vic:rail:SSS) gives its platforms no code and identical names. Its rail service is six
+ * metro stops (one per line-group) plus one lumped V/Line stop (20043) spanning platforms 1–8/15, which
+ * stays unlabelled. The metro stops map to platforms 9–14 by longitude, anchored by the two City Loop
+ * platforms (P9 Clifton Hill loop, stop 22188; P10 Burnley loop, 22189), cross-checked against the routes
+ * calling at each and PTV's published platform allocation.
  *
- * The mapping below is by the stops' geographic order (west by longitude) and anchored by the two City
- * Loop platforms — P9 is the Clifton Hill loop (stop 22188: Mernda/Hurstbridge) and P10 the Burnley
- * loop (22189: Lilydale/Belgrave/Glen Waverley/Alamein) — which fixes both the 9–14 range and the
- * direction; 11–14 follow in order. Derived from the routes actually calling at each stop (stop_times →
- * trips → routes) cross-checked with PTV's published Southern Cross platform allocation.
- *
- * Used at ingest (scripts/ingest-gtfs.ts) and runnable standalone against an existing DB:
- *   tsx scripts/fix-stop-platforms.ts   (or: pnpm fix:stop-platforms)
+ * Run at ingest, or standalone against an existing DB: pnpm fix:stop-platforms
  */
 import { Stop } from "@/types/stop";
 import { DatabaseSync } from "node:sqlite";
@@ -25,7 +17,7 @@ import { pathToFileURL } from "node:url";
 import { DB_PATH } from "../app/api/gtfs-data";
 import { REPLACEMENT_BUS_PLATFORM_CODE } from "../app/lib/stop-name";
 
-// stop_id → platform_code for stops the feed leaves blank. See the file header for how these are derived.
+// stop_id → platform_code for stops the feed leaves blank.
 const PLATFORM_PATCH: Record<string, string> = {
   // Southern Cross Station metro platforms 9–14 (parent vic:rail:SSS).
   "22188": "9", // Clifton Hill group via City Loop — Mernda, Hurstbridge
@@ -34,10 +26,8 @@ const PLATFORM_PATCH: Record<string, string> = {
   "22191": "12", // Frankston via City Loop
   "22192": "13", // Werribee, Williamstown, Sandringham (direct)
   "22193": "14", // Werribee, Williamstown, Craigieburn (direct)
-  // The two rail-replacement bus stops the feed leaves without the sentinel platform_code that marks
-  // one (fixReplacementBusModes keys the Replacement Bus mode off it, so an unstamped stop is painted
-  // as the train it is parented to). Both are named "… Rail Replacement Bus Stop" and parented to a
-  // rail station; ANZAC is simply newer than the feed's own data (it opened with the Metro Tunnel).
+  // Rail-replacement stops the feed leaves without the sentinel code, which fixReplacementBusModes keys
+  // the mode off (else they paint as the train they're parented to). ANZAC postdates the feed's data.
   "26282": REPLACEMENT_BUS_PLATFORM_CODE, // Southern Cross (vic:rail:SSS)
   "26325": REPLACEMENT_BUS_PLATFORM_CODE, // ANZAC (vic:rail:AZC)
 };
@@ -49,9 +39,9 @@ export function fixStopPlatforms(db: DatabaseSync): { patched: number } {
   db.exec("BEGIN");
   for (const [stopId, platform] of Object.entries(PLATFORM_PATCH)) {
     const row = get.get(stopId) as { json: string } | undefined;
-    if (!row) continue; // stop not present in this feed build — skip
+    if (!row) continue; // not in this feed build
     const s = JSON.parse(row.json) as Stop;
-    if (s.platformCode) continue; // never override a real code the feed provides
+    if (s.platformCode) continue;
     s.platformCode = platform;
     update.run(JSON.stringify(s), stopId);
     patched++;
@@ -61,9 +51,8 @@ export function fixStopPlatforms(db: DatabaseSync): { patched: number } {
   return { patched };
 }
 
-// CLI: run directly against the built DB.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const db = new DatabaseSync(DB_PATH); // read-write
+  const db = new DatabaseSync(DB_PATH);
   const started = Date.now();
   console.info(`Fixing missing stop platform codes in ${DB_PATH} …`);
   const { patched } = fixStopPlatforms(db);

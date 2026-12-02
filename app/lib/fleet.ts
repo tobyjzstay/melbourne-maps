@@ -35,9 +35,7 @@ export function getFleet(
  * @see {@link https://vicsig.net/index.php?page=trams&section=rollingstock|Vicsig }
  */
 function getTramFleet(vehicleId: string): Fleet | null {
-  // Tram fleet numbers are pure digits. Reject anything with letters (a metro car "858M", or a typo
-  // "858X") so parseInt doesn't silently truncate it to a tram — the metro/"M"/"T" ids are only valid
-  // for the rail fleets, which validate them strictly.
+  // Tram fleet numbers are pure digits; reject letters ("858M", "858X") so parseInt doesn't truncate a metro id to a tram.
   if (!/^\d+$/.test(vehicleId)) return null;
   const n = parseInt(vehicleId, 10);
   if (Number.isNaN(n)) return null;
@@ -138,40 +136,28 @@ function getRailFleet(vehicleId: string): Fleet | null {
 
   const fleets: Array<{ fleet: Fleet; prefix: string; regex: RegExp }> = [
     {
-      // The N is optional, like the S on a Sprinter and the V on a VLocity. Two reasons: the search should
-      // find a loco by its bare number, and getFleetRoster enumerates the regional fleet by feeding it
-      // plain digits — with the prefix required, the whole class was missing from the roster and a class
-      // search for "n" returned nothing. Nothing else claims 451-475 (a bare number is not a metro car,
-      // which needs its M/T suffix), so this stays unambiguous.
+      // The N is optional (like the S on a Sprinter, the V on a VLocity) so a bare number finds the loco and getFleetRoster, which feeds plain digits, includes the class.
+      // Unambiguous: a bare number is never a metro car, which needs its M/T suffix.
       regex: /^N?4(?:5[1-9]|6\d|7[0-5])$/,
       prefix: "N",
       fleet: {
         label: "N",
         image: "/fleet/regional-train/n.png",
-        // NOT accessible, even though some N sets are. The wheelchair space, accessible toilet and ramp
-        // all sit in the BZN carriage, and only some sets carry one — of the four in service, VN10 and
-        // VN14 have a BZN, VN12 and VN17 don't. We match on the LOCOMOTIVE, which says nothing about the
-        // consist behind it, so the flag cannot be earned per service. V/Line puts it as "limited
-        // accessible toilets are available on locomotive-hauled services".
-        //
-        // Claiming it wrongly is the costly direction: someone who depends on it plans a trip that does
-        // not work. Same reason Comeng and the standard Sprinter leave it off.
+        // Not accessible, though some N sets are: the wheelchair space, accessible toilet and ramp are in the BZN carriage, which only some sets carry (VN10 and VN14 do,
+        // VN12 and VN17 don't). We match the locomotive, which says nothing about the consist. Claiming it wrongly is the costly direction, as for Comeng and the standard
+        // Sprinter.
         airConditioned: true,
       },
     },
     {
-      // 7006 alone: V/Line's accessible prototype, and the only Sprinter with an allocated wheelchair
-      // space — two of them, marked on V/Line's own schematic, which draws "SPRINTER (7006 ACCESSIBLE
-      // PROTOTYPE)" and "SPRINTER (STANDARD)" as different layouts. Must precede the general entry
-      // below, since the first regex to match wins.
+      // 7006 alone: V/Line's accessible prototype, the only Sprinter with allocated wheelchair spaces (a separate layout on V/Line's schematic). Must precede the general
+      // entry: the first regex to match wins.
       regex: /^S?7006$/,
       prefix: "S",
       fleet: { ...sprinter, accessible: true },
     },
     {
-      // Every other Sprinter: 7001-7022, less 7006. Accessible TOILETS are on all of them — that is
-      // what V/Line's accessibility page means by "available on all Sprinter and VLocity trains" — but
-      // a toilet is not a wheelchair space, and the standard saloon is seats end to end.
+      // Every other Sprinter (7001-7022 less 7006). All have accessible toilets ("available on all Sprinter and VLocity trains"), but a toilet is not a wheelchair space.
       regex: /^S?70(?:0[1-9]|1\d|2[012])$/,
       prefix: "S",
       fleet: sprinter,
@@ -440,8 +426,7 @@ function buildComengMaps() {
   const carMap = new Map<string, string>();
   const unitMap = new Map<string, string[]>();
 
-  // Each entry: [m1, t, m2] for standard 3-car, [m1, m2] for 2-car IEV sets.
-  // Unit name is the leading M-car number (without suffix).
+  // [m1, t, m2] for a standard 3-car set, [m1, m2] for 2-car IEV sets. The unit is named by the leading M car (no suffix).
   const sets: string[][] = [
     ["301M", "1001T", "302M"],
     ["303M", "1002T", "304M"],
@@ -709,11 +694,8 @@ export type FleetRosterEntry = {
   routeType: RouteType;
 };
 
-// Every known fleet vehicle enumerated from the rosters above — tram/regional numeric ranges plus every
-// metro unit — each with a representative id (a number, or a metro car that resolves its full set) and its
-// fleet. Lets search offer "dummy" vehicles by class even when none are live. Built once, lazily. A number
-// in the 7001–7022 tram/Sprinter overlap yields BOTH a tram and a regional entry (distinct classes to
-// search); a typed-number lookup still prefers trams via getFleet's order.
+// Every known fleet vehicle from the rosters above, each with a representative id (a number, or a metro car that resolves its set), so search can offer vehicles by class
+// when none are live. A number in the 7001–7022 tram/Sprinter overlap yields both; a typed-number lookup still prefers trams via getFleet's order.
 export const getFleetRoster = once((): FleetRosterEntry[] => {
   const out: FleetRosterEntry[] = [];
   for (let n = 1; n <= 7100; n++) {
@@ -723,7 +705,7 @@ export const getFleetRoster = once((): FleetRosterEntry[] => {
     const rail = getRailFleet(id);
     if (rail) out.push({ routeType: RouteType.Rail, id, fleet: rail });
   }
-  // One entry per metro unit; its first car resolves the full (multi-car) fleet.
+  // One entry per metro unit; its first car resolves the full set.
   for (const maps of [
     xt1Maps(),
     comengMaps(),
@@ -740,11 +722,8 @@ export const getFleetRoster = once((): FleetRosterEntry[] => {
   return out;
 });
 
-/** Every fleet class in the roster, grouped by the mode that runs it — the options behind the map's
- *  class filter (see FilterHeader). Built once: the roster is a pure function of the id tables above.
- *
- *  Keyed by `label ?? name`, which is what a class IS called on a marker and in search; an entry with
- *  neither is skipped, since there would be nothing to show or to match on. */
+/** Every fleet class in the roster, grouped by mode: the options behind the map's class filter. Keyed by `label ?? name`, what a class is called on a marker and in search;
+ *  an entry with neither is skipped. */
 export const getFleetClassesByMode = once((): Map<RouteType, string[]> => {
   const byMode = new Map<RouteType, Set<string>>();
   for (const { routeType, fleet } of getFleetRoster()) {

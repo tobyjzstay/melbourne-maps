@@ -2,16 +2,11 @@
 
 import React from "react";
 
-// Every trip the fleet ran, across a service day — the network-wide companion to /debug/vehicle, which
-// shows one tram's.
+// Every trip the fleet ran across a service day (the network-wide companion to /debug/vehicle): the tagging
+// surface for "is that the right trip?". The columns are the evidence: what TramTracker said the tram was,
+// what the matcher decided, and how far apart they ended up.
 //
-// This is the tagging surface. A row is a claim the matcher made about a run that has finished, and the
-// question for each is only ever "is that the right trip?". So the columns are the evidence for that and
-// nothing else: what TramTracker said the tram was, what the matcher decided it was, and how far apart
-// the two ended up.
-//
-// Filtering, sorting and paging are the server's job here, unlike the per-vehicle table. A service day is
-// around 7,000 runs, which is too many to ship on every keystroke and far too many to render.
+// Filtering, sorting and paging are server-side: a service day is ~7,000 runs.
 
 type Row = {
   deltaMs: number | null;
@@ -64,7 +59,6 @@ const offset = (ms: number | null) =>
     ? "—"
     : `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}`;
 
-/** A service day as a date, not the eight digits it is stored as. */
 const dayLabel = (day: string) =>
   day.length === 8
     ? new Date(
@@ -76,21 +70,19 @@ const dayLabel = (day: string) =>
       })
     : day;
 
-/** How a column is filtered. `text` is a contains box, `exact` a select of what the data actually holds,
- *  `bool` the three-way direction, `number` a min/max pair — in whatever unit the heading implies, which
- *  the API scales back to what is stored. */
+/** How a column is filtered: `text` a contains box, `exact` a select of the values present, `bool` the
+ *  three-way direction, `number` a min/max pair in the heading's unit (the API scales it back). */
 type Filter =
   | { kind: "text" }
   | { kind: "exact"; options: "routes" | "vias" }
   | { kind: "bool" }
   | { kind: "number"; unit?: string };
 
-/** Heading, the sort key the API knows it by, how the cell is drawn, and how the column filters. */
 const COLUMNS: {
   cell: (row: Row) => React.ReactNode;
   className?: string;
   filter?: Filter;
-  /** The key the API knows this column by for filtering; absent means the column can't be filtered. */
+  /** Absent means the column can't be filtered. */
   filterKey?: string;
   label: string;
   sort: string;
@@ -240,7 +232,7 @@ export default function TripsPage() {
   const [sort, setSort] = React.useState("from");
   const [dir, setDir] = React.useState<"asc" | "desc">("asc");
   const [page, setPage] = React.useState(0);
-  /** Per-column filters, keyed exactly as the API knows them: `stops`, `offSched_min`, `direction`… */
+  /** Keyed as the API knows them: `stops`, `offSched_min`, `direction`… */
   const [filters, setFilters] = React.useState<Record<string, string>>({});
   const [data, setData] = React.useState<Payload | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -248,7 +240,7 @@ export default function TripsPage() {
 
   React.useEffect(() => {
     const controller = new AbortController();
-    // Debounced, because the search box refetches: a keystroke shouldn't queue a query.
+    // Debounced: the search box refetches.
     const timer = setTimeout(() => {
       setLoading(true);
       const search = new URLSearchParams({
@@ -282,8 +274,7 @@ export default function TripsPage() {
     };
   }, [day, route, matched, query, sort, dir, page, filters]);
 
-  // Any change to what is being asked for starts again at the first page; a change to the ordering
-  // doesn't have to, but a page of results from a different filter would be meaningless.
+  // Any change to the query starts again at the first page: a page from a different filter is meaningless.
   const change =
     <T,>(set: (value: T) => void) =>
     (value: T) => {
@@ -452,9 +443,8 @@ export default function TripsPage() {
                 );
               })}
             </tr>
-            {/* One control per column, in the column. A row of boxes under the headings reads as part of
-                the table rather than as a form beside it, and every one of them narrows the same query the
-                day selector and the search box do. */}
+            {/* One filter control per column, under its heading, all narrowing the same query as the day
+                selector and search box. */}
             <tr className="border-b border-gray-200 align-top">
               {COLUMNS.map((column) => (
                 <th className="py-1 pr-3 font-normal" key={column.label}>
