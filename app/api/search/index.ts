@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import type { RouteId } from "@/generated/route-ids";
 import { Feed } from "@/types/feed";
 import type { Route } from "@/types/route";
@@ -400,3 +401,10 @@ export async function search(
   }
   return { hits, total: scored.length };
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes; the route index is
+// rebuilt at once, as at startup.
+onFeedChange(() => {
+  cache.clear();
+  void warmSearchIndex("route").catch(() => {});
+});

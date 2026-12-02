@@ -1,5 +1,5 @@
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
-import type { Feed } from "@/types/feed";
+import { Feed } from "@/types/feed";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
 import { ShapeKind } from "@/types/shape";
 import type { StopTime } from "@/types/stop-time";
@@ -8,6 +8,7 @@ import { RouteId } from "@/generated/route-ids";
 import type { Route, RouteSchedule } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
 import cache from "memory-cache";
+import { putBounded } from "./bounded-cache";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
 import { ETA_QUANTUM_MS } from "@/app/lib/tram-progress";
@@ -20,7 +21,7 @@ import {
   type VariantKind,
 } from "../lib/variants";
 import { getTimestamp } from "../lib/timestamp";
-import { getDb } from "./db";
+import { getDb, onFeedChange } from "./db";
 import { parseAt } from "./debug-time";
 
 // ─── Runtime GTFS store ────────────────────────────────────────────────────────
@@ -313,7 +314,7 @@ const STOP_LIST_OMITTED = [
 // Cached per mode set, because the client only needs the modes it shows: buses are 22,613 of 28,884 stops
 // and off by default, so the default three modes are 0.39 MB against 4.88 MB. No modes means all.
 async function stopListPayload(modes: string[]): Promise<Buffer> {
-  const wanted = [...new Set(modes)].sort();
+  const wanted = knownFeeds(modes);
   const key = `stops:list:v2:${wanted.join(",")}`;
   const hit = cache.get(key) as Buffer | null;
   if (hit) return hit;
@@ -341,9 +342,14 @@ async function stopListPayload(modes: string[]): Promise<Buffer> {
     first = false;
   }
   gz.end("]");
-  const buf = await done;
-  cache.put(key, buf, ONE_DAY);
-  return buf;
+  return putBounded("stops:list", key, await done, ONE_DAY, 8);
+}
+
+const FEEDS: ReadonlySet<string> = new Set(Object.values(Feed));
+
+/** A client's feed list, deduped, sorted and cut to real feeds, so it can key a cache. */
+function knownFeeds(feeds: readonly string[]): string[] {
+  return [...new Set(feeds)].filter((feed) => FEEDS.has(feed)).sort();
 }
 
 export function getAppRoutes(ids: readonly string[] = []): Route[] {
@@ -386,10 +392,15 @@ export function getAppRoutes(ids: readonly string[] = []): Route[] {
 export async function getRoutesData(request: Request): Promise<Response> {
   const { searchParams } = new URL(request.url);
   const idParam = searchParams.get("route_id");
-  const ids = (idParam ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
+  const known = getRouteIdSet();
+  const ids = [
+    ...new Set(
+      (idParam ?? "")
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => known.has(id)),
+    ),
+  ].sort();
   if (idParam != null && ids.length === 0)
     return gzipResponse(await gzip("[]"));
 
@@ -401,8 +412,13 @@ export async function getRoutesData(request: Request): Promise<Response> {
     return gzipResponse(hit);
   }
   const routes = getAppRoutes(ids);
-  const body = await gzip(JSON.stringify(routes));
-  cache.put(key, body, ONE_DAY);
+  const body = putBounded(
+    "routes:app",
+    key,
+    await gzip(JSON.stringify(routes)),
+    ONE_DAY,
+    32,
+  );
   console.info(
     getTimestamp(),
     request.method,
@@ -490,6 +506,9 @@ export async function getStopsData(request: Request): Promise<Response> {
     .split(",")
     .map((mode) => mode.trim())
     .filter(Boolean);
+  // Asked for modes, none real: nothing matches, as before, rather than every stop.
+  if (modes.length && knownFeeds(modes).length === 0)
+    return gzipResponse(await gzip("[]"));
   const body = await stopListPayload(modes);
   console.info(getTimestamp(), request.method, 200, request.url);
   return gzipResponse(body);
@@ -849,10 +868,7 @@ export async function getShapesData(request: Request): Promise<Response> {
   const { searchParams } = new URL(request.url);
   const feedsParam = searchParams.get("feeds");
   const feeds = feedsParam
-    ? feedsParam
-        .split(",")
-        .map((feed) => feed.trim())
-        .filter(Boolean)
+    ? knownFeeds(feedsParam.split(",").map((feed) => feed.trim()))
     : undefined;
   const scope = feeds ? [...feeds].sort().join(",") : "all";
   const key = `shapes:split:v3:${melbParts(new Date()).dateStr}:${scope}`;
@@ -880,8 +896,13 @@ export async function getShapesData(request: Request): Promise<Response> {
     metadata[shapeId] = slim;
   }
   const payload = { geometries, shapeIndex, metadata };
-  const buf = await gzip(JSON.stringify(payload));
-  cache.put(key, buf, ONE_DAY);
+  const buf = putBounded(
+    "shapes:split",
+    key,
+    await gzip(JSON.stringify(payload)),
+    ONE_DAY,
+    8,
+  );
   console.info(getTimestamp(), request.method, 200, request.url);
   return gzipResponse(buf);
 }
@@ -3696,3 +3717,10 @@ export function getRouteRunContext(
     schedule: new Map(),
   };
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+  shapePathCache.clear();
+  firstDepartureCache.clear();
+});

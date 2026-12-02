@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
 import { noteTripReplaced } from "@/app/api/tram-boards";
 import { putTramFixes, type TramFix } from "@/app/api/tram-fixes";
@@ -24,6 +25,7 @@ import { VEHICLES } from "@/app/constants";
 import { getTimestamp } from "@/app/lib/timestamp";
 import type { VehicleMeta } from "@/types/vehicle";
 import { resolveVehicles } from "./resolve";
+import { fetchRealtimeFeed } from "@/app/api/gtfs/realtime-fetch";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import { createHash } from "node:crypto";
 import zlib from "node:zlib";
@@ -123,28 +125,16 @@ function getFeedConfigs(): FeedConfig[] {
     .filter((f): f is FeedConfig => !!f.url);
 }
 
+// No last-good copy: merge() already keeps a vehicle the feed stops carrying for FORGET_MS.
 async function fetchFeed(
   config: FeedConfig,
   method: string,
 ): Promise<transit_realtime.IFeedMessage> {
-  try {
-    const response = await fetch(config.url, {
-      cache: "no-store",
-      headers: config.key ? { [config.keyHeader]: config.key } : {},
-    });
-    console.info(getTimestamp(), method, response.status, config.url);
-    if (!response.ok) return EMPTY_FEED_MESSAGE;
-    const buffer = new Uint8Array(await response.arrayBuffer());
-    return transit_realtime.FeedMessage.decode(buffer);
-  } catch (error) {
-    console.error(
-      getTimestamp(),
-      "Failed to read GTFS-R feed.",
-      config.url,
-      error,
-    );
-    return EMPTY_FEED_MESSAGE;
-  }
+  return (
+    (await fetchRealtimeFeed("GTFS-R vehicle positions", config, {
+      logAs: method,
+    })) ?? EMPTY_FEED_MESSAGE
+  );
 }
 
 // Drops each entity's top-level `id`: that's PTV's original trip id, which merge() may have rewritten on
@@ -230,11 +220,13 @@ export function refresh(method = "GET"): Promise<string> {
   return state.pending;
 }
 
-/** Refreshes only if the snapshot is stale. */
+/** Refreshes only if the snapshot is stale, and then serves the stale one meanwhile: a request never waits
+ *  on the upstream unless there's nothing to serve yet. */
 export function getBody(method = "GET"): Promise<string> {
-  if (state.lastBody && Date.now() - state.lastFetchedAt < CACHE_MS)
-    return Promise.resolve(state.lastBody);
-  return refresh(method);
+  if (!state.lastBody) return refresh(method);
+  if (Date.now() - state.lastFetchedAt >= CACHE_MS)
+    void refresh(method).catch(() => {});
+  return Promise.resolve(state.lastBody);
 }
 
 /**
@@ -758,3 +750,10 @@ function num(value: unknown): number {
     return (value as { toNumber: () => number }).toNumber();
   return Number(value);
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  tripShapeCache.clear();
+  resolvedTripCache.clear();
+  tramMatchCache.clear();
+});

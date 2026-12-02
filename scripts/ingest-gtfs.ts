@@ -7,6 +7,7 @@
  *
  * Run:  pnpm run ingest            (downloads the archive, or reuses data/source/gtfs.zip)
  *       pnpm run ingest --zip x    (use a local archive)
+ *       pnpm run ingest --out y    (write somewhere other than data/gtfs.sqlite; see refresh-gtfs.ts)
  */
 import {
   BUS_FOLDER,
@@ -448,9 +449,9 @@ function createIndexes(db: DatabaseSync) {
 }
 
 // ─── main ingest ─────────────────────────────────────────────────────────────
-async function ingest(archivePath: string) {
-  await rm(DB_PATH, { force: true });
-  const db = new DatabaseSync(DB_PATH);
+async function ingest(archivePath: string, outPath: string) {
+  await rm(outPath, { force: true });
+  const db = new DatabaseSync(outPath);
   createSchema(db);
 
   const insStopTime = db.prepare(
@@ -1127,11 +1128,13 @@ function correctShapes(db: DatabaseSync) {
 async function main() {
   await loadEnvLocal();
   await mkdir(DATA_DIR, { recursive: true });
-  const zipArg = process.argv.indexOf("--zip");
-  const explicit = zipArg !== -1 ? process.argv[zipArg + 1] : undefined;
-  const archive = await ensureArchive(explicit);
+  const arg = (flag: string) => {
+    const index = process.argv.indexOf(flag);
+    return index !== -1 ? process.argv[index + 1] : undefined;
+  };
+  const archive = await ensureArchive(arg("--zip"));
   const t0 = Date.now();
-  await ingest(archive);
+  await ingest(archive, arg("--out") ?? DB_PATH);
   log(`Total ${(Date.now() - t0) / 1000}s`);
 }
 

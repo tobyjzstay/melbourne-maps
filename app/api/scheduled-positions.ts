@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { getBlockTripIds, getTripSchedule, shapePath } from "@/app/api/util";
 import { fixCorroborates } from "@/app/lib/tram-progress";
@@ -747,3 +748,11 @@ export async function getScheduledPositions(): Promise<ScheduledPositions> {
     });
   return pending;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+  planCache.clear();
+  chainCache.clear();
+  legCache.clear();
+});

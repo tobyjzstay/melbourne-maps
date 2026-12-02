@@ -1,6 +1,7 @@
 import { TRAM_STOP_INFO_PATH, TRAM_STOPS_PATH } from "@/app/api/gtfs-data";
 import { getPlanCalls, getSweptBoard } from "@/app/api/tram-boards";
 import { assignedTramTrip } from "@/app/api/tram-sweep";
+import { takeRequestBudget } from "@/app/api/tramtracker/request-budget";
 import {
   ashxAllRoutes,
   ashxNextPredictionsForStop,
@@ -330,10 +331,12 @@ async function fetchStopPredictions(
   // The sweep's reading of this board, else a fresh fetch — unless the fleet's plans already cover the
   // stop. Plans are merged in either way: they reach 91% of stops against the sweep's 23%, and aren't
   // capped at 3 rows per route like a board. The board wins on a tram both name.
+  // Only a stop neither source covers asks upstream, and only within the request budget; past it the
+  // board is the plans alone.
   const swept = getSweptBoard(stopNo);
   const rows =
     swept ??
-    (getPlanCalls(stopNo).length > 0
+    (getPlanCalls(stopNo).length > 0 || !takeRequestBudget()
       ? []
       : ((await ttGetNextPredictedRoutesCollection(
           stopNo,

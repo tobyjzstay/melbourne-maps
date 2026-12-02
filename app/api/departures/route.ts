@@ -1,8 +1,10 @@
 export const dynamic = "force-dynamic";
 
+import { onFeedChange } from "@/app/api/db";
 import {
   dropOffOnlyRoutes,
   getPlatformSiblings,
+  getStopCoords,
   getStopDepartures,
   stopTimesForTrip,
   getStopPlatform,
@@ -18,6 +20,9 @@ import {
   type TtStopPrediction,
 } from "@/app/api/tramtracker/ws3";
 import { archivedStopBoardAt } from "@/app/api/history-sweep";
+import { once } from "@/app/api/tramtracker/request-budget";
+import { TT_STOP_PREFIX } from "@/app/lib/stop-name";
+import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
 import { RouteType } from "@/types/gtfs";
@@ -666,10 +671,28 @@ export async function buildStopDepartures(
   return getBoard(cacheKey, buildLive, scheduleFirst);
 }
 
+/** A bare StopNo board, shared by every viewer for one board TTL. */
+async function stopNoBoard(stopNo: number, stopId: string | null) {
+  const key = `departures:stop-no:${stopNo}:${stopId ?? ""}`;
+  const hit = cache.get(key) as StopDeparturesResponse | null;
+  if (hit) return hit;
+  return once(key, async () => {
+    const preds = await getTramTrackerStopBoardByNo(stopNo);
+    const rows = tramRowsFromPredictions(stopId || String(stopNo), preds) ?? [];
+    const body: StopDeparturesResponse = {
+      stopId: stopId ?? "",
+      live: rows.length > 0,
+      source: rows.length ? "tramtracker" : "schedule",
+      departures: await withVariantVerdict(rows.slice(0, 100)),
+    };
+    cache.put(key, body, CACHE_MS);
+    return body;
+  });
+}
+
+// The board's window and length are fixed: as query parameters every value was a fresh cache entry.
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
-  const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
 
   // A TramTracker StopNo asks for that StopNo's board alone, with no GTFS schedule merged: a stop the
   // bridge has no GTFS id for, or one selected through the debug overlay. At a terminus they differ: StopNo
@@ -677,25 +700,22 @@ export async function GET(request: Request) {
   // departures. `stop_id`, when given, only classifies the rows (terminating routes, last-stop calls).
   const stopNo = Number(url.searchParams.get("stop_no"));
   const stopIdParam = url.searchParams.get("stop_id");
+  const stopId =
+    stopIdParam && getStopCoords().has(stopIdParam) ? stopIdParam : null;
   if (stopNo) {
-    const preds = await getTramTrackerStopBoardByNo(stopNo);
-    const rows =
-      tramRowsFromPredictions(stopIdParam || String(stopNo), preds) ?? [];
-    return json(
-      JSON.stringify({
-        stopId: stopIdParam ?? "",
-        live: rows.length > 0,
-        source: rows.length ? "tramtracker" : "schedule",
-        departures: await withVariantVerdict(rows.slice(0, limit)),
-      } satisfies StopDeparturesResponse),
-    );
+    if (!(stopNo in TRAM_STOP_MAP))
+      return json(JSON.stringify({ error: "unknown stop_no" }), 404);
+    // A TramTracker-only stop's own id is its StopNo with a prefix.
+    const ownId =
+      stopIdParam === `${TT_STOP_PREFIX}${stopNo}` ? stopIdParam : null;
+    return json(JSON.stringify(await stopNoBoard(stopNo, stopId ?? ownId)));
   }
 
-  const stopId = stopIdParam;
-  if (!stopId)
+  if (!stopIdParam)
     return json(JSON.stringify({ error: "stop_id is required" }), 400);
+  if (!stopId) return json(JSON.stringify({ error: "unknown stop_id" }), 404);
 
-  const result = await buildStopDepartures(stopId, { windowMin, limit });
+  const result = await buildStopDepartures(stopId);
   // Stamped on a copy rather than inside the builder: `result` can come straight from the board cache.
   return json(
     JSON.stringify({
@@ -704,3 +724,8 @@ export async function GET(request: Request) {
     }),
   );
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+});

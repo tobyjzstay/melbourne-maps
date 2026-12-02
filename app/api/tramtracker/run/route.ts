@@ -1,7 +1,12 @@
 export const dynamic = "force-dynamic";
 
+import { onFeedChange } from "@/app/api/db";
 import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
+import { once, takeRequestBudget } from "@/app/api/tramtracker/request-budget";
 import { sweptTram, sweptTramHeadboard } from "@/app/api/tram-sweep";
+import { getRouteIdSet } from "@/app/api/util";
+import { getFleet } from "@/app/lib/fleet";
+import { RouteType } from "@/types/gtfs";
 import cache from "memory-cache";
 
 // Predicted arrival (ISO UTC) at each upcoming GTFS stop for a physical tram, overlaid on the
@@ -11,15 +16,20 @@ const CACHE_MS = 20_000;
 export async function GET(request: Request) {
   const p = new URL(request.url).searchParams;
   const tramNo = p.get("tram_no");
-  const routeId = p.get("route_id");
-  if (!tramNo)
+  // Only real trams and routes reach the cache key and the upstream.
+  const asked = p.get("route_id");
+  const routeId = asked && getRouteIdSet().has(asked) ? asked : null;
+  if (!tramNo || !getFleet(RouteType.Tram, tramNo))
     return Response.json({ stops: [], suffix: "", routeNo: "", up: null });
 
   // Keyed by route too: the variant match depends on it.
   const key = `tramtracker:run:${tramNo}:${routeId ?? ""}`;
   const cached = cache.get(key) as { stops: unknown; suffix: string } | null;
   if (cached) return Response.json(cached);
+  return Response.json(await once(key, () => buildRun(key, tramNo, routeId)));
+}
 
+async function buildRun(key: string, tramNo: string, routeId: string | null) {
   // The sweep answers this where it knows the tram: it already asks about every roster number each
   // cycle, so the panel is built from the same data as the map marker, and gets the sweep's
   // accumulated stops cut to this run rather than whatever one per-tram call returns (tram 6022 at
@@ -49,6 +59,8 @@ export async function GET(request: Request) {
         raw: { sweep: swept },
       }
     : await (async () => {
+        // Two upstream calls; past the budget, answer empty and uncached so the next poll retries.
+        if (!takeRequestBudget(2)) return null;
         const run = await getTramTrackerRun(
           tramNo,
           routeId,
@@ -72,6 +84,12 @@ export async function GET(request: Request) {
           raw: run?.raw ?? null,
         };
       })();
+  if (!body) return { stops: [], suffix: "", routeNo: "", up: null };
   cache.put(key, body, CACHE_MS);
-  return Response.json(body);
+  return body;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+});

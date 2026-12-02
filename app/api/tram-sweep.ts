@@ -135,6 +135,9 @@ const BOARD_SPREAD_MS = SWEEP_TTL_MS * 0.8;
  *  overrunning cycle (the 626 roster calls took 7.5 s, 44.6 s and 66.9 s on different days) would
  *  otherwise restart at once and sweep continuously. */
 const MIN_SWEEP_GAP_MS = 5_000;
+const PARTIAL_DIRECTORY_TTL_MS = 5 * 60_000;
+/** A failed cycle waits a beat, doubling per consecutive failure up to this. */
+const MAX_FAILURE_BACKOFF_MS = 10 * 60_000;
 /** Ranked trips each tram offers the fleet-wide assignment: enough to break collisions without a tram
  *  drifting onto a trip that barely fits. */
 const MAX_TRIP_CANDIDATES = 3;
@@ -227,10 +230,12 @@ export async function getTramDirectory(): Promise<TramDirectory> {
       (routeNo) => !summaries.some((summary) => summary.RouteNo === routeNo),
     ),
   ];
+  let failedRoutes = 0;
   const perRoute = await pool(routeNos, CONCURRENCY, async (routeNo) => {
     try {
       return await ttGetRouteStopsByRoute(routeNo);
     } catch (error) {
+      failedRoutes++;
       console.error(
         getTimestamp(),
         "tram sweep: route stops failed for",
@@ -275,7 +280,12 @@ export async function getTramDirectory(): Promise<TramDirectory> {
     stopNos: entry.rows.sort((a, b) => a.seq - b.seq).map((row) => row.stopNo),
   }));
   const directory: TramDirectory = { directions, points };
-  sweepCache.put(DIRECTORY_KEY, directory, DIRECTORY_TTL_MS);
+  // A directory missing routes is retried soon rather than kept for the day.
+  sweepCache.put(
+    DIRECTORY_KEY,
+    directory,
+    failedRoutes ? PARTIAL_DIRECTORY_TTL_MS : DIRECTORY_TTL_MS,
+  );
   return directory;
 }
 
@@ -826,6 +836,8 @@ const cycle = processShared(NAMESPACE, "cycle", () => ({
   /** The last completed sweep, served while the next runs, so no request waits on a sweep and positions
    *  keep moving meanwhile. */
   lastSweep: null as TramSweep | null,
+  /** Consecutive cycles that threw; optional so an older copy's object still reads as 0. */
+  failures: 0 as number | undefined,
 }));
 
 /** How often positions are recomputed, shared by every client polling in between. It's arithmetic only, so
@@ -2028,6 +2040,7 @@ function startSweep(): Promise<TramSweep> {
       Math.max(SWEEP_TTL_MS - (Date.now() - started), MIN_SWEEP_GAP_MS),
     );
     cycle.lastSweep = sweep;
+    cycle.failures = 0;
     // The sweep just wrote every position, so this is a recompute: restart the clock from here.
     recompute.positionsComputedAt = Date.now();
     scheduleRecompute();
@@ -2063,10 +2076,31 @@ function startSweep(): Promise<TramSweep> {
           .join(", ")}]`,
     );
     return sweep;
-  })().finally(() => {
-    cycle.pending = null;
-  });
+  })()
+    .catch(sweepFailed)
+    .finally(() => {
+      cycle.pending = null;
+    });
 
   cycle.pending = run;
   return run;
+}
+
+/** A cycle that threw: serve the last sweep (or none) until a backoff passes, rather than letting every poll
+ *  start another ~1000-call cycle. */
+function sweepFailed(error: unknown): TramSweep {
+  const failures = (cycle.failures ?? 0) + 1;
+  cycle.failures = failures;
+  const backoff = Math.min(
+    SWEEP_TTL_MS * 2 ** (failures - 1),
+    MAX_FAILURE_BACKOFF_MS,
+  );
+  console.error(
+    getTimestamp(),
+    `tram sweep: failed (${failures} in a row), next try in ${Math.round(backoff / 1000)}s —`,
+    (error as Error)?.message ?? error,
+  );
+  const sweep = cycle.lastSweep ?? emptySweep();
+  sweepCache.put(SWEEP_KEY, sweep, backoff);
+  return sweep;
 }

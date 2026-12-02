@@ -1,12 +1,8 @@
 import { getRailTrackBlob } from "../osmrail";
+import { trackBlobResponse } from "../track-blob";
 
 // Served from a pre-built gzipped blob (`pnpm run generate:rail-tracks`), warmed on server start
-// (instrumentation.ts); falls back to a live Overpass build if the blob is missing.
+// (instrumentation.ts); without one, a live Overpass build runs in the background and this answers 503.
 export async function GET() {
-  return new Response((await getRailTrackBlob()) as BodyInit, {
-    headers: {
-      "Content-Type": "application/json",
-      "Content-Encoding": "gzip",
-    },
-  });
+  return trackBlobResponse(await getRailTrackBlob());
 }

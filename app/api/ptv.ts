@@ -1,4 +1,5 @@
 import { createHmac } from "crypto";
+import { processShared } from "../lib/process-shared";
 import { getTimestamp } from "../lib/timestamp";
 
 // ─── PTV Timetable API v3 client (server-only) ─────────────────────────────
@@ -61,21 +62,51 @@ function signPtvUrl(pathWithQuery: string): string {
 // and fall back to the schedule.
 const REQUEST_TIMEOUT_MS = 6_000;
 
-/** Throws on transport/HTTP error (incl. timeout). */
+// After BREAKER_FAILURES consecutive outages (a timeout, a network error, a 5xx), every caller fails fast
+// for BREAKER_OPEN_MS: a down API otherwise costs each request its full timeout, a run lookup up to seven.
+const BREAKER_FAILURES = 3;
+const BREAKER_OPEN_MS = 60_000;
+const breaker = processShared("ptv:v1", "breaker", () => ({
+  failures: 0,
+  openUntil: 0,
+}));
+
+/** Throws on transport/HTTP error (incl. timeout), and at once while the API is marked down. */
 export async function ptvGet<T>(pathWithQuery: string): Promise<T> {
   if (!ptvConfigured()) {
     throw new Error(
       "PTV Timetable API not configured (set PTV_DEV_ID and PTV_API_KEY).",
     );
   }
-  const res = await fetch(signPtvUrl(pathWithQuery), {
-    cache: "no-store",
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  if (Date.now() < breaker.openUntil)
+    throw new Error("PTV Timetable API marked down; not asking");
+  let res: Response;
+  try {
+    res = await fetch(signPtvUrl(pathWithQuery), {
+      cache: "no-store",
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+  } catch (error) {
+    noteOutage();
+    throw error;
+  }
   // The unsigned path only: never the signature or key.
   console.info(getTimestamp(), "GET", res.status, `${BASE}${pathWithQuery}`);
+  if (res.status >= 500) noteOutage();
+  else breaker.failures = 0;
   if (!res.ok) {
     throw new Error(`PTV Timetable API ${res.status} for ${pathWithQuery}`);
   }
   return (await res.json()) as T;
+}
+
+function noteOutage() {
+  breaker.failures++;
+  if (breaker.failures < BREAKER_FAILURES) return;
+  if (Date.now() >= breaker.openUntil)
+    console.warn(
+      getTimestamp(),
+      `PTV Timetable API: ${breaker.failures} failures in a row; not asking for ${BREAKER_OPEN_MS / 1000}s`,
+    );
+  breaker.openUntil = Date.now() + BREAKER_OPEN_MS;
 }

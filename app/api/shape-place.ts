@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import {
   bearingAtDistance,
   legAlongPath,
@@ -144,3 +145,9 @@ export function placeOnShape(
       }
     : null;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  footCache.clear();
+  legCache.clear();
+});

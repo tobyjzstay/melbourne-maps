@@ -11,6 +11,12 @@ typecheck until this has run:
 pnpm bootstrap
 ```
 
+To pick up a new PTV timetable later, run `pnpm refresh:gtfs` (or set `GTFS_AUTO_REFRESH=1` to have the
+server do it daily at 03:30). It downloads the archive only when PTV has published a new one, rebuilds
+`data/gtfs.sqlite` beside the live file, and swaps it in under the running server. Each update is a clean
+slate: only the database and `data/gtfs-version.json` (the archive's version) are kept. Regenerate
+`generated/` (`pnpm generate:derived`) and rebuild when a release adds or renames routes or stations.
+
 Then, run the development server:
 
 ```bash

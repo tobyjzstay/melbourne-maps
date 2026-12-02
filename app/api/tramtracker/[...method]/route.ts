@@ -1,6 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { TT_METHODS } from "@/app/api/tramtracker/ws3";
+import { debugRoutesEnabled } from "@/app/lib/debug-access";
 import { getTimestamp } from "@/app/lib/timestamp";
 import cache from "memory-cache";
 
@@ -12,10 +13,13 @@ import cache from "memory-cache";
 //
 // Not a blind pass-through: only TT_METHODS dispatch, arity checked. An open proxy would spend our
 // device token on any upstream path and forward junk arguments TramTracker answers with an opaque 500.
+// A debug surface: the app doesn't call it, and every distinct argument is a fresh upstream call.
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ method: string[] }> },
 ) {
+  if (!debugRoutesEnabled())
+    return Response.json({ error: "Not found" }, { status: 404 });
   const segments = (await params).method ?? [];
   const [name, ...args] = segments;
   const entry = name ? TT_METHODS[name] : undefined;

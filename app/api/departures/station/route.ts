@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import { StationDeparturesResponse } from "@/types/departures";
-import { withVariantVerdict } from "@/app/api/util";
+import { getStopCoords, withVariantVerdict } from "@/app/api/util";
 import { buildStationUnion, getBoard, stationScheduleRows } from "../route";
 
 const json = (body: string, status = 200) =>
@@ -10,19 +10,28 @@ const json = (body: string, status = 200) =>
     headers: { "Content-Type": "application/json" },
   });
 
+const MAX_PLATFORMS = 32;
+
 // Merged next-departures board for a whole rail station: every platform's schedule with a single PTV
 // overlay (buildStationUnion). `stop_ids` is a comma-separated list of platform ids.
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const stopIds = (url.searchParams.get("stop_ids") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (stopIds.length === 0)
+  // Real stops only, and a station's worth (Flinders Street has 16 platforms): each list is a cache entry.
+  const known = getStopCoords();
+  const stopIds = [
+    ...new Set(
+      (url.searchParams.get("stop_ids") ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter((id) => known.has(id)),
+    ),
+  ];
+  if (stopIds.length === 0 || stopIds.length > MAX_PLATFORMS)
     return json(JSON.stringify({ error: "stop_ids is required" }), 400);
 
-  const windowMin = Number(url.searchParams.get("window") ?? 120) || 120;
-  const limit = Number(url.searchParams.get("limit") ?? 100) || 100;
+  // Fixed for the same reason as the stop board's.
+  const windowMin = 120;
+  const limit = 100;
 
   const cacheKey = `station:${[...stopIds].sort().join(",")}:${windowMin}:${limit}`;
   const byTime = (

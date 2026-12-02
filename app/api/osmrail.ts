@@ -36,7 +36,7 @@ export function buildRailLayout(tracks: TramTracks): TrackLayout {
 
 // Served from the pre-built blob (`pnpm run generate:rail-tracks`), falling back to a live Overpass build
 // when it's missing. Cached against the file's identity, so a regenerate is picked up without a restart.
-export async function getRailTrackBlob(): Promise<Buffer> {
+export async function getRailTrackBlob(): Promise<Buffer | null> {
   return getTrackBlob("rail-track", RAIL_TRACK_PATH, async () =>
     gzip(JSON.stringify(buildRailLayout(await getRailNetwork()))),
   );

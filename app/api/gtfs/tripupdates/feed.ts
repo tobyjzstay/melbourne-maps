@@ -1,6 +1,7 @@
+import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { resolveTripId } from "@/app/api/util";
-import { getTimestamp } from "@/app/lib/timestamp";
+import { fetchRealtimeFeed } from "@/app/api/gtfs/realtime-fetch";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
 
@@ -106,51 +107,44 @@ function indexKeys(trip: transit_realtime.ITripDescriptor): {
 
 type Delays = { aliases: Set<string>; index: Map<string, StopDelay[]> };
 
+const DELAYS_KEEP_MS = 2 * 60_000;
+
 async function buildIndex(): Promise<Delays> {
   const index = new Map<string, StopDelay[]>();
   const aliases = new Set<string>();
   await Promise.all(
     getConfigs().map(async ({ url, key, keyHeader }) => {
-      try {
-        const res = await fetch(url, {
-          cache: "no-store",
-          headers: key ? { [keyHeader]: key } : {},
-        });
-        if (!res.ok) {
-          console.warn(getTimestamp(), "trip-updates", res.status, url);
-          return;
+      // A few polls' grace: an old delay still beats the bare timetable, but not for long.
+      const feed = await fetchRealtimeFeed(
+        "trip-updates",
+        { url, key, keyHeader },
+        { keepFor: DELAYS_KEEP_MS },
+      );
+      for (const entity of feed?.entity ?? []) {
+        const tu = entity.tripUpdate;
+        const tripId = tu?.trip?.tripId;
+        if (!tu || !tripId) continue;
+        const updates: StopDelay[] = [];
+        for (const stu of tu.stopTimeUpdate ?? []) {
+          // A set arrival/departure with no explicit delay decodes as 0 (on time), as we want.
+          const delay = stu.arrival?.delay ?? stu.departure?.delay ?? null;
+          updates.push({
+            stopSequence: Number(stu.stopSequence ?? 0),
+            delay,
+            // Recorded so a reader can place the delay against the right time.
+            ...(stu.arrival?.delay != null
+              ? ({ from: "arrival" } as const)
+              : stu.departure?.delay != null
+                ? ({ from: "departure" } as const)
+                : {}),
+          });
         }
-        const feed = transit_realtime.FeedMessage.decode(
-          new Uint8Array(await res.arrayBuffer()),
-        );
-        for (const entity of feed.entity ?? []) {
-          const tu = entity.tripUpdate;
-          const tripId = tu?.trip?.tripId;
-          if (!tu || !tripId) continue;
-          const updates: StopDelay[] = [];
-          for (const stu of tu.stopTimeUpdate ?? []) {
-            // A set arrival/departure with no explicit delay decodes as 0 (on time), as we want.
-            const delay = stu.arrival?.delay ?? stu.departure?.delay ?? null;
-            updates.push({
-              stopSequence: Number(stu.stopSequence ?? 0),
-              delay,
-              // Recorded so a reader can place the delay against the right time.
-              ...(stu.arrival?.delay != null
-                ? ({ from: "arrival" } as const)
-                : stu.departure?.delay != null
-                  ? ({ from: "departure" } as const)
-                  : {}),
-            });
-          }
-          // Under both ids; see indexKeys.
-          if (updates.length) {
-            const { keys, alias } = indexKeys(tu.trip!);
-            for (const key of keys) index.set(key, updates);
-            if (alias) aliases.add(alias);
-          }
+        // Under both ids; see indexKeys.
+        if (updates.length) {
+          const { keys, alias } = indexKeys(tu.trip!);
+          for (const key of keys) index.set(key, updates);
+          if (alias) aliases.add(alias);
         }
-      } catch (error) {
-        console.error(getTimestamp(), "trip-updates fetch failed", url, error);
       }
     }),
   );
@@ -191,3 +185,9 @@ export async function getTripStopDelays(tripId: string): Promise<StopDelay[]> {
   const { index } = await getIndex();
   return index.get(tripId) ?? [];
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+  resolvedTripCache.clear();
+});

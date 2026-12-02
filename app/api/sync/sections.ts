@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import type { RouteId } from "@/generated/route-ids";
 import type { SyncSectionName, SyncSections, SyncShapes } from "@/types/sync";
 import { getServiceAlerts } from "@/app/api/gtfs/servicealerts/feed";
@@ -178,3 +179,8 @@ export async function shapeEvidenceFor(routeIds: string[]): Promise<SyncShapes> 
     unplaced: [...unplaced].sort(),
   };
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  built.clear();
+});

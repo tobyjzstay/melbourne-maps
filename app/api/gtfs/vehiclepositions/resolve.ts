@@ -1,3 +1,4 @@
+import { onFeedChange } from "@/app/api/db";
 import { shapeVehicleAttributes, tripShapeId } from "@/app/api/util";
 import { bearingAtDistance, projectOnPath } from "@/app/lib/along-shape";
 import { shapePath } from "@/app/api/util";
@@ -97,3 +98,8 @@ export async function resolveVehicles(
   }
   return resolved;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  tripShapeCache.clear();
+});

@@ -21,6 +21,11 @@ export async function register() {
   delays.startDelayPolling();
   scheduled.startScheduledPolling();
 
+  // A daily PTV archive check and rebuild, when GTFS_AUTO_REFRESH=1 (see app/api/gtfs-refresh.ts).
+  void import("@/app/api/gtfs-refresh")
+    .then((m) => m.startFeedRefresh())
+    .catch(() => {});
+
   // Static track blobs (7-day cache), warmed once so rail's first hit doesn't pay a whole-of-Victoria
   // Overpass query. Fire-and-forget: a missing blob falls through to a live build.
   void import("@/app/api/osmtracks")

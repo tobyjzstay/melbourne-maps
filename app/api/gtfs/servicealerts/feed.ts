@@ -1,5 +1,6 @@
+import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
-import { getTimestamp } from "@/app/lib/timestamp";
+import { fetchRealtimeFeed } from "@/app/api/gtfs/realtime-fetch";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 import cache from "memory-cache";
 import {
@@ -151,34 +152,22 @@ function toDisruption(
   };
 }
 
+const ALERTS_KEEP_MS = 2 * 60 * 60_000;
+
 async function build(): Promise<Disruption[]> {
   const byId = new Map<string, Disruption>();
   await Promise.all(
     getConfigs().map(async ({ url, key, keyHeader }) => {
-      try {
-        const res = await fetch(url, {
-          cache: "no-store",
-          headers: key ? { [keyHeader]: key } : {},
-        });
-        if (!res.ok) {
-          console.warn(getTimestamp(), "service-alerts", res.status, url);
-          return;
-        }
-        const feed = transit_realtime.FeedMessage.decode(
-          new Uint8Array(await res.arrayBuffer()),
-        );
-        for (const entity of feed.entity ?? []) {
-          if (!entity.alert) continue;
-          const d = toDisruption(entity.id ?? "", entity.alert);
-          if (d && !byId.has(d.id)) byId.set(d.id, d);
-        }
-      } catch (error) {
-        console.error(
-          getTimestamp(),
-          "service-alerts fetch failed",
-          url,
-          error,
-        );
+      // Alerts change over hours, so a failed poll keeps the last good set rather than dropping them.
+      const feed = await fetchRealtimeFeed(
+        "service-alerts",
+        { url, key, keyHeader },
+        { keepFor: ALERTS_KEEP_MS },
+      );
+      for (const entity of feed?.entity ?? []) {
+        if (!entity.alert) continue;
+        const d = toDisruption(entity.id ?? "", entity.alert);
+        if (d && !byId.has(d.id)) byId.set(d.id, d);
       }
     }),
   );
@@ -209,3 +198,8 @@ export async function getServiceAlerts(): Promise<Disruption[]> {
     });
   return pending;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+});

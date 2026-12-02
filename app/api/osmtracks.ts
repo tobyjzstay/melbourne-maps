@@ -12,7 +12,7 @@ const gzip = promisify(gzipCb);
 
 // Served from the pre-built blob (`pnpm run generate:tracks`), falling back to a live Overpass build
 // when it's missing. Cached against the file's identity, so a regenerate is picked up without a restart.
-export async function getTramTrackBlob(): Promise<Buffer> {
+export async function getTramTrackBlob(): Promise<Buffer | null> {
   return getTrackBlob("tram-track", TRAM_TRACK_PATH, async () =>
     gzip(JSON.stringify(buildTrackLayout(await getTramTracks()))),
   );

@@ -1,4 +1,6 @@
+import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
+import { processShared } from "@/app/lib/process-shared";
 import {
   Disruption,
   DisruptionCause,
@@ -207,6 +209,13 @@ function toDisruption(
   };
 }
 
+// The last successful list. Notices change over hours, so a failed poll serves this rather than none.
+const lastGood = processShared("ptv-disruptions:v1", "lastGood", () => ({
+  at: 0,
+  list: [] as Disruption[],
+}));
+const KEEP_MS = 2 * 60 * 60_000;
+
 async function build(): Promise<Disruption[]> {
   if (!ptvConfigured()) return [];
   try {
@@ -226,10 +235,17 @@ async function build(): Promise<Disruption[]> {
         }
       }
     }
+    lastGood.at = Date.now();
+    lastGood.list = out;
     return out;
   } catch (error) {
-    console.error(getTimestamp(), "ptv disruptions fetch failed", error);
-    return [];
+    const kept = Date.now() - lastGood.at < KEEP_MS;
+    console.error(
+      getTimestamp(),
+      `ptv disruptions fetch failed${kept ? "; serving the last good list" : ""}`,
+      (error as Error).message ?? error,
+    );
+    return kept ? lastGood.list : [];
   }
 }
 
@@ -256,3 +272,8 @@ export async function getPtvDisruptions(): Promise<Disruption[]> {
     });
   return pending;
 }
+
+// A new feed renumbers trips and shapes, so everything derived from the old one goes.
+onFeedChange(() => {
+  cache.clear();
+});
