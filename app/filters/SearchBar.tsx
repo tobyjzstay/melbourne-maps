@@ -45,6 +45,8 @@ import {
 } from "../lib/search/fleet";
 import { parseQuery, scoreTerms, type Score } from "../lib/search/rank";
 import { getFleet } from "../lib/fleet";
+import { useLiveTrams } from "../lib/live-trams";
+import { tramRunIdentity } from "../lib/tram-run";
 import {
   fleetResult,
   PlatformHit,
@@ -107,7 +109,7 @@ const EMPTY_TRAM_RUNS = new Map<
     suffix: string;
   }
 >();
-const EMPTY_LIVE_FLEET = new Map<
+type LiveFleet = Map<
   string,
   {
     destination: string;
@@ -115,7 +117,7 @@ const EMPTY_LIVE_FLEET = new Map<
     staleSince: string | null;
     suffix: string;
   }
->();
+>;
 
 // The search input under the app title (see FilterHeader) and its results: routes, stops and stations from
 // /api/search, vehicles matched locally. A route is the wrapper and its variants nest under it. Picking a row
@@ -139,8 +141,14 @@ export function SearchBar({
   focused: boolean;
   setFocused: (v: boolean) => void;
 }) {
-  const { map, routeMap, shapeDetails, ensureShapeDetails, shapesMap } =
-    React.useContext(MapContext);
+  const {
+    map,
+    routeMap,
+    shapeDetails,
+    ensureRouteShapes,
+    ensureShapeDetails,
+    shapesMap,
+  } = React.useContext(MapContext);
   // So buildVehicleIndex rebuilds against the instant when the picker freezes or clears; null is live.
   const frozenAt = useFrozenAt();
   const { setSelected } = React.useContext(SelectedContext);
@@ -213,12 +221,40 @@ export function SearchBar({
   // row reads from its live vehicle like every other mode's.
   const sweptTrams = EMPTY_TRAM_RUNS;
 
-  // Likewise always empty: a fleet-dummy row's route and destination came from the sweep naming a tram the
-  // feed doesn't report.
-  const liveFleet = EMPTY_LIVE_FLEET;
-
   // Deferred so fast typing never blocks the input from painting.
   const deferredQuery = React.useDeferredValue(query);
+
+  // The sweep names trams GTFS-R doesn't report (53 of 280 on 28 Nov 2026); searched by fleet number they
+  // become fleet rows, which take their route and destination from here. Polled only while a vehicle search
+  // is typed.
+  const liveTrams = useLiveTrams(
+    searchKind === "vehicle" && deferredQuery.trim() !== "",
+  );
+  const liveFleet = React.useMemo<LiveFleet>(() => {
+    const fleet: LiveFleet = new Map();
+    const tramRoutes = new Map<string, Route>();
+    for (const route of routeMap?.values() ?? [])
+      if (route.type === RouteType.Tram)
+        tramRoutes.set(getRouteCode(route) ?? "", route);
+    const ids = new Set([
+      ...liveTrams.byFleet.keys(),
+      ...liveTrams.unplaced.keys(),
+    ]);
+    for (const id of ids) {
+      const identity = tramRunIdentity(id, liveTrams, {
+        routeMap,
+        shapeDetails,
+      });
+      if (!identity) continue;
+      fleet.set(id, {
+        destination: identity.destination,
+        route: tramRoutes.get(identity.routeNo),
+        staleSince: identity.staleSince,
+        suffix: identity.suffix,
+      });
+    }
+    return fleet;
+  }, [liveTrams, routeMap, shapeDetails]);
   const { answered, hasMore, hits, loading, loadMore } = useSearchHits(
     deferredQuery,
     searchKind,
@@ -345,6 +381,17 @@ export function SearchBar({
     }
     return out;
   }, [category, answered, liveFleetIds]);
+
+  // A tram TramTracker names without a run gets its destination from its route's representative shape,
+  // which tramRunIdentity reads only once loaded.
+  React.useEffect(() => {
+    const routeIds = dummyResults.flatMap(({ entry }) => {
+      if (entry.routeType !== RouteType.Tram) return [];
+      const live = liveFleet.get(entry.vehicleId);
+      return live?.route && !live.destination ? [live.route.id] : [];
+    });
+    if (routeIds.length) void ensureRouteShapes(routeIds);
+  }, [dummyResults, liveFleet, ensureRouteShapes]);
 
   // One list: the server's live hits arrive ranked; roster rows are ranked here and merged in, so a
   // not-running vehicle sits in its natural position (by class, then unit, then id).
