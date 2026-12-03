@@ -1,0 +1,25 @@
+# The app, served to the Cloudflare tunnel on localhost only. Installed by deploy/install.sh.
+[Unit]
+Description=Melbourne Maps (next start)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=toby
+WorkingDirectory=/home/toby/melbourne-maps
+# Node 26 first: the daily GTFS refresh runs tsx, whose `#!/usr/bin/env node` would otherwise find the
+# system Node 20, which has no node:sqlite.
+Environment=PATH=/home/toby/.nvm/versions/node/v26.3.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=NODE_ENV=production
+# The daily rebuild, after the machine's own 05:00 NZ (03:00 Melbourne) restart has settled.
+Environment=GTFS_AUTO_REFRESH=1
+Environment=GTFS_REFRESH_AT=04:30
+# Secrets (PTV, GTFS-R, TramTracker) come from .env.local in WorkingDirectory, which next start reads.
+ExecStart=/home/toby/.nvm/versions/node/v26.3.0/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3100
+Restart=always
+RestartSec=5
+# A refresh's ingest peaks around 3.4 GB inside this unit, so no MemoryMax.
+
+[Install]
+WantedBy=multi-user.target

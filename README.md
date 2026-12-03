@@ -35,6 +35,21 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Deploying
+
+The production box runs two systemd services from `deploy/`: the app (`next start` on 127.0.0.1:3100) and a
+Cloudflare tunnel to it, whose public hostname is set in the Cloudflare dashboard. On a fresh machine:
+
+```bash
+git clone https://github.com/tobyjzstay/melbourne-maps.git && cd melbourne-maps
+pnpm install --frozen-lockfile
+pnpm bootstrap && pnpm build          # needs .env.local (PTV, GTFS-R, TramTracker keys) first
+sudo deploy/install.sh                # asks for the tunnel token once
+```
+
+Later deploys are `deploy/update.sh` (pull, install, regenerate, build, restart). Node 26 is expected under
+nvm (`~/.nvm/versions/node/v26.3.0`); the unit files name that path.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

@@ -1,0 +1,17 @@
+# The Cloudflare tunnel to the app. Its token (TUNNEL_TOKEN=...) is in a root-only file written by
+# deploy/install.sh; the public hostname → http://localhost:3100 route lives in the Cloudflare dashboard.
+[Unit]
+Description=Melbourne Maps Cloudflare tunnel
+After=network-online.target melbourne-maps.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=toby
+EnvironmentFile=/etc/cloudflared/melbourne-maps.env
+ExecStart=/home/toby/.local/bin/cloudflared --no-autoupdate tunnel run
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
