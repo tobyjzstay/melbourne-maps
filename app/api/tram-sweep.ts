@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import {
   footOnShape,
   MAX_LEG_METRES,
@@ -2104,3 +2105,6 @@ function sweepFailed(error: unknown): TramSweep {
   sweepCache.put(SWEEP_KEY, sweep, backoff);
   return sweep;
 }
+
+// Sizes for /api/debug/memory.
+registerCache("tram-sweep", sweepCache);

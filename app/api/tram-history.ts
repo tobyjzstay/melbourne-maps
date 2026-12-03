@@ -1,6 +1,7 @@
+import { registerCache } from "@/app/api/memory-report";
 import { unpackBlock } from "@/app/lib/archive";
 import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -432,3 +433,6 @@ export function readTramHistoryFromBlocks(
 export function hasTramHistory(): boolean {
   return blocksFor(0, Date.now()).length > 0;
 }
+
+// Sizes for /api/debug/memory.
+registerCache("tram-history", cache);

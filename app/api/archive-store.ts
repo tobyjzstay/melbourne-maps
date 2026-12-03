@@ -1,3 +1,4 @@
+import { registerMap } from "@/app/api/memory-report";
 import { unpackBlock, type ArchiveFrame } from "@/app/lib/archive";
 import fs from "node:fs";
 import path from "node:path";
@@ -129,3 +130,6 @@ export function frameAt(source: string, at: number): ArchiveFrame | null {
   }
   return null;
 }
+
+// Sizes for /api/debug/memory.
+registerMap("archive-store.unpacked", unpacked);

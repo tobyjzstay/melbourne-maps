@@ -1,4 +1,5 @@
-import cache from "memory-cache";
+import { registerCache } from "@/app/api/memory-report";
+import { cache } from "@/app/api/shared-cache";
 import { processShared } from "@/app/lib/process-shared";
 
 // Insertion-ordered keys per family, oldest first.
@@ -26,3 +27,6 @@ export function putBounded<T>(
   cache.put(key, value, ttlMs);
   return value;
 }
+
+// Sizes for /api/debug/memory.
+registerCache("bounded-cache", cache);

@@ -1,3 +1,6 @@
+import { lruGet, lruSet } from "@/app/lib/lru";
+import { processShared } from "@/app/lib/process-shared";
+import { registerCache, registerMap } from "@/app/api/memory-report";
 import { RouteType, type Route as GtfsRoute } from "@/types/gtfs";
 import { Feed } from "@/types/feed";
 import type { ShapeDetail, ShapePath } from "@/types/shape";
@@ -7,7 +10,7 @@ import type { Trip } from "@/types/trip";
 import { RouteId } from "@/generated/route-ids";
 import type { Route, RouteSchedule } from "@/types/route";
 import type { Stop, StopDetail } from "@/types/stop";
-import cache from "memory-cache";
+import { cache, untilDayEnds } from "@/app/api/shared-cache";
 import { putBounded } from "./bounded-cache";
 import { promisify } from "node:util";
 import zlib from "node:zlib";
@@ -744,7 +747,7 @@ export async function getRouteSchedules(): Promise<
       row.last[day] = Math.max(row.last[day], latest);
     }
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -856,7 +859,7 @@ function shapeStopIds(): Map<string, string[]> {
       ),
     );
   }
-  cache.put(key, stops, ONE_DAY);
+  cache.put(key, stops, untilDayEnds());
   return stops;
 }
 
@@ -900,7 +903,7 @@ export async function getShapesData(request: Request): Promise<Response> {
     "shapes:split",
     key,
     await gzip(JSON.stringify(payload)),
-    ONE_DAY,
+    untilDayEnds(),
     8,
   );
   console.info(getTimestamp(), request.method, 200, request.url);
@@ -938,7 +941,7 @@ export async function shapeVehicleAttributes(): Promise<
       routeId: meta.route_id,
       variantKey: keys.get(shapeId),
     });
-  cache.put(key, attributes, ONE_DAY);
+  cache.put(key, attributes, untilDayEnds());
   return attributes;
 }
 
@@ -1005,7 +1008,7 @@ async function mainShapes(): Promise<MainShapes> {
   const hit = cache.get(key) as MainShapes | null;
   if (hit) return hit;
   const built = await buildMainShapes();
-  cache.put(key, built, ONE_DAY);
+  cache.put(key, built, untilDayEnds());
   return built;
 }
 
@@ -1066,7 +1069,7 @@ function patternTripCounts(): Map<number, number> {
     const r = row as { pattern: number; trips: number };
     out.set(r.pattern, r.trips);
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -1091,7 +1094,7 @@ function patternDayMasks(): Map<number, number> {
     const r = row as { days: number | null; pattern: number };
     out.set(r.pattern, r.days ?? 0);
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -1531,22 +1534,39 @@ async function buildMainShapes() {
 }
 
 /** A shape's polyline with cumulative distances, for placing a vehicle along its line (see placeAlongPath).
- *  Cached per shape, null included, since the tram fleet asks for the same ~100 shapes every refresh. */
-const shapePathCache = new Map<
-  string,
-  { cum: number[]; path: GeoPoint[] } | null
->();
+ *  Cached per geometry, since PTV reissues one geometry under many shape_ids (14k shapes, 3.7k geometries),
+ *  and capped: a path is ~74 KB (90 B a point), and the cache grew without bound as the day's vehicles
+ *  touched new shapes. The cap is about twice the working set. */
+const shapePathCache = processShared(
+  "util:v1",
+  "shapePathCache",
+  () => new Map<number, { cum: number[]; path: GeoPoint[] } | null>(),
+);
+const SHAPE_PATH_CACHE_LIMIT = 1_500;
+/** shape_id → geom_idx, null for a shape the store doesn't have. Small, and bounded by the feed. */
+const shapeGeomCache = processShared(
+  "util:v1",
+  "shapeGeomCache",
+  () => new Map<string, number | null>(),
+);
 
 export function shapePath(
   shapeId: string,
 ): { cum: number[]; path: GeoPoint[] } | null {
-  const hit = shapePathCache.get(shapeId);
+  let geom = shapeGeomCache.get(shapeId);
+  if (geom === undefined) {
+    const row = getDb()
+      .prepare("SELECT geom_idx FROM shapes WHERE shape_id = ?")
+      .get(shapeId) as { geom_idx: number | null } | undefined;
+    geom = row?.geom_idx ?? null;
+    shapeGeomCache.set(shapeId, geom);
+  }
+  if (geom === null) return null;
+  const hit = lruGet(shapePathCache, geom);
   if (hit !== undefined) return hit;
   const row = getDb()
-    .prepare(
-      "SELECT g.coords AS coords FROM shapes sh JOIN geometries g ON g.idx = sh.geom_idx WHERE sh.shape_id = ?",
-    )
-    .get(shapeId) as { coords: string } | undefined;
+    .prepare("SELECT coords FROM geometries WHERE idx = ?")
+    .get(geom) as { coords: string } | undefined;
   let value: { cum: number[]; path: GeoPoint[] } | null = null;
   if (row) {
     const coords = JSON.parse(row.coords) as number[];
@@ -1555,7 +1575,7 @@ export function shapePath(
       path.push({ latitude: coords[index], longitude: coords[index + 1] });
     if (path.length >= 2) value = { path, cum: pathDistances(path) };
   }
-  shapePathCache.set(shapeId, value);
+  lruSet(shapePathCache, geom, value, SHAPE_PATH_CACHE_LIMIT);
   return value;
 }
 
@@ -2010,7 +2030,7 @@ function activeServices(dateStr: string, weekday: number): Set<string> {
     if (r.exception_type === 1) active.add(serviceKey);
     else if (r.exception_type === 2) active.delete(serviceKey);
   }
-  cache.put(key, active, ONE_DAY);
+  cache.put(key, active, untilDayEnds());
   return active;
 }
 
@@ -2056,7 +2076,7 @@ export function dropOffOnlyRoutes(stopId: string): Set<string> {
   const out = new Set(
     rows.filter((row) => !row.departures).map((row) => row.route_id),
   );
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -2347,7 +2367,11 @@ export function getBlockTripIds(tripId: string): string[] {
 
 /** A trip's first departure in seconds into its own service day (25:44, not 01:44). Cached, since the sweep
  *  asks about the same trips every cycle. */
-const firstDepartureCache = new Map<string, number | null>();
+const firstDepartureCache = processShared(
+  "util:v1",
+  "firstDepartureCache",
+  () => new Map<string, number | null>(),
+);
 function firstDepartureSec(tripId: string): number | null {
   const hit = firstDepartureCache.get(tripId);
   if (hit !== undefined) return hit;
@@ -2783,7 +2807,7 @@ function activeTodaySet(at?: number): Set<string> {
   const s = new Set(activeServices(today.dateStr, today.weekday));
   for (const k of activeServices(yesterday.dateStr, yesterday.weekday))
     s.add(k);
-  cache.put(key, s, ONE_DAY);
+  cache.put(key, s, untilDayEnds());
   return s;
 }
 
@@ -2864,7 +2888,7 @@ function tramVariantIndex(
     }
     v.trips++;
   }
-  cache.put(key, idx, ONE_DAY);
+  cache.put(key, idx, untilDayEnds());
   return idx;
 }
 
@@ -2926,7 +2950,7 @@ export function tramRouteStops(
     for (const variant of index.get(routeId) ?? [])
       if (direction == null || variant.direction === direction)
         for (const stop of variant.stops) out.add(stop);
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -3275,7 +3299,7 @@ function serviceCallsAt(
       });
     }
   }
-  cache.put(key, calls, ONE_DAY);
+  cache.put(key, calls, untilDayEnds());
   return calls;
 }
 
@@ -3366,7 +3390,7 @@ export function getRouteVariants(
       patTrips: row.patTrips,
     });
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -3387,7 +3411,7 @@ export function stopTimesForTrip(
   const out = rows.flatMap((row) =>
     row.t ? [{ stopId: row.stop_id, time: row.t }] : [],
   );
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -3405,7 +3429,7 @@ export function patternForTrip(tripId: string): number | null {
     )
     .get(tripId) as { pattern: number | null; shape_id: string } | undefined;
   const pattern = row?.pattern ?? null;
-  cache.put(key, { pattern }, ONE_DAY);
+  cache.put(key, { pattern }, untilDayEnds());
   return pattern;
 }
 
@@ -3417,7 +3441,7 @@ export function shapeIdForTrip(tripId: string): string | null {
     .prepare("SELECT shape_id FROM trips WHERE trip_id = ?")
     .get(tripId) as { shape_id: string | null } | undefined;
   const shapeId = row?.shape_id ?? null;
-  cache.put(key, { shapeId }, ONE_DAY);
+  cache.put(key, { shapeId }, untilDayEnds());
   return shapeId;
 }
 
@@ -3456,7 +3480,7 @@ export function patternForShape(shapeId: string): number | null {
     .prepare("SELECT pattern FROM shapes WHERE shape_id = ?")
     .get(shapeId) as { pattern: number | null } | undefined;
   const pattern = row?.pattern ?? null;
-  cache.put(key, { pattern }, ONE_DAY);
+  cache.put(key, { pattern }, untilDayEnds());
   return pattern;
 }
 
@@ -3476,7 +3500,7 @@ export function stopOrderForTrip(tripId: string): Map<string, number> {
   rows.forEach((row, index) => {
     if (!order.has(row.stop_id)) order.set(row.stop_id, index);
   });
-  cache.put(key, order, ONE_DAY);
+  cache.put(key, order, untilDayEnds());
   return order;
 }
 
@@ -3493,7 +3517,7 @@ export function getStopNames(): Map<string, string> {
     const { name } = JSON.parse(json) as Stop;
     if (name) out.set(stop_id, name);
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -3513,7 +3537,7 @@ export function getStopCoords(): Map<string, { lat: number; lon: number }> {
     if (parsed.lat != null && parsed.lon != null)
       out.set(stop_id, { lat: parsed.lat, lon: parsed.lon });
   }
-  cache.put(key, out, ONE_DAY);
+  cache.put(key, out, untilDayEnds());
   return out;
 }
 
@@ -3682,7 +3706,7 @@ function ptvScheduleForTrip(tripId: string): Map<number, string> {
     const ptvId = getStopPtvId(stopId);
     if (ptvId != null) schedule.set(ptvId, time);
   }
-  cache.put(key, schedule, ONE_DAY);
+  cache.put(key, schedule, untilDayEnds());
   return schedule;
 }
 
@@ -3722,5 +3746,12 @@ export function getRouteRunContext(
 onFeedChange(() => {
   cache.clear();
   shapePathCache.clear();
+  shapeGeomCache.clear();
   firstDepartureCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("util", cache);
+registerMap("util.shapePathCache", shapePathCache);
+registerMap("util.shapeGeomCache", shapeGeomCache);
+registerMap("util.firstDepartureCache", firstDepartureCache);

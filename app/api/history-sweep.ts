@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import { frameAt } from "@/app/api/archive-store";
 import { footOnShape, placeOnShape, snapToShape } from "./shape-place";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
@@ -16,7 +17,7 @@ import {
   interpolate,
   type PlanStop,
 } from "@/app/lib/tram-progress";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { mainPatternPositions, splitRecordedRuns } from "@/app/api/tram-runs";
 import { readTramHistoryAsAt } from "@/app/api/tram-index";
 import { RouteType } from "@/types/gtfs";
@@ -863,3 +864,6 @@ async function buildSweepFromArchive(at: number): Promise<TramSweep | null> {
     durationMs: boards.durationMs,
   };
 }
+
+// Sizes for /api/debug/memory.
+registerCache("history-sweep", cache);

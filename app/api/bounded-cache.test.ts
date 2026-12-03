@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import cache from "memory-cache";
+import { cache } from "./shared-cache";
 import { putBounded } from "./bounded-cache";
 
 describe("putBounded", () => {

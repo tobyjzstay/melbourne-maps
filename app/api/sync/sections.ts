@@ -1,3 +1,5 @@
+import { processShared } from "@/app/lib/process-shared";
+import { registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import type { RouteId } from "@/generated/route-ids";
 import type { SyncSectionName, SyncSections, SyncShapes } from "@/types/sync";
@@ -97,10 +99,14 @@ const BUILDERS = {
 export const SECTION_NAMES = Object.keys(BUILDERS) as SyncSectionName[];
 
 /** The last build of each section: only the current answer, not a cursor (/api/sync is stateless). */
-const built = new Map<
+const built = processShared(
+  "sync-sections:v1",
+  "built",
+  () => new Map<
   SyncSectionName,
   { builtAt: number; data: SyncSections[SyncSectionName] }
->();
+>(),
+);
 
 /**
  * One section, rebuilt only if its own source could have moved since. The batch window is the minimum
@@ -184,3 +190,6 @@ export async function shapeEvidenceFor(routeIds: string[]): Promise<SyncShapes> 
 onFeedChange(() => {
   built.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerMap("sync/sections.built", built);

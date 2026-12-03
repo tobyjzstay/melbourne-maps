@@ -1,8 +1,9 @@
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { fetchRealtimeFeed } from "@/app/api/gtfs/realtime-fetch";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import {
   Disruption,
   DisruptionCause,
@@ -203,3 +204,6 @@ export async function getServiceAlerts(): Promise<Disruption[]> {
 onFeedChange(() => {
   cache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("servicealerts", cache);

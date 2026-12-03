@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import {
   PtvDirection,
   PtvPatternResponse,
@@ -7,7 +8,7 @@ import {
   RunStop,
 } from "@/types/runpattern";
 import { getTimestamp } from "@/app/lib/timestamp";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { PTV_TRAM_ROUTE_TYPE, ptvGet } from "./ptv";
 
 // ─── Timezone helpers ──────────────────────────────────────────────────────
@@ -309,3 +310,6 @@ export async function resolveRunPattern(params: {
     stops,
   };
 }
+
+// Sizes for /api/debug/memory.
+registerCache("runpattern", cache);

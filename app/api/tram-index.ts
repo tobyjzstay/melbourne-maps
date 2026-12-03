@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import {
   blocksFor,
   callsInBlock,
@@ -10,7 +11,7 @@ import {
 } from "@/app/api/tram-history";
 import { indexedBlocks, tramDb } from "@/app/lib/tram-db";
 import type { DatabaseSync } from "node:sqlite";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -504,3 +505,6 @@ export async function buildTripRuns(
   }
   return { trams: history.size, runs };
 }
+
+// Sizes for /api/debug/memory.
+registerCache("tram-index", cache);

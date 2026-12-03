@@ -1,3 +1,5 @@
+import { processShared } from "@/app/lib/process-shared";
+import { registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { shapeVehicleAttributes, tripShapeId } from "@/app/api/util";
 import { bearingAtDistance, projectOnPath } from "@/app/lib/along-shape";
@@ -7,7 +9,11 @@ import type { VehicleMeta } from "@/types/vehicle";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
 
 /** Memoised across polls: the same trips reappear every 15s for their whole run. */
-const tripShapeCache = new Map<string, string | null>();
+const tripShapeCache = processShared(
+  "vehiclepositions-resolve:v1",
+  "tripShapeCache",
+  () => new Map<string, string | null>(),
+);
 
 function shapeIdForTrip(tripId: string): string | null {
   let shapeId = tripShapeCache.get(tripId);
@@ -103,3 +109,6 @@ export async function resolveVehicles(
 onFeedChange(() => {
   tripShapeCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerMap("gtfs/vehiclepositions/resolve.tripShapeCache", tripShapeCache);

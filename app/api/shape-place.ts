@@ -1,3 +1,5 @@
+import { processShared } from "@/app/lib/process-shared";
+import { registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import {
   bearingAtDistance,
@@ -49,7 +51,11 @@ export function snapToShape(
 const CACHE_CAP = 20_000;
 
 /** Cached per (shape, stop): the answer is static, and callers ask it of every tram on every refresh. */
-const footCache = new Map<string, Point | null>();
+const footCache = processShared(
+  "shape-place:v1",
+  "footCache",
+  () => new Map<string, Point | null>(),
+);
 
 export function footOnShape(
   shapeId: string | null,
@@ -73,7 +79,11 @@ export function footOnShape(
  *  shape every refresh would be ~1.6M distance tests. A declined leg is cached as null too; the geometry
  *  won't start explaining it later. */
 type ShapeLeg = { cum: number[]; from: number; metres: number; path: Point[] };
-const legCache = new Map<string, ShapeLeg | null>();
+const legCache = processShared(
+  "shape-place:v1",
+  "legCache",
+  () => new Map<string, ShapeLeg | null>(),
+);
 
 function legOnShape(
   shapeId: string,
@@ -151,3 +161,7 @@ onFeedChange(() => {
   footCache.clear();
   legCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerMap("shape-place.footCache", footCache);
+registerMap("shape-place.legCache", legCache);

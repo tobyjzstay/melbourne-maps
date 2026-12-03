@@ -1,4 +1,5 @@
-import cache from "memory-cache";
+import { registerCache } from "@/app/api/memory-report";
+import { cache } from "@/app/api/shared-cache";
 import { readFile, stat } from "node:fs/promises";
 import { getTimestamp } from "@/app/lib/timestamp";
 
@@ -86,3 +87,6 @@ export function trackBlobResponse(body: Buffer | null): Response {
     },
   });
 }
+
+// Sizes for /api/debug/memory.
+registerCache("track-blob", cache);

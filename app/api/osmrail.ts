@@ -1,5 +1,6 @@
+import { registerCache } from "@/app/api/memory-report";
 import { OsmNode, OsmWay, TrackLayout, TramTracks } from "@/types/tramtracks";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { promisify } from "node:util";
 import { gzip as gzipCb } from "node:zlib";
 import { getTimestamp } from "../lib/timestamp";
@@ -157,3 +158,6 @@ function parse(json: {
 
   return { nodes, ways };
 }
+
+// Sizes for /api/debug/memory.
+registerCache("osmrail", cache);

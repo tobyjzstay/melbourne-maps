@@ -1,3 +1,6 @@
+import { lruGet, lruSet } from "@/app/lib/lru";
+import { processShared } from "@/app/lib/process-shared";
+import { registerCache, registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { getBlockTripIds, getTripSchedule, shapePath } from "@/app/api/util";
@@ -25,7 +28,7 @@ import {
 } from "@/app/lib/scheduled-position";
 import { VEHICLES } from "@/app/constants";
 import { getTimestamp } from "@/app/lib/timestamp";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 
 /** Where every vehicle should be, recomputed on the tram estimates' beat: the timetable is the plan, and
  *  GTFS-R's delay is how far the run has slipped (the arithmetic is in app/lib/scheduled-position.ts). It
@@ -76,13 +79,19 @@ type TripPlan = {
   routeId: string | null;
   shapeId: string | null;
 } | null;
-const planCache = new Map<string, TripPlan>();
-const PLAN_CACHE_LIMIT = 20_000;
+const planCache = processShared(
+  "scheduled-positions:v1",
+  "planCache",
+  () => new Map<string, TripPlan>(),
+);
+/** About twice the working set (~3.5k trips a cycle). Cleared at 20k, it held the day's finished trips
+ *  too: ~10k plans an hour after start, a large share of the heap. */
+const PLAN_CACHE_LIMIT = 6_000;
 
 /** Exported so a harness builds plans exactly as the passes below do. */
 export function tripPlan(tripId: string, serviceDate: string): TripPlan {
   const key = `${tripId}|${serviceDate}`;
-  const hit = planCache.get(key);
+  const hit = lruGet(planCache, key);
   if (hit !== undefined) return hit;
   let value: TripPlan = null;
   const schedule = getTripSchedule(tripId);
@@ -101,8 +110,7 @@ export function tripPlan(tripId: string, serviceDate: string): TripPlan {
         ),
       };
   }
-  if (planCache.size > PLAN_CACHE_LIMIT) planCache.clear();
-  planCache.set(key, value);
+  lruSet(planCache, key, value, PLAN_CACHE_LIMIT);
   return value;
 }
 
@@ -118,10 +126,15 @@ const PARKED_MIN_MS = 2 * 60_000;
  *  measured against where it has BEEN PARKED rather than its previous fix — GPS wanders. */
 const PARKED_SLACK_METRES = 50;
 
-const parkedAt = new Map<
-  string,
-  { latitude: number; longitude: number; since: number; tripId: string }
->();
+const parkedAt = processShared(
+  "scheduled-positions:v1",
+  "parkedAt",
+  () =>
+    new Map<
+      string,
+      { latitude: number; longitude: number; since: number; tripId: string }
+    >(),
+);
 const PARKED_LIMIT = 2_000;
 
 /** How long this tram has been in one place, in ms. Anchored to a position rather than the previous fix
@@ -261,10 +274,11 @@ const STOPPED_SPEED_MS = 50 / 30;
 const STOPPED_MIN_GAP_SECONDS = 10;
 
 /** Replaced only when the feed's timestamp advances, so a repeated fix can't overwrite the reference. */
-const lastFix = new Map<
-  string,
-  { at: number; latitude: number; longitude: number }
->();
+const lastFix = processShared(
+  "scheduled-positions:v1",
+  "lastFix",
+  () => new Map<string, { at: number; latitude: number; longitude: number }>(),
+);
 const LAST_FIX_LIMIT = 20_000;
 
 /** False with nothing to compare against yet. Records this fix for next time. */
@@ -297,7 +311,11 @@ export function anchorGain(
   return g0 * Math.exp(-Math.max(0, ageSeconds) / tau);
 }
 
-const chainCache = new Map<string, string[]>();
+const chainCache = processShared(
+  "scheduled-positions:v1",
+  "chainCache",
+  () => new Map<string, string[]>(),
+);
 const CHAIN_CACHE_LIMIT = 20_000;
 
 /** The trips this vehicle is booked to run, cached for the day — block membership doesn't change. */
@@ -320,7 +338,11 @@ const MAX_LEG_METRES = 200_000;
 
 /** Memoised by (shape, stop pair): legAlongPath walks the whole geometry, and the passes ask for the same
  *  legs over and over — 12 s of a 15 s recompute unmemoised. */
-const legCache = new Map<string, { from: number; metres: number } | null>();
+const legCache = processShared(
+  "scheduled-positions:v1",
+  "legCache",
+  () => new Map<string, { from: number; metres: number } | null>(),
+);
 const LEG_CACHE_LIMIT = 50_000;
 
 function legFor(
@@ -756,3 +778,11 @@ onFeedChange(() => {
   chainCache.clear();
   legCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("scheduled-positions", cache);
+registerMap("scheduled-positions.planCache", planCache);
+registerMap("scheduled-positions.chainCache", chainCache);
+registerMap("scheduled-positions.legCache", legCache);
+registerMap("scheduled-positions.lastFix", lastFix);
+registerMap("scheduled-positions.parkedAt", parkedAt);

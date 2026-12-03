@@ -1,9 +1,11 @@
+import { processShared } from "@/app/lib/process-shared";
+import { registerCache, registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { resolveTripId } from "@/app/api/util";
 import { fetchRealtimeFeed } from "@/app/api/gtfs/realtime-fetch";
 import { transit_realtime } from "gtfs-realtime-bindings/gtfs-realtime";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 
 // GTFS-Realtime TripUpdates: per-stop delays keyed by the live trip_id. PTV's `pattern/run` returns no
 // real-time for trams (and is patchy elsewhere), so this is our source of estimated times. Vic OpenData
@@ -67,7 +69,11 @@ function getConfigs(): FeedConfig[] {
 let pending: Promise<Delays> | null = null;
 
 /** Keyed the same way as the vehicle-positions pass's own cache. */
-const resolvedTripCache = new Map<string, string>();
+const resolvedTripCache = processShared(
+  "tripupdates:v1",
+  "resolvedTripCache",
+  () => new Map<string, string>(),
+);
 
 /** The id the rest of the app will ask for, alongside the one the feed states.
  *
@@ -191,3 +197,7 @@ onFeedChange(() => {
   cache.clear();
   resolvedTripCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("tripupdates", cache);
+registerMap("gtfs/tripupdates/feed.resolvedTripCache", resolvedTripCache);

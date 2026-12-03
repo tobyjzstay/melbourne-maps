@@ -1,8 +1,9 @@
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { getGtfsTripContext, getRouteRunContext } from "@/app/api/util";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { RunPattern } from "@/types/runpattern";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { putBounded } from "../../bounded-cache";
 import { gtfsToPtvRouteType, ptvConfigured } from "../../ptv";
 import { resolveRunPattern } from "../../runpattern";
@@ -92,3 +93,6 @@ export async function GET(request: Request) {
 onFeedChange(() => {
   cache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("ptv/run", cache);

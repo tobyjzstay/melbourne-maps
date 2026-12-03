@@ -1,9 +1,10 @@
 export const dynamic = "force-dynamic";
 
+import { registerCache } from "@/app/api/memory-report";
 import { TT_METHODS } from "@/app/api/tramtracker/ws3";
 import { debugRoutesEnabled } from "@/app/lib/debug-access";
 import { getTimestamp } from "@/app/lib/timestamp";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 
 // A typed proxy over the TramTracker REST service: the path after /api/tramtracker is the upstream web
 // method and its arguments, unchanged (/api/tramtracker/GetRouteStopsByRoute/70). Responses are the raw
@@ -55,3 +56,6 @@ export async function GET(
     return Response.json({ error: (error as Error).message }, { status: 502 });
   }
 }
+
+// Sizes for /api/debug/memory.
+registerCache("tramtracker-proxy", cache);

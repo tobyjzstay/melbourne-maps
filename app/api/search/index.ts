@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import type { RouteId } from "@/generated/route-ids";
 import { Feed } from "@/types/feed";
@@ -9,7 +10,7 @@ import type {
   SearchResponse,
   SearchVariant,
 } from "@/types/search";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import {
   getAllStopListRecords,
   getAppRoutes,
@@ -408,3 +409,6 @@ onFeedChange(() => {
   cache.clear();
   void warmSearchIndex("route").catch(() => {});
 });
+
+// Sizes for /api/debug/memory.
+registerCache("search", cache);

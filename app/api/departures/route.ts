@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import {
   dropOffOnlyRoutes,
@@ -26,7 +27,7 @@ import { TRAM_STOP_MAP } from "@/app/lib/tram-stops";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { StopDeparture, StopDeparturesResponse } from "@/types/departures";
 import { RouteType } from "@/types/gtfs";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { gtfsToPtvRouteType, ptvConfigured, ptvGet } from "../ptv";
 
 // Next arriving services at a stop: the GTFS schedule, overlaid with PTV Timetable estimates when the stop
@@ -729,3 +730,6 @@ export async function GET(request: Request) {
 onFeedChange(() => {
   cache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("departures", cache);

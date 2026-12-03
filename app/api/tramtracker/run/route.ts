@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
 import { once, takeRequestBudget } from "@/app/api/tramtracker/request-budget";
@@ -7,7 +8,7 @@ import { sweptTram, sweptTramHeadboard } from "@/app/api/tram-sweep";
 import { getRouteIdSet } from "@/app/api/util";
 import { getFleet } from "@/app/lib/fleet";
 import { RouteType } from "@/types/gtfs";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 
 // Predicted arrival (ISO UTC) at each upcoming GTFS stop for a physical tram, overlaid on the
 // selected tram's stop timeline. `tram_no` is the fleet number (= GTFS-R vehicle.id).
@@ -93,3 +94,6 @@ async function buildRun(key: string, tramNo: string, routeId: string | null) {
 onFeedChange(() => {
   cache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("tramtracker/run", cache);

@@ -1,3 +1,4 @@
+import { registerCache } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { pollForever } from "@/app/lib/poll";
 import { processShared } from "@/app/lib/process-shared";
@@ -7,7 +8,7 @@ import {
   DisruptionEffect,
   DisruptionSeverity,
 } from "@/types/disruptions";
-import cache from "memory-cache";
+import { cache } from "@/app/api/shared-cache";
 import { getTimestamp } from "@/app/lib/timestamp";
 import { ptvConfigured, ptvGet } from "../../ptv";
 import {
@@ -277,3 +278,6 @@ export async function getPtvDisruptions(): Promise<Disruption[]> {
 onFeedChange(() => {
   cache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerCache("ptv-disruptions", cache);

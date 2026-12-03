@@ -1,3 +1,5 @@
+import { processShared } from "@/app/lib/process-shared";
+import { registerMap } from "@/app/api/memory-report";
 import { onFeedChange } from "@/app/api/db";
 import { getTramTrackerRun } from "@/app/api/tramtracker/ws3";
 import { noteTripReplaced } from "@/app/api/tram-boards";
@@ -353,7 +355,11 @@ const WRONG_LEG_MIN_MOVE_METRES = 100;
 const wrongLegStrikes = new Map<string, number>();
 
 /** shapePath already caches by shape_id; this saves the per-tram-per-poll trips lookup. */
-const tripShapeCache = new Map<string, string | null>();
+const tripShapeCache = processShared(
+  "vehiclepositions-feed:v1",
+  "tripShapeCache",
+  () => new Map<string, string | null>(),
+);
 
 function shapeForTrip(tripId: string): ReturnType<typeof shapePath> {
   let shapeId = tripShapeCache.get(tripId);
@@ -524,7 +530,11 @@ function merge(
 // PTV occasionally stamps a vehicle with a mislabelled trip_id (notably V/Line: an expired trip). Rewritten
 // here once so every consumer keys off the real trip. resolveTripId only changes an unscheduled trip with a
 // unique active match; the 99% scheduled case is a no-op. Keyed incl. start_date, so day-scoped.
-const resolvedTripCache = new Map<string, string>();
+const resolvedTripCache = processShared(
+  "vehiclepositions-feed:v1",
+  "resolvedTripCache",
+  () => new Map<string, string>(),
+);
 
 function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
   if (resolvedTripCache.size > 20_000) resolvedTripCache.clear();
@@ -559,7 +569,11 @@ function rematchTripIds(entities: transit_realtime.IFeedEntity[]): void {
 // Keyed by `${tramNo}|${absentTripId}` so a new run re-matches; the TTL retries a failed match. A cached
 // `null` means "checked, no match".
 const TRAM_MATCH_TTL_MS = 2 * 60_000;
-const tramMatchCache = new Map<string, { at: number; trip: string | null }>();
+const tramMatchCache = processShared(
+  "vehiclepositions-feed:v1",
+  "tramMatchCache",
+  () => new Map<string, { at: number; trip: string | null }>(),
+);
 
 // Synchronous: uses only the cache.
 function applyTramMatches(entities: transit_realtime.IFeedEntity[]): void {
@@ -717,6 +731,8 @@ async function refreshTramMatches(
   } catch {
     return; // DB not ready — try again next poll
   }
+  // Before the early return: most polls have nothing to match, and only those used to reach the cap.
+  if (tramMatchCache.size > 5000) tramMatchCache.clear();
   if (todo.length === 0) return;
   state.tramMatchPending = true;
   try {
@@ -735,7 +751,6 @@ async function refreshTramMatches(
     );
   } finally {
     state.tramMatchPending = false;
-    if (tramMatchCache.size > 5000) tramMatchCache.clear();
   }
 }
 
@@ -757,3 +772,9 @@ onFeedChange(() => {
   resolvedTripCache.clear();
   tramMatchCache.clear();
 });
+
+// Sizes for /api/debug/memory.
+registerMap("gtfs/vehiclepositions/feed.tripShapeCache", tripShapeCache);
+registerMap("gtfs/vehiclepositions/feed.resolvedTripCache", resolvedTripCache);
+registerMap("gtfs/vehiclepositions/feed.tramMatchCache", tramMatchCache);
+registerMap("gtfs/vehiclepositions/feed.wrongLegStrikes", wrongLegStrikes);
