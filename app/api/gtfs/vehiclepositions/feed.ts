@@ -351,8 +351,13 @@ function deriveBearings(
  *  jitter to be worth drawing. */
 const WRONG_LEG_MIN_MOVE_METRES = 100;
 
-/** Consecutive wrong-leg readings per tram (see nextWrongLeg); only has to survive between polls. */
-const wrongLegStrikes = new Map<string, number>();
+/** Consecutive wrong-leg readings per tram (see nextWrongLeg). Process-shared: merge runs in whichever module
+ *  copy starts a refresh, and a per-copy count split the two strikes between copies. */
+const wrongLegStrikes = processShared(
+  "vehiclepositions-feed:v1",
+  "wrongLegStrikes",
+  () => new Map<string, number>(),
+);
 
 /** shapePath already caches by shape_id; this saves the per-tram-per-poll trips lookup. */
 const tripShapeCache = processShared(
