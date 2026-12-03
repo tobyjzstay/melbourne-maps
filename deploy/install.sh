@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time setup on the server, as root: sudo deploy/install.sh
-# Installs the app and tunnel services, stores the tunnel token, and lets the deploy user restart the app
-# without a password (deploy/update.sh). Re-running it is safe; it asks for the token only if none is stored.
+# Installs the app and tunnel services and lets the deploy user restart the app without a password
+# (deploy/update.sh). Re-running it is safe.
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -10,15 +10,11 @@ user="${SUDO_USER:-toby}"
 install -m 644 "$here/melbourne-maps.service" /etc/systemd/system/melbourne-maps.service
 install -m 644 "$here/melbourne-maps-tunnel.service" /etc/systemd/system/melbourne-maps-tunnel.service
 
-install -d -m 755 /etc/cloudflared
-if [ ! -s /etc/cloudflared/melbourne-maps.env ]; then
-  read -r -s -p "Cloudflare tunnel token: " token
-  echo
-  [ -n "$token" ] || { echo "No token given." >&2; exit 1; }
-  umask 077
-  printf 'TUNNEL_TOKEN=%s\n' "$token" > /etc/cloudflared/melbourne-maps.env
-fi
-chmod 600 /etc/cloudflared/melbourne-maps.env
+home="$(getent passwd "$user" | cut -d: -f6)"
+[ -s "$home/.cloudflared/melbourne-maps.yml" ] || {
+  echo "No tunnel config at $home/.cloudflared/melbourne-maps.yml; create the tunnel first (README, Deploying)." >&2
+  exit 1
+}
 
 # Only these two commands, only for this unit.
 cat > /etc/sudoers.d/melbourne-maps <<SUDOERS

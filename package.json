@@ -10,7 +10,7 @@
     "test": "tsx --test",
     "bootstrap": "pnpm generate:external && pnpm refresh:gtfs && pnpm generate:derived",
     "generate:external": "pnpm generate:future-rail && pnpm generate:tram-stop-info && pnpm generate:tracks && pnpm generate:rail-tracks && pnpm generate:map-style",
-    "generate:derived": "pnpm generate:route-ids && pnpm generate:station-ids && pnpm generate:stations && pnpm generate:tram-stops && pnpm generate:tram-sweep-stops",
+    "generate:derived": "pnpm generate:route-ids && pnpm generate:station-ids && pnpm generate:stations && pnpm generate:tram-sweep-stops && pnpm generate:tram-stops",
     "generate:route-ids": "tsx scripts/generate-route-ids.ts",
     "generate:station-ids": "tsx scripts/generate-station-ids.ts",
     "generate:map-style": "tsx scripts/build-map-style.ts",

@@ -38,17 +38,26 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 ## Deploying
 
 The production box runs two systemd services from `deploy/`: the app (`next start` on 127.0.0.1:3100) and a
-Cloudflare tunnel to it, whose public hostname is set in the Cloudflare dashboard. On a fresh machine:
+locally-managed Cloudflare tunnel to it. On a fresh machine:
 
 ```bash
 git clone https://github.com/tobyjzstay/melbourne-maps.git && cd melbourne-maps
 pnpm install --frozen-lockfile
 pnpm bootstrap && pnpm build          # needs .env.local (PTV, GTFS-R, TramTracker keys) first
-sudo deploy/install.sh                # asks for the tunnel token once
 ```
 
-Later deploys are `deploy/update.sh` (pull, install, regenerate, build, restart). Node 26 is expected under
-nvm (`~/.nvm/versions/node/v26.3.0`); the unit files name that path.
+The tunnel needs an account certificate (`cloudflared tunnel login`, or a copy of one) only to be created:
+
+```bash
+cloudflared tunnel create melbourne-maps
+cloudflared tunnel route dns melbourne-maps maps.swengineer.dev
+```
+
+then `~/.cloudflared/melbourne-maps.yml` names the tunnel, its credentials file and the route
+(`hostname: maps.swengineer.dev`, `service: http://localhost:3100`, then a catch-all `http_status:404`), and
+`sudo deploy/install.sh` installs and starts both services. Later deploys are `deploy/update.sh` (pull,
+install, regenerate, build, restart). Node 26 is expected under nvm (`~/.nvm/versions/node/v26.3.0`); the
+unit files name that path.
 
 ## Learn More
 
