@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // deploy/update.sh builds beside the live build and swaps it in at restart: next start loads chunks on
+  // demand, so building over the directory it serves from breaks pages mid-build.
+  distDir: process.env.NEXT_DIST_DIR ?? ".next",
   // Hosts the dev server will serve its own assets to. Next blocks cross-origin requests to dev-only
   // resources by default, so reaching the dev server from anything other than localhost — a phone on the
   // LAN, or over the VPN — fails on /_next/* until the host is listed here.

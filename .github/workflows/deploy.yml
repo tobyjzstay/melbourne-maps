@@ -1,0 +1,27 @@
+name: Deploy to NZXT-DESKTOP
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+# Nothing here writes to the repo; the job only needs to read it.
+permissions:
+  contents: read
+
+# One deploy at a time, and a newer push waits rather than cancelling one mid-swap.
+concurrency:
+  group: deploy-nzxt-desktop
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # A self-hosted runner on a public repo: only the owner's pushes and manual runs reach it. Fork pull
+    # requests are a separate trigger, held by the repo's "require approval" setting.
+    if: github.repository == 'tobyjzstay/melbourne-maps' && github.actor == 'tobyjzstay'
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 30
+    steps:
+      # Deploys in the long-lived clone that holds data/ and .env.local, not a fresh checkout.
+      - name: Deploy
+        run: /home/toby/melbourne-maps/deploy/update.sh

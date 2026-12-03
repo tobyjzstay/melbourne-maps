@@ -55,8 +55,11 @@ cloudflared tunnel route dns melbourne-maps maps.swengineer.dev
 
 then `~/.cloudflared/melbourne-maps.yml` names the tunnel, its credentials file and the route
 (`hostname: maps.swengineer.dev`, `service: http://localhost:3100`, then a catch-all `http_status:404`), and
-`sudo deploy/install.sh` installs and starts both services. Later deploys are `deploy/update.sh` (pull,
-install, regenerate, build, restart). Node 26 is expected under nvm (`~/.nvm/versions/node/v26.3.0`); the
+`sudo deploy/install.sh` installs and starts both services. Every push to `main` then deploys through
+`.github/workflows/deploy.yml`, on a self-hosted runner on the box (`~/actions-runner`, installed as a service
+with `sudo ./svc.sh install toby && sudo ./svc.sh start`). It runs `deploy/update.sh`, which can also be run by
+hand: reset to `origin/main`, install, regenerate, test, build into the idle slot (`.next-a`/`.next-b`), switch,
+restart, and switch back if the new build doesn't answer. Node 26 is expected under nvm (`~/.nvm/versions/node/v26.3.0`); the
 unit files name that path.
 
 ## Learn More

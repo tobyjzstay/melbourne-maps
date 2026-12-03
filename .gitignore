@@ -15,6 +15,9 @@
 
 # next.js
 /.next/
+# deploy/update.sh's build slots and its record of the live one
+/.next-*/
+/.next-slot.env
 /out/
 
 # production

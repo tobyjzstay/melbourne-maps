@@ -16,6 +16,8 @@ Environment=NODE_ENV=production
 Environment=GTFS_AUTO_REFRESH=1
 Environment=GTFS_REFRESH_AT=04:30
 # Secrets (PTV, GTFS-R, TramTracker) come from .env.local in WorkingDirectory, which next start reads.
+# Which build slot to serve (NEXT_DIST_DIR=.next-a or .next-b), written by deploy/update.sh; absent means .next.
+EnvironmentFile=-/home/toby/melbourne-maps/.next-slot.env
 ExecStart=/home/toby/.nvm/versions/node/v26.3.0/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3100
 Restart=always
 RestartSec=5
